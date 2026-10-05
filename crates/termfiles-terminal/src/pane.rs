@@ -44,14 +44,15 @@ pub struct TerminalPane {
     /// Last size handed to the PTY and emulator, so a resize that does not
     /// change the grid is skipped.
     size: Size,
-    /// Where the caret was drawn last frame, relative to the element's origin.
+    /// Where the caret was drawn last frame, in window coordinates.
     ///
     /// Written by the painter (the only place that knows where the grid was laid
     /// out and which cell the cursor is on) and read by
     /// [`TerminalPane::ime_bounds`] when the platform asks where the caret is.
-    /// Stored as a rectangle rather than a cell so the pane needs no cell
-    /// metrics of its own: the painter already computed this exact quad for the
-    /// cursor it drew.
+    ///
+    /// Window coordinates because that is the frame `bounds_for_range` answers
+    /// in: the platform hands the rectangle to the input method as-is (Wayland's
+    /// `set_cursor_rectangle`), or offsets it by the window frame only (macOS).
     ime_caret: Option<Bounds<Pixels>>,
     /// Set once the child's output has ended.
     exited: bool,
@@ -127,6 +128,11 @@ impl TerminalPane {
     /// platform uses it.
     pub fn set_ime_caret(&mut self, caret: Option<Bounds<Pixels>>) {
         self.ime_caret = caret;
+    }
+
+    /// The caret the last frame was painted with, if any.
+    pub fn ime_caret(&self) -> Option<Bounds<Pixels>> {
+        self.ime_caret
     }
 
     /// Where the IME's candidate window belongs.

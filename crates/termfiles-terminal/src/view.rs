@@ -367,7 +367,23 @@ impl Element for TerminalElement {
             // quad was computed in prepaint — this is the only place that has it.
             // Recording it on the pane lets `bounds_for_range` answer between
             // paints, when the platform asks.
-            input.pane.update(cx, |pane, _| pane.set_ime_caret(caret));
+            let moved = input
+                .pane
+                .update(cx, |pane, _| {
+                    let moved = pane.ime_caret() != caret;
+                    pane.set_ime_caret(caret);
+                    moved
+                });
+
+            // The platform only pushes the caret rectangle when the IME is
+            // enabled or when there is composing text — a plain cursor move does
+            // not tell it anything, so the mode indicator keeps pointing at
+            // wherever the caret was when input was last started. This is the
+            // window's own "the caret moved" signal; without it the position
+            // freezes until the next IME session.
+            if moved {
+                window.invalidate_character_coordinates();
+            }
         }
     }
 }
