@@ -1,25 +1,24 @@
-//! The application root: a files pane beside a terminal pane.
+//! The application root: a file pane beside a terminal pane.
 //!
-//! Layout and orchestration only. Everything a pane knows how to do lives in
-//! [`crate::files`] or in the `termfiles-terminal` crate; this module decides
-//! where they go, what the keyboard means, and keeps the two in sync.
+//! Layout and orchestration only. Everything a pane knows how to do lives in the
+//! `termfiles-files` or `termfiles-terminal` crate; this module decides where
+//! they go, what the keyboard means, and keeps the two in sync.
 
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
     ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, rgb, size, uniform_list,
+    prelude::*, px, rgb, size,
 };
 
+use termfiles_files::{FilesPane, FilesPaneElement, read_listing};
 use termfiles_terminal::{
     CellMetrics, Size as PtySize, TerminalElement, TerminalPane, TerminalStyle,
 };
 
-use crate::files::{self, FilesPane, Listing};
-use crate::fs::Kind;
 use crate::theme;
 
 /// The most output chunks consumed per frame.
@@ -33,7 +32,7 @@ use crate::theme;
 const MAX_CHUNKS_PER_FRAME: usize = 64;
 
 pub struct Root {
-    files: FilesPane,
+    files: Entity<FilesPane>,
     terminal: TerminalPane,
     terminal_style: TerminalStyle,
     metrics: CellMetrics,
@@ -59,7 +58,7 @@ impl Root {
         let terminal_style = TerminalStyle::default();
         let metrics = CellMetrics::measure_in(&terminal_style, cx);
 
-        let cwd = crate::fs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let cwd = termfiles_files::home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
         let pty_size = grid_for(&metrics, window.bounds());
 
@@ -81,8 +80,10 @@ impl Root {
         let files_focus = cx.focus_handle();
         terminal_focus.focus(window);
 
+        let files = cx.new(|_cx| FilesPane::new(cwd));
+
         let mut root = Self {
-            files: FilesPane::new(cwd),
+            files: files.clone(),
             terminal,
             terminal_style,
             metrics,
@@ -93,6 +94,9 @@ impl Root {
             pump: None,
             error,
         };
+        // The pane draws itself and updates its own selection, so a click has to
+        // come back through the pane's notification before this view repaints.
+        cx.observe(&files, |_, _, cx| cx.notify()).detach();
         root.reload_files(cx);
         root.start_pump(window, cx);
         root
@@ -100,16 +104,16 @@ impl Root {
 
     /// Read the current directory off the UI thread.
     fn reload_files(&mut self, cx: &mut Context<Self>) {
-        let dir = self.files.cwd.clone();
+        let dir = self.files.read(cx).cwd.clone();
         cx.spawn(async move |this, cx| {
             // A directory listing touches the filesystem; doing it on the main
             // thread is what makes file managers stutter on a network mount.
             let listing = cx
                 .background_executor()
-                .spawn(async move { files::read_listing(&dir) })
+                .spawn(async move { read_listing(&dir) })
                 .await;
             let _ = this.update(cx, |root, cx| {
-                root.files.set_listing(listing);
+                root.files.update(cx, |files, _| files.set_listing(listing));
                 cx.notify();
             });
         })
@@ -191,13 +195,17 @@ impl Root {
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
-        let Some(entry) = self.files.selected_entry() else {
+        let Some(entry) = self
+            .files
+            .read(cx)
+            .selected_entry()
+            .map(|entry| (entry.path.clone(), entry.kind))
+        else {
             return;
         };
-        let path = entry.path.clone();
-        if entry.kind.is_dir() {
-            self.files.cwd = path;
-            self.reload_files(cx);
+        let (path, kind) = entry;
+        if kind.is_dir() {
+            self.navigate_to(path, cx);
         } else {
             // TODO: hand non-directory selections to an external opener
             // (`xdg-open`) or a built-in viewer, once there is one to hand to.
@@ -206,10 +214,20 @@ impl Root {
     }
 
     fn go_up(&mut self, cx: &mut Context<Self>) {
-        if let Some(parent) = self.files.cwd.parent() {
-            self.files.cwd = parent.to_path_buf();
-            self.reload_files(cx);
+        if let Some(parent) = self.files.read(cx).cwd.parent() {
+            self.navigate_to(parent.to_path_buf(), cx);
         }
+    }
+
+    fn go_home(&mut self, cx: &mut Context<Self>) {
+        if let Some(home) = termfiles_files::home_dir() {
+            self.navigate_to(home, cx);
+        }
+    }
+
+    fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, _| files.cwd = dir);
+        self.reload_files(cx);
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -223,14 +241,11 @@ impl Root {
         }
 
         match event.keystroke.key.as_str() {
-            "up" => self.files.move_selection(-1),
-            "down" => self.files.move_selection(1),
+            "up" => self.files.update(cx, |files, _| files.move_selection(-1)),
+            "down" => self.files.update(cx, |files, _| files.move_selection(1)),
             "enter" => self.open_selected(cx),
             "backspace" => self.go_up(cx),
-            "home" => {
-                self.files.cwd = crate::fs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
-                self.reload_files(cx);
-            }
+            "home" => self.go_home(cx),
             "tab" => {
                 if self.files_focus.is_focused(window) {
                     self.terminal_focus.focus(window);
@@ -243,72 +258,15 @@ impl Root {
         cx.notify();
     }
 
+    /// The file pane, wrapped so it participates in this view's focus handling.
+    ///
+    /// The pane draws itself; what belongs here is the focus handle and the
+    /// click-to-focus rule, neither of which the pane can know about.
     fn render_files(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let entries = match &self.files.listing {
-            Listing::Entries(entries) => entries.clone(),
-            Listing::Empty => Vec::new(),
-            Listing::Error(message) => {
-                return div()
-                    .id("files-error")
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .track_focus(&self.files_focus)
-                    .p(px(12.0))
-                    .text_color(rgb(0xe06c75))
-                    .child(SharedString::from(message.clone()));
-            }
-        };
-
-        let selected = self.files.selected;
-        let list = uniform_list(
-            "file-list",
-            entries.len(),
-            cx.processor(move |_root, range: std::ops::Range<usize>, _window, _cx| {
-                range
-                    .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
-                    .map(|(ix, entry)| {
-                        let color = match entry.kind {
-                            Kind::Directory => theme::DIR,
-                            Kind::Executable => theme::EXEC,
-                            _ => theme::TEXT,
-                        };
-                        let size = if entry.kind.is_dir() {
-                            String::from("—")
-                        } else {
-                            crate::fs::format_size(entry.len)
-                        };
-                        div()
-                            .id(("file-row", ix))
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .px(px(12.0))
-                            .h(px(24.0))
-                            .when(selected == Some(ix), |this| this.bg(rgb(theme::SELECTION)))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(color))
-                                    .child(SharedString::from(entry.name.clone())),
-                            )
-                            .child(
-                                div()
-                                    .text_color(rgb(theme::TEXT_MUTED))
-                                    .child(SharedString::from(size)),
-                            )
-                    })
-                    .collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(self.files.scroll.clone())
-        .h_full();
+        let files = self.files.clone();
 
         div()
-            .id("files")
+            .id("files-focus")
             .flex()
             .flex_col()
             .flex_1()
@@ -321,18 +279,7 @@ impl Root {
                     cx.notify();
                 }),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .px(px(12.0))
-                    .h(px(32.0))
-                    .border_b_1()
-                    .border_color(rgb(theme::BORDER))
-                    .text_color(rgb(theme::TEXT_MUTED))
-                    .child(SharedString::from(self.files.display_path())),
-            )
-            .child(list)
+            .child(FilesPaneElement::new(files))
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -437,6 +384,7 @@ fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> PtySize {
 
 impl Render for Root {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let files = self.render_files(cx);
         let terminal = self.render_terminal(cx);
         div()
             .flex()
@@ -460,7 +408,7 @@ impl Render for Root {
                         .child(SharedString::from(error)),
                 )
             })
-            .child(self.render_files(cx))
+            .child(files)
             .child(terminal)
     }
 }

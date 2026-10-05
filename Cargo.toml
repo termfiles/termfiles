@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/termfiles", "crates/termfiles-terminal"]
+members = ["crates/termfiles", "crates/termfiles-files", "crates/termfiles-terminal"]
 
 [workspace.package]
 edition = "2024"

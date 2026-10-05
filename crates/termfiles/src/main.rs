@@ -1,12 +1,10 @@
 //! termfiles — a file manager with a terminal built into it.
 //!
-//! The window is two panes: a file listing and a shell. The terminal's emulation
-//! comes from the [`termfiles_terminal`] crate, which wraps Ghostty's VT engine;
-//! this crate owns the window, the layout, and the file listing.
+//! The window is two panes: a file listing and a shell, each one a self-contained
+//! crate ([`termfiles_files`], [`termfiles_terminal`]). This crate owns the
+//! window, the layout, and the keys that move between them.
 
 mod app;
-mod files;
-mod fs;
 mod theme;
 
 fn main() {

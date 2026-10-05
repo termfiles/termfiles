@@ -4,6 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+termfiles-files = { path = "../termfiles-files" }
 termfiles-terminal = { path = "../termfiles-terminal" }
 gpui.workspace = true
 anyhow.workspace = true
