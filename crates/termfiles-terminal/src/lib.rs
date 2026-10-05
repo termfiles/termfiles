@@ -44,7 +44,7 @@ pub mod screen;
 pub mod view;
 pub mod vt;
 
-pub use input::KeyEncoder;
+pub use input::{KeyAction, KeyEncoder};
 pub use metrics::{CellMetrics, TerminalStyle};
 pub use pane::TerminalPane;
 pub use pty::{Pty, Size};

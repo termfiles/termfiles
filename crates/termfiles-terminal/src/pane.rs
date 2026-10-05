@@ -19,7 +19,7 @@ use anyhow::{Context as _, Result};
 use flume::{Receiver, TryRecvError};
 use gpui::Keystroke;
 
-use crate::input::KeyEncoder;
+use crate::input::{KeyAction, KeyEncoder};
 use crate::pty::{Pty, Size};
 use crate::screen::Screen;
 use crate::vt::Vt;
@@ -174,18 +174,34 @@ impl TerminalPane {
     }
 
     /// Send a keystroke to the child.
-    pub fn key(&mut self, keystroke: &Keystroke) {
+    ///
+    /// `action` says whether this keystroke starts a hold or continues one; see
+    /// [`KeyEncoder::encode`]. The bytes only reach a child that has asked for
+    /// them: a repeat or release in legacy mode encodes to nothing.
+    pub fn key(&mut self, keystroke: &Keystroke, action: KeyAction) {
         // The encoder hands back a slice of its own buffer, so the write happens
         // before the next encode; buffering per keystroke would only add latency.
         // Destructured because the encoded bytes borrow `keys` for as long as
         // they are alive, which `self.write` would conflict with.
         let Self { keys, vt, pty, .. } = self;
-        let bytes = keys.encode(vt.terminal(), keystroke);
+        let bytes = keys.encode(vt.terminal(), keystroke, action);
         let Some(pty) = pty.as_mut() else {
             return;
         };
         if let Err(err) = pty.write(bytes) {
             log::warn!("failed to write keystroke to pty: {err}");
+        }
+    }
+
+    /// Send the release of a key that [`TerminalPane::key`] was called for.
+    pub fn key_released(&mut self, keystroke: &Keystroke) {
+        let Self { keys, vt, pty, .. } = self;
+        let bytes = keys.key_released(vt.terminal(), keystroke);
+        let Some(pty) = pty.as_mut() else {
+            return;
+        };
+        if let Err(err) = pty.write(bytes) {
+            log::warn!("failed to write key release to pty: {err}");
         }
     }
 

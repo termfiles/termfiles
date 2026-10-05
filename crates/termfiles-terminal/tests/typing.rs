@@ -14,14 +14,17 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Modifiers};
-use termfiles_terminal::{Size, TerminalPane};
+use termfiles_terminal::{KeyAction, Size, TerminalPane};
 
 fn type_keystroke(pane: &mut TerminalPane, key: &str, ch: Option<&str>) {
-    pane.key(&Keystroke {
-        modifiers: Modifiers::default(),
-        key: key.to_owned(),
-        key_char: ch.map(str::to_owned),
-    });
+    pane.key(
+        &Keystroke {
+            modifiers: Modifiers::default(),
+            key: key.to_owned(),
+            key_char: ch.map(str::to_owned),
+        },
+        KeyAction::Press,
+    );
 }
 
 fn screen_text(pane: &TerminalPane) -> String {
@@ -121,16 +124,67 @@ fn control_chords_are_not_sent_as_text() {
 
     // Ctrl-C must arrive as 0x03, not as the letter `c` (which is what setting
     // the UTF-8 text alongside CTRL would produce).
-    pane.key(&Keystroke {
-        modifiers: Modifiers {
-            control: true,
-            ..Modifiers::default()
+    pane.key(
+        &Keystroke {
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+            key: "c".to_owned(),
+            key_char: Some("c".to_owned()),
         },
-        key: "c".to_owned(),
-        key_char: Some("c".to_owned()),
-    });
+        KeyAction::Press,
+    );
     type_keystroke(&mut pane, "enter", None);
 
     let text = wait_for(&mut pane, "^C", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
     assert!(text.contains("^C"), "Ctrl-C should be echoed as ^C; screen:\n{text}");
+}
+
+/// A key release reaches the child when it asked for events, and lands as a
+/// release — not as another press of the same key.
+///
+/// This is the wiring the unit test cannot see: the pane has to route key-up to
+/// the encoder with the release action, and the encoder's own buffer handling
+/// has to be able to produce a sequence that does not fit its first guess (a
+/// release is longer than the press it follows, which is exactly the case that
+/// silently produced nothing).
+#[test]
+fn a_release_reaches_the_child_that_asked_for_events() {
+    let size = Size {
+        rows: 24,
+        cols: 80,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    // Enable the protocol, then let `cat` echo stdin — canonical mode line
+    // buffering would hold the bytes until a newline, so the raw bytes are not
+    // readable any other way.
+    let script = "printf '\\033[>3u'; printf 'READY\\n'; /bin/sh -c cat";
+    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script.into()], None, size)
+        .expect("spawn child");
+    wait_for(&mut pane, "READY", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
+
+    // Press and release of Ctrl+A. The protocol says `CSI 97;5u` for the press
+    // and `CSI 97;5:3u` for the release: same key and modifiers, with the event
+    // type after a colon.
+    let ctrl_a = Keystroke {
+        modifiers: Modifiers {
+            control: true,
+            ..Modifiers::default()
+        },
+        key: "a".to_owned(),
+        key_char: Some("a".to_owned()),
+    };
+    pane.key(&ctrl_a, KeyAction::Press);
+    pane.key_released(&ctrl_a);
+
+    // The tty echoes control characters in caret notation (the same reason the
+    // Ctrl-C test looks for `^C`), so ESC shows up as `^[`.
+    let text = wait_for(&mut pane, "^[[97;5:3u", Duration::from_secs(10))
+        .unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        text.contains("^[[97;5u"),
+        "the press should be there too:\n{text}"
+    );
 }

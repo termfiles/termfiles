@@ -9,14 +9,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
-    ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, rgb, size,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds, WindowOptions,
+    div, prelude::*, px, rgb, size,
 };
 
 use termfiles_files::{FilesPane, FilesPaneElement, read_listing};
 use termfiles_terminal::{
-    CellMetrics, Size as PtySize, TerminalElement, TerminalPane, TerminalStyle,
+    CellMetrics, KeyAction, Size as PtySize, TerminalElement, TerminalPane, TerminalStyle,
 };
 
 use crate::theme;
@@ -235,7 +235,15 @@ impl Root {
         // application shortcuts is this module's job, not the pane's, so any key
         // that reaches here belongs to the child.
         if self.terminal_focus.is_focused(window) {
-            self.terminal.key(&event.keystroke);
+            // gpui reports a key that is already down as another key-down, with
+            // `is_held` set; that is the platform's own repeat detection, so it
+            // is passed through rather than re-derived from a timer.
+            let action = if event.is_held {
+                KeyAction::Repeat
+            } else {
+                KeyAction::Press
+            };
+            self.terminal.key(&event.keystroke, action);
             cx.notify();
             return;
         }
@@ -255,6 +263,17 @@ impl Root {
             }
             _ => return,
         }
+        cx.notify();
+    }
+
+    /// A key that came up. Only the terminal cares: a release is a keystroke of
+    /// its own under the Kitty keyboard protocol, and nothing in the file pane
+    /// has state that outlives a press.
+    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.terminal_focus.is_focused(window) {
+            return;
+        }
+        self.terminal.key_released(&event.keystroke);
         cx.notify();
     }
 
@@ -394,6 +413,7 @@ impl Render for Root {
             .text_size(px(13.0))
             .track_focus(&self.terminal_focus)
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .when_some(self.error.clone(), |this, error| {
                 this.child(
                     div()

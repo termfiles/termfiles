@@ -9,7 +9,7 @@
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Modifiers};
-use termfiles_terminal::{KeyEncoder, Size, TerminalPane, Vt};
+use termfiles_terminal::{KeyAction, KeyEncoder, Size, TerminalPane, Vt};
 
 /// A keystroke as GPUI would report it for a US layout.
 fn ks(key: &str, ch: Option<&str>, mods: Modifiers) -> Keystroke {
@@ -84,8 +84,8 @@ fn ctrl_letter_becomes_csi_u_after_the_child_enables_the_protocol() {
 
     // `read` needs a line to hand back; Enter ends it and is encoded as CR, so
     // the bytes it contributes are stripped before comparing.
-    pane.key(&ks("c", Some("c"), ctrl()));
-    pane.key(&ks("enter", None, Modifiers::default()));
+    pane.key(&ks("c", Some("c"), ctrl()), KeyAction::Press);
+    pane.key(&ks("enter", None, Modifiers::default()), KeyAction::Press);
 
     // CSI 99 ; 5 u is `ESC [ 99;5u`: the `c` key with Ctrl.
     let text = wait_for(&mut pane, "GOT:", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
@@ -112,12 +112,12 @@ fn encoder_uses_the_terminal_modes_it_is_given() {
     encoder.configure();
 
     let ctrl_c = ks("c", Some("c"), ctrl());
-    let before = encoder.encode(vt.terminal(), &ctrl_c).to_vec();
+    let before = encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press).to_vec();
     assert_eq!(before, vec![0x03], "legacy Ctrl+C is the control byte");
 
     vt.feed(b"\x1b[>1u");
 
-    let after = encoder.encode(vt.terminal(), &ctrl_c).to_vec();
+    let after = encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press).to_vec();
     assert_eq!(
         after, b"\x1b[99;5u",
         "after the child enables the protocol, Ctrl+C is the Kitty form"
@@ -134,13 +134,96 @@ fn encoder_uses_the_terminal_modes_it_is_given() {
             ..Modifiers::default()
         },
     );
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_shift_a), b"\x1b[97;6u");
+    assert_eq!(encoder.encode(vt.terminal(), &ctrl_shift_a, KeyAction::Press), b"\x1b[97;6u");
 
     // Ctrl+Space has no text at all, so it depends on the codepoint alone.
     let ctrl_space = ks("space", None, ctrl());
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_space), b"\x1b[32;5u");
+    assert_eq!(encoder.encode(vt.terminal(), &ctrl_space, KeyAction::Press), b"\x1b[32;5u");
 
     // Turning the protocol back off returns to legacy bytes.
     vt.feed(b"\x1b[=0u");
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_c), &[0x03]);
+    assert_eq!(encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press), &[0x03]);
+}
+
+/// Once the child asks for events, a hold's repeat and its release are encoded
+/// as the protocol's own event types.
+///
+/// What a repeat produces depends on the key, and both are correct:
+///
+/// - A **text** key repeats its text (`a`), because a held key has to keep
+///   typing — that is what "repeat" means to the child, and encoding it as
+///   `CSI 97;1:2u` would type one letter where the user typed five.
+/// - A **functional** key reports `:2`, because there is no text to repeat and
+///   the protocol's whole point is to tell the child the key is still down.
+///
+/// The release is the case that has to be exact, and it is the same for both:
+/// `key_released` says release, otherwise the child sees a key that never lifts.
+#[test]
+fn a_held_key_reports_its_repeat_and_release() {
+    let mut vt = Vt::new(80, 24).expect("vt");
+    let mut encoder = KeyEncoder::new().expect("encoder");
+    encoder.configure();
+
+    // `CSI > 3 u` is DISAMBIGUATE | REPORT_EVENTS: what an application that
+    // wants key-up sends.
+    vt.feed(b"\x1b[>3u");
+
+    let a = ks("a", Some("a"), Modifiers::default());
+    let up = ks("up", None, Modifiers::default());
+
+    assert_eq!(encoder.encode(vt.terminal(), &a, KeyAction::Press), b"a");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &a, KeyAction::Repeat),
+        b"a",
+        "a held text key keeps typing"
+    );
+    assert_eq!(encoder.key_released(vt.terminal(), &a), b"\x1b[97;1:3u");
+
+    // A functional key has nothing to repeat, so it reports the event type.
+    assert_eq!(
+        encoder.encode(vt.terminal(), &up, KeyAction::Press),
+        b"\x1b[1;1:1A"
+    );
+    assert_eq!(
+        encoder.encode(vt.terminal(), &up, KeyAction::Repeat),
+        b"\x1b[1;1:2A",
+        "a held functional key reports the repeat the protocol asked for"
+    );
+    assert_eq!(encoder.key_released(vt.terminal(), &up), b"\x1b[1;1:3A");
+
+    // A second press after the release is a fresh press, not a repeat.
+    assert_eq!(encoder.encode(vt.terminal(), &a, KeyAction::Press), b"a");
+}
+
+/// The same sequence against a child that never asked for events: no repeat
+/// event and no release event are reported, so an application that only knows
+/// key-downs never sees a phantom keystroke. A held text key still repeats its
+/// text, which is the legacy behaviour every terminal has.
+#[test]
+fn legacy_mode_reports_no_events() {
+    let mut vt = Vt::new(80, 24).expect("vt");
+    let mut encoder = KeyEncoder::new().expect("encoder");
+    encoder.configure();
+
+    let a = ks("a", Some("a"), Modifiers::default());
+    let up = ks("up", None, Modifiers::default());
+
+    assert_eq!(encoder.encode(vt.terminal(), &a, KeyAction::Press), b"a");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &a, KeyAction::Repeat),
+        b"a",
+        "a held text key keeps typing"
+    );
+    assert_eq!(
+        encoder.key_released(vt.terminal(), &a),
+        b"",
+        "legacy encoding does not know releases"
+    );
+    assert_eq!(encoder.encode(vt.terminal(), &up, KeyAction::Press), b"\x1b[A");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &up, KeyAction::Repeat),
+        b"\x1b[A",
+        "a held functional key repeats the same sequence"
+    );
+    assert_eq!(encoder.key_released(vt.terminal(), &up), b"");
 }

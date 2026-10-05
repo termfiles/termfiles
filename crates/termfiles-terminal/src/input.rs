@@ -12,6 +12,17 @@ use gpui::{Keystroke, Modifiers as GpuiModifiers};
 use libghostty_vt::key::{Action, Encoder, Event, Key, Mods};
 use libghostty_vt::Terminal;
 
+/// Which event a keystroke is.
+///
+/// The platform is the only thing that knows this: gpui reports a repeat as
+/// another key-down with `is_held` set, and a release as a key-up event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyAction {
+    Press,
+    /// The key was already down: the platform is repeating it while held.
+    Repeat,
+}
+
 /// Owns the per-terminal key encoder.
 ///
 /// `Encoder` and `Event` are `!Send` like the rest of libghostty, so this lives
@@ -46,7 +57,12 @@ impl KeyEncoder {
     ///
     /// Returns an empty slice when the keystroke produces no output (a bare
     /// modifier press, an unmapped key).
-    pub fn encode(&mut self, terminal: &Terminal<'_, '_>, keystroke: &Keystroke) -> &[u8] {
+    pub fn encode(
+        &mut self,
+        terminal: &Terminal<'_, '_>,
+        keystroke: &Keystroke,
+        action: KeyAction,
+    ) -> &[u8] {
         // Terminal modes change as the child runs, and they decide whether e.g.
         // an arrow key sends `ESC [ A` or `ESC O A`, so the encoder is refreshed
         // rather than configured once.
@@ -58,8 +74,13 @@ impl KeyEncoder {
         };
         let text = text_for(keystroke, key);
 
+        let action = match action {
+            KeyAction::Press => Action::Press,
+            KeyAction::Repeat => Action::Repeat,
+        };
+
         self.event
-            .set_action(Action::Press)
+            .set_action(action)
             .set_key(key)
             .set_mods(mods_from_gpui(&keystroke.modifiers))
             // Both codepoint fields carry the same value: the character the key
@@ -72,11 +93,65 @@ impl KeyEncoder {
             .set_unshifted_codepoint(unshifted_codepoint(keystroke, key, text))
             .set_utf8(text);
 
-        if let Err(err) = self.encoder.encode_to_vec(&self.event, &mut self.bytes) {
-            log::warn!("failed to encode {keystroke}: {err}");
-            self.bytes.clear();
-        }
+        self.encode_into_bytes();
         &self.bytes
+    }
+
+    /// Encode the release of a key that was pressed with [`KeyAction::Press`].
+    ///
+    /// Key releases exist only in the Kitty keyboard protocol's REPORT_EVENTS
+    /// mode; the encoder emits nothing for them otherwise, so calling this is
+    /// always safe. Whether a keystroke is a release is the platform's business
+    /// — gpui reports it as a key-up event, where a repeat is another key-down
+    /// with `is_held` set — so the action is stated here rather than derived.
+    pub fn key_released(&mut self, terminal: &Terminal<'_, '_>, keystroke: &Keystroke) -> &[u8] {
+        self.encoder.set_options_from_terminal(terminal);
+        self.bytes.clear();
+        let Some(key) = key_from_name(&keystroke.key) else {
+            return &[];
+        };
+        let text = text_for(keystroke, key);
+        self.event
+            .set_action(Action::Release)
+            .set_key(key)
+            .set_mods(mods_from_gpui(&keystroke.modifiers))
+            .set_unshifted_codepoint(unshifted_codepoint(keystroke, key, text))
+            .set_utf8(text);
+        self.encode_into_bytes();
+        &self.bytes
+    }
+
+    /// Encode into [`KeyEncoder::bytes`], working around the library's own
+    /// buffer growth.
+    ///
+    /// `Encoder::encode_to_vec` is supposed to grow its buffer and retry when
+    /// the sequence does not fit, but its arithmetic is off: it reserves
+    /// `required - remaining` bytes on a buffer that is `remaining` bytes short,
+    /// so any sequence longer than the initial 8 bytes fails every time,
+    /// silently — the caller only sees an `OutOfSpace` it cannot act on. Retrying
+    /// with the buffer sized to what the error asked for lands in the same trap.
+    /// Encoding into a slice this module owns, where the required length comes
+    /// back as a plain number, avoids it.
+    fn encode_into_bytes(&mut self) {
+        self.bytes.clear();
+
+        let mut spare = 64;
+        loop {
+            let mut buf = vec![0u8; spare];
+            match self.encoder.encode(&self.event, &mut buf) {
+                Ok(len) => {
+                    self.bytes.extend_from_slice(&buf[..len]);
+                    return;
+                }
+                Err(err) => match err {
+                    libghostty_vt::Error::OutOfSpace { required } => spare = required.max(spare * 2),
+                    other => {
+                        log::warn!("failed to encode a key event: {other}");
+                        return;
+                    }
+                },
+            }
+        }
     }
 }
 
