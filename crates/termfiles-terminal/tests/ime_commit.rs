@@ -1,20 +1,28 @@
-//! What an IME commit puts on the wire.
+//! What a keystroke puts on the wire, and how many times.
 //!
 //! The IME arrives by a road the key path never touches: gpui sends a commit
 //! through the window's *input handler*, not as a key event. The Wayland
-//! backend is even more specific — it turns a one-character commit into a key
-//! event but sends anything longer through the handler, so text with no ASCII
-//! form (every Japanese character) only ever takes that second road. That is why
-//! the terminal could type `a` but not `あ`: nothing registered an input
-//! handler, and an unregistered handler drops the text silently.
+//! backend is even more specific — a commit of exactly one byte is turned into a
+//! key event, while anything longer goes to the handler — so text with no ASCII
+//! form (every Japanese character) only takes the second road. A terminal with
+//! no handler lost it silently, which is why `a` typed and `あ` did not.
 //!
-//! This drives the pane through the same `EntityInputHandler` method gpui calls,
-//! so it covers the handoff to the child rather than the platform binding.
+//! Registering that handler creates a second hazard, and this file pins both
+//! halves of it: gpui hands every printable key's character to the input handler
+//! as *text* after its key event (an IME-enabled window assumes the focus is a
+//! text field that needs the text as well as the key), so a terminal that reads
+//! both types each character twice (`ls` → `llss`). The terminal consumes the
+//! key and stops it propagating.
 
 use std::time::{Duration, Instant};
 
-use gpui::{AppContext, EntityInputHandler, TestAppContext};
-use termfiles_terminal::{Size, TerminalPane};
+use gpui::{
+    AppContext, Context, Entity, EntityInputHandler, FocusHandle, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, Styled, TestAppContext, Window,
+};
+use termfiles_terminal::{
+    CellMetrics, KeyAction, Size, TerminalElement, TerminalPane, TerminalStyle,
+};
 
 fn size() -> Size {
     Size {
@@ -25,7 +33,68 @@ fn size() -> Size {
     }
 }
 
-fn screen_text(pane: &TerminalPane) -> String {
+fn style() -> TerminalStyle {
+    TerminalStyle::default()
+}
+
+/// The terminal inside a window with the same wiring `Root` has: a focus handle
+/// the pane owns, and a key handler that hands the keystroke to the terminal and
+/// then stops it from propagating.
+///
+/// `Root` lives in the binary crate, so this mirrors those decisions rather than
+/// importing them. What it runs is the real element, the real input handler and
+/// the real pane.
+struct Harness {
+    pane: Entity<TerminalPane>,
+    focus: FocusHandle,
+}
+
+impl Render for Harness {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = style();
+        let metrics = CellMetrics::measure_in(&style, cx);
+        let element = TerminalElement::new(self.pane.read(cx).screen(), style, metrics)
+            .with_input(self.pane.clone(), self.focus.clone());
+        gpui::div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|harness, event: &KeyDownEvent, _window, cx| {
+                let action = if event.is_held {
+                    KeyAction::Repeat
+                } else {
+                    KeyAction::Press
+                };
+                harness
+                    .pane
+                    .update(cx, |pane, _| pane.key(&event.keystroke, action));
+                // The same switch the platform checks before handing the
+                // character to the input handler a second time.
+                cx.stop_propagation();
+            }))
+            .child(element)
+    }
+}
+
+fn spawn(cx: &mut TestAppContext) -> (Entity<TerminalPane>, gpui::AnyWindowHandle) {
+    let pane = cx.new(|_| {
+        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size())
+            .expect("spawn cat")
+    });
+    let window = cx.add_window({
+        let pane = pane.clone();
+        move |window, cx| Harness {
+            pane,
+            focus: {
+                let focus = cx.focus_handle();
+                focus.focus(window);
+                focus
+            },
+        }
+    });
+    (pane, window.into())
+}
+
+fn screen_chars(pane: &TerminalPane) -> String {
     let screen = pane.screen();
     let screen = screen.lock().expect("screen lock");
     let mut out = String::new();
@@ -35,16 +104,7 @@ fn screen_text(pane: &TerminalPane) -> String {
         }
         out.push('\n');
     }
-    out
-}
-
-/// The screen with wide-glyph spacer columns removed.
-///
-/// A double-width character occupies two cells, and the second one carries no
-/// text — the painter is what turns it into blank space. Searching the raw grid
-/// for a run of wide characters therefore fails even when they are all there.
-fn screen_chars(pane: &TerminalPane) -> String {
-    screen_text(pane).chars().filter(|ch| !ch.is_whitespace()).collect()
+    out.chars().filter(|ch| !ch.is_whitespace()).collect()
 }
 
 /// A commit reaches the child as its UTF-8 bytes.
@@ -56,8 +116,7 @@ fn an_ime_commit_reaches_the_child(cx: &mut TestAppContext) {
     });
 
     // A commit is `replace_text_in_range(None, text)` — no range, because the
-    // terminal reports no document. It needs a window to be called at all, which
-    // is also why this is the layer the window drives.
+    // terminal reports no document.
     let window = cx.add_empty_window();
     window.update(|window, cx| {
         pane.update(cx, |pane, cx| {
@@ -72,6 +131,36 @@ fn an_ime_commit_reaches_the_child(cx: &mut TestAppContext) {
         let alive = pane.update(cx, |pane, _| pane.pump());
         let text = pane.read_with(cx, |pane, _| screen_chars(pane));
         if text.contains("日本語") {
+            return;
+        }
+        assert!(alive, "the child died; screen was:\n{text}");
+        assert!(Instant::now() < deadline, "timed out; screen was:\n{text}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Typing goes to the child once, not twice.
+///
+/// This is the regression the input handler introduced. `simulate_keystrokes`
+/// drives the same path the platform does, including gpui's own fallback that
+/// hands the character to the input handler when the key event propagates —
+/// which is exactly the second copy.
+#[gpui::test]
+fn a_typed_letter_is_sent_once(cx: &mut TestAppContext) {
+    let (pane, window) = spawn(cx);
+
+    cx.simulate_keystrokes(window, "l s");
+    pane.update(cx, |pane, _| pane.paste("\n"));
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let alive = pane.update(cx, |pane, _| pane.pump());
+        let text = pane.read_with(cx, |pane, _| screen_chars(pane));
+        if text.contains("ls") {
+            assert!(
+                !text.contains("llss"),
+                "the character was sent twice; screen was:\n{text}"
+            );
             return;
         }
         assert!(alive, "the child died; screen was:\n{text}");

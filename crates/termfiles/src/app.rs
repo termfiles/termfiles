@@ -251,6 +251,14 @@ impl Root {
             };
             self.terminal
                 .update(cx, |terminal, _| terminal.key(&event.keystroke, action));
+            // The text was typed at the child, which is the whole job. Stopping
+            // here also keeps the platform from handing the same character to
+            // the input handler a second time: an IME-enabled window is always
+            // given every printable key's character as *text* after its key
+            // event, on the assumption that the focus is a text field that just
+            // read it from the key map and ignored it. A terminal did read it,
+            // so letting it through types everything twice (`ls` → `llss`).
+            cx.stop_propagation();
             cx.notify();
             return;
         }
