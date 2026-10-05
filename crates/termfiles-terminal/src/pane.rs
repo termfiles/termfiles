@@ -12,12 +12,13 @@
 //! Nothing here knows about the application: a `TerminalPane` is driven by
 //! [`TerminalPane::pump`] once per frame and read through [`TerminalPane::screen`].
 
+use std::ops::Range;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
 use flume::{Receiver, TryRecvError};
-use gpui::Keystroke;
+use gpui::{Bounds, Keystroke, Pixels};
 
 use crate::input::{KeyAction, KeyEncoder};
 use crate::pty::{Pty, Size};
@@ -43,6 +44,15 @@ pub struct TerminalPane {
     /// Last size handed to the PTY and emulator, so a resize that does not
     /// change the grid is skipped.
     size: Size,
+    /// Where the caret was drawn last frame, relative to the element's origin.
+    ///
+    /// Written by the painter (the only place that knows where the grid was laid
+    /// out and which cell the cursor is on) and read by
+    /// [`TerminalPane::ime_bounds`] when the platform asks where the caret is.
+    /// Stored as a rectangle rather than a cell so the pane needs no cell
+    /// metrics of its own: the painter already computed this exact quad for the
+    /// cursor it drew.
+    ime_caret: Option<Bounds<Pixels>>,
     /// Set once the child's output has ended.
     exited: bool,
     title: Option<String>,
@@ -77,6 +87,7 @@ impl TerminalPane {
             replies,
             screen: Arc::new(Mutex::new(Screen::new(size.cols, size.rows))),
             size,
+            ime_caret: None,
             exited: false,
             title: None,
         })
@@ -105,6 +116,44 @@ impl TerminalPane {
 
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// Tell the pane where the caret is, so the IME's candidate window can
+    /// follow it.
+    ///
+    /// The painter calls this every frame with the cursor quad it just drew, in
+    /// window coordinates: only it knows where the grid was laid out and which
+    /// cell the cursor is on. See [`TerminalPane::ime_bounds`] for how the
+    /// platform uses it.
+    pub fn set_ime_caret(&mut self, caret: Option<Bounds<Pixels>>) {
+        self.ime_caret = caret;
+    }
+
+    /// Where the IME's candidate window belongs.
+    ///
+    /// The platform hands this rectangle to the input method as the caret
+    /// position. It is the quad the last frame drew the cursor with, so it is
+    /// handed back unchanged — a pane that returned its whole rectangle instead
+    /// put the candidate list in the corner no matter where the user was typing.
+    ///
+    /// `_element_bounds` is ignored: the painted quad is already exact, and it is
+    /// asked *during* an IME event, between paints, so there is nothing fresher
+    /// to derive it from.
+    pub fn ime_bounds(&self, _element_bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        self.ime_caret
+    }
+
+    /// The range the IME reports as the caret, for platforms that only ask for
+    /// a position when there is marked text.
+    ///
+    /// Wayland's `get_ime_area` skips `bounds_for_range` entirely when there is
+    /// no marked range, so a terminal that reports `None` for its own document
+    /// never gets a cursor rectangle at all. The range's *value* is never used —
+    /// the platform only passes it back to `bounds_for_range`, which answers
+    /// from the painted caret — so an empty range is enough; `None` only while no
+    /// caret has been drawn.
+    pub fn ime_caret_range(&self) -> Option<Range<usize>> {
+        self.ime_caret.as_ref().map(|_| 0..0)
     }
 
     /// Feed the child's output into the emulator and refresh the screen.

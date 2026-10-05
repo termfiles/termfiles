@@ -61,7 +61,13 @@ impl EntityInputHandler for TerminalPane {
     }
 
     fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        // A terminal has no document being composed, but this is also the only
+        // hook Wayland gives us to say where the caret is: `get_ime_area` asks
+        // for the marked range first and skips `bounds_for_range` entirely when
+        // it is `None`. Reporting the caret's own cell (a zero-width range,
+        // since nothing is marked) is what lets the candidate window follow the
+        // cursor instead of sitting in the pane's corner.
+        self.ime_caret_range()
     }
 
     fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
@@ -96,9 +102,9 @@ impl EntityInputHandler for TerminalPane {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        // Where the IME should put its candidate window: the pane, since there
-        // is no caret of ours to sit beside.
-        Some(element_bounds)
+        // Where the IME should put its candidate window. `element_bounds` is the
+        // pane's laid-out rectangle, which we offset to reach the caret.
+        self.ime_bounds(element_bounds)
     }
 
     fn character_index_for_point(

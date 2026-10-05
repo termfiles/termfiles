@@ -350,6 +350,7 @@ impl Element for TerminalElement {
             }
         }
 
+        let caret = prepaint.cursor.as_ref().map(|(quad, _)| *quad);
         if let Some((quad, color)) = prepaint.cursor.take() {
             window.paint_quad(fill(quad, color));
         }
@@ -360,7 +361,13 @@ impl Element for TerminalElement {
         // never asks the input method for anything, which is why typing Japanese
         // did nothing.
         if let Some(input) = self.input.clone() {
-            crate::input_handler::handle_ime(window, &input.focus, input.pane, bounds, cx);
+            crate::input_handler::handle_ime(window, &input.focus, input.pane.clone(), bounds, cx);
+
+            // The IME's candidate window is anchored to the caret, and the caret
+            // quad was computed in prepaint — this is the only place that has it.
+            // Recording it on the pane lets `bounds_for_range` answer between
+            // paints, when the platform asks.
+            input.pane.update(cx, |pane, _| pane.set_ime_caret(caret));
         }
     }
 }
