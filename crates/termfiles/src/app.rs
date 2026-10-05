@@ -116,34 +116,14 @@ impl Root {
         .detach();
     }
 
-    /// Feed the child's output into the emulator, once per frame, until it exits.
+    /// Feed the child's output into the emulator until the child exits.
     ///
     /// The loop blocks on the child's output channel rather than polling a timer,
-    /// so an idle terminal costs nothing. The chunk that ends the wait is fed in
-    /// the same pass, so a burst is never delayed by a frame just because the
-    /// read that woke the loop happened first.
+    /// so an idle terminal costs nothing. One pass per wake: the chunk the wait
+    /// took, plus whatever else is queued behind it.
     fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
-                let alive = match this.update_in(cx, |root, window, cx| {
-                    let alive = root.terminal.pump_bounded(root.chunks_for_frame());
-                    root.sync_terminal_size();
-                    cx.notify();
-                    if !alive {
-                        // The child is gone: draw the final screen so the paint
-                        // is not swallowed by an empty request.
-                        window.refresh();
-                    }
-                    alive
-                }) {
-                    Ok(alive) => alive,
-                    // The view is gone; nothing left to pump into.
-                    Err(_) => break,
-                };
-                if !alive {
-                    break;
-                }
-
                 let Some(output) = this
                     .read_with(cx, |root, _| root.terminal.output())
                     .ok()
@@ -152,28 +132,34 @@ impl Root {
                     break;
                 };
 
-                match output.recv_async().await {
-                    // The wait took a chunk off the channel, so it is no longer
-                    // there for the next drain: feed it now or it is lost. Losing
-                    // it costs exactly the bytes that ended the wait, which is
-                    // why the prompt and each echoed keystroke used to vanish.
-                    Ok(chunk) => {
+                // Everything this pass does happens in one `update_in`: feeding
+                // the awaited chunk and draining the rest are the same unit of
+                // work, and splitting them cost a second window update (and a
+                // second notify) for every keystroke's echo.
+                let alive = match output.recv_async().await {
+                    Ok(chunk) => match this.update_in(cx, |root, _window, cx| {
+                        root.terminal.feed(&chunk);
+                        let alive = root.terminal.pump_bounded(root.chunks_for_frame());
+                        root.sync_terminal_size();
+                        cx.notify();
+                        alive
+                    }) {
+                        Ok(alive) => alive,
+                        Err(_) => break,
+                    },
+                    Err(_) => {
+                        // Disconnected: the reader thread is finished. Drain what
+                        // is left, then repaint once so the final screen is drawn.
                         let _ = this.update_in(cx, |root, window, cx| {
-                            root.terminal.feed(&chunk);
-                            root.sync_terminal_size();
+                            root.terminal.pump();
                             cx.notify();
                             window.refresh();
                         });
-                    }
-                    Err(_) => {
-                        // Disconnected: the reader thread is finished. One more
-                        // pass drains what is left and sees the exit.
-                        let _ = this.update_in(cx, |root, _window, cx| {
-                            root.terminal.pump();
-                            cx.notify();
-                        });
                         break;
                     }
+                };
+                if !alive {
+                    break;
                 }
             }
         }));
