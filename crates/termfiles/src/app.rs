@@ -4,8 +4,9 @@
 //! [`crate::files`] or in the `termfiles-terminal` crate; this module decides
 //! where they go, what the keyboard means, and keeps the two in sync.
 
+use std::cell::Cell;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Context, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, Pixels,
@@ -21,12 +22,15 @@ use crate::files::{self, FilesPane, Listing};
 use crate::fs::Kind;
 use crate::theme;
 
-/// How often the terminal is pumped.
+/// The most output chunks consumed per frame.
 ///
-/// Frames drive the pump, but a window that is not repainting would never see its
-/// child's output, so the loop also ticks. 16 ms keeps a quiet pane responsive
-/// without spinning a core.
-const PUMP_INTERVAL: Duration = Duration::from_millis(16);
+/// Bounded because the painter, not the parser, is what costs: draining the whole
+/// channel before each paint lets a fast producer make the amount to draw grow
+/// with the backlog, so the screen falls further behind with every frame. Draining
+/// costs ~3µs per chunk against ~50 ms to paint a full grid, so this budget keeps a
+/// frame's parsing well under its drawing while still finishing a 1000-line burst
+/// in a few dozen frames.
+const MAX_CHUNKS_PER_FRAME: usize = 64;
 
 pub struct Root {
     files: FilesPane,
@@ -35,9 +39,13 @@ pub struct Root {
     metrics: CellMetrics,
     /// The grid the PTY and the emulator currently believe they have.
     pty_size: PtySize,
-    /// The area the terminal was last laid out in. Set during paint and consumed
-    /// by the pump, which turns it into a PTY resize.
-    terminal_area: Option<Bounds<Pixels>>,
+    /// The area the terminal was last laid out in, captured during prepaint and
+    /// consumed by the pump, which turns it into a PTY resize and a per-frame
+    /// output budget.
+    ///
+    /// Shared through a cell rather than stored directly because the prepaint
+    /// listener is handed the application context, not this view's.
+    terminal_area: Rc<Cell<Option<Bounds<Pixels>>>>,
     terminal_focus: FocusHandle,
     files_focus: FocusHandle,
     /// Holds the pump loop alive; dropped with the view.
@@ -79,7 +87,7 @@ impl Root {
             terminal_style,
             metrics,
             pty_size,
-            terminal_area: None,
+            terminal_area: Rc::new(Cell::new(None)),
             terminal_focus,
             files_focus,
             pump: None,
@@ -108,17 +116,22 @@ impl Root {
         .detach();
     }
 
-    /// Feed the child's output into the emulator, once per tick, until it exits.
+    /// Feed the child's output into the emulator, once per frame, until it exits.
+    ///
+    /// The loop blocks on the child's output channel rather than polling a timer,
+    /// so an idle terminal costs nothing. The chunk that ends the wait is fed in
+    /// the same pass, so a burst is never delayed by a frame just because the
+    /// read that woke the loop happened first.
     fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 let alive = match this.update_in(cx, |root, window, cx| {
-                    let alive = root.terminal.pump();
+                    let alive = root.terminal.pump_bounded(root.chunks_for_frame());
                     root.sync_terminal_size();
-                    if alive {
-                        cx.notify();
-                    } else {
-                        // The child is gone; one last frame shows its final state.
+                    cx.notify();
+                    if !alive {
+                        // The child is gone: draw the final screen so the paint
+                        // is not swallowed by an empty request.
                         window.refresh();
                     }
                     alive
@@ -130,18 +143,46 @@ impl Root {
                 if !alive {
                     break;
                 }
-                // TODO: replace the tick with a waker the PTY reader thread
-                // signals, so an idle terminal costs nothing at all. The tick is
-                // the simple correct version and is what makes the pane work
-                // today.
-                cx.background_executor().timer(PUMP_INTERVAL).await;
+
+                let Some(output) = this
+                    .read_with(cx, |root, _| root.terminal.output())
+                    .ok()
+                    .flatten()
+                else {
+                    break;
+                };
+
+                match output.recv_async().await {
+                    Ok(_) => {}
+                    Err(_) => {
+                        // Disconnected: the reader thread is finished. One more
+                        // pass drains what is left and sees the exit.
+                        let _ = this.update_in(cx, |root, _window, cx| {
+                            root.terminal.pump();
+                            cx.notify();
+                        });
+                        break;
+                    }
+                }
             }
         }));
     }
 
+    /// How much output this frame may consume.
+    ///
+    /// Bounded on purpose: see [`MAX_CHUNKS_PER_FRAME`]. Before the terminal has
+    /// been laid out there is nothing to draw, so the first pass drains freely to
+    /// catch up on whatever the child printed while the window was being created.
+    fn chunks_for_frame(&self) -> usize {
+        if self.terminal_area.get().is_none() {
+            return usize::MAX;
+        }
+        MAX_CHUNKS_PER_FRAME
+    }
+
     /// Match the PTY and the emulator to the space the terminal was given.
     fn sync_terminal_size(&mut self) {
-        let Some(area) = self.terminal_area else {
+        let Some(area) = self.terminal_area.get() else {
             return;
         };
         let pty_size = grid_for(&self.metrics, area);
@@ -365,6 +406,14 @@ impl Root {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
+                    // The laid-out area, captured for the pump: it decides both
+                    // the PTY's size and how much output a frame may consume.
+                    .on_children_prepainted({
+                        let area = self.terminal_area.clone();
+                        move |bounds: Vec<Bounds<Pixels>>, _window, _cx| {
+                            area.set(bounds.first().copied());
+                        }
+                    })
                     .child(element),
             )
     }

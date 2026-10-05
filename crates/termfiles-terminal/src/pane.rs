@@ -87,6 +87,14 @@ impl TerminalPane {
         self.screen.clone()
     }
 
+    /// The stream of bytes the child writes.
+    ///
+    /// Exposed so a caller can block until there is something to read instead of
+    /// waking up on a timer: an idle terminal then costs nothing at all.
+    pub fn output(&self) -> Option<Receiver<Vec<u8>>> {
+        self.output.clone()
+    }
+
     pub fn is_running(&self) -> bool {
         !self.exited
     }
@@ -105,17 +113,31 @@ impl TerminalPane {
     /// stop pumping. Reading is non-blocking: the channel is drained with
     /// `try_recv`, so one call does bounded work no matter how chatty the child.
     pub fn pump(&mut self) -> bool {
+        self.pump_bounded(usize::MAX)
+    }
+
+    /// [`TerminalPane::pump`], but returning after at most `max_chunks` reads.
+    ///
+    /// A frame's worth of work has to be bounded: a child that produces output
+    /// faster than the painter can draw it would otherwise keep one call busy for
+    /// as long as it keeps writing, and the window would never repaint.
+    pub fn pump_bounded(&mut self, max_chunks: usize) -> bool {
         let Some(output) = self.output.as_ref() else {
             return false;
         };
 
         let mut saw_data = false;
         let mut disconnected = false;
+        let mut chunks = 0usize;
         loop {
+            if chunks >= max_chunks {
+                break;
+            }
             match output.try_recv() {
                 Ok(chunk) => {
                     self.vt.feed(&chunk);
                     saw_data = true;
+                    chunks += 1;
                 }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
