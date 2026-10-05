@@ -56,12 +56,21 @@ impl KeyEncoder {
         let Some(key) = key_from_name(&keystroke.key) else {
             return &[];
         };
+        let text = text_for(keystroke, key);
 
         self.event
             .set_action(Action::Press)
             .set_key(key)
             .set_mods(mods_from_gpui(&keystroke.modifiers))
-            .set_utf8(text_for(keystroke, key));
+            // Both codepoint fields carry the same value: the character the key
+            // produces when nothing is held. It is what the Kitty keyboard
+            // protocol reports as the key's identity, and the encoder cannot
+            // otherwise tell which key produced the text — two keys can produce
+            // the same character. With it unset, the encoder's entry lookup
+            // fails and it sends the text through as plain bytes, which makes
+            // Control chords arrive as their letter under the protocol.
+            .set_unshifted_codepoint(unshifted_codepoint(keystroke, key, text))
+            .set_utf8(text);
 
         if let Err(err) = self.encoder.encode_to_vec(&self.event, &mut self.bytes) {
             log::warn!("failed to encode {keystroke}: {err}");
@@ -82,6 +91,69 @@ fn text_for(keystroke: &Keystroke, _key: Key) -> Option<&str> {
         return None;
     }
     keystroke.key_char.as_deref()
+}
+
+/// The character a key produces when nothing is held.
+///
+/// It is the same character for every keyboard layout, which is why the encoder
+/// wants it instead of the layout-resolved text: it identifies the key, not what
+/// this user's layout currently maps onto it.
+///
+/// The text only tells us that character while Shift is the only modifier. Shift
+/// changes the character (`a` → `A`) while every other combination is a command
+/// whose text, when there is any, is already the unshifted character — so the
+/// text can be used directly there. Otherwise the key's own name is the source:
+/// a shifted punctuation key is named by the unshifted character on it (GPUI
+/// reports `2` with `SHIFT` for `@`), and a non-ASCII key (`あ` with Shift) has
+/// no codepoint of its own, where the text is the only thing that does.
+fn unshifted_codepoint(keystroke: &Keystroke, key: Key, text: Option<&str>) -> char {
+    let mods = &keystroke.modifiers;
+    let text_char = text.and_then(|text| {
+        let mut chars = text.chars();
+        match (chars.next(), chars.next()) {
+            (Some(ch), None) => Some(ch),
+            // Text carrying a modifier sequence describes no single key.
+            _ => None,
+        }
+    });
+
+    // A control, super, or alt chord is not the key's identity: GPUI reports a
+    // Ctrl chord against the key's base character, so its text (when present)
+    // already is the unshifted character.
+    if mods.control || mods.alt || mods.platform {
+        if let Some(ch) = text_char {
+            return ch;
+        }
+    }
+
+    // The key's name, which is the unshifted character for printable keys.
+    let mut name_chars = keystroke.key.chars();
+    if let (Some(ch), None) = (name_chars.next(), name_chars.next()) {
+        if !ch.is_ascii_graphic() {
+            return ch;
+        }
+        if mods.shift {
+            return ch.to_ascii_lowercase();
+        }
+        if let Some(ch) = text_char {
+            return ch;
+        }
+        return ch;
+    }
+
+    // A named key (`space`, an arrow, a function key) only has its text, if
+    // anything.
+    text_char.or_else(|| key_codepoint(key)).unwrap_or('\0')
+}
+
+/// The character for keys whose name does not spell one.
+fn key_codepoint(key: Key) -> Option<char> {
+    match key {
+        Key::Space => Some(' '),
+        Key::Enter => Some('\r'),
+        Key::Tab => Some('\t'),
+        _ => None,
+    }
 }
 
 fn mods_from_gpui(modifiers: &GpuiModifiers) -> Mods {
