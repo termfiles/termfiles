@@ -331,6 +331,12 @@ impl Root {
             self.terminal_style.clone(),
             self.metrics,
         )
+        // TODO: the IME stays live while the file pane has focus, so the mode
+        // toggle still switches modes and the indicator sits at the terminal's
+        // last caret. gpui only disables Wayland's text input when the *window*
+        // loses keyboard focus, never when focus moves between elements inside
+        // it, and it exposes no per-element way to do it. Zed behaves the same,
+        // so this is an upstream gpui limitation, not something to paper over.
         .with_input(self.terminal.clone(), self.terminal_focus.clone());
 
         div()
