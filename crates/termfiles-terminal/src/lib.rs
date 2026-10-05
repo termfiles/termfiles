@@ -37,6 +37,7 @@
 //! replacing — [`Screen`] is already the boundary everything else reads.
 
 pub mod input;
+pub mod input_handler;
 pub mod metrics;
 pub mod pane;
 pub mod pty;
@@ -45,6 +46,7 @@ pub mod view;
 pub mod vt;
 
 pub use input::{KeyAction, KeyEncoder};
+pub use input_handler::handle_ime;
 pub use metrics::{CellMetrics, TerminalStyle};
 pub use pane::TerminalPane;
 pub use pty::{Pty, Size};

@@ -131,6 +131,17 @@ pub struct TerminalElement {
     screen: Arc<Mutex<Screen>>,
     style: TerminalStyle,
     metrics: CellMetrics,
+    /// The pane to route text input to. `None` for a pane with no entity (a
+    /// standalone element), which simply gets no IME.
+    input: Option<InputTarget>,
+}
+
+/// What [`handle_ime`] needs: the pane entity and the focus handle whose
+/// focusing turns text input on.
+#[derive(Clone)]
+pub struct InputTarget {
+    pub pane: gpui::Entity<crate::pane::TerminalPane>,
+    pub focus: gpui::FocusHandle,
 }
 
 impl TerminalElement {
@@ -139,7 +150,15 @@ impl TerminalElement {
             screen,
             style,
             metrics,
+            input: None,
         }
+    }
+
+    /// Offer the window's text input (IME included) to `pane` while `focus`
+    /// holds focus.
+    pub fn with_input(mut self, pane: gpui::Entity<crate::pane::TerminalPane>, focus: gpui::FocusHandle) -> Self {
+        self.input = Some(InputTarget { pane, focus });
+        self
     }
 
     /// Convert a window-relative position into a grid cell.
@@ -333,6 +352,15 @@ impl Element for TerminalElement {
 
         if let Some((quad, color)) = prepaint.cursor.take() {
             window.paint_quad(fill(quad, color));
+        }
+
+        // Registering here is what turns text input on: gpui routes IME commits
+        // and typed characters to whatever the frame's input handler is, and the
+        // handler it holds is the one the last paint set. Without this the window
+        // never asks the input method for anything, which is why typing Japanese
+        // did nothing.
+        if let Some(input) = self.input.clone() {
+            crate::input_handler::handle_ime(window, &input.focus, input.pane, bounds, cx);
         }
     }
 }

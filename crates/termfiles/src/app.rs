@@ -33,7 +33,9 @@ const MAX_CHUNKS_PER_FRAME: usize = 64;
 
 pub struct Root {
     files: Entity<FilesPane>,
-    terminal: TerminalPane,
+    /// The terminal pane, wrapped in an entity so the element it paints can
+    /// route IME and text input back to it.
+    terminal: Entity<TerminalPane>,
     terminal_style: TerminalStyle,
     metrics: CellMetrics,
     /// The grid the PTY and the emulator currently believe they have.
@@ -81,6 +83,7 @@ impl Root {
         terminal_focus.focus(window);
 
         let files = cx.new(|_cx| FilesPane::new(cwd));
+        let terminal = cx.new(|_cx| terminal);
 
         let mut root = Self {
             files: files.clone(),
@@ -129,7 +132,7 @@ impl Root {
         self.pump = Some(cx.spawn_in(window, async move |this, cx| {
             loop {
                 let Some(output) = this
-                    .read_with(cx, |root, _| root.terminal.output())
+                    .read_with(cx, |root, cx| root.terminal.read(cx).output())
                     .ok()
                     .flatten()
                 else {
@@ -142,11 +145,14 @@ impl Root {
                 // second notify) for every keystroke's echo.
                 let alive = match output.recv_async().await {
                     Ok(chunk) => match this.update_in(cx, |root, _window, cx| {
-                        root.terminal.feed(&chunk);
-                        let alive = root.terminal.pump_bounded(root.chunks_for_frame());
-                        root.sync_terminal_size();
+                        let chunks = root.chunks_for_frame();
+                        root.terminal.update(cx, |terminal, _| {
+                            terminal.feed(&chunk);
+                            terminal.pump_bounded(chunks)
+                        });
+                        root.sync_terminal_size(cx);
                         cx.notify();
-                        alive
+                        root.terminal.read(cx).is_running()
                     }) {
                         Ok(alive) => alive,
                         Err(_) => break,
@@ -155,7 +161,7 @@ impl Root {
                         // Disconnected: the reader thread is finished. Drain what
                         // is left, then repaint once so the final screen is drawn.
                         let _ = this.update_in(cx, |root, window, cx| {
-                            root.terminal.pump();
+                            root.terminal.update(cx, |terminal, _| terminal.pump());
                             cx.notify();
                             window.refresh();
                         });
@@ -182,7 +188,7 @@ impl Root {
     }
 
     /// Match the PTY and the emulator to the space the terminal was given.
-    fn sync_terminal_size(&mut self) {
+    fn sync_terminal_size(&mut self, cx: &mut Context<Self>) {
         let Some(area) = self.terminal_area.get() else {
             return;
         };
@@ -191,7 +197,7 @@ impl Root {
             return;
         }
         self.pty_size = pty_size;
-        self.terminal.resize(pty_size);
+        self.terminal.update(cx, |terminal, _| terminal.resize(pty_size));
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
@@ -243,7 +249,8 @@ impl Root {
             } else {
                 KeyAction::Press
             };
-            self.terminal.key(&event.keystroke, action);
+            self.terminal
+                .update(cx, |terminal, _| terminal.key(&event.keystroke, action));
             cx.notify();
             return;
         }
@@ -273,7 +280,8 @@ impl Root {
         if !self.terminal_focus.is_focused(window) {
             return;
         }
-        self.terminal.key_released(&event.keystroke);
+        self.terminal
+            .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
         cx.notify();
     }
 
@@ -302,18 +310,20 @@ impl Root {
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let background = self.terminal_background();
+        let background = self.terminal_background(cx);
         let title = self
             .terminal
+            .read(cx)
             .title()
             .map(str::to_owned)
             .unwrap_or_else(|| "terminal".into());
-        let running = self.terminal.is_running();
+        let running = self.terminal.read(cx).is_running();
         let element = TerminalElement::new(
-            self.terminal.screen(),
+            self.terminal.read(cx).screen(),
             self.terminal_style.clone(),
             self.metrics,
-        );
+        )
+        .with_input(self.terminal.clone(), self.terminal_focus.clone());
 
         div()
             .id("terminal")
@@ -339,7 +349,7 @@ impl Root {
                 };
                 // Wheel-down moves toward the live end, which is the sign
                 // `TerminalPane::scroll` expects.
-                root.terminal.scroll(-lines * 3);
+                root.terminal.update(cx, |terminal, _| terminal.scroll(-lines * 3));
                 cx.notify();
             }))
             .child(
@@ -382,8 +392,8 @@ impl Root {
     }
 
     /// The color behind the grid, for the strip the terminal does not cover.
-    fn terminal_background(&self) -> u32 {
-        let screen = self.terminal.screen();
+    fn terminal_background(&self, cx: &Context<Self>) -> u32 {
+        let screen = self.terminal.read(cx).screen();
         let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
         screen.background.to_hex()
     }

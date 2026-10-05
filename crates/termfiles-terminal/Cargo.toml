@@ -19,3 +19,8 @@ log.workspace = true
 # references `libc::ENOATTR`, which libc removed for Linux targets in 0.2.180.
 # Pin until xattr ships the fix.
 libc = "=0.2.177"
+
+[dev-dependencies]
+# The IME path goes through the window's input handler, which needs a real
+# `Window` and `Context` to call into, so those tests use gpui's test app.
+gpui = { version = "0.2.2", features = ["test-support"] }

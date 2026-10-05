@@ -205,7 +205,7 @@ impl TerminalPane {
         }
     }
 
-    /// Send literal text, such as a paste, to the child.
+    /// Send literal text, such as a paste or an IME commit, to the child.
     pub fn paste(&mut self, text: &str) {
         self.write(text.as_bytes());
     }
