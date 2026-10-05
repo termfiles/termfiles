@@ -1,6 +1,11 @@
 [package]
 name = "termfiles"
 version = "0.1.0"
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
+termfiles-terminal = { path = "../termfiles-terminal" }
+gpui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger = "0.11"

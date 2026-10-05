@@ -1,0 +1,21 @@
+[package]
+name = "termfiles-terminal"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+# The emulator: Ghostty's VT engine. This crate supplies the process, the
+# placement, and the pixels; it does not reimplement any terminal semantics.
+libghostty-vt = "0.2.2"
+# Child process and pseudo-terminal plumbing.
+portable-pty = "0.9"
+# Channel between the PTY reader thread and the UI thread. Chosen over std::mpsc
+# for the async receiver, which lets the pump await instead of poll.
+flume = "0.11"
+gpui.workspace = true
+anyhow.workspace = true
+log.workspace = true
+# Pinned by the dependency graph, not by this crate: xattr 0.2.3 still
+# references `libc::ENOATTR`, which libc removed for Linux targets in 0.2.180.
+# Pin until xattr ships the fix.
+libc = "=0.2.177"

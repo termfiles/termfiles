@@ -1,0 +1,318 @@
+//! The terminal emulator.
+//!
+//! [`Vt`] wraps libghostty-vt — Ghostty's VT engine, the same code that backs the
+//! Ghostty terminal — and turns raw child output into a [`Screen`].
+//!
+//! ## Threading
+//!
+//! libghostty-vt's types are `!Send` and `!Sync` by design: the underlying C API
+//! uses thread-local state and takes no locks, so a `Vt` must be created, fed,
+//! and read from a single thread. In termfiles that thread is the GPUI main
+//! thread. [`Vt::feed`] is a memcpy into the emulator and [`Vt::update_screen`]
+//! is one pass over the visible grid, both cheap enough that emulation does not
+//! need an off-thread hop. If profiling ever says otherwise, the emulator can
+//! move to a dedicated OS thread with channels on both sides; the [`Screen`]
+//! boundary already lets that happen without touching the painter.
+
+use libghostty_vt::error::Result as VtResult;
+use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
+use libghostty_vt::screen::CellWide;
+use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
+use libghostty_vt::terminal::ScrollViewport;
+use libghostty_vt::{RenderState, Terminal, TerminalOptions};
+
+use crate::screen::{Attrs, Cell, Cursor, Rgb8, Screen};
+
+/// How much scrollback the emulator keeps.
+const SCROLLBACK_ROWS: usize = 10_000;
+
+// TODO: read the terminal colors from the user's Ghostty configuration instead
+// of hard-coding them. libghostty reports whatever the *child* sets (OSC 10/11)
+// and the embedder's defaults, but a termfiles theme should seed those defaults.
+const DEFAULT_FG: Rgb8 = Rgb8::new(0xd7, 0xde, 0xe9);
+const DEFAULT_BG: Rgb8 = Rgb8::new(0x10, 0x13, 0x18);
+const DEFAULT_CURSOR: Rgb8 = Rgb8::new(0x62, 0xa0, 0xea);
+
+/// Owns the VT state for one terminal.
+pub struct Vt {
+    terminal: Terminal<'static, 'static>,
+    render_state: RenderState<'static>,
+    /// Scratch buffer reused while snapshotting, so filling a screen does not
+    /// allocate once per cell.
+    text_buf: String,
+}
+
+impl Vt {
+    /// Create a terminal with no attached process.
+    pub fn new(cols: u16, rows: u16) -> anyhow::Result<Self> {
+        let cols = cols.max(1);
+        let rows = rows.max(1);
+
+        let mut terminal = Terminal::new(TerminalOptions {
+            cols,
+            rows,
+            max_scrollback: SCROLLBACK_ROWS,
+        })?;
+
+        terminal
+            .set_default_fg_color(Some(rgb_color(DEFAULT_FG)))?
+            .set_default_bg_color(Some(rgb_color(DEFAULT_BG)))?
+            .set_default_cursor_color(Some(rgb_color(DEFAULT_CURSOR)))?
+            .set_default_color_palette(Some(Palette::default()))?;
+
+        Ok(Self {
+            terminal,
+            render_state: RenderState::new()?,
+            text_buf: String::new(),
+        })
+    }
+
+    /// The emulator handle, for things that need terminal modes rather than
+    /// contents — key encoding, most importantly.
+    pub fn terminal(&self) -> &Terminal<'static, 'static> {
+        &self.terminal
+    }
+
+    /// Feed raw child output to the emulator.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.terminal.vt_write(bytes);
+    }
+
+    /// Register the callback that receives terminal responses (device
+    /// attributes, status reports, cursor position reports, ...), which must be
+    /// forwarded to the child.
+    ///
+    /// It runs synchronously inside [`Vt::feed`], so it must not block: a program
+    /// that asks where the cursor is waits until the reply reaches the PTY.
+    /// Registering replaces the previous callback rather than adding another.
+    pub fn set_write_handler<F: FnMut(&[u8]) + 'static>(&mut self, mut handler: F) -> VtResult<()> {
+        self.terminal
+            .on_pty_write(move |_terminal, data| handler(data))
+            .map(|_| ())
+    }
+
+    /// Resize the emulated screen.
+    ///
+    /// libghostty reflows the primary screen and records the pixel size, which
+    /// image protocols and size-report queries read back.
+    pub fn resize(&mut self, cols: u16, rows: u16, cell_width: u16, cell_height: u16) {
+        if cols == 0 || rows == 0 {
+            return;
+        }
+        if let Err(err) =
+            self.terminal
+                .resize(cols, rows, u32::from(cell_width), u32::from(cell_height))
+        {
+            log::warn!("terminal resize to {cols}x{rows} failed: {err}");
+        }
+    }
+
+    /// Number of scrollback rows above the viewport.
+    pub fn scrollback_rows(&self) -> usize {
+        self.terminal.scrollback_rows().unwrap_or(0)
+    }
+
+    /// Scroll the viewport by `lines`, negative moving back into history.
+    pub fn scroll(&mut self, lines: isize) {
+        self.terminal.scroll_viewport(ScrollViewport::Delta(lines));
+    }
+
+    /// Jump back to the live end of the buffer.
+    pub fn scroll_to_bottom(&mut self) {
+        self.terminal.scroll_viewport(ScrollViewport::Bottom);
+    }
+
+    /// The terminal title, as set by the child via OSC 0/2.
+    pub fn title(&self) -> Option<String> {
+        self.terminal.title().ok().map(str::to_owned)
+    }
+
+    /// Refresh `screen` from the emulator, if anything changed.
+    ///
+    /// Cheap when the terminal is clean: libghostty's dirty tracking turns this
+    /// into a no-op, leaving `screen` exactly as it was, so an idle terminal
+    /// costs nothing to keep drawing.
+    ///
+    /// The fields are destructured rather than reached through `self` because the
+    /// snapshot borrows the render state for as long as it is read, and the
+    /// borrow checker needs to see that `terminal`, `render_state`, and the
+    /// scratch buffer are disjoint.
+    pub fn update_screen(&mut self, screen: &mut Screen) {
+        let Self {
+            terminal,
+            render_state,
+            text_buf,
+        } = self;
+
+        let snapshot = match render_state.update(terminal) {
+            Ok(snapshot) => snapshot,
+            Err(err) => {
+                log::warn!("render state update failed: {err}");
+                return;
+            }
+        };
+
+        // `Full` on a failed dirty query is the safe direction: redraw rather
+        // than leave a stale screen on display.
+        if snapshot.dirty().unwrap_or(Dirty::Full) == Dirty::Clean {
+            return;
+        }
+
+        if let Err(err) = rebuild(&snapshot, text_buf, screen) {
+            log::warn!("failed to rebuild terminal screen: {err}");
+        }
+    }
+}
+
+/// Copy the snapshot's visible grid into `screen`.
+///
+/// A free function rather than a method so the snapshot's borrow of the render
+/// state does not collide with a second borrow of `Vt`.
+fn rebuild(snapshot: &Snapshot<'_, '_>, text_buf: &mut String, screen: &mut Screen) -> VtResult<()> {
+    let colors = snapshot.colors().ok();
+    let (fg_default, bg_default, cursor_default) = match &colors {
+        Some(colors) => (
+            rgb8(colors.foreground),
+            rgb8(colors.background),
+            colors.cursor.map(rgb8).unwrap_or_else(|| rgb8(colors.foreground)),
+        ),
+        None => (DEFAULT_FG, DEFAULT_BG, DEFAULT_CURSOR),
+    };
+    let palette = colors.as_ref().map(|colors| &colors.palette);
+
+    screen.background = bg_default;
+    screen.foreground = fg_default;
+    screen.cursor_color = cursor_default;
+
+    let cols = snapshot.cols().unwrap_or(screen.cols).max(1);
+    let rows = snapshot.rows().unwrap_or(screen.rows).max(1);
+    if cols != screen.cols || rows != screen.rows {
+        screen.cols = cols;
+        screen.rows = rows;
+        screen
+            .cells
+            .resize(cols as usize * rows as usize, Cell::default());
+    }
+
+    // Allocated per snapshot rather than kept on `Vt`: they are only needed while
+    // a frame is being rebuilt, and holding them on the struct would keep a
+    // second mutable borrow of the render state alive across the snapshot's.
+    let mut rows_iter = RowIterator::new()?;
+    let mut cells_iter = CellIterator::new()?;
+    let mut row_iter = rows_iter.update(snapshot)?;
+
+    let mut row_index = 0usize;
+    'rows: while let Some(row) = row_iter.next() {
+        if row_index >= rows as usize {
+            break;
+        }
+        let row_start = row_index * cols as usize;
+        let mut cell_iter = cells_iter.update(row)?;
+        let mut col_index = 0usize;
+        while let Some(cell) = cell_iter.next() {
+            if col_index >= cols as usize {
+                break 'rows;
+            }
+            let slot = &mut screen.cells[row_start + col_index];
+            if let Err(err) = fill_cell(cell, slot, text_buf, palette, fg_default, bg_default) {
+                // A single unreadable cell should not blank the whole frame.
+                log::warn!("read cell ({row_index},{col_index}) failed: {err}");
+                *slot = Cell::default();
+            }
+            col_index += 1;
+        }
+        row_index += 1;
+    }
+
+    screen.cursor = if snapshot.cursor_visible().unwrap_or(false) {
+        snapshot
+            .cursor_viewport()
+            .ok()
+            .flatten()
+            .map(|cursor| Cursor {
+                col: cursor.x,
+                row: cursor.y,
+                blinking: snapshot.cursor_blinking().unwrap_or(false),
+            })
+    } else {
+        None
+    };
+
+    Ok(())
+}
+
+fn fill_cell(
+    cell: &CellIteration<'_, '_>,
+    slot: &mut Cell,
+    text_buf: &mut String,
+    palette: Option<&[RgbColor; 256]>,
+    fg_default: Rgb8,
+    bg_default: Rgb8,
+) -> VtResult<()> {
+    // The render-state cell exposes style and resolved colors, but not the
+    // wide/spacer flag; that only lives on the raw cell.
+    let wide = cell.raw_cell()?.wide()?;
+
+    text_buf.clear();
+    cell.graphemes_utf8(text_buf)?;
+
+    let style = cell.style().unwrap_or_default();
+    // libghostty resolves the effective color itself; the style's own color is
+    // the fallback for cells where it hands back nothing.
+    let fg = cell
+        .fg_color()?
+        .map(rgb8)
+        .or_else(|| resolve(style.fg_color, palette))
+        .or(Some(fg_default));
+    let bg = cell
+        .bg_color()?
+        .map(rgb8)
+        .or_else(|| resolve(style.bg_color, palette))
+        // Keeping the terminal's own background as `None` lets the painter use
+        // one backdrop rect instead of a quad per cell.
+        .filter(|bg| *bg != bg_default);
+
+    slot.text.clear();
+    slot.text.push_str(text_buf);
+    slot.fg = fg;
+    slot.bg = bg;
+    slot.width = match wide {
+        CellWide::Wide => 2,
+        CellWide::SpacerTail | CellWide::SpacerHead => 0,
+        CellWide::Narrow => 1,
+    };
+    slot.attrs = Attrs {
+        bold: style.bold,
+        italic: style.italic,
+        faint: style.faint,
+        blink: style.blink,
+        inverse: style.inverse,
+        invisible: style.invisible,
+        strikethrough: style.strikethrough,
+        underline: style.underline != Underline::None,
+    };
+    Ok(())
+}
+
+/// Resolve an emulator style color to concrete RGB.
+fn resolve(color: StyleColor, palette: Option<&[RgbColor; 256]>) -> Option<Rgb8> {
+    match color {
+        StyleColor::None => None,
+        StyleColor::Rgb(rgb) => Some(rgb8(rgb)),
+        StyleColor::Palette(index) => palette
+            .and_then(|palette| palette.get(index.0 as usize).copied())
+            .map(rgb8),
+    }
+}
+
+fn rgb8(color: RgbColor) -> Rgb8 {
+    Rgb8::new(color.r, color.g, color.b)
+}
+
+fn rgb_color(color: Rgb8) -> RgbColor {
+    RgbColor {
+        r: color.r,
+        g: color.g,
+        b: color.b,
+    }
+}

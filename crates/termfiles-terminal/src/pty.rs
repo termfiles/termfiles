@@ -1,0 +1,182 @@
+//! The PTY child process.
+//!
+//! This type deliberately has no knowledge of VT state: it moves bytes between
+//! the child and a channel that [`crate::terminal::Vt`] is fed from. The reading
+//! end runs on its own OS thread so a chatty child can never block the UI, and
+//! hands bytes over through `flume`, whose async receiver lets the UI pump await
+//! instead of polling.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::thread;
+
+use anyhow::{Context as _, Result};
+use flume::{Receiver, Sender};
+use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+
+/// Kernel-level window size. The pixel fields are advisory; libghostty reads them
+/// back for image protocols and size-report queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        // TODO: derive the initial geometry from the measured cell metrics and
+        // the window size instead of opening at a fixed 80x24.
+        Self {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        }
+    }
+}
+
+/// A running shell (or any other program) attached to a pseudo-terminal.
+pub struct Pty {
+    master: Box<dyn MasterPty + Send>,
+    child: Box<dyn Child + Send + Sync>,
+    writer: Box<dyn Write + Send>,
+    /// Cloned into the reader thread, which drops its copy at EOF. The receiver
+    /// therefore disconnects exactly when the child's output ends.
+    output: Receiver<Vec<u8>>,
+}
+
+impl Pty {
+    /// Spawn `program` with `args` in `cwd`, sized per `size`.
+    pub fn spawn(program: &str, args: &[String], cwd: Option<&Path>, size: Size) -> Result<Self> {
+        let pair = native_pty_system()
+            .openpty(pty_size(size))
+            .context("open pseudo-terminal")?;
+
+        let mut cmd = CommandBuilder::new(program);
+        cmd.args(args);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        cmd.env("TERM_PROGRAM", "termfiles");
+        if let Some(cwd) = cwd {
+            cmd.cwd(cwd);
+        }
+
+        let child = pair
+            .slave
+            .spawn_command(cmd)
+            .with_context(|| format!("spawn {program}"))?;
+        // Holding the slave open would keep the PTY alive after the child exits.
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
+        let writer = pair.master.take_writer().context("take pty writer")?;
+
+        let (output_tx, output) = flume::bounded::<Vec<u8>>(READER_QUEUE_DEPTH);
+        thread::Builder::new()
+            .name("termfiles-pty-reader".into())
+            .spawn(move || read_loop(&mut reader, output_tx))
+            .context("spawn pty reader thread")?;
+
+        Ok(Self {
+            master: pair.master,
+            child,
+            writer,
+            output,
+        })
+    }
+
+    /// The stream of bytes the child has written.
+    ///
+    /// Kept behind `&self` so the UI can hold a receiver for the pump loop while
+    /// `Pty` itself stays owned by the terminal that needs to write and resize.
+    pub fn output(&self) -> Receiver<Vec<u8>> {
+        self.output.clone()
+    }
+
+    /// Send bytes to the child (keystrokes, paste, terminal responses).
+    pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
+        self.writer.write_all(bytes).context("write to pty")
+    }
+
+    /// Update the kernel window size and signal the child's process group.
+    pub fn resize(&self, size: Size) -> Result<()> {
+        self.master.resize(pty_size(size)).context("resize pty")
+    }
+
+    /// Whether the child is still alive.
+    pub fn is_running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// Signal the child to exit. Does not wait for it.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+    }
+}
+
+impl Drop for Pty {
+    fn drop(&mut self) {
+        // Kill first so the child's descendants stop writing, then drop the
+        // master handle: closing it is what makes the reader's blocking `read`
+        // return, at which point the thread exits on its own.
+        //
+        // TODO: reap the child instead of relying on the process exiting; a
+        // shell that ignores SIGHUP would otherwise linger as a zombie.
+        self.kill();
+    }
+}
+
+/// How many read chunks may be queued before the reader thread applies
+/// backpressure. Bounded on purpose: an unbounded queue would let a program that
+/// spams output grow memory faster than the UI can draw it.
+const READER_QUEUE_DEPTH: usize = 32;
+
+fn pty_size(size: Size) -> PtySize {
+    PtySize {
+        rows: size.rows,
+        cols: size.cols,
+        pixel_width: size.cell_width.saturating_mul(size.cols),
+        pixel_height: size.cell_height.saturating_mul(size.rows),
+    }
+}
+
+fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Vec<u8>>) {
+    // 64 KiB keeps the syscall count low for commands that dump a lot of text at
+    // once while staying small enough that latency stays imperceptible.
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        match reader.read(&mut buf) {
+            // EOF, or EIO which is the normal "child exited" signal on a PTY.
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if output.send(buf[..n].to_vec()).is_err() {
+                    // The UI dropped the receiver; nobody left to feed.
+                    break;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::read_loop;
+
+    #[test]
+    fn read_loop_forwards_then_stops_at_eof() {
+        let (tx, rx) = flume::bounded(4);
+        let data = b"hello world".to_vec();
+        read_loop(&mut data.as_slice(), tx);
+        assert_eq!(rx.recv().unwrap(), b"hello world");
+    }
+
+    #[test]
+    fn read_loop_stops_when_receiver_is_gone() {
+        let (tx, rx) = flume::bounded(4);
+        drop(rx);
+        // Must return rather than spin: the sender has nobody to deliver to.
+        read_loop(&mut b"x".to_vec().as_slice(), tx);
+    }
+}

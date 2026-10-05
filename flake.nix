@@ -27,6 +27,30 @@
         custom-rust-bin = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         craneLib = (crane.mkLib pkgs).overrideToolchain custom-rust-bin;
 
+        # libghostty-vt-sys builds the vendored Ghostty sources with Zig, and the
+        # pinned Ghostty commit requires exactly v0.15.2 (`pkgs.zig` has since
+        # moved to 0.16, whose std.Build API the sources do not accept yet).
+        zig = pkgs.zig_0_15;
+
+        # gpui links xcb/xkbcommon and needs a GL/EGL + wayland stack at runtime.
+        # libghostty-vt compiles vendored Ghostty sources with Zig (see build.rs).
+        gpuiLibs = with pkgs; [
+          libxkbcommon
+          libxcb
+          libxcb-util
+          libxcb-wm
+          xcbutilcursor
+          xcbutilimage
+          xcbutilrenderutil
+          xcbutilerrors
+          xorgproto
+        ];
+        runtimeLibs = with pkgs; [
+          libGL
+          vulkan-loader
+          wayland
+        ];
+
         root = ./.;
         src = lib.fileset.toSource {
           inherit root;
@@ -38,7 +62,9 @@
         commonArgs = {
           inherit src;
           strictDeps = true;
-          buildInputs = [];
+          buildInputs = gpuiLibs ++ runtimeLibs;
+          nativeBuildInputs = [zig];
+          ZIG = "${zig}/bin/zig";
         };
         cargoArtifacts = craneLib.buildDepsOnly (commonArgs
           // {
@@ -62,9 +88,16 @@
             });
       in {
         devShells.default = pkgs.mkShell {
-          packages = [
-            custom-rust-bin
-          ];
+          packages =
+            [custom-rust-bin zig]
+            ++ gpuiLibs
+            ++ runtimeLibs;
+
+          ZIG = "${zig}/bin/zig";
+
+          shellHook = ''
+            export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"
+          '';
         };
 
         packages = rec {
