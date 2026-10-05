@@ -102,8 +102,9 @@ impl EntityInputHandler for TerminalPane {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        // Where the IME should put its candidate window. `element_bounds` is the
-        // pane's laid-out rectangle, which we offset to reach the caret.
+        // Where the IME should put its candidate window: the caret the last
+        // frame painted. The pane recorded that quad during paint; this is asked
+        // between paints, which is why it is stored rather than recomputed.
         self.ime_bounds(element_bounds)
     }
 
