@@ -161,6 +161,18 @@ impl TerminalPane {
         }
     }
 
+    /// Feed one buffer of the child's output into the emulator.
+    ///
+    /// For callers that already hold a chunk taken off [`TerminalPane::output`]:
+    /// a chunk that the wait consumed is gone from the channel, so it has to be
+    /// fed here rather than left to the next drain.
+    pub fn feed(&mut self, chunk: &[u8]) {
+        self.vt.feed(chunk);
+        self.flush_pty_writes();
+        self.refresh();
+        self.title = self.vt.title();
+    }
+
     /// Send a keystroke to the child.
     pub fn key(&mut self, keystroke: &Keystroke) {
         // The encoder hands back a slice of its own buffer, so the write happens

@@ -153,7 +153,18 @@ impl Root {
                 };
 
                 match output.recv_async().await {
-                    Ok(_) => {}
+                    // The wait took a chunk off the channel, so it is no longer
+                    // there for the next drain: feed it now or it is lost. Losing
+                    // it costs exactly the bytes that ended the wait, which is
+                    // why the prompt and each echoed keystroke used to vanish.
+                    Ok(chunk) => {
+                        let _ = this.update_in(cx, |root, window, cx| {
+                            root.terminal.feed(&chunk);
+                            root.sync_terminal_size();
+                            cx.notify();
+                            window.refresh();
+                        });
+                    }
                     Err(_) => {
                         // Disconnected: the reader thread is finished. One more
                         // pass drains what is left and sees the exit.
