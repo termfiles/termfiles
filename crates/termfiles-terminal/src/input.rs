@@ -96,17 +96,19 @@ fn mods_from_gpui(modifiers: &GpuiModifiers) -> Mods {
 /// Map a GPUI key name to libghostty's key code.
 ///
 /// GPUI's vocabulary for named keys (`up`, `pageup`, `escape`, ...) is large and
-/// stable; this covers all of it plus the printable ASCII range. Keys outside
-/// that set fall through to [`Key::Unidentified`] rather than being dropped, so
-/// the modifier state still reaches the child.
+/// stable; this covers all of it plus the printable ASCII range. A single
+/// character that has no physical key is still returned as [`Key::Unidentified`]
+/// rather than dropped: the encoder derives its output from the UTF-8 text, so
+/// dropping the keystroke here would lose the character. The characters with no
+/// key of their own are exactly the ones a layout puts on shifted or
+/// layout-specific keys (`!`, `{`, `_`, `｜`, ...).
 fn key_from_name(name: &str) -> Option<Key> {
-    // Single characters: `a`-`z`, `0`-`9`, and punctuation. GPUI lowercases
-    // named keys and printable keys alike, so this is the common path.
-    if name.len() == 1 {
-        let ch = name.chars().next()?;
-        if let Some(key) = key_from_char(ch) {
-            return Some(key);
-        }
+    // Single characters: `a`-`z`, `0`-`9`, punctuation, and whatever else a
+    // layout can type. Compared by `char`, not by byte length, so a multi-byte
+    // character is not silently treated as a named key.
+    let mut chars = name.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        return Some(key_from_char(ch).unwrap_or(Key::Unidentified));
     }
 
     let key = match name {
@@ -216,5 +218,27 @@ mod tests {
     fn unknown_keys_are_reported() {
         assert_eq!(key_from_name("menu"), None);
         assert_eq!(key_from_name("capslock"), None);
+    }
+
+    #[test]
+    fn every_single_character_has_a_key() {
+        // A character with no physical key of its own must still reach the
+        // encoder as `Unidentified`, because the encoder derives its output from
+        // the UTF-8 text. Returning `None` here is what dropped `!`, `{`, `_` …
+        for ch in "!@#$%^&*()_+{}|:\"<>?~あé".chars() {
+            let name = ch.to_string();
+            assert!(key_from_name(&name).is_some(), "{ch:?} was dropped");
+        }
+        // None of these have a key of their own; the layout decides which
+        // physical key produces them, so the text is the only correct input.
+        assert_eq!(key_from_name("!"), Some(Key::Unidentified));
+        assert_eq!(key_from_name("{"), Some(Key::Unidentified));
+        assert_eq!(key_from_name("("), Some(Key::Unidentified));
+        assert_eq!(key_from_name("|"), Some(Key::Unidentified));
+        assert_eq!(key_from_name("あ"), Some(Key::Unidentified));
+        // Ones that ARE a key of their own keep their code.
+        assert_eq!(key_from_name("-"), Some(Key::Minus));
+        assert_eq!(key_from_name("["), Some(Key::BracketLeft));
+        assert_eq!(key_from_name("1"), Some(Key::Digit1));
     }
 }
