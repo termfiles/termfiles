@@ -98,6 +98,44 @@ impl Cell {
     }
 }
 
+/// A decoded image, ready to be uploaded as a texture.
+///
+/// Kitty graphics is the only image protocol in play: libghostty parses the
+/// escape sequences and decodes PNG payloads into RGBA for us, so the painter
+/// receives plain bytes and never sees a protocol. See [`crate::vt`] for the
+/// hand-off and [`crate::view`] for the upload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub id: u32,
+    /// RGBA8, `width * height * 4` bytes, top row first.
+    pub data: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    /// Content stamp: libghostty increments this process-wide whenever the
+    /// pixels for this id change (including a retransmission of identical
+    /// bytes). The painter keys its texture cache on it, so a static image is
+    /// uploaded once rather than once per frame.
+    pub generation: u64,
+}
+
+/// One image placed on the grid.
+///
+/// `col`/`row` are viewport cells and may be negative: a placement whose top has
+/// scrolled off keeps its true origin so the rows still on screen stay aligned
+/// with the text. `cols`/`rows` are the placement's full grid size — the painter
+/// draws at that size and masks the overflow, because `paint_image` has no source
+/// rectangle and shrinking the quad would squash the image.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Placement {
+    pub image: u32,
+    pub col: i32,
+    pub row: i32,
+    pub cols: u32,
+    pub rows: u32,
+    /// The z-layer, so a placement can be drawn below or above the text.
+    pub z: i32,
+}
+
 /// A viewport-shaped snapshot of the terminal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
@@ -111,6 +149,10 @@ pub struct Screen {
     /// it is not overwritten by the emulator when it reports its own colors.
     pub cursor_color: Rgb8,
     pub cursor: Option<Cursor>,
+    /// Kitty graphics images, keyed by their protocol id.
+    pub images: Vec<Image>,
+    /// Where those images go on the grid.
+    pub placements: Vec<Placement>,
 }
 
 impl Default for Screen {
@@ -141,6 +183,8 @@ impl Screen {
             foreground: Rgb8::new(0xd7, 0xde, 0xe9),
             cursor_color: Rgb8::new(0x62, 0xa0, 0xea),
             cursor: None,
+            images: Vec::new(),
+            placements: Vec::new(),
         }
     }
 

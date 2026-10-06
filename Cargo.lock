@@ -3139,6 +3139,7 @@ dependencies = [
  "bitflags 2.13.2",
  "int-enum",
  "libghostty-vt-sys",
+ "png 0.18.1",
 ]
 
 [[package]]
@@ -5722,9 +5723,11 @@ dependencies = [
  "anyhow",
  "flume",
  "gpui",
+ "image",
  "libc",
  "libghostty-vt",
  "log",
+ "png 0.18.1",
  "portable-pty",
 ]
 

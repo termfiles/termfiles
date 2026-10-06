@@ -40,6 +40,7 @@ pub mod input;
 pub mod input_handler;
 pub mod metrics;
 pub mod pane;
+pub mod png;
 pub mod pty;
 pub mod screen;
 pub mod view;

@@ -14,17 +14,27 @@
 //! move to a dedicated OS thread with channels on both sides; the [`Screen`]
 //! boundary already lets that happen without touching the painter.
 
+use anyhow::Context as _;
 use libghostty_vt::error::Result as VtResult;
+use libghostty_vt::kitty::graphics::{PlacementIterator, set_png_decoder};
 use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
 use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 
-use crate::screen::{Attrs, Cell, Cursor, Rgb8, Screen};
+use crate::png::PngDecoder;
+use crate::screen::{Attrs, Cell, Cursor, Image, Placement, Rgb8, Screen};
 
 /// How much scrollback the emulator keeps.
 const SCROLLBACK_ROWS: usize = 10_000;
+
+/// How much image data the Kitty graphics protocol may store.
+///
+/// A non-zero limit is what enables the protocol at all; libghostty rejects
+/// images outright while it is zero. 64 MiB is kitty's own default and enough
+/// for several full-window images, which is what `icat`-style previews use.
+const KITTY_IMAGE_STORAGE_LIMIT: u64 = 64 * 1024 * 1024;
 
 // TODO: read the terminal colors from the user's Ghostty configuration instead
 // of hard-coding them. libghostty reports whatever the *child* sets (OSC 10/11)
@@ -59,6 +69,15 @@ impl Vt {
             .set_default_bg_color(Some(rgb_color(DEFAULT_BG)))?
             .set_default_cursor_color(Some(rgb_color(DEFAULT_CURSOR)))?
             .set_default_color_palette(Some(Palette::default()))?;
+
+        // Enabling the protocol is two steps: a non-zero storage limit, and a
+        // PNG decoder for `f=100` payloads (what every real program sends —
+        // raw RGB is only used by hand-rolled writers). Both are terminal-wide,
+        // so they are set once here rather than per frame.
+        terminal
+            .set_kitty_image_storage_limit(KITTY_IMAGE_STORAGE_LIMIT)
+            .context("enable kitty graphics")?;
+        set_png_decoder(Some(Box::<PngDecoder>::default()))?;
 
         Ok(Self {
             terminal,
@@ -158,7 +177,7 @@ impl Vt {
             return;
         }
 
-        if let Err(err) = rebuild(&snapshot, text_buf, screen) {
+        if let Err(err) = rebuild(&snapshot, terminal, text_buf, screen) {
             log::warn!("failed to rebuild terminal screen: {err}");
         }
     }
@@ -168,7 +187,12 @@ impl Vt {
 ///
 /// A free function rather than a method so the snapshot's borrow of the render
 /// state does not collide with a second borrow of `Vt`.
-fn rebuild(snapshot: &Snapshot<'_, '_>, text_buf: &mut String, screen: &mut Screen) -> VtResult<()> {
+fn rebuild(
+    snapshot: &Snapshot<'_, '_>,
+    terminal: &Terminal<'_, '_>,
+    text_buf: &mut String,
+    screen: &mut Screen,
+) -> VtResult<()> {
     let colors = snapshot.colors().ok();
     let (fg_default, bg_default, cursor_default) = match &colors {
         Some(colors) => (
@@ -238,6 +262,101 @@ fn rebuild(snapshot: &Snapshot<'_, '_>, text_buf: &mut String, screen: &mut Scre
         None
     };
 
+    if let Err(err) = collect_images(terminal, screen) {
+        // A malformed image should not blank the text that shares the frame.
+        log::warn!("failed to read kitty graphics: {err}");
+        screen.images.clear();
+        screen.placements.clear();
+    }
+
+    Ok(())
+}
+
+/// Copy the Kitty graphics images and their placements out of the terminal.
+///
+/// Everything is snapped into plain data here: the handles borrow the terminal,
+/// and the painter must not inherit that borrow (it runs in a different phase,
+/// after the emulator may have been fed again).
+///
+/// Both the image data and the placement geometry are copied every dirty frame.
+/// That looks wasteful — an image can be a megabyte — but images are re-read
+/// only when libghostty says the screen is dirty, and a placement moves on every
+/// scroll, so there is no cheap per-image staleness signal to key off without
+/// caching that would itself have to be invalidated. The upload on the painter's
+/// side is cached by image id instead, which is where the real per-frame cost
+/// would be.
+fn collect_images(terminal: &Terminal<'_, '_>, screen: &mut Screen) -> VtResult<()> {
+    let graphics = match terminal.kitty_graphics() {
+        Ok(graphics) => graphics,
+        // No storage on the active screen: nothing was ever transmitted.
+        Err(_) => {
+            screen.images.clear();
+            screen.placements.clear();
+            return Ok(());
+        }
+    };
+
+    screen.images.clear();
+    screen.placements.clear();
+
+    let mut iter = PlacementIterator::new()?;
+    let mut placements = iter.update(&graphics)?;
+    while let Some(placement) = placements.next() {
+        let image_id = placement.image_id()?;
+        let Some(image) = graphics.image(image_id) else {
+            continue;
+        };
+
+        // Fully off-screen placements have no position; the rows that remain
+        // visible are handled below by clipping against the viewport.
+        let Ok(Some(pos)) = placement.viewport_pos(&image, terminal) else {
+            continue;
+        };
+        let Ok(size) = placement.grid_size(&image, terminal) else {
+            continue;
+        };
+        let z = placement.z()?;
+
+        // The image is collected whether or not the placement is visible: an
+        // image that has scrolled off is still in the storage, and the painter
+        // keys its texture cache on this list. Filtering it out here would drop
+        // and re-upload the texture as it scrolls back in.
+        if !screen.images.iter().any(|existing| existing.id == image_id) {
+            // libghostty hands back RGBA8 for every format it accepts, including
+            // a decoded PNG, so there is no conversion to do here.
+            screen.images.push(Image {
+                id: image_id,
+                data: image.data()?.to_vec(),
+                width: image.width()?,
+                height: image.height()?,
+                generation: image.generation()?,
+            });
+        }
+
+        // The protocol allows a placement to extend past the viewport. Keep its
+        // full grid size and true origin: the painter draws it at that size and
+        // masks the overflow, so the visible cells stay aligned with the text.
+        // A placement that is fully off-screen is the one case not worth a draw.
+        if pos.col + size.cols as i32 <= 0
+            || pos.row + size.rows as i32 <= 0
+            || pos.col >= i32::from(screen.cols)
+            || pos.row >= i32::from(screen.rows)
+        {
+            continue;
+        }
+
+        screen.placements.push(Placement {
+            image: image_id,
+            col: pos.col,
+            row: pos.row,
+            cols: size.cols,
+            rows: size.rows,
+            z,
+        });
+    }
+
+    // Deterministic draw order: the painter relies on this being sorted by z.
+    screen.placements.sort_by_key(|placement| placement.z);
     Ok(())
 }
 

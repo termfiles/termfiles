@@ -63,6 +63,12 @@ impl TerminalPane {
     /// Open a terminal sized per `size` and start `program` with `args`.
     pub fn new(program: &str, args: &[String], cwd: Option<&Path>, size: Size) -> Result<Self> {
         let mut vt = Vt::new(size.cols, size.rows)?;
+        // Cell pixel dimensions have to reach the emulator before any image
+        // arrives: the Kitty graphics protocol sizes a placement in cells from
+        // the pixel dimensions, so without this `grid_size` reports zero and the
+        // image is placed nowhere. The app also resizes on layout, but a pane
+        // built at a fixed size (tests included) never gets that call.
+        vt.resize(size.cols, size.rows, size.cell_width, size.cell_height);
         let pty =
             Pty::spawn(program, args, cwd, size).with_context(|| format!("spawn {program}"))?;
 

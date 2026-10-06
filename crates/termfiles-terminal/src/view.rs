@@ -119,6 +119,8 @@ pub struct PrepaintState {
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     lines: Vec<ShapedRow>,
     cursor: Option<(Bounds<Pixels>, Hsla)>,
+    /// Images to draw, in draw order, with the grid quad each one covers.
+    images: Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)>,
 }
 
 struct ShapedRow {
@@ -181,6 +183,83 @@ impl TerminalElement {
         }
         Some((col as u16, row as u16))
     }
+
+    /// Turn the snapshot's Kitty graphics images into paintable textures.
+    ///
+    /// Uploading is the expensive half (a full-window preview is megabytes), and
+    /// the snapshot re-copies the pixels every dirty frame, so the textures are
+    /// cached in element state and rebuilt only when libghostty's per-image
+    /// generation stamp says the pixels changed. Placement geometry, by
+    /// contrast, is cheap and moves on every scroll, so it is recomputed against
+    /// the cache each frame.
+    ///
+    /// `global_id` is required for element state; a standalone element (no id)
+    /// simply re-uploads, which keeps this usable outside a window's tree.
+    fn upload_images(
+        &self,
+        bounds: Bounds<Pixels>,
+        metrics: CellMetrics,
+        screen: &Screen,
+        global_id: Option<&GlobalElementId>,
+        window: &mut Window,
+        _cx: &mut App,
+    ) -> Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)> {
+        if screen.images.is_empty() {
+            // Drop the cache with the images: a pane that cleared its graphics
+            // must not keep the textures alive.
+            if let Some(global_id) = global_id {
+                window.with_element_state::<ImageCache, _>(global_id, |_, _| ((), ImageCache::default()));
+            }
+            return Vec::new();
+        }
+
+        let textures = move |cache: &mut ImageCache| {
+            cache.sync(&screen.images);
+            screen
+                .placements
+                .iter()
+                .filter_map(|placement| {
+                    let texture = cache.textures.get(&placement.image)?.clone();
+                    Some((image_quad(bounds, metrics, placement), texture))
+                })
+                .collect()
+        };
+
+        match global_id {
+            Some(global_id) => window.with_element_state::<ImageCache, _>(global_id, |cache, _| {
+                let mut cache = cache.unwrap_or_default();
+                let images = textures(&mut cache);
+                (images, cache)
+            }),
+            None => textures(&mut ImageCache::default()),
+        }
+    }
+}
+
+/// Uploaded textures, kept across frames so a static image uploads once.
+#[derive(Default)]
+struct ImageCache {
+    /// Keyed by image id; the value is the generation the texture was built
+    /// from, so a retransmitted image (same id, new pixels) is re-uploaded.
+    generations: std::collections::HashMap<u32, u64>,
+    textures: std::collections::HashMap<u32, Arc<gpui::RenderImage>>,
+}
+
+impl ImageCache {
+    /// Bring the textures in line with `images`, uploading only what changed.
+    fn sync(&mut self, images: &[crate::screen::Image]) {
+        self.textures.retain(|id, _| images.iter().any(|image| image.id == *id));
+        self.generations.retain(|id, _| self.textures.contains_key(id));
+
+        for image in images {
+            if self.generations.get(&image.id) == Some(&image.generation) {
+                continue;
+            }
+            self.textures
+                .insert(image.id, Arc::new(render_image(image)));
+            self.generations.insert(image.id, image.generation);
+        }
+    }
 }
 
 impl IntoElement for TerminalElement {
@@ -196,7 +275,9 @@ impl Element for TerminalElement {
     type PrepaintState = PrepaintState;
 
     fn id(&self) -> Option<ElementId> {
-        None
+        // A stable id, so the image cache below can live in element state. The
+        // name only has to be unique among its siblings.
+        Some(ElementId::Name("terminal-grid".into()))
     }
 
     fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
@@ -318,11 +399,18 @@ impl Element for TerminalElement {
             Some((quad, hsla(screen.cursor_color)))
         });
 
+        // Kitty graphics. The upload is the expensive part, so it is cached in
+        // element state across frames and rebuilt only when the emulator's
+        // content stamp changes. Placements are already sorted by z, so drawing
+        // them in this order gives the right layering.
+        let images = self.upload_images(bounds, metrics, &screen, _id, window, _cx);
+
         PrepaintState {
             background: hsla(screen.background),
             backgrounds,
             lines,
             cursor,
+            images,
         }
     }
 
@@ -349,6 +437,29 @@ impl Element for TerminalElement {
                 log::warn!("failed to paint terminal row: {err}");
             }
         }
+
+        // Images last: they are above-text placements, and the below-text case
+        // (z < 0) is rare enough that the one ordering keeps the paintable
+        // simple — text under an image is what `icat` produces.
+        //
+        // Clipped to the element: a placement whose top has scrolled off is
+        // drawn at its true (possibly negative) origin, so the visible part stays
+        // aligned with the text; anything past the pane edge is masked away
+        // rather than shrinking the image to the visible slice, which `paint_image`
+        // cannot express (it takes no source rectangle).
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            for (quad, image) in prepaint.images.drain(..) {
+                if let Err(err) = window.paint_image(
+                    quad,
+                    gpui::Corners::all(px(0.0)),
+                    image,
+                    0,
+                    false,
+                ) {
+                    log::warn!("failed to paint terminal image: {err}");
+                }
+            }
+        });
 
         let caret = prepaint.cursor.as_ref().map(|(quad, _)| *quad);
         if let Some((quad, color)) = prepaint.cursor.take() {
@@ -429,4 +540,44 @@ fn background_quad(
         span_quad(bounds, metrics, row, col_start, col_end),
         gpui::rgb(color).into(),
     )
+}
+
+/// The window rectangle a placement covers.
+///
+/// A straight multiply of the placement's grid origin and size — no viewport
+/// clipping here. `col`/`row` can be negative (the image's top scrolled off) and
+/// the rectangle is expected to extend past the pane; the painter masks it, which
+/// keeps the visible cells aligned with the text instead of rescaling the image
+/// into the remainder.
+fn image_quad(
+    bounds: Bounds<Pixels>,
+    metrics: CellMetrics,
+    placement: &crate::screen::Placement,
+) -> Bounds<Pixels> {
+    Bounds::new(
+        point(
+            bounds.origin.x + metrics.advance * placement.col as f32,
+            bounds.origin.y + metrics.line_height * placement.row as f32,
+        ),
+        size(
+            metrics.advance * placement.cols.max(1) as f32,
+            metrics.line_height * placement.rows.max(1) as f32,
+        ),
+    )
+}
+
+/// Build a GPUI texture from a decoded image.
+///
+/// The buffer is converted from RGBA to BGRA in place, which is the order GPUI's
+/// renderer samples (`img.rs` does the same for loaded files).
+pub(crate) fn render_image(image: &crate::screen::Image) -> gpui::RenderImage {
+    let mut pixels = image.data.clone();
+    for pixel in pixels.chunks_exact_mut(4) {
+        pixel.swap(0, 2);
+    }
+    let buffer = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(image.width, image.height, pixels)
+        .expect("the VT layer hands back width * height * 4 bytes");
+    // `RenderImage` is a list of frames; every image protocol here is a single
+    // still, so the one frame is passed as a one-element array.
+    gpui::RenderImage::new([image::Frame::new(buffer)])
 }

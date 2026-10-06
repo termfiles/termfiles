@@ -6,7 +6,15 @@ edition.workspace = true
 [dependencies]
 # The emulator: Ghostty's VT engine. This crate supplies the process, the
 # placement, and the pixels; it does not reimplement any terminal semantics.
-libghostty-vt = "0.2.2"
+# `png` (feature, off by default there) is enabled for the decoder libghostty
+# calls when a Kitty graphics `f=100` payload arrives.
+libghostty-vt = { version = "0.2.2", features = ["png"] }
+# PNG decoding for kitty graphics payloads. Same major version libghostty uses,
+# so there is one `png` in the graph.
+png = "0.18"
+# GPUI's RenderImage is built from an `image::Frame`, so the crate that
+# produced the pixel buffer has to be the same one GPUI reads it with.
+image = "0.25"
 # Child process and pseudo-terminal plumbing.
 portable-pty = "0.9"
 # Channel between the PTY reader thread and the UI thread. Chosen over std::mpsc
