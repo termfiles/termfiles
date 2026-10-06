@@ -101,21 +101,53 @@ impl Cell {
 /// A decoded image, ready to be uploaded as a texture.
 ///
 /// Kitty graphics is the only image protocol in play: libghostty parses the
-/// escape sequences and decodes PNG payloads into RGBA for us, so the painter
-/// receives plain bytes and never sees a protocol. See [`crate::vt`] for the
-/// hand-off and [`crate::view`] for the upload.
+/// escape sequences and reports the pixels. See [`crate::vt`] for the hand-off and
+/// [`crate::view`] for the upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub id: u32,
-    /// RGBA8, `width * height * 4` bytes, top row first.
+    /// The pixels, in [`Image::format`], top row first.
     pub data: Vec<u8>,
     pub width: u32,
     pub height: u32,
+    /// How `data` is laid out.
+    ///
+    /// Not always RGBA: libghostty reports a decoded PNG as RGBA8 but passes a
+    /// raw `f=24`/`f=32` payload through in the format it arrived in — and `icat`
+    /// sends opaque images as raw RGB — so the painter has to convert.
+    pub format: PixelFormat,
     /// Content stamp: libghostty increments this process-wide whenever the
     /// pixels for this id change (including a retransmission of identical
     /// bytes). The painter keys its texture cache on it, so a static image is
     /// uploaded once rather than once per frame.
     pub generation: u64,
+}
+
+/// How an [`Image`]'s bytes are laid out.
+///
+/// The variants are the ones libghostty can hand back: 8-bit RGBA from a decoded
+/// PNG or an `f=32` payload, 8-bit RGB from `f=24`, and the single-channel forms.
+/// `Rgb` is the one that matters in practice, because `icat` picks `f=24` for an
+/// image with no transparency.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PixelFormat {
+    Rgb,
+    Rgba,
+    /// Two channels, gray then alpha.
+    GrayAlpha,
+    Gray,
+}
+
+impl PixelFormat {
+    /// Bytes each pixel occupies.
+    pub fn bytes_per_pixel(self) -> usize {
+        match self {
+            PixelFormat::Rgb => 3,
+            PixelFormat::Rgba => 4,
+            PixelFormat::GrayAlpha => 2,
+            PixelFormat::Gray => 1,
+        }
+    }
 }
 
 /// One image placed on the grid.

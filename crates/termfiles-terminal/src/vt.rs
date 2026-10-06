@@ -16,7 +16,7 @@
 
 use anyhow::Context as _;
 use libghostty_vt::error::Result as VtResult;
-use libghostty_vt::kitty::graphics::{PlacementIterator, set_png_decoder};
+use libghostty_vt::kitty::graphics::{ImageFormat, PlacementIterator, set_png_decoder};
 use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
@@ -24,7 +24,7 @@ use libghostty_vt::terminal::ScrollViewport;
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 
 use crate::png::PngDecoder;
-use crate::screen::{Attrs, Cell, Cursor, Image, Placement, Rgb8, Screen};
+use crate::screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
 
 /// How much scrollback the emulator keeps.
 const SCROLLBACK_ROWS: usize = 10_000;
@@ -322,13 +322,12 @@ fn collect_images(terminal: &Terminal<'_, '_>, screen: &mut Screen) -> VtResult<
         // keys its texture cache on this list. Filtering it out here would drop
         // and re-upload the texture as it scrolls back in.
         if !screen.images.iter().any(|existing| existing.id == image_id) {
-            // libghostty hands back RGBA8 for every format it accepts, including
-            // a decoded PNG, so there is no conversion to do here.
             screen.images.push(Image {
                 id: image_id,
                 data: image.data()?.to_vec(),
                 width: image.width()?,
                 height: image.height()?,
+                format: pixel_format(image.format()?),
                 generation: image.generation()?,
             });
         }
@@ -358,6 +357,22 @@ fn collect_images(terminal: &Terminal<'_, '_>, screen: &mut Screen) -> VtResult<
     // Deterministic draw order: the painter relies on this being sorted by z.
     screen.placements.sort_by_key(|placement| placement.z);
     Ok(())
+}
+
+/// Map libghostty's image format onto the crate's.
+///
+/// `Png` appears when the terminal kept the encoded payload instead of decoding
+/// it — only when no decoder is installed, which [`Vt::new`] prevents — so it is
+/// treated as RGBA, the format `render_image` would have produced. The wildcard
+/// is required because the upstream enum is `#[non_exhaustive]`; an unknown
+/// format is handled as RGBA, and `render_image` normalizes whatever arrives.
+fn pixel_format(format: ImageFormat) -> PixelFormat {
+    match format {
+        ImageFormat::Rgb => PixelFormat::Rgb,
+        ImageFormat::GrayAlpha => PixelFormat::GrayAlpha,
+        ImageFormat::Gray => PixelFormat::Gray,
+        _ => PixelFormat::Rgba,
+    }
 }
 
 fn fill_cell(

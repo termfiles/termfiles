@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
-use crate::screen::{Attrs, Cell, Rgb8, Screen};
+use crate::screen::{Attrs, Cell, PixelFormat, Rgb8, Screen};
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
 /// plain text shapes as a single run.
@@ -568,16 +568,136 @@ fn image_quad(
 
 /// Build a GPUI texture from a decoded image.
 ///
-/// The buffer is converted from RGBA to BGRA in place, which is the order GPUI's
-/// renderer samples (`img.rs` does the same for loaded files).
+/// GPUI samples BGRA (`img.rs` swaps the same two channels when it loads a file),
+/// and the pixel data is not always RGBA: libghostty passes a raw `f=24`/`f=32`
+/// payload through in the format it arrived in, and `icat` sends an opaque image
+/// as raw RGB. So this expands to BGRA rather than assuming four bytes per pixel —
+/// feeding a 3-byte format to `ImageBuffer::<Rgba<u8>>` used to panic here.
 pub(crate) fn render_image(image: &crate::screen::Image) -> gpui::RenderImage {
-    let mut pixels = image.data.clone();
-    for pixel in pixels.chunks_exact_mut(4) {
-        pixel.swap(0, 2);
+    let pixel_count = image.width as usize * image.height as usize;
+    let mut pixels = Vec::with_capacity(pixel_count * 4);
+
+    match image.format {
+        PixelFormat::Rgba => {
+            for pixel in image.data.chunks_exact(4) {
+                // BGRA: swap red and blue, keep alpha.
+                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+            }
+        }
+        PixelFormat::Rgb => {
+            for pixel in image.data.chunks_exact(3) {
+                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0xff]);
+            }
+        }
+        PixelFormat::GrayAlpha => {
+            for pixel in image.data.chunks_exact(2) {
+                let [gray, alpha] = [pixel[0], pixel[1]];
+                pixels.extend_from_slice(&[gray, gray, gray, alpha]);
+            }
+        }
+        PixelFormat::Gray => {
+            for &gray in &image.data {
+                pixels.extend_from_slice(&[gray, gray, gray, 0xff]);
+            }
+        }
     }
+
+    // A short or long buffer would mean the format and the data disagree; pad or
+    // truncate so the texture is the size the placement asked for either way.
+    pixels.resize(pixel_count * 4, 0);
+    pixels.truncate(pixel_count * 4);
+
     let buffer = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(image.width, image.height, pixels)
-        .expect("the VT layer hands back width * height * 4 bytes");
+        .expect("the buffer is resized to width * height * 4 above");
     // `RenderImage` is a list of frames; every image protocol here is a single
     // still, so the one frame is passed as a one-element array.
     gpui::RenderImage::new([image::Frame::new(buffer)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The three-byte format `icat` sends for an opaque image must come out as
+    /// four bytes per pixel, in BGRA order, with opaque alpha.
+    ///
+    /// This is the regression that reached a real terminal: a raw `f=24` payload
+    /// is three bytes per pixel, and the previous renderer fed it straight to
+    /// `ImageBuffer::<Rgba<u8>>`, which is a panic, not a wrong colour.
+    #[test]
+    fn a_raw_rgb_image_is_expanded_to_bgra() {
+        // Left pixel red, right pixel white.
+        let image = crate::screen::Image {
+            id: 1,
+            data: vec![255, 0, 0, 255, 255, 255],
+            width: 2,
+            height: 1,
+            format: PixelFormat::Rgb,
+            generation: 0,
+        };
+
+        let rendered = render_image(&image);
+        let bytes = rendered.as_bytes(0).expect("one frame");
+        let size = rendered.size(0);
+        assert_eq!((size.width.0, size.height.0), (2, 1));
+        assert_eq!(bytes.len(), 2 * 4, "RGBA output is four bytes per pixel");
+        // Red becomes (0, 0, 255, 255) in BGRA; white stays white.
+        assert_eq!(&bytes[..4], &[0, 0, 255, 255]);
+        assert_eq!(&bytes[4..], &[255, 255, 255, 255]);
+    }
+
+    /// Grayscale arrives single-channel and must be replicated to BGRA.
+    #[test]
+    fn a_gray_image_is_expanded_to_bgra() {
+        let image = crate::screen::Image {
+            id: 1,
+            data: vec![128, 200],
+            width: 2,
+            height: 1,
+            format: PixelFormat::Gray,
+            generation: 0,
+        };
+
+        let rendered = render_image(&image);
+        let bytes = rendered.as_bytes(0).expect("one frame");
+        assert_eq!(bytes.len(), 8);
+        assert_eq!(&bytes[..4], &[128, 128, 128, 255]);
+        assert_eq!(&bytes[4..], &[200, 200, 200, 255]);
+    }
+
+    /// RGBA is reordered but its alpha is preserved.
+    #[test]
+    fn an_rgba_image_is_reordered_to_bgra() {
+        let image = crate::screen::Image {
+            id: 1,
+            data: vec![10, 20, 30, 40],
+            width: 1,
+            height: 1,
+            format: PixelFormat::Rgba,
+            generation: 0,
+        };
+
+        let rendered = render_image(&image);
+        let bytes = rendered.as_bytes(0).expect("one frame");
+        assert_eq!(bytes, &[30, 20, 10, 40]);
+    }
+
+    /// Whatever the format, the buffer handed to the texture is exactly the size
+    /// the placement asked for, so a mismatched payload cannot panic.
+    #[test]
+    fn a_short_payload_is_padded_to_the_asked_for_size() {
+        let image = crate::screen::Image {
+            id: 1,
+            // Half a pixel: the format and the data disagree.
+            data: vec![1, 2, 3],
+            width: 2,
+            height: 1,
+            format: PixelFormat::Rgb,
+            generation: 0,
+        };
+
+        let rendered = render_image(&image);
+        let bytes = rendered.as_bytes(0).expect("one frame");
+        assert_eq!(bytes.len(), 8);
+    }
 }

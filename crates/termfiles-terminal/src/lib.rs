@@ -51,6 +51,6 @@ pub use input_handler::handle_ime;
 pub use metrics::{CellMetrics, TerminalStyle};
 pub use pane::TerminalPane;
 pub use pty::{Pty, Size};
-pub use screen::{Attrs, Cell, Cursor, Rgb8, Screen};
+pub use screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
 pub use view::TerminalElement;
 pub use vt::Vt;

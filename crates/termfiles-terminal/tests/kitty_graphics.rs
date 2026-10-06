@@ -8,7 +8,7 @@
 
 use std::time::{Duration, Instant};
 
-use termfiles_terminal::{Size, TerminalPane};
+use termfiles_terminal::{PixelFormat, Size, TerminalPane};
 
 fn size() -> Size {
     Size {
@@ -17,6 +17,40 @@ fn size() -> Size {
         cell_width: 8,
         cell_height: 16,
     }
+}
+
+/// A 2x2 raw RGB payload, the form `icat` sends for an image with no alpha.
+///
+/// This is the case that panicked: libghostty passes a raw `f=24` payload through
+/// as three bytes per pixel rather than expanding it to RGBA, so a painter that
+/// assumes four bytes per pixel aborts.
+fn raw_rgb_upload() -> String {
+    // Top row red, green; bottom row blue, white.
+    let pixels: [u8; 12] = [
+        255, 0, 0, 0, 255, 0, // red, green
+        0, 0, 255, 255, 255, 255, // blue, white
+    ];
+    let b64 = base64(&pixels);
+    format!("\x1b_Ga=T,f=24,s=2,v=2,q=2;{b64}\x1b\\")
+}
+
+/// Minimal base64, so the test does not need a dependency for twelve bytes.
+fn base64(data: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
+        for shift in [18u32, 12, 6, 0] {
+            out.push(TABLE[((n >> shift) & 0x3f) as usize] as char);
+        }
+        match chunk.len() {
+            1 => out.truncate(out.len() - 2),
+            2 => out.truncate(out.len() - 1),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// A 1x1 red PNG: the smallest payload that exercises the decoder path.
@@ -158,4 +192,53 @@ fn a_chunked_image_is_reassembled() {
 
     let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
     assert_eq!(images, 1, "the chunks belong to one image");
+}
+
+/// A raw RGB image is reported as RGB, not RGBA, and carries three bytes per pixel.
+///
+/// `kitty +kitten icat` sends an image with no transparency as `f=24` (raw RGB),
+/// and libghostty passes that through in the format it arrived in instead of
+/// expanding it. A painter that assumes four bytes per pixel panics on `icat`
+/// output while everything else looks fine, which is exactly what happened.
+#[test]
+fn a_raw_rgb_image_is_reported_as_rgb() {
+    let script = format!("printf '{}'; sleep 30", escape_for_printf(&raw_rgb_upload()));
+    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
+        .expect("spawn shell");
+
+    let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
+
+    let screen = pane.screen();
+    let screen = screen.lock().unwrap();
+    let image = &screen.images[0];
+    assert_eq!(images, 1);
+    assert_eq!(image.format, PixelFormat::Rgb, "f=24 stays RGB");
+    assert_eq!(
+        image.data.len(),
+        2 * 2 * 3,
+        "RGB is three bytes per pixel, not four"
+    );
+    // The first pixel is red: RGB order, so the leading byte is the red channel.
+    assert_eq!(&image.data[..3], &[255, 0, 0], "channels stay in RGB order");
+}
+
+/// A decoded PNG is RGBA, so the two paths are distinguishable.
+#[test]
+fn a_png_image_is_reported_as_rgba() {
+    let script = format!("printf '{}'; sleep 30", escape_for_printf(&kitty_upload(RED_PNG)));
+    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
+        .expect("spawn shell");
+
+    wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
+
+    let screen = pane.screen();
+    let screen = screen.lock().unwrap();
+    assert_eq!(screen.images[0].format, PixelFormat::Rgba);
+    assert_eq!(screen.images[0].data.len(), 4, "1x1 RGBA");
+}
+
+/// Escape a Kitty sequence for `printf`: ESC and the terminator's backslash both
+/// have to be octal, or two adjacent literal backslashes collapse into one.
+fn escape_for_printf(seq: &str) -> String {
+    seq.replace('\\', "\\134").replace('\x1b', "\\033")
 }
