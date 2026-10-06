@@ -17,3 +17,5 @@ pub const TEXT: u32 = 0xd7dee9;
 pub const TEXT_MUTED: u32 = 0x7d8899;
 /// A live terminal in the pane header.
 pub const EXEC: u32 = 0x9ece6a;
+/// Background of a pane toggle that is on.
+pub const TOGGLE_ON: u32 = 0x1f2f46;

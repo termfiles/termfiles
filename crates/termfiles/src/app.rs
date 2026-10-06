@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds, WindowOptions,
-    div, prelude::*, px, rgb, size,
+    App, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds,
+    WindowOptions, div, prelude::*, px, rgb, size,
 };
 
 use termfiles_files::{FilesPane, FilesPaneElement, read_listing};
@@ -49,6 +49,10 @@ pub struct Root {
     terminal_area: Rc<Cell<Option<Bounds<Pixels>>>>,
     terminal_focus: FocusHandle,
     files_focus: FocusHandle,
+    /// Whether each pane is shown. At least one is always on: turning the last
+    /// one off would leave an empty window with no way back.
+    show_files: bool,
+    show_terminal: bool,
     /// Holds the pump loop alive; dropped with the view.
     pump: Option<Task<()>>,
     /// A startup failure worth showing. The pane is usable either way.
@@ -94,6 +98,8 @@ impl Root {
             terminal_area: Rc::new(Cell::new(None)),
             terminal_focus,
             files_focus,
+            show_files: true,
+            show_terminal: true,
             pump: None,
             error,
         };
@@ -198,6 +204,65 @@ impl Root {
         }
         self.pty_size = pty_size;
         self.terminal.update(cx, |terminal, _| terminal.resize(pty_size));
+    }
+
+    /// Show or hide the terminal pane.
+    ///
+    /// Hiding the last visible pane turns the other one on: an empty window has
+    /// nothing to click, so the toggle is not allowed to reach that state.
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = PaneVisibility {
+            files: self.show_files,
+            terminal: self.show_terminal,
+        }
+        .toggle_terminal();
+        self.show_files = visible.files;
+        self.show_terminal = visible.terminal;
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// Show or hide the file pane. See [`Root::toggle_terminal`] for the rule
+    /// that keeps one pane on.
+    fn toggle_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let visible = PaneVisibility {
+            files: self.show_files,
+            terminal: self.show_terminal,
+        }
+        .toggle_files();
+        self.show_files = visible.files;
+        self.show_terminal = visible.terminal;
+        self.refocus(window, cx);
+        cx.notify();
+    }
+
+    /// Point focus at whichever pane is visible.
+    ///
+    /// Hiding the focused pane would otherwise leave the keyboard aimed at
+    /// something that is no longer on screen; the terminal wins when both are
+    /// shown, which matches the pane order.
+    fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_terminal {
+            self.terminal_focus.focus(window);
+        } else if self.show_files {
+            self.files_focus.focus(window);
+        }
+        // The grid is laid out from scratch after a toggle, so the PTY has to be
+        // told its new size once that has happened. Waiting for the next frame
+        // means the area is the freshly laid-out one; `sync_terminal_size` is a
+        // no-op when nothing changed. Without this the shell keeps its old width
+        // until the child next writes, which wraps the prompt at the old width.
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(30))
+                .await;
+            let _ = this.update_in(cx, |root, window, cx| {
+                root.sync_terminal_size(cx);
+                window.refresh();
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) {
@@ -314,18 +379,16 @@ impl Root {
                     cx.notify();
                 }),
             )
+            // With the terminal hidden there is no header to click, so the file
+            // pane grows its own along the top. Inside this column, not a sibling
+            // of it: the window row would otherwise place it beside the listing
+            // and squeeze the listing into a narrow column.
+            .when(!self.show_terminal, |this| this.child(self.files_header(cx)))
             .child(FilesPaneElement::new(files))
     }
 
     fn render_terminal(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let background = self.terminal_background(cx);
-        let title = self
-            .terminal
-            .read(cx)
-            .title()
-            .map(str::to_owned)
-            .unwrap_or_else(|| "terminal".into());
-        let running = self.terminal.read(cx).is_running();
         let element = TerminalElement::new(
             self.terminal.read(cx).screen(),
             self.terminal_style.clone(),
@@ -343,10 +406,15 @@ impl Root {
             .id("terminal")
             .flex()
             .flex_col()
-            .w(px(560.0))
-            .min_w(px(320.0))
-            .border_l_1()
-            .border_color(rgb(theme::BORDER))
+            // Keeps its original fixed width beside the file pane; with the file
+            // pane hidden it stretches to the full window instead.
+            .when(self.show_files, |this| {
+                this.w(px(560.0))
+                    .min_w(px(320.0))
+                    .border_l_1()
+                    .border_color(rgb(theme::BORDER))
+            })
+            .when(!self.show_files, |this| this.flex_1().min_w_0())
             .bg(rgb(background))
             .track_focus(&self.terminal_focus)
             .on_mouse_down(
@@ -366,28 +434,7 @@ impl Root {
                 root.terminal.update(cx, |terminal, _| terminal.scroll(-lines * 3));
                 cx.notify();
             }))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .px(px(12.0))
-                    .h(px(32.0))
-                    .child(
-                        div()
-                            .size(px(8.0))
-                            .rounded_full()
-                            .bg(rgb(if running { theme::EXEC } else { theme::TEXT_MUTED })),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_color(rgb(theme::TEXT_MUTED))
-                            .child(SharedString::from(title)),
-                    ),
-            )
+            .child(self.render_header(cx))
             .child(
                 div()
                     .flex_1()
@@ -403,6 +450,98 @@ impl Root {
                     })
                     .child(element),
             )
+    }
+
+    /// One on/off chip in the header.
+    ///
+    /// `on` selects the filled state. The element is given an id because it is
+    /// clickable — gpui tracks hover and the pointer cursor per interactive
+    /// element, and one without an id cannot be hit-tested.
+    fn pane_toggle(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        on: bool,
+        cx: &mut Context<Self>,
+        on_click: fn(&mut Self, &mut Window, &mut Context<Self>),
+    ) -> impl IntoElement + use<> {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .h(px(20.0))
+            .px(px(8.0))
+            .rounded(px(4.0))
+            .bg(rgb(if on { theme::TOGGLE_ON } else { theme::BG }))
+            .text_color(rgb(if on { theme::TEXT } else { theme::TEXT_MUTED }))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::BORDER)))
+            .on_click(cx.listener(move |root, _: &ClickEvent, window, cx| {
+                on_click(root, window, cx);
+            }))
+            .child(label)
+    }
+
+    /// The header above the grid: the two pane toggles, then the child's title.
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px(px(12.0))
+            .h(px(32.0))
+            .child(self.pane_toggle(
+                "toggle-files",
+                "files",
+                self.show_files,
+                cx,
+                Self::toggle_files,
+            ))
+            .child(self.pane_toggle(
+                "toggle-terminal",
+                "terminal",
+                self.show_terminal,
+                cx,
+                Self::toggle_terminal,
+            ))
+            .child(div().flex_1())
+            .child(
+                div()
+                    .size(px(8.0))
+                    .rounded_full()
+                    .bg(rgb(if self.terminal.read(cx).is_running() {
+                        theme::EXEC
+                    } else {
+                        theme::TEXT_MUTED
+                    })),
+            )
+            .child(
+                div()
+                    .max_w(px(220.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_color(rgb(theme::TEXT_MUTED))
+                    .child(SharedString::from(
+                        self.terminal
+                            .read(cx)
+                            .title()
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| "terminal".into()),
+                    )),
+            )
+    }
+
+    /// The toggle strip shown when the terminal is hidden.
+    ///
+    /// It reuses [`Root::render_header`], so the two never drift: with the
+    /// terminal hidden its status dot and title simply sit over the file pane.
+    fn files_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        div()
+            .flex()
+            .items_center()
+            .border_b_1()
+            .border_color(rgb(theme::BORDER))
+            .child(self.render_header(cx))
     }
 
     /// The color behind the grid, for the strip the terminal does not cover.
@@ -422,6 +561,86 @@ fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> PtySize {
         rows,
         cell_width,
         cell_height,
+    }
+}
+
+/// Which panes are on screen.
+///
+/// A separate type from [`Root`] because `Root` owns a `Window`-bound focus
+/// handle and entities, so its toggle logic cannot be exercised without opening
+/// a window — while the rule worth testing is pure, and is the one that is easy
+/// to get wrong: hiding the last visible pane would leave no UI to click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PaneVisibility {
+    files: bool,
+    terminal: bool,
+}
+
+impl PaneVisibility {
+    /// Hide the terminal, turning the file pane back on if it was the last one.
+    fn toggle_terminal(self) -> Self {
+        let terminal = !self.terminal;
+        Self {
+            terminal,
+            // Never both off: an empty window has nothing to click.
+            files: self.files || !terminal,
+        }
+    }
+
+    /// Hide the file pane, turning the terminal back on if it was the last one.
+    fn toggle_files(self) -> Self {
+        let files = !self.files;
+        Self {
+            files,
+            terminal: self.terminal || !files,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PaneVisibility;
+
+    fn shown(files: bool, terminal: bool) -> PaneVisibility {
+        PaneVisibility { files, terminal }
+    }
+
+    #[test]
+    fn a_toggle_hides_its_own_pane() {
+        assert_eq!(shown(true, true).toggle_terminal(), shown(true, false));
+        assert_eq!(shown(true, true).toggle_files(), shown(false, true));
+        // And shows it again.
+        assert_eq!(shown(true, false).toggle_terminal(), shown(true, true));
+        assert_eq!(shown(false, true).toggle_files(), shown(true, true));
+    }
+
+    /// The invariant: the window is never left with both panes hidden, so there
+    /// is always something to click to get the other one back.
+    #[test]
+    fn the_last_pane_cannot_be_hidden() {
+        // Terminal visible only, then hide it: the file pane comes back.
+        assert_eq!(shown(false, true).toggle_terminal(), shown(true, false));
+        // File pane visible only, then hide it: the terminal comes back.
+        assert_eq!(shown(true, false).toggle_files(), shown(false, true));
+    }
+
+    #[test]
+    fn some_pane_is_always_visible_from_any_state() {
+        for files in [true, false] {
+            for terminal in [true, false] {
+                for next in [
+                    shown(files, terminal).toggle_files(),
+                    shown(files, terminal).toggle_terminal(),
+                    shown(files, terminal).toggle_files().toggle_terminal(),
+                    shown(files, terminal).toggle_terminal().toggle_files(),
+                ] {
+                    assert!(
+                        next.files || next.terminal,
+                        "both panes ended up hidden: {next:?}"
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -452,8 +671,10 @@ impl Render for Root {
                         .child(SharedString::from(error)),
                 )
             })
-            .child(files)
-            .child(terminal)
+            // With the terminal hidden there is no header to click, so the file
+            // pane grows one of its own along the top (see `render_files`).
+            .when(self.show_files, |this| this.child(files))
+            .when(self.show_terminal, |this| this.child(terminal))
     }
 }
 
