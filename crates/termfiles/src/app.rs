@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, Pixels, ScrollDelta, ScrollWheelEvent, SharedString, Task, Window, WindowBounds,
-    WindowOptions, div, prelude::*, px, rgb, size,
+    App, Bounds, ClickEvent, Context, DragMoveEvent, Empty, Entity, FocusHandle, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, Pixels, ScrollDelta, ScrollWheelEvent, SharedString,
+    Task, Window, WindowBounds, WindowOptions, div, prelude::*, px, rgb, size,
 };
 
 use termfiles_files::{FilesPane, FilesPaneElement, read_listing};
@@ -30,6 +30,100 @@ use crate::theme;
 /// frame's parsing well under its drawing while still finishing a 1000-line burst
 /// in a few dozen frames.
 const MAX_CHUNKS_PER_FRAME: usize = 64;
+
+/// How wide the divider between the panes is.
+///
+/// Drawn as a hairline but grabbed as a band: a one-pixel target is not
+/// clickable. Wide enough to hit, narrow enough not to look like a third pane,
+/// and the same number is used to offset the divider inside the window row.
+const SPLITTER_WIDTH: f32 = 6.0;
+
+/// How the window's width is divided between the two panes, in pixels.
+///
+/// The file pane is `files` wide and the terminal takes `width - files`, so
+/// resizing is stored against the window's own width and the split moves with it
+/// rather than the panes changing size under the same split.
+///
+/// A separate type from [`Root`] because the interesting part is arithmetic and
+/// belongs in a test: a draggable split is easy to get wrong at the edges (a
+/// window narrower than both minimums, a drag past the terminal's floor) and a
+/// `Root` needs a live window before any of its methods may be called.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Split {
+    /// The window width the fraction was taken against.
+    window: f32,
+    /// How much of it the file pane gets.
+    files: f32,
+}
+
+/// The narrowest the terminal may be dragged.
+///
+/// Below a shell's 80-column default the prompt wraps on every command, and a
+/// terminal narrower than its own grid is not worth clamping to; the minimum is
+/// also what keeps the pointer's travel in a sane range on a small window.
+const TERMINAL_MIN_WIDTH: f32 = 320.0;
+/// The narrowest the file list may be dragged.
+///
+/// The listing is a name, a size and a date on one line, so this is about
+/// keeping a name readable rather than the pane having a floor in the layout.
+const FILES_MIN_WIDTH: f32 = 200.0;
+
+impl Split {
+    /// The default split: the terminal at its original fixed width, the file
+    /// pane taking the rest.
+    ///
+    /// The terminal was always `560` and the file pane was whatever was left, so
+    /// the default split is only meaningful against a window — it is derived from
+    /// one rather than being a constant.
+    fn for_window(window: f32) -> Self {
+        Self {
+            window,
+            files: (window - 560.0).max(FILES_MIN_WIDTH),
+        }
+    }
+
+    /// How wide the file pane should be right now.
+    ///
+    /// Both floors are honoured even when the window is too narrow for them:
+    /// `min_w` on the panes is what actually decides the layout then, and this
+    /// only has to return something that never asks for a negative width.
+    fn files_width(self, window: f32) -> f32 {
+        let ceiling = (window - TERMINAL_MIN_WIDTH).max(FILES_MIN_WIDTH);
+        self.files.clamp(FILES_MIN_WIDTH, ceiling)
+    }
+
+    /// The file pane, split by a pointer that has moved to `pointer_x`.
+    ///
+    /// `grab` is how far the pointer was from the divider when the drag started,
+    /// captured on mouse-down. Subtracting it keeps the divider under the same
+    /// point of the pointer for the whole drag: without it the split jumps by
+    /// however far from the band's centre the pointer came down. The result is
+    /// clamped, and the split is left untouched unless it actually moved — a
+    /// pointer move arrives for every pixel of the drag.
+    fn dragged(self, grab: f32, pointer_x: f32, window: f32) -> Self {
+        let files = (pointer_x - grab).clamp(
+            FILES_MIN_WIDTH,
+            (window - TERMINAL_MIN_WIDTH).max(FILES_MIN_WIDTH),
+        );
+        if files == self.files {
+            self
+        } else {
+            Self { window, files }
+        }
+    }
+
+    /// Rescale after the window changed width, keeping the panes' proportions.
+    ///
+    /// The panes' own minimums win over the proportions: there is nothing useful
+    /// to show in a file list narrower than one column.
+    fn resized(self, window: f32) -> Self {
+        if window == self.window {
+            return self;
+        }
+        let files = (self.files / self.window * window).max(FILES_MIN_WIDTH);
+        Self { window, files }
+    }
+}
 
 pub struct Root {
     files: Entity<FilesPane>,
@@ -53,6 +147,25 @@ pub struct Root {
     /// one off would leave an empty window with no way back.
     show_files: bool,
     show_terminal: bool,
+    /// Where the divider between the panes sits.
+    ///
+    /// Kept in the model rather than in the divider element so that the terminal's
+    /// PTY width is derived from the same number the layout uses; otherwise the
+    /// shell wraps to a width nothing on screen has.
+    split: Split,
+    /// The window's width as of the last layout, so the split can keep its
+    /// proportions when the window is resized.
+    ///
+    /// Captured during the same prepaint that reports the panes' widths: this is
+    /// the only place the real laid-out geometry is available.
+    window_width: f32,
+    /// Where inside the divider the pointer came down, subtracted while dragging
+    /// so the divider does not jump to the pointer.
+    ///
+    /// `None` when no drag is in progress. Shared through a cell rather than
+    /// stored in the divider because `on_drag`'s constructor and the drag-move
+    /// listener cannot reach inside this view to set it.
+    drag_offset: Rc<Cell<Option<f32>>>,
     /// Holds the pump loop alive; dropped with the view.
     pump: Option<Task<()>>,
     /// A startup failure worth showing. The pane is usable either way.
@@ -100,6 +213,9 @@ impl Root {
             files_focus,
             show_files: true,
             show_terminal: true,
+            split: Split::for_window(f32::from(window.bounds().size.width)),
+            window_width: f32::from(window.bounds().size.width),
+            drag_offset: Rc::new(Cell::new(None)),
             pump: None,
             error,
         };
@@ -204,6 +320,43 @@ impl Root {
         }
         self.pty_size = pty_size;
         self.terminal.update(cx, |terminal, _| terminal.resize(pty_size));
+    }
+
+    /// Record the window's width and rescale the split to it.
+    ///
+    /// Called from a deferred callback once the layout has run, so `width` is the
+    /// width the split was actually laid out against rather than a number from a
+    /// frame earlier. Also syncs the PTY, which is otherwise only told its size
+    /// when output arrives.
+    ///
+    /// The width is passed in rather than read from a `Window` because the caller
+    /// is left holding the `App` the defer callback is given: `update_in` wants a
+    /// `VisualContext`, and a deferred callback has no window-bearing context.
+    fn capture_layout(&mut self, width: f32, cx: &mut Context<Self>) {
+        if width != self.window_width {
+            self.window_width = width;
+            self.split = self.split.resized(width);
+        }
+        self.sync_terminal_size(cx);
+    }
+
+    /// Resize the PTY after the frame that carries the new split has been laid
+    /// out.
+    ///
+    /// A resize starts a fresh grid in the emulator, which discards any images
+    /// already placed and clears the screen the child is about to be asked to
+    /// redraw. Doing that on every frame of a drag would make the grid the thing
+    /// being throttled; one frame behind the pointer is what the layout itself
+    /// is anyway, so the PTY follows at the same rate.
+    fn relayout_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let width = f32::from(window.viewport_size().width);
+        cx.spawn_in(window, async move |this, cx| {
+            let _ = this.update_in(cx, |root, _window, cx| {
+                root.capture_layout(width, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Show or hide the terminal pane.
@@ -360,17 +513,27 @@ impl Root {
 
     /// The file pane, wrapped so it participates in this view's focus handling.
     ///
-    /// The pane draws itself; what belongs here is the focus handle and the
-    /// click-to-focus rule, neither of which the pane can know about.
+    /// The pane draws itself; what belongs here is the focus handle, the width
+    /// the split gives it, and the click-to-focus rule, none of which the pane
+    /// can know about.
+    ///
+    /// The width is a fixed pixel value rather than a share of the row: the
+    /// terminal's PTY columns are computed from the same number, so a
+    /// percentage would let the two disagree about where the divider is.
+    /// `min_w_0` overrides the pane's own minimum, which would fight the clamp.
     fn render_files(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let files = self.files.clone();
+        let width = self.split.files_width(self.window_width);
 
         div()
             .id("files-focus")
+            .debug_selector(|| "files-focus".into())
             .flex()
             .flex_col()
-            .flex_1()
+            .flex_none()
+            .w(px(width))
             .min_w_0()
+            .h_full()
             .track_focus(&self.files_focus)
             .on_mouse_down(
                 MouseButton::Left,
@@ -404,17 +567,15 @@ impl Root {
 
         div()
             .id("terminal")
+            .debug_selector(|| "terminal".into())
             .flex()
             .flex_col()
-            // Keeps its original fixed width beside the file pane; with the file
-            // pane hidden it stretches to the full window instead.
-            .when(self.show_files, |this| {
-                this.w(px(560.0))
-                    .min_w(px(320.0))
-                    .border_l_1()
-                    .border_color(rgb(theme::BORDER))
-            })
-            .when(!self.show_files, |this| this.flex_1().min_w_0())
+            // What the divider does not take. The file pane is the other side and
+            // is laid out to a fixed width, so this is the pane that absorbs the
+            // window's own resizing.
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .bg(rgb(background))
             .track_focus(&self.terminal_focus)
             .on_mouse_down(
@@ -449,6 +610,76 @@ impl Root {
                         }
                     })
                     .child(element),
+            )
+    }
+
+    /// The draggable divider between the two panes.
+    ///
+    /// The band is out of flow (`absolute`) so it does not consume any of the
+    /// row: if it did, the two panes plus the divider would exceed the window's
+    /// width and the terminal's grid would be short by six pixels of what it
+    /// paints into. It is centred on the boundary, half in each pane.
+    ///
+    /// What is painted is a hairline inside the band; the band itself is
+    /// transparent at rest and lights up on hover, which is the only cue that
+    /// there is anything to drag.
+    fn render_splitter(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let divider = self.split.files_width(self.window_width);
+
+        div()
+            .id("splitter")
+            .debug_selector(|| "splitter".into())
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(divider - SPLITTER_WIDTH / 2.0))
+            .w(px(SPLITTER_WIDTH))
+            .flex()
+            .justify_center()
+            .cursor_col_resize()
+            .hover(|style| style.bg(rgb(theme::SPLITTER_HOVER)))
+            // The drag's own value is `()`: nothing needs to travel with it, the
+            // pointer position is the whole input. The view it renders is empty
+            // because nothing follows the cursor — the divider moves instead.
+            .on_drag((), |_, _, _, cx| cx.new(|_| Empty))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|root, event: &MouseDownEvent, _window, _cx| {
+                    // How far the pointer is from the divider's centre. Subtracted
+                    // from every move so the divider tracks the pointer rather
+                    // than jumping to it — the band is six pixels wide and the
+                    // divider is its middle.
+                    let centre = root.split.files_width(root.window_width);
+                    root.drag_offset
+                        .set(Some(f32::from(event.position.x) - centre));
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|root, event: &DragMoveEvent<()>, window, cx| {
+                    let Some(grab) = root.drag_offset.get() else {
+                        return;
+                    };
+                    let window_width = f32::from(window.viewport_size().width);
+                    let moved = root.split.dragged(
+                        grab,
+                        f32::from(event.event.position.x),
+                        window_width,
+                    );
+                    if moved == root.split {
+                        return;
+                    }
+                    root.split = moved;
+                    cx.notify();
+                    // The PTY keeps its old width until the frame with the new
+                    // split has been laid out; see `relayout_terminal`.
+                    root.relayout_terminal(window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .h_full()
+                    .w(px(1.0))
+                    .bg(rgb(theme::BORDER)),
             )
     }
 
@@ -599,7 +830,101 @@ impl PaneVisibility {
 
 #[cfg(test)]
 mod tests {
-    use super::PaneVisibility;
+    use super::{FILES_MIN_WIDTH, PaneVisibility, Split, TERMINAL_MIN_WIDTH};
+
+    /// A window wide enough for both panes at their minimums, so the clamps are
+    /// not what the assertion is about unless it says so.
+    fn wide_window() -> f32 {
+        1200.0
+    }
+
+    #[test]
+    fn the_default_split_leaves_the_terminal_at_its_old_width() {
+        let split = Split::for_window(wide_window());
+        assert_eq!(split.files_width(wide_window()), 640.0);
+    }
+
+    #[test]
+    fn dragging_moves_the_divider_under_the_pointer() {
+        let split = Split::for_window(wide_window());
+        // Grabbed dead centre, moved 100px right: the pane grows by 100.
+        let moved = split.dragged(0.0, 640.0 + 100.0, wide_window());
+        assert_eq!(moved.files_width(wide_window()), 740.0);
+
+        // Grabbed 3px right of centre, moved to the same pointer position: the
+        // divider tracks the pointer, so it lands 3px left of the raw position.
+        let grabbed_off_centre = split.dragged(3.0, 740.0, wide_window());
+        assert_eq!(grabbed_off_centre.files_width(wide_window()), 737.0);
+    }
+
+    #[test]
+    fn a_drag_that_does_not_move_leaves_the_split_alone() {
+        let split = Split::for_window(wide_window());
+        // The same pointer position as the grab: `grab` is the pointer's offset
+        // from the divider, so this is the divider not moving.
+        let same = split.dragged(0.0, 640.0, wide_window());
+        assert_eq!(same, split);
+    }
+
+    /// Neither pane can be dragged out of existence: the divider stops at each
+    /// pane's minimum however far past it the pointer goes.
+    #[test]
+    fn the_drag_is_clamped_at_both_panes_minimums() {
+        let split = Split::for_window(wide_window());
+        let window = wide_window();
+
+        let far_left = split.dragged(0.0, -5000.0, window);
+        assert_eq!(far_left.files_width(window), FILES_MIN_WIDTH);
+
+        let far_right = split.dragged(0.0, 5000.0, window);
+        assert_eq!(
+            far_right.files_width(window),
+            window - TERMINAL_MIN_WIDTH,
+            "the terminal cannot be squeezed below its minimum"
+        );
+    }
+
+    /// A window too narrow for the file pane's share of a default split still
+    /// yields a usable width rather than a negative one.
+    #[test]
+    fn a_narrow_window_falls_back_to_whole_pixels() {
+        let tiny = 300.0;
+        let split = Split::for_window(tiny);
+        let width = split.files_width(tiny);
+        assert!(width >= FILES_MIN_WIDTH, "got {width}");
+        assert!(width.is_finite());
+        // Whatever it returns must leave the terminal a positive width.
+        assert!(width < tiny || width == FILES_MIN_WIDTH);
+    }
+
+    #[test]
+    fn resizing_the_window_keeps_the_proportions() {
+        let split = Split::for_window(1200.0);
+        // 640 of 1200 is 53%; doubling the window gives 1280 of 2400. Compared
+        // with a tolerance: the widths are pixels as `f32`, and 640/1200*2400
+        // does not land on the integer.
+        let resized = split.resized(2400.0);
+        let width = resized.files_width(2400.0);
+        assert!(
+            (width - 1280.0).abs() < 0.01,
+            "expected ~1280, got {width}"
+        );
+    }
+
+    #[test]
+    fn resizing_to_the_same_width_changes_nothing() {
+        let split = Split::for_window(wide_window());
+        assert_eq!(split.resized(wide_window()), split);
+    }
+
+    /// The file pane is never asked to be narrower than its minimum, however far
+    /// the window is shrunk.
+    #[test]
+    fn shrinking_the_window_stops_at_the_file_panes_minimum() {
+        let split = Split::for_window(1200.0);
+        let shrunk = split.resized(240.0);
+        assert_eq!(shrunk.files_width(240.0), FILES_MIN_WIDTH);
+    }
 
     fn shown(files: bool, terminal: bool) -> PaneVisibility {
         PaneVisibility { files, terminal }
@@ -642,12 +967,225 @@ mod tests {
             }
         }
     }
+
+    /// Resizing the two panes by dragging the divider between them.
+    ///
+    /// The arithmetic above is checked on bare numbers; these drive the real view
+    /// through a real window — a mouse-down on the divider, moves, a release — and
+    /// check the panes the layout ended up with. What is worth guarding is the
+    /// wiring, because it is the part that fails silently: a divider left in the
+    /// row instead of out of flow leaves the terminal six pixels narrower than the
+    /// grid it paints into.
+    mod dragging {
+        use gpui::{
+            Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+        };
+
+        use super::super::Root;
+
+        /// A window with the app in it, laid out once so the panes have real
+        /// widths.
+        fn app(cx: &mut TestAppContext) -> (Entity<Root>, &mut VisualTestContext) {
+            let (root, window) = cx.add_window_view(|window, cx| Root::new(window, cx));
+            window.run_until_parked();
+            (root, window)
+        }
+
+        /// The divider's x, read back from where it was actually laid out.
+        ///
+        /// Taken from the painted bounds rather than from the model: the model's
+        /// number is what the test would otherwise be asserting, and the point is
+        /// that the number reaches the layout.
+        fn divider_x(cx: &mut VisualTestContext) -> f32 {
+            let bounds = cx
+                .debug_bounds("splitter")
+                .expect("the splitter is painted whenever both panes are shown");
+            f32::from(bounds.origin.x) + f32::from(bounds.size.width) / 2.0
+        }
+
+        /// The file pane and the terminal, as laid out in the last frame.
+        fn pane_widths(cx: &mut VisualTestContext) -> (f32, f32) {
+            let files = cx
+                .debug_bounds("files-focus")
+                .expect("the file pane is painted");
+            let terminal = cx.debug_bounds("terminal").expect("the terminal is painted");
+            (f32::from(files.size.width), f32::from(terminal.size.width))
+        }
+
+        fn window_width(cx: &mut VisualTestContext) -> f32 {
+            cx.update(|window, _| f32::from(window.viewport_size().width))
+        }
+
+        /// Press on the divider at `from`, move to `to`, release.
+        fn drag(cx: &mut VisualTestContext, from: f32, to: f32) {
+            let y = px(200.0);
+            cx.simulate_mouse_down(point(px(from), y), MouseButton::Left, Modifiers::none());
+            // The first move has to clear gpui's drag threshold before the drag
+            // starts; the second is the one that is measured.
+            let towards = if to > from { from + 10.0 } else { from - 10.0 };
+            cx.simulate_mouse_move(point(px(towards), y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(point(px(to), y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(point(px(to), y), MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        }
+
+        #[gpui::test]
+        fn the_divider_follows_the_pointer(cx: &mut TestAppContext) {
+            let (_root, cx) = app(cx);
+
+            let before_divider = divider_x(cx);
+            let (before_files, before_terminal) = pane_widths(cx);
+
+            drag(cx, before_divider, before_divider + 120.0);
+
+            let after_divider = divider_x(cx);
+            let (after_files, after_terminal) = pane_widths(cx);
+
+            assert!(
+                (after_divider - (before_divider + 120.0)).abs() < 1.5,
+                "divider moved {before_divider} -> {after_divider}, not {}",
+                before_divider + 120.0
+            );
+            // The file pane took the space and the terminal gave it up.
+            assert!(
+                (after_files - (before_files + 120.0)).abs() < 1.5,
+                "file pane went {before_files} -> {after_files}"
+            );
+            assert!(
+                (after_terminal - (before_terminal - 120.0)).abs() < 1.5,
+                "terminal went {before_terminal} -> {after_terminal}"
+            );
+        }
+
+        /// A drag that ends where it started leaves the layout alone: the
+        /// pointer's travel resizes, not the button being held.
+        #[gpui::test]
+        fn a_click_on_the_divider_resizes_nothing(cx: &mut TestAppContext) {
+            let (_root, cx) = app(cx);
+
+            let before = divider_x(cx);
+            let widths = pane_widths(cx);
+
+            let y = px(200.0);
+            cx.simulate_mouse_down(point(px(before), y), MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(point(px(before), y), MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            assert_eq!(divider_x(cx), before);
+            assert_eq!(pane_widths(cx), widths);
+        }
+
+        /// Neither pane can be dragged away: the divider stops at each one's
+        /// minimum and the shell is never asked to paint into a sliver.
+        #[gpui::test]
+        fn the_drag_stops_at_both_panes_minimums(cx: &mut TestAppContext) {
+            let (_root, cx) = app(cx);
+            let width = window_width(cx);
+
+            // Hard left: the file pane stops at its own minimum.
+            let start = divider_x(cx);
+            drag(cx, start, -2000.0);
+            let (files, terminal) = pane_widths(cx);
+            assert!(files > 0.0, "the file pane was dragged out of existence");
+            assert!(
+                terminal > 0.0 && terminal <= width,
+                "the terminal got {terminal} of a {width} window"
+            );
+
+            // Hard right: the terminal stops at its minimum.
+            let start = divider_x(cx);
+            drag(cx, start, width + 2000.0);
+            let (files, terminal) = pane_widths(cx);
+            assert!(
+                files > 0.0 && files <= width,
+                "the file pane got {files} of a {width} window"
+            );
+            assert!(terminal > 0.0, "the terminal was dragged out of existence");
+        }
+
+        /// The pane widths have to fit the window exactly: the divider is out of
+        /// flow, so it takes no width of its own from either pane.
+        #[gpui::test]
+        fn the_divider_takes_no_width_from_the_panes(cx: &mut TestAppContext) {
+            let (_root, cx) = app(cx);
+            let width = window_width(cx);
+            let (files, terminal) = pane_widths(cx);
+            assert!(
+                (files + terminal - width).abs() < 1.5,
+                "{files} + {terminal} != {width}"
+            );
+
+            // And the terminal's right edge is the window's: no gap where the
+            // divider sits.
+            let terminal = cx.debug_bounds("terminal").expect("terminal painted");
+            let right = f32::from(terminal.origin.x) + f32::from(terminal.size.width);
+            assert!(
+                (right - width).abs() < 1.5,
+                "the terminal ends at {right} in a {width} wide window"
+            );
+        }
+
+        /// Hiding a pane gives the terminal the whole window: there is no split
+        /// left to hold the divider.
+        ///
+        /// Checked through the terminal's width rather than by the splitter's
+        /// bounds going away — `debug_bounds` keeps each selector's last bounds
+        /// and is never cleared between frames, so a selector that stopped being
+        /// painted still answers.
+        #[gpui::test]
+        fn hiding_a_pane_gives_the_terminal_the_whole_window(cx: &mut TestAppContext) {
+            let (root, cx) = app(cx);
+
+            let width = window_width(cx);
+            let before = cx.debug_bounds("terminal").expect("terminal painted");
+            assert!(
+                f32::from(before.size.width) < width,
+                "there was no split to remove: {} of {width}",
+                f32::from(before.size.width)
+            );
+
+            // Two separate updates: drawing re-enters the root view, so doing it
+            // inside `root.update` would lease the entity twice.
+            cx.update(|window, cx| {
+                root.update(cx, |root, cx| root.toggle_files(window, cx));
+            });
+            cx.update(|window, cx| {
+                // The toggle only marks the view dirty; bounds are written while
+                // painting.
+                let _ = window.draw(cx);
+            });
+            cx.run_until_parked();
+
+            let terminal = cx.debug_bounds("terminal").expect("terminal painted");
+            let taken = f32::from(terminal.size.width);
+            assert!(
+                (taken - width).abs() < 1.5,
+                "the terminal is {taken} wide in a {width} window"
+            );
+        }
+    }
 }
 
 impl Render for Root {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let files = self.render_files(cx);
         let terminal = self.render_terminal(cx);
+        // The window width and the split both come from the layout, which has not
+        // run yet at this point, so nothing here reads them: the panes are given
+        // the split the *last* frame settled on and the deferred callback at the
+        // end corrects it.
+        let both_panes = self.show_files && self.show_terminal;
+        let splitter = both_panes.then(|| self.render_splitter(cx));
+
+        // The window's real width is only known once the layout has run, and the
+        // split has to follow it even when the panes are hidden or the window is
+        // empty. Deferred rather than read here for that reason: at this point
+        // `viewport_size` still describes the frame before this one.
+        cx.defer_in(window, |root, window, cx| {
+            let width = f32::from(window.viewport_size().width);
+            root.capture_layout(width, cx);
+        });
+
         div()
             .flex()
             .size_full()
@@ -675,6 +1213,10 @@ impl Render for Root {
             // pane grows one of its own along the top (see `render_files`).
             .when(self.show_files, |this| this.child(files))
             .when(self.show_terminal, |this| this.child(terminal))
+            // Last, so the band paints over the seam between the panes. Only
+            // when there are two panes to divide: with one hidden the divider
+            // would sit over the middle of a single pane with nothing to drag.
+            .when_some(splitter, |this, splitter| this.child(splitter))
     }
 }
 

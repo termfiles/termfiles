@@ -19,3 +19,8 @@ pub const TEXT_MUTED: u32 = 0x7d8899;
 pub const EXEC: u32 = 0x9ece6a;
 /// Background of a pane toggle that is on.
 pub const TOGGLE_ON: u32 = 0x1f2f46;
+/// The divider between panes, while the pointer is on it.
+///
+/// The band is invisible at rest (only its hairline shows) and lights up when
+/// the pointer is over it, which is the only cue that it can be dragged.
+pub const SPLITTER_HOVER: u32 = 0x2f3947;
