@@ -322,41 +322,25 @@ impl Root {
         self.terminal.update(cx, |terminal, _| terminal.resize(pty_size));
     }
 
-    /// Record the window's width and rescale the split to it.
+    /// Bring the split in line with the window's current width.
     ///
-    /// Called from a deferred callback once the layout has run, so `width` is the
-    /// width the split was actually laid out against rather than a number from a
-    /// frame earlier. Also syncs the PTY, which is otherwise only told its size
-    /// when output arrives.
-    ///
-    /// The width is passed in rather than read from a `Window` because the caller
-    /// is left holding the `App` the defer callback is given: `update_in` wants a
-    /// `VisualContext`, and a deferred callback has no window-bearing context.
-    fn capture_layout(&mut self, width: f32, cx: &mut Context<Self>) {
+    /// A no-op unless the width changed, so it is safe to call every frame.
+    fn sync_window_width(&mut self, width: f32) {
         if width != self.window_width {
             self.window_width = width;
             self.split = self.split.resized(width);
         }
-        self.sync_terminal_size(cx);
     }
 
-    /// Resize the PTY after the frame that carries the new split has been laid
-    /// out.
+    /// After the layout: read the terminal's laid-out area and resize the PTY.
     ///
-    /// A resize starts a fresh grid in the emulator, which discards any images
-    /// already placed and clears the screen the child is about to be asked to
-    /// redraw. Doing that on every frame of a drag would make the grid the thing
-    /// being throttled; one frame behind the pointer is what the layout itself
-    /// is anyway, so the PTY follows at the same rate.
-    fn relayout_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let width = f32::from(window.viewport_size().width);
-        cx.spawn_in(window, async move |this, cx| {
-            let _ = this.update_in(cx, |root, _window, cx| {
-                root.capture_layout(width, cx);
-                cx.notify();
-            });
-        })
-        .detach();
+    /// Runs every frame from a deferred callback, because a resize is the only
+    /// moment the PTY's grid changes and the area it is derived from is not known
+    /// until the layout has run. `sync_terminal_size` is a no-op when the grid is
+    /// unchanged, so the cost of asking every frame is one comparison.
+    fn capture_layout(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.sync_window_width(f32::from(window.viewport_size().width));
+        self.sync_terminal_size(cx);
     }
 
     /// Show or hide the terminal pane.
@@ -669,10 +653,11 @@ impl Root {
                         return;
                     }
                     root.split = moved;
+                    // The PTY is left to the deferred callback: it resizes once
+                    // the new split has been laid out, which is one frame later
+                    // and keeps a resize — which restarts the emulator's grid —
+                    // off every frame of the drag.
                     cx.notify();
-                    // The PTY keeps its old width until the frame with the new
-                    // split has been laid out; see `relayout_terminal`.
-                    root.relayout_terminal(window, cx);
                 }),
             )
             .child(
@@ -1127,11 +1112,6 @@ mod tests {
 
         /// Hiding a pane gives the terminal the whole window: there is no split
         /// left to hold the divider.
-        ///
-        /// Checked through the terminal's width rather than by the splitter's
-        /// bounds going away — `debug_bounds` keeps each selector's last bounds
-        /// and is never cleared between frames, so a selector that stopped being
-        /// painted still answers.
         #[gpui::test]
         fn hiding_a_pane_gives_the_terminal_the_whole_window(cx: &mut TestAppContext) {
             let (root, cx) = app(cx);
@@ -1163,28 +1143,112 @@ mod tests {
                 "the terminal is {taken} wide in a {width} window"
             );
         }
+
+        /// The split is recomputed from the window's width on every frame, so a
+        /// stored width that is a frame out of date cannot be drawn.
+        ///
+        /// This is the resize lag: the window's new size arrives together with the
+        /// frame that draws it, while anything scheduled for after that frame (the
+        /// PTY sync) runs later still. Reading the width in `render` is what makes
+        /// the frame itself correct instead of waiting for the flush.
+        #[gpui::test]
+        fn a_stale_split_is_corrected_by_the_frame_that_draws_it(cx: &mut TestAppContext) {
+            let (root, cx) = app(cx);
+            let width = window_width(cx);
+            let share = {
+                let (files, terminal) = pane_widths(cx);
+                files / (files + terminal)
+            };
+            // Drain anything already scheduled, so the only thing that can correct
+            // the split is the frame being drawn. Otherwise a callback left over
+            // from a previous frame would be flushed first and make this pass
+            // whether or not `render` reads the width.
+            cx.run_until_parked();
+
+            // Put the model a frame behind, the way a window resize used to leave
+            // it: the split scaled to a window width that is no longer the real one.
+            root.update(cx, |root, cx| {
+                let stale = width - 300.0;
+                root.window_width = stale;
+                root.split = root.split.resized(stale);
+                cx.notify();
+            });
+
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+
+            let (files, terminal) = pane_widths(cx);
+            assert!(
+                (files + terminal - width).abs() < 1.5,
+                "{files} + {terminal} != {width}"
+            );
+            assert!(
+                (files / width - share).abs() < 0.02,
+                "the frame drew the stale split: {files} of {width}, wanted the \
+                 {share} share"
+            );
+        }
+
+        /// The window's own resize moves the divider with it, in the frame the
+        /// resize caused.
+        ///
+        /// Only one frame is drawn after the resize: a corrected *later* frame is
+        /// exactly the fault being guarded against — the divider sitting at its
+        /// old position (the panes keeping their absolute widths instead of their
+        /// proportions) until something else forces a repaint.
+        #[gpui::test]
+        fn resizing_the_window_keeps_the_divider_with_it(cx: &mut TestAppContext) {
+            let (_root, cx) = app(cx);
+
+            let (before_files, before_terminal) = pane_widths(cx);
+            let before_width = before_files + before_terminal;
+            let share = before_files / before_width;
+
+            cx.simulate_resize(gpui::size(px(before_width + 400.0), px(1000.0)));
+            // Exactly one frame, the one the resize asked for. No
+            // `run_until_parked`: that would draw as many frames as it takes to
+            // settle and hide a one-frame lag.
+            cx.update(|window, cx| {
+                let _ = window.draw(cx);
+            });
+
+            let (files, terminal) = pane_widths(cx);
+            let width = window_width(cx);
+            assert!(
+                (width - (before_width + 400.0)).abs() < 1.5,
+                "the window did not resize: {width}"
+            );
+            assert!(
+                (files / width - share).abs() < 0.02,
+                "the divider did not keep its share on the resize frame: {files} of \
+                 {width}, wanted {before_files} of {before_width}"
+            );
+            assert!(
+                (files + terminal - width).abs() < 1.5,
+                "{files} + {terminal} != {width}"
+            );
+        }
     }
 }
 
 impl Render for Root {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The split is read from the window's own width here rather than left to
+        // the deferred callback: the callback runs in the effect flush, and a
+        // window resize can be rendered before that, which would draw the panes
+        // at their old widths for one frame — the divider visibly lagging behind
+        // the window it is supposed to move with. Reading it up front makes the
+        // frame correct whenever it happens; the deferred callback then only has
+        // the PTY left to sync, which needs the layout that has just run.
+        self.sync_window_width(f32::from(window.viewport_size().width));
+
         let files = self.render_files(cx);
         let terminal = self.render_terminal(cx);
-        // The window width and the split both come from the layout, which has not
-        // run yet at this point, so nothing here reads them: the panes are given
-        // the split the *last* frame settled on and the deferred callback at the
-        // end corrects it.
         let both_panes = self.show_files && self.show_terminal;
         let splitter = both_panes.then(|| self.render_splitter(cx));
 
-        // The window's real width is only known once the layout has run, and the
-        // split has to follow it even when the panes are hidden or the window is
-        // empty. Deferred rather than read here for that reason: at this point
-        // `viewport_size` still describes the frame before this one.
-        cx.defer_in(window, |root, window, cx| {
-            let width = f32::from(window.viewport_size().width);
-            root.capture_layout(width, cx);
-        });
+        cx.defer_in(window, |root, window, cx| root.capture_layout(window, cx));
 
         div()
             .flex()
