@@ -197,7 +197,7 @@ impl Root {
 
         let terminal_focus = cx.focus_handle();
         let files_focus = cx.focus_handle();
-        terminal_focus.focus(window);
+        terminal_focus.focus(window, cx);
 
         let files = cx.new(|_cx| FilesPane::new(cwd));
         let terminal = cx.new(|_cx| terminal);
@@ -223,7 +223,10 @@ impl Root {
         // come back through the pane's notification before this view repaints.
         cx.observe(&files, |_, _, cx| cx.notify()).detach();
         root.reload_files(cx);
-        root.start_pump(window, cx);
+        // The pump is not started here: it is a background read loop over the
+        // PTY, and a view that spawns one at construction cannot be built under
+        // a test scheduler that forbids side threads. `open` starts it right
+        // after construction instead.
         root
     }
 
@@ -380,9 +383,9 @@ impl Root {
     /// shown, which matches the pane order.
     fn refocus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.show_terminal {
-            self.terminal_focus.focus(window);
+            self.terminal_focus.focus(window, cx);
         } else if self.show_files {
-            self.files_focus.focus(window);
+            self.files_focus.focus(window, cx);
         }
         // The grid is laid out from scratch after a toggle, so the PTY has to be
         // told its new size once that has happened. Waiting for the next frame
@@ -473,9 +476,9 @@ impl Root {
             "home" => self.go_home(cx),
             "tab" => {
                 if self.files_focus.is_focused(window) {
-                    self.terminal_focus.focus(window);
+                    self.terminal_focus.focus(window, cx);
                 } else {
-                    self.files_focus.focus(window);
+                    self.files_focus.focus(window, cx);
                 }
             }
             _ => return,
@@ -522,7 +525,7 @@ impl Root {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseDownEvent, window, cx| {
-                    root.files_focus.focus(window);
+                    root.files_focus.focus(window, cx);
                     cx.notify();
                 }),
             )
@@ -565,7 +568,7 @@ impl Root {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|root, _: &MouseDownEvent, window, cx| {
-                    root.terminal_focus.focus(window);
+                    root.terminal_focus.focus(window, cx);
                     cx.notify();
                 }),
             )
@@ -1298,7 +1301,15 @@ pub fn open(cx: &mut App) {
             app_id: Some("termfiles".into()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Root::new(window, cx)),
+        |window, cx| {
+            cx.new(|cx| {
+                let mut root = Root::new(window, cx);
+                // Start the PTY read loop. It is kept out of `Root::new` so the
+                // view can be constructed under a test scheduler; see there.
+                root.start_pump(window, cx);
+                root
+            })
+        },
     )
     .expect("failed to open window");
     cx.activate(true);

@@ -6,7 +6,22 @@ members = ["crates/termfiles", "crates/termfiles-files", "crates/termfiles-termi
 edition = "2024"
 
 [workspace.dependencies]
-gpui = "0.2.2"
+# The UI framework. This is longbridge's `gpui-pre`, a re-publish of Zed's gpui
+# (`gpui@279fe07`-era) whose API gpui-kit is built against — the crates.io `gpui`
+# and `gpui-pre` are different crates, and gpui-kit's dock needs the latter. The
+# key stays `gpui` so every `use gpui::…` and `gpui.workspace = true` in the
+# workspace is untouched; only the package behind it changed.
+# Bump `gpui-pre` and `gpui-kit` together: gpui-kit pins its gpui exactly.
+gpui = { package = "gpui-pre", version = "=0.3.8" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.8", features = [
+  "font-kit",
+  "wayland",
+  "x11",
+  "runtime_shaders",
+] }
+# The dock, the panels and the widgets. Its `component` layer is what the dock
+# renders through, so the feature is on by default and used.
+gpui-kit = "=0.7.1"
 anyhow = "1"
 log = "0.4"
 

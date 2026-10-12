@@ -86,7 +86,7 @@ fn spawn(cx: &mut TestAppContext) -> (Entity<TerminalPane>, gpui::AnyWindowHandl
             pane,
             focus: {
                 let focus = cx.focus_handle();
-                focus.focus(window);
+                focus.focus(window, cx);
                 focus
             },
         }

@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{
     App, Bounds, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, Rgba, SharedString, Style, StrikethroughStyle, TextRun,
-    UnderlineStyle, Window, fill, point, px, relative, size,
+    IntoElement, LayoutId, Pixels, Point, Rgba, SharedString, Style, StrikethroughStyle, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
@@ -433,7 +433,16 @@ impl Element for TerminalElement {
         }
 
         for row in prepaint.lines.drain(..) {
-            if let Err(err) = row.line.paint(row.origin, self.metrics.line_height, window, cx) {
+            // `TextAlign::Left` + `None`: the caller positions every run, so the
+            // align/baseline-width arguments gpui-pre's `paint` grew are unused.
+            if let Err(err) = row.line.paint(
+                row.origin,
+                self.metrics.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            ) {
                 log::warn!("failed to paint terminal row: {err}");
             }
         }
@@ -445,11 +454,17 @@ impl Element for TerminalElement {
         // Clipped to the element: a placement whose top has scrolled off is
         // drawn at its true (possibly negative) origin, so the visible part stays
         // aligned with the text; anything past the pane edge is masked away
-        // rather than shrinking the image to the visible slice, which `paint_image`
-        // cannot express (it takes no source rectangle).
+        // rather than shrinking the image to the visible slice.
         window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
             for (quad, image) in prepaint.images.drain(..) {
+                // `bounds` and `image_bounds` are both `quad`: gpui-pre's
+                // `paint_image` takes the source rectangle as `bounds` (the part
+                // of the image to draw) and the destination as `image_bounds`.
+                // Source = destination means "the whole image, here", which is
+                // what the crates.io `gpui` 0.2.2 call meant; the content mask
+                // still trims a placement that hangs past the pane.
                 if let Err(err) = window.paint_image(
+                    quad,
                     quad,
                     gpui::Corners::all(px(0.0)),
                     image,

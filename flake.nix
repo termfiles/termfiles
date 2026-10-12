@@ -91,7 +91,11 @@
           packages =
             [custom-rust-bin zig]
             ++ gpuiLibs
-            ++ runtimeLibs;
+            ++ runtimeLibs
+            # gpui-pre 0.3.8 reaches fontconfig through `yeslogic-fontconfig-sys`,
+            # whose build script probes with pkg-config; the crates.io `gpui`
+            # 0.2.2 did not.
+            ++ [pkgs.pkg-config pkgs.fontconfig];
 
           ZIG = "${zig}/bin/zig";
 

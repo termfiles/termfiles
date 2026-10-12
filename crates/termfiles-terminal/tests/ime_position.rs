@@ -79,7 +79,7 @@ fn painted(cx: &mut TestAppContext) -> (Entity<TerminalPane>, VisualTestContext)
             pane,
             focus: {
                 let focus = cx.focus_handle();
-                focus.focus(window);
+                focus.focus(window, cx);
                 focus
             },
         }

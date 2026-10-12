@@ -111,7 +111,8 @@ impl RenderOnce for FilesPaneElement {
                     .collect::<Vec<_>>()
             },
         )
-        .track_scroll(pane.scroll.clone())
+        // gpui-pre's `track_scroll` borrows the handle rather than taking it.
+        .track_scroll(&pane.scroll)
         .h_full();
 
         div()

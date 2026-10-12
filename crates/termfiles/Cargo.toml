@@ -7,6 +7,7 @@ edition.workspace = true
 termfiles-files = { path = "../termfiles-files" }
 termfiles-terminal = { path = "../termfiles-terminal" }
 gpui.workspace = true
+gpui_platform.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"
@@ -15,4 +16,4 @@ env_logger = "0.11"
 # The resize tests drive the real view through a real window (a mouse-down on
 # the divider, moves, a release), which needs gpui's test app and its
 # `debug_bounds`. Nothing in the shipped binary does, so this is test-only.
-gpui = { version = "0.2.2", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
