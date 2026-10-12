@@ -1,11 +1,11 @@
 //! termfiles — a file manager with a terminal built into it.
 //!
-//! The window is two panes: a file listing and a shell, each one a self-contained
-//! crate ([`termfiles_files`], [`termfiles_terminal`]). This crate owns the
-//! window, the layout, and the keys that move between them.
+//! The panes are a file listing and one or more shells, each kind a
+//! self-contained crate ([`termfiles_files`], [`termfiles_terminal`]) that the
+//! dock arranges. This crate owns the window, the dock, and the keys.
 
 mod app;
-mod theme;
+mod panels;
 
 fn main() {
     env_logger::init();

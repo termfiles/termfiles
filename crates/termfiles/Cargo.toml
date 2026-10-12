@@ -8,6 +8,7 @@ termfiles-files = { path = "../termfiles-files" }
 termfiles-terminal = { path = "../termfiles-terminal" }
 gpui.workspace = true
 gpui_platform.workspace = true
+gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"

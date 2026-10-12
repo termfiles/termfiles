@@ -1,0 +1,621 @@
+//! The dockable panes, and the workspace that arranges them.
+//!
+//! Two panes are dockable, each thin on purpose — the pane crate draws the
+//! pixels and gpui-kit's dock decides where they go, so what lives here is only
+//! the seam between them:
+//!
+//! - [`TerminalPanel`] — a whole terminal: the shell, its screen, and the loop
+//!   that reads the shell's output. Several can be open at once, each with its
+//!   own child process.
+//! - [`FilesPanel`] — a directory listing.
+//!
+//! Both implement gpui-kit's [`Panel`], which is what lets the dock move them
+//! between docks, stack them into tabs, and split them.
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, Window, div, px,
+    rgb,
+};
+use gpui_kit::component::dock::{
+    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel as ComponentPanel, PanelEvent,
+    panel_handle,
+};
+use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
+use termfiles_terminal::metrics::CellMetrics;
+use termfiles_terminal::pane::TerminalPane;
+use termfiles_terminal::view::TerminalElement;
+use termfiles_terminal::{Size, TerminalStyle};
+
+/// How much output one frame may consume from a busy shell.
+///
+/// Bounded because the painter, not the parser, is what costs: draining the
+/// whole channel before each paint lets a fast producer make the amount to draw
+/// grow with the backlog, so the screen falls further behind with every frame.
+const MAX_CHUNKS_PER_FRAME: usize = 64;
+
+/// The grid a laid-out area implies.
+fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
+    let (cols, rows) = metrics.grid_size(area.size);
+    let (cell_width, cell_height) = metrics.cell_size_px();
+    Size {
+        cols,
+        rows,
+        cell_width,
+        cell_height,
+    }
+}
+
+/// One terminal, as a dock panel.
+///
+/// The pane owns the child process and the screen; this owns the read loop, so
+/// a panel that is closed stops reading with it.
+pub struct TerminalPanel {
+    terminal: Entity<TerminalPane>,
+    focus: FocusHandle,
+    style: TerminalStyle,
+    metrics: CellMetrics,
+    /// The grid the emulator last agreed to. Kept so a resize that does not move
+    /// a whole cell does not ask the child to redraw.
+    pty_size: Size,
+    /// Where the grid was last laid out, captured during prepaint.
+    ///
+    /// A cell rather than a field because the prepaint hook is handed the
+    /// application context, not this view's; and captured rather than measured
+    /// because the dock, not this panel, decides the size.
+    area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Holds the read loop alive; dropped with the panel.
+    pump: Option<Task<()>>,
+}
+
+impl EventEmitter<PanelEvent> for TerminalPanel {}
+
+impl Focusable for TerminalPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TerminalPanel {
+    /// Whether this panel currently holds the keyboard.
+    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.focus.is_focused(window) && self.terminal.read(cx).is_running()
+    }
+
+    /// Send a key to the child, if this panel has focus.
+    ///
+    /// Returns whether the keystroke was consumed: the terminal owns every key
+    /// while it is focused, and the event must not also reach the input handler,
+    /// which would type it a second time (`ls` → `llss`).
+    pub fn handle_key(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        action: termfiles_terminal::KeyAction,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.is_focused(window, cx) {
+            return false;
+        }
+        self.terminal
+            .update(cx, |terminal, _| terminal.key(keystroke, action));
+        true
+    }
+
+    /// Send the release of a key that [`Self::handle_key`] carried.
+    pub fn handle_key_up(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.focus.is_focused(window) {
+            self.terminal
+                .update(cx, |pane, _| pane.key_released(keystroke));
+        }
+    }
+
+    /// Move the keyboard to this terminal.
+    pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
+        self.focus.focus(window, cx);
+    }
+
+    /// The shell's title, for the tab.
+    pub fn shell_title(&self, cx: &App) -> Option<String> {
+        self.terminal.read(cx).title().map(str::to_owned)
+    }
+
+    /// Build a panel around a freshly started shell.
+    pub fn new(
+        program: &str,
+        args: &[String],
+        cwd: Option<&std::path::Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, anyhow::Error> {
+        let style = TerminalStyle::default();
+        let metrics = CellMetrics::measure_in(&style, cx);
+        let pty_size = grid_for(&metrics, window.bounds());
+        // The child is started first: it is the fallible step, and `cx.new`
+        // cannot hand a `Result` back.
+        let pane = TerminalPane::new(program, args, cwd, pty_size)?;
+        Ok(Self {
+            terminal: cx.new(|_| pane),
+            focus: cx.focus_handle(),
+            style,
+            metrics,
+            pty_size,
+            area: Rc::new(Cell::new(None)),
+            pump: None,
+        })
+    }
+
+    /// Start reading the shell's output into the screen.
+    ///
+    /// Separate from [`Self::new`] because a background read loop started at
+    /// construction is a side thread, which a test scheduler refuses; the
+    /// workspace starts it once the panel is built.
+    pub fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pump = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                let Some(output) = this
+                    .read_with(cx, |panel, cx| panel.terminal.read(cx).output())
+                    .ok()
+                    .flatten()
+                else {
+                    break;
+                };
+                let alive = match output.recv_async().await {
+                    Ok(chunk) => match this.update_in(cx, |panel, _window, cx| {
+                        panel.terminal.update(cx, |terminal, _| {
+                            terminal.feed(&chunk);
+                            terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
+                        });
+                        cx.notify();
+                        panel.terminal.read(cx).is_running()
+                    }) {
+                        Ok(alive) => alive,
+                        Err(_) => break,
+                    },
+                    Err(_) => {
+                        // The reader thread is gone. Drain what is left, then
+                        // repaint once so the final screen is drawn.
+                        let _ = this.update_in(cx, |panel, window, cx| {
+                            panel.terminal.update(cx, |terminal, _| terminal.pump());
+                            cx.notify();
+                            window.refresh();
+                        });
+                        break;
+                    }
+                };
+                if !alive {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Match the child's grid to the area the dock gave the panel.
+    ///
+    /// Run from `render`, against the area the previous frame prepainted: the
+    /// dock hands out a new size during layout, which happens after prepaint, so
+    /// reading the cell here costs one frame of lag and no tearing.
+    fn sync_size(&mut self, cx: &mut Context<Self>) {
+        let Some(area) = self.area.get() else {
+            return;
+        };
+        let size = grid_for(&self.metrics, area);
+        if size == self.pty_size {
+            return;
+        }
+        self.pty_size = size;
+        self.terminal.update(cx, |terminal, _| terminal.resize(size));
+    }
+}
+
+impl BasePanel for TerminalPanel {
+    fn panel_name(&self) -> &'static str {
+        // Every terminal shares this name, so a persisted layout could not tell
+        // two apart. Layouts are not persisted yet; give each panel a distinct
+        // name before they are.
+        "terminal"
+    }
+}
+
+impl ComponentPanel for TerminalPanel {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = self.shell_title(cx).unwrap_or_else(|| "terminal".to_string());
+        div().child(title)
+    }
+}
+
+impl Render for TerminalPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_size(cx);
+
+        let screen = self.terminal.read(cx).screen();
+        let background = {
+            let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
+            screen.background.to_hex()
+        };
+        let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
+            .with_input(self.terminal.clone(), self.focus.clone());
+
+        div()
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .bg(rgb(background))
+            .on_scroll_wheel(cx.listener(|panel, event: &ScrollWheelEvent, _window, cx| {
+                let lines = match event.delta {
+                    ScrollDelta::Lines(point) => point.y.round() as isize,
+                    ScrollDelta::Pixels(point) => (point.y / px(16.0)).round() as isize,
+                };
+                // Wheel-down moves toward the live end, which is the sign the
+                // pane's own scroll expects.
+                panel
+                    .terminal
+                    .update(cx, |terminal, _| terminal.scroll(-lines * 3));
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .on_children_prepainted({
+                        let area = self.area.clone();
+                        move |bounds: Vec<Bounds<Pixels>>, _window, _cx| {
+                            area.set(bounds.first().copied());
+                        }
+                    })
+                    .child(element),
+            )
+    }
+}
+
+/// One directory listing, as a dock panel.
+pub struct FilesPanel {
+    files: Entity<FilesPane>,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<PanelEvent> for FilesPanel {}
+
+impl Focusable for FilesPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl FilesPanel {
+    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+        let files = cx.new(|_| FilesPane::new(cwd));
+        Self {
+            files,
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// Read the directory now in view, off the UI thread.
+    ///
+    /// A directory listing touches the filesystem, and doing it on the main
+    /// thread is what makes file managers stutter on a network mount.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let dir = self.files.read(cx).cwd.clone();
+        cx.spawn(async move |this, cx| {
+            let listing = cx
+                .background_executor()
+                .spawn(async move { read_listing(&dir) })
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.files.update(cx, |files, _| files.set_listing(listing));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The listing behind this panel, for the workspace's own wiring.
+    pub fn pane(&self) -> &Entity<FilesPane> {
+        &self.files
+    }
+
+    /// Move to a directory and repopulate the list.
+    fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, _| files.cwd = dir);
+        self.reload(cx);
+    }
+
+    /// Act on the selected row, the way Enter does.
+    fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let Some((path, kind)) = self
+            .files
+            .read(cx)
+            .selected_entry()
+            .map(|entry| (entry.path.clone(), entry.kind))
+        else {
+            return;
+        };
+        if kind.is_dir() {
+            self.navigate_to(path, cx);
+        } else {
+            // TODO: hand non-directory selections to an external opener
+            // (`xdg-open`) or a built-in viewer, once there is one to hand to.
+            log::info!("opening {} is not implemented yet", path.display());
+        }
+    }
+
+    /// The file pane's own keys. Only handled when this panel has focus; the
+    /// terminal claims its own keys before the app ever sees them.
+    pub fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+        match event.keystroke.key.as_str() {
+            "up" => self.files.update(cx, |files, _| files.move_selection(-1)),
+            "down" => self.files.update(cx, |files, _| files.move_selection(1)),
+            "enter" => {
+                self.open_selected(cx);
+                return true;
+            }
+            "backspace" => {
+                if let Some(parent) = self.files.read(cx).cwd.parent() {
+                    self.navigate_to(parent.to_path_buf(), cx);
+                }
+                return true;
+            }
+            "home" => {
+                if let Some(home) = home_dir() {
+                    self.navigate_to(home, cx);
+                }
+                return true;
+            }
+            _ => return false,
+        }
+        cx.notify();
+        true
+    }
+}
+
+impl BasePanel for FilesPanel {
+    fn panel_name(&self) -> &'static str {
+        "files"
+    }
+}
+
+impl ComponentPanel for FilesPanel {
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().child("files")
+    }
+}
+
+impl Render for FilesPanel {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .child(FilesPaneElement::new(self.files.clone()))
+    }
+}
+
+/// The window's contents: a dock with the file pane and one or more terminals.
+pub struct Workspace {
+    dock: Entity<DockArea>,
+    /// The listing this workspace keeps in view. New terminals start in its
+    /// directory.
+    files: Entity<FilesPanel>,
+    terminals: Vec<Entity<TerminalPanel>>,
+}
+
+impl Workspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let cwd = home_dir().unwrap_or_else(|| PathBuf::from("/"));
+        let files = cx.new(|cx| FilesPanel::new(cwd.clone(), cx));
+
+        let (dock, _skin) = DockSkin::dock_area("termfiles", Some(1), window, cx);
+
+        // The shell is the user's, falling back to a bare one; a shell that
+        // will not start must not take the window with it, so the fallback is
+        // tried too.
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
+
+        dock.update(cx, |dock, cx| {
+            let layout = DockLayout::h_split()
+                .child(DockLayout::tabs().panel(files.clone()), Some(px(360.0)))
+                .child(DockLayout::tabs().panel(terminal.clone()), None);
+            dock.set_center(layout, window, cx);
+        });
+
+        let workspace = Self {
+            dock,
+            files,
+            terminals: vec![terminal],
+        };
+        // The listing is read once the panel exists, and the keyboard starts on
+        // the terminal.
+        workspace.files.update(cx, |files, cx| files.reload(cx));
+        workspace.terminals[0].update(cx, |terminal, cx| {
+            terminal.take_focus(window, cx);
+        });
+        workspace
+    }
+
+    /// Build a terminal panel and start its read loop.
+    fn spawn_terminal(
+        shell: &str,
+        cwd: &std::path::Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<TerminalPanel> {
+        let program = shell.to_string();
+        let dir = cwd.to_path_buf();
+        let panel = cx.new(|cx| match TerminalPanel::new(&program, &[], Some(&dir), window, cx) {
+            Ok(panel) => panel,
+            Err(err) => {
+                log::error!("failed to start {program}: {err:#}; falling back to /bin/sh");
+                TerminalPanel::new("/bin/sh", &[], Some(&dir), window, cx)
+                    .expect("a shell must exist")
+            }
+        });
+        panel.update(cx, |panel, cx| panel.start_pump(window, cx));
+        panel
+    }
+
+    /// Route a keystroke to whichever pane holds the keyboard.
+    ///
+    /// The terminal claims every key while it is focused — including the arrows,
+    /// which the file pane would otherwise take — and the event is stopped so it
+    /// is not also typed by the input handler (`ls` → `llss`).
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let consumed = if let Some(terminal) = self.focused_terminal(window, cx) {
+            terminal.update(cx, |terminal, cx| {
+                terminal.handle_key(&event.keystroke, action_of(event), window, cx)
+            })
+        } else {
+            false
+        };
+        if consumed {
+            cx.stop_propagation();
+            return;
+        }
+        if self.files.read(cx).focus_handle(cx).is_focused(window) {
+            let consumed = self.files.update(cx, |files, cx| files.handle_key(event, cx));
+            if consumed {
+                cx.stop_propagation();
+            }
+        }
+    }
+
+    /// A key that came up. Only the terminal cares: a release is a keystroke of
+    /// its own under the Kitty keyboard protocol.
+    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.focused_terminal(window, cx) {
+            terminal.update(cx, |terminal, cx| {
+                terminal.handle_key_up(&event.keystroke, window, cx)
+            });
+        }
+    }
+
+    /// The terminal panel that currently holds the keyboard, if any.
+    fn focused_terminal(
+        &self,
+        window: &Window,
+        cx: &App,
+    ) -> Option<Entity<TerminalPanel>> {
+        self.terminals
+            .iter()
+            .find(|terminal| terminal.read(cx).is_focused(window, cx))
+            .cloned()
+    }
+
+    /// Open another terminal, in the directory the file pane is showing.
+    ///
+    /// This is how more than one terminal gets on screen: the dock can move and
+    /// stack the panels it is given, but only the app can make a new one.
+    pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
+        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
+        self.terminals.push(terminal.clone());
+        self.dock.update(cx, |dock, cx| {
+            dock.add_panel_view(
+                panel_handle(terminal),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+        });
+    }
+
+    /// Open another file pane.
+    pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
+        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+        self.dock.update(cx, |dock, cx| {
+            dock.add_panel_view(panel_handle(files), DockPlacement::Center, None, window, cx);
+        });
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
+            .child(self.dock.clone())
+    }
+}
+
+/// The action a key-down carries, from whether the platform marked it held.
+///
+/// gpui reports a key that is already down as another key-down with `is_held`
+/// set; that is the platform's own repeat detection, passed through rather than
+/// re-derived from a timer.
+fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
+    if event.is_held {
+        termfiles_terminal::KeyAction::Repeat
+    } else {
+        termfiles_terminal::KeyAction::Press
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::grid_for;
+    use gpui::{size, px};
+    use termfiles_terminal::metrics::CellMetrics;
+
+    /// A cell grid derived from an area is the floor of the area over the cell
+    /// size, and never zero: the child is asked for at least one cell even in a
+    /// pane narrower than one.
+    #[test]
+    fn the_grid_is_the_area_over_the_cell() {
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(16.0),
+        };
+        let grid = grid_for(&metrics, gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(800.0), px(400.0)),
+        });
+        assert_eq!((grid.cols, grid.rows), (100, 25));
+    }
+
+    /// A partial cell is not a cell: the emulator would draw past the pane if the
+    /// remainder were kept.
+    #[test]
+    fn a_partial_cell_is_dropped() {
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(16.0),
+        };
+        let grid = grid_for(&metrics, gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(805.0), px(407.0)),
+        });
+        assert_eq!((grid.cols, grid.rows), (100, 25));
+    }
+
+    /// The pixel cell the PTY is told is whole pixels, so the child's own idea
+    /// of the pane matches the one it is painted into.
+    #[test]
+    fn the_cell_size_is_whole_pixels() {
+        let metrics = CellMetrics {
+            advance: px(8.4),
+            line_height: px(15.6),
+        };
+        let grid = grid_for(&metrics, gpui::Bounds::default());
+        assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
+    }
+}
