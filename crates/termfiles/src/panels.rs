@@ -18,9 +18,9 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, Window, div, px,
-    rgb,
+    App, AppContext, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta,
+    ScrollWheelEvent, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
@@ -54,6 +54,32 @@ fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
     }
 }
 
+/// A short name for the program a terminal runs, for its tab.
+///
+/// The whole path is long enough to crowd the tab bar, and the program name is
+/// what the user called it: `/bin/bash` reads as `bash`.
+fn shell_label(program: &str) -> &str {
+    std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(program)
+}
+
+/// Draw the last of a terminal's output and tell the workspace it has ended.
+///
+/// The child's end is reported by `is_running`, not by the channel: the reader
+/// thread's sender lives inside the `Pty`, so the receiver stays connected after
+/// the child exits and `recv_async` never disconnects. Both endings — the last
+/// chunk and a disconnected reader — come through here.
+fn finish_terminal(this: &WeakEntity<TerminalPanel>, cx: &mut AsyncWindowContext) {
+    let _ = this.update_in(cx, |panel, window, cx| {
+        panel.terminal.update(cx, |terminal, _| terminal.pump());
+        cx.notify();
+        window.refresh();
+        cx.emit(TerminalExited);
+    });
+}
+
 /// One terminal, as a dock panel.
 ///
 /// The pane owns the child process and the screen; this owns the read loop, so
@@ -74,9 +100,19 @@ pub struct TerminalPanel {
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Holds the read loop alive; dropped with the panel.
     pump: Option<Task<()>>,
+    /// The program this pane runs, for the tab label.
+    shell: String,
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
+
+/// Raised once when a terminal's child process has ended.
+///
+/// The pump is the only thing watching the child, and it has nobody to tell, so
+/// the news travels by event and the workspace closes the pane on receipt.
+pub struct TerminalExited;
+
+impl EventEmitter<TerminalExited> for TerminalPanel {}
 
 impl Focusable for TerminalPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -133,6 +169,11 @@ impl TerminalPanel {
         self.terminal.read(cx).title().map(str::to_owned)
     }
 
+    /// The program this pane runs, e.g. `/bin/bash`.
+    fn shell(&self) -> &str {
+        &self.shell
+    }
+
     /// Build a panel around a freshly started shell.
     pub fn new(
         program: &str,
@@ -155,6 +196,7 @@ impl TerminalPanel {
             pty_size,
             area: Rc::new(Cell::new(None)),
             pump: None,
+            shell: program.to_string(),
         })
     }
 
@@ -173,31 +215,33 @@ impl TerminalPanel {
                 else {
                     break;
                 };
-                let alive = match output.recv_async().await {
-                    Ok(chunk) => match this.update_in(cx, |panel, _window, cx| {
-                        panel.terminal.update(cx, |terminal, _| {
-                            terminal.feed(&chunk);
-                            terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
-                        });
-                        cx.notify();
-                        panel.terminal.read(cx).is_running()
-                    }) {
-                        Ok(alive) => alive,
-                        Err(_) => break,
-                    },
-                    Err(_) => {
-                        // The reader thread is gone. Drain what is left, then
-                        // repaint once so the final screen is drawn.
-                        let _ = this.update_in(cx, |panel, window, cx| {
-                            panel.terminal.update(cx, |terminal, _| terminal.pump());
+
+                match output.recv_async().await {
+                    Ok(chunk) => {
+                        let alive = this.update_in(cx, |panel, _window, cx| {
+                            panel.terminal.update(cx, |terminal, _| {
+                                terminal.feed(&chunk);
+                                terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
+                            });
                             cx.notify();
-                            window.refresh();
+                            panel.terminal.read(cx).is_running()
                         });
+                        match alive {
+                            Ok(true) => {}
+                            // The child is gone: draw what it left and close the
+                            // pane, the way a shell exits on `Ctrl-D`.
+                            Ok(false) | Err(_) => {
+                                finish_terminal(&this, cx);
+                                break;
+                            }
+                        }
+                    }
+                    // The reader thread is gone. That is the end too, whether or
+                    // not a final chunk reported it.
+                    Err(_) => {
+                        finish_terminal(&this, cx);
                         break;
                     }
-                };
-                if !alive {
-                    break;
                 }
             }
         }));
@@ -237,7 +281,7 @@ impl ComponentPanel for TerminalPanel {
         let title = self
             .shell_title(cx)
             .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "terminal".to_string());
+            .unwrap_or_else(|| shell_label(self.shell()).to_string());
         div().child(title)
     }
 }
@@ -467,6 +511,11 @@ impl Workspace {
     }
 
     /// Build a terminal panel and start its read loop.
+    ///
+    /// Every terminal is subscribed here, so a pane whose child process ends is
+    /// closed no matter where it sits in the dock. The subscription is detached
+    /// rather than stored: it has to outlive this call, and the workspace that
+    /// would otherwise hold it does not exist yet.
     fn spawn_terminal(
         shell: &str,
         cwd: &std::path::Path,
@@ -484,7 +533,40 @@ impl Workspace {
             }
         });
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
+        // `subscribe_in`, not `subscribe`: closing a pane needs a `Window`.
+        cx.subscribe_in(
+            &panel,
+            window,
+            |workspace, terminal, _: &TerminalExited, window, cx| {
+                workspace.close_terminal(terminal, window, cx);
+            },
+        )
+        .detach();
         panel
+    }
+
+    /// Close the terminal at `ended` because its child process has exited.
+    ///
+    /// The last terminal is kept: closing it would leave a window with no shell
+    /// and no way to ask for one, and a pane is cheaper to leave than to
+    /// re-open. `remove_panel` takes the pane out of the dock, which drops the
+    /// panel and so ends the shell.
+    fn close_terminal(
+        &mut self,
+        ended: &Entity<TerminalPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.terminals.len() <= 1 {
+            return;
+        }
+        let Some(ix) = self.terminals.iter().position(|panel| panel == ended) else {
+            return;
+        };
+        self.terminals.remove(ix);
+        self.dock.update(cx, |dock, cx| {
+            dock.remove_panel(ended.clone(), window, cx);
+        });
     }
 
     /// Route a keystroke to whichever pane holds the keyboard.
@@ -523,11 +605,7 @@ impl Workspace {
     }
 
     /// The terminal panel that currently holds the keyboard, if any.
-    fn focused_terminal(
-        &self,
-        window: &Window,
-        cx: &App,
-    ) -> Option<Entity<TerminalPanel>> {
+    fn focused_terminal(&self, window: &Window, cx: &App) -> Option<Entity<TerminalPanel>> {
         self.terminals
             .iter()
             .find(|terminal| terminal.read(cx).is_focused(window, cx))
@@ -636,9 +714,19 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 
 #[cfg(test)]
 mod tests {
-    use super::grid_for;
+    use super::{grid_for, shell_label};
     use gpui::{size, px};
     use termfiles_terminal::metrics::CellMetrics;
+
+    /// A tab shows the program's own name, not the path it was found at.
+    #[test]
+    fn a_shell_is_labelled_by_its_program_name() {
+        assert_eq!(shell_label("/bin/bash"), "bash");
+        assert_eq!(shell_label("/run/current-system/sw/bin/fish"), "fish");
+        // A bare name has no directory to strip, and no name to fall back to.
+        assert_eq!(shell_label("bash"), "bash");
+        assert_eq!(shell_label("/"), "/");
+    }
 
     /// A cell grid derived from an area is the floor of the area over the cell
     /// size, and never zero: the child is asked for at least one cell even in a
