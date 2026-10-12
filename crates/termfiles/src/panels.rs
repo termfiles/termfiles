@@ -22,15 +22,18 @@ use gpui::{
     KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, Window, div, px,
     rgb,
 };
+use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, Panel as ComponentPanel, PanelEvent,
-    panel_handle,
+    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
 };
 use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
 use termfiles_terminal::{Size, TerminalStyle};
+
+use crate::app::{NewFiles, NewTerminal};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -229,7 +232,12 @@ impl BasePanel for TerminalPanel {
 
 impl ComponentPanel for TerminalPanel {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let title = self.shell_title(cx).unwrap_or_else(|| "terminal".to_string());
+        // A shell that sets its title to the empty string (a mangled `PS1`
+        // can) would otherwise draw a tab with no label at all.
+        let title = self
+            .shell_title(cx)
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "terminal".to_string());
         div().child(title)
     }
 }
@@ -429,9 +437,18 @@ impl Workspace {
         let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
 
         dock.update(cx, |dock, cx| {
+            // `panel_view` + `panel_handle`, not `panel`: the dock needs the
+            // skin's own presentation handle to draw a panel's title, and a bare
+            // entity reaches it without one (it then falls back to the name).
             let layout = DockLayout::h_split()
-                .child(DockLayout::tabs().panel(files.clone()), Some(px(360.0)))
-                .child(DockLayout::tabs().panel(terminal.clone()), None);
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(files.clone()), cx),
+                    Some(px(360.0)),
+                )
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(terminal.clone()), cx),
+                    None,
+                );
             dock.set_center(layout, window, cx);
         });
 
@@ -527,13 +544,7 @@ impl Workspace {
         let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
         self.terminals.push(terminal.clone());
         self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(
-                panel_handle(terminal),
-                DockPlacement::Center,
-                None,
-                window,
-                cx,
-            );
+            open_beside(dock, terminal, Placement::Right, window, cx);
         });
     }
 
@@ -541,16 +552,69 @@ impl Workspace {
     pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
         let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+        files.update(cx, |files, cx| files.reload(cx));
         self.dock.update(cx, |dock, cx| {
-            dock.add_panel_view(panel_handle(files), DockPlacement::Center, None, window, cx);
+            open_beside(dock, files, Placement::Right, window, cx);
         });
     }
+}
+
+/// Put a freshly made panel in a tab group of its own, beside the last one.
+///
+/// Two dock calls, because neither does the whole job. `add_panel_view` takes
+/// the view but always merges into the *first* tab group — the file pane — so a
+/// second terminal would become a tab over the listing. `move_panel` can carve
+/// out a new group, but only for a panel the dock already holds. Register
+/// first, then move: the panel ends up beside `target` instead of inside it.
+fn open_beside<P: ComponentPanel>(
+    dock: &mut DockArea,
+    panel: Entity<P>,
+    placement: Placement,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let id = PanelId::from(panel.entity_id());
+    dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+    let Some(target) = last_tab_group(dock) else {
+        return;
+    };
+    dock.move_panel(
+        id,
+        InsertTarget::Split {
+            node: target,
+            placement,
+            size: None,
+        },
+        window,
+        cx,
+    );
+}
+
+/// The tab group furthest along the center tree, which is where a new pane
+/// wants to land.
+///
+/// Pre-order walk, so the last one seen is the rightmost group in the layout.
+fn last_tab_group(dock: &DockArea) -> Option<NodeId> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    let mut found = None;
+    tree.root().walk(&mut |node| {
+        if matches!(node.kind(), PaneRef::Tabs { .. }) {
+            found = Some(node.id());
+        }
+    });
+    found
 }
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
+            .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
+                workspace.new_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
+                workspace.new_files(window, cx);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .child(self.dock.clone())

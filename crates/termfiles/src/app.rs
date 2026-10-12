@@ -3,6 +3,13 @@
 //!
 //! The panes and their arrangement live in [`crate::panels`]. What is here is
 //! the shell around them — the entry point, the theme, and the key bindings.
+//!
+//! The bindings are declared here but handled on the workspace element, not
+//! through a global `Application::on_action`: an action dispatched on the view's
+//! path already carries the window, while a global listener would have to reach
+//! one with `WindowHandle::update` — and calling that from inside the action
+//! re-enters the window and is refused (`update` returns `Err`, silently doing
+//! nothing). Wire an action on the element that owns the state.
 
 use gpui::{
     App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
@@ -24,12 +31,6 @@ pub fn open(cx: &mut App) {
         KeyBinding::new("ctrl-shift-t", NewTerminal, None),
         KeyBinding::new("ctrl-shift-f", NewFiles, None),
     ]);
-    cx.on_action(|_: &NewTerminal, cx: &mut App| with_workspace(cx, |workspace, window, cx| {
-        workspace.new_terminal(window, cx);
-    }));
-    cx.on_action(|_: &NewFiles, cx: &mut App| with_workspace(cx, |workspace, window, cx| {
-        workspace.new_files(window, cx);
-    }));
 
     cx.set_menus(vec![Menu {
         name: "Termfiles".into(),
@@ -56,23 +57,4 @@ pub fn open(cx: &mut App) {
     )
     .expect("failed to open window");
     cx.activate(true);
-}
-
-/// Run `f` against the workspace of the active window, if there is one.
-///
-/// The actions above are global, but a terminal or a file pane belongs to one
-/// window's workspace, so each is routed to the window that has the keyboard.
-fn with_workspace(
-    cx: &mut App,
-    f: impl FnOnce(&mut Workspace, &mut gpui::Window, &mut gpui::Context<Workspace>),
-) {
-    let Some(window) = cx.active_window() else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| {
-        let Some(workspace) = window.root::<Workspace>().flatten() else {
-            return;
-        };
-        workspace.update(cx, |workspace, cx| f(workspace, window, cx));
-    });
 }
