@@ -547,19 +547,17 @@ impl Workspace {
 
     /// Close the terminal at `ended` because its child process has exited.
     ///
-    /// The last terminal is kept: closing it would leave a window with no shell
-    /// and no way to ask for one, and a pane is cheaper to leave than to
-    /// re-open. `remove_panel` takes the pane out of the dock, which drops the
-    /// panel and so ends the shell.
+    /// No last-pane guard: the pane is meant to go even when it is the only
+    /// terminal, and the file pane keeps the window from being empty. The dock
+    /// still lays out a new terminal when one is asked for, because the file
+    /// pane's tab group remains to split from. `remove_panel` takes the pane out
+    /// of the dock, which drops the panel and so ends the shell.
     fn close_terminal(
         &mut self,
         ended: &Entity<TerminalPanel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.terminals.len() <= 1 {
-            return;
-        }
         let Some(ix) = self.terminals.iter().position(|panel| panel == ended) else {
             return;
         };
