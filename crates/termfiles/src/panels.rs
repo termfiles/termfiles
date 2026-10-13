@@ -1024,6 +1024,13 @@ enum NewPane {
 /// always merges into the *first* tab group (the file pane), so a second
 /// terminal would become a tab over the listing, and `move_panel` can carve out
 /// a new group but only for a panel the dock already holds.
+///
+/// Neither call can be dropped, but the first has a side effect that has to be
+/// undone. `add_panel_view` inserts with `activate: true`, so it repoints the
+/// first group's displayed tab at the new panel even when that panel is about
+/// to be moved somewhere else; the move then relocates the panel and leaves the
+/// index where the insert left it. The user sees a group they never touched
+/// switch to a tab they did not ask for. See the restore at the end.
 fn open_panel<P: ComponentPanel>(
     dock: &mut DockArea,
     panel: Entity<P>,
@@ -1033,12 +1040,22 @@ fn open_panel<P: ComponentPanel>(
     cx: &mut Context<DockArea>,
 ) {
     let id = PanelId::from(panel.entity_id());
-    if let Some(node) = beside {
-        // Straight into the target group as a new tab: `add_panel_view` writes
-        // the registration, and the insert finds its group by `panel_id`, which
-        // it has by then. The early return is what skips the split below.
-        dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
-        dock.move_panel(
+    let first = first_tab_group(dock);
+
+    // What the first group was displaying, captured only when the new panel is
+    // not headed for it. An insert *into* the first group is meant to display
+    // the new tab, and restoring would undo that; the two intents are told
+    // apart by comparing `beside` against `first`.
+    let displaced = match (beside, first) {
+        (Some(node), Some(first)) if node == first => None,
+        (_, Some(first)) => active_panel_of(dock, first),
+        (_, None) => None,
+    };
+
+    dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+
+    match beside {
+        Some(node) => dock.move_panel(
             id,
             InsertTarget::Tabs {
                 node,
@@ -1047,23 +1064,57 @@ fn open_panel<P: ComponentPanel>(
             },
             window,
             cx,
-        );
-        return;
+        ),
+        None => {
+            let Some(target) = last_tab_group(dock) else {
+                return;
+            };
+            dock.move_panel(
+                id,
+                InsertTarget::Split {
+                    node: target,
+                    placement,
+                    size: None,
+                },
+                window,
+                cx,
+            );
+        }
     }
-    dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
-    let Some(target) = last_tab_group(dock) else {
-        return;
-    };
-    dock.move_panel(
-        id,
-        InsertTarget::Split {
-            node: target,
-            placement,
-            size: None,
-        },
-        window,
-        cx,
-    );
+
+    // Undo the first group's stray activation, if the panel did not land there.
+    // Compared first because `select_panel` is silent for a display that did not
+    // move, and skipping it keeps a no-op edit out of the dock.
+    if let (Some(node), Some(displaced)) = (first, displaced)
+        && active_panel_of(dock, node) != Some(displaced)
+    {
+        dock.select_panel(displaced, window, cx);
+    }
+}
+
+/// The tab group the dock inserts into first: the leftmost, in a pre-order walk.
+///
+/// It is never named by the dock's own API — `add_panel_view` picks it — so a
+/// caller that needs to know which group its registration touched has to find
+/// it the same way the dock does.
+fn first_tab_group(dock: &DockArea) -> Option<NodeId> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    let mut found = None;
+    tree.root().walk(&mut |node| {
+        if found.is_none() && matches!(node.kind(), PaneRef::Tabs { .. }) {
+            found = Some(node.id());
+        }
+    });
+    found
+}
+
+/// The panel a tab group is displaying, by its place in the tree.
+fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    match tree.find_node(node)?.kind() {
+        PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
+        PaneRef::Split { .. } => None,
+    }
 }
 
 /// The tab group furthest along the center tree, which is where a new pane
@@ -1258,11 +1309,17 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 mod tests {
     use super::{
         ClosePanel, DockPanel, FloatPanel, docked_title_suffix, floating_title_suffix, grid_for,
-        shell_label,
+        open_panel, shell_label,
     };
     use gpui::{
-        Context, EntityId, FocusHandle, InteractiveElement, IntoElement, Modifiers, MouseButton,
-        ParentElement, Render, Styled, TestAppContext, Window, div, px, size,
+        App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+        InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
+        TestAppContext, Window, div, px, size,
+    };
+    use gpui_kit::base::Placement;
+    use gpui_kit::component::dock::{
+        BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PaneRef, Panel as ComponentPanel,
+        PanelEvent, PanelId, panel_handle,
     };
     use termfiles_terminal::metrics::CellMetrics;
 
@@ -1445,5 +1502,150 @@ mod tests {
     fn a_floating_pane_can_be_docked_or_closed(cx: &mut TestAppContext) {
         clicking_a_title_button_dispatches(cx, "title-button-⇲", false, DOCK);
         clicking_a_title_button_dispatches(cx, "title-button-×", false, CLOSE);
+    }
+
+    // ---- opening a tab must not switch a group the user did not touch ----
+
+    /// A stand-in pane: enough of a panel for the dock to register, name and
+    /// focus, with a display name so a test can tell them apart.
+    struct Stub {
+        name: &'static str,
+        focus: FocusHandle,
+    }
+
+    impl Stub {
+        fn new(name: &'static str, cx: &mut Context<Self>) -> Self {
+            Self {
+                name,
+                focus: cx.focus_handle(),
+            }
+        }
+    }
+
+    impl EventEmitter<PanelEvent> for Stub {}
+
+    impl Focusable for Stub {
+        fn focus_handle(&self, _cx: &App) -> FocusHandle {
+            self.focus.clone()
+        }
+    }
+
+    impl BasePanel for Stub {
+        fn panel_name(&self) -> &'static str {
+            self.name
+        }
+    }
+
+    impl ComponentPanel for Stub {}
+
+    impl Render for Stub {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            div().child(self.name)
+        }
+    }
+
+    /// A window root that just shows a dock — the smallest `Render` view that
+    /// can host one, so a test can drive the real `DockArea` in a real window.
+    struct DockHost {
+        dock: Entity<DockArea>,
+    }
+
+    impl Render for DockHost {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.dock.clone()
+        }
+    }
+
+    /// Which tab each group in the center tree is displaying, left to right.
+    ///
+    /// Read straight out of the layout, because that is what the bug moved and
+    /// it is invisible in the group that was used — only the untouched group
+    /// shows it.
+    fn displayed_tabs(dock: &DockArea, cx: &App) -> Vec<Option<&'static str>> {
+        let Some(tree) = dock.layout(DockPlacement::Center) else {
+            return Vec::new();
+        };
+        let mut groups = Vec::new();
+        tree.root().walk(&mut |node| {
+            if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+                let active = panels
+                    .get(active_ix)
+                    .and_then(|panel| dock.panel(*panel))
+                    .and_then(|view| view.view().downcast::<Stub>().ok())
+                    .map(|stub| stub.read(cx).name);
+                groups.push(active);
+            }
+        });
+        groups
+    }
+
+    /// Adding a tab to one group leaves every other group on the tab it showed.
+    ///
+    /// The regression this guards is invisible in the group that was used, and
+    /// it needs that group to be showing something other than its *last* tab.
+    /// `add_panel_view` inserts into the first group with `activate: true`
+    /// before the panel is moved to where it was asked for; the move takes the
+    /// panel back out but leaves the index where the insert put it, and only
+    /// then does normalization clamp it. With one tab the clamp lands on the
+    /// same tab and nothing shows; with two, the group the user was not touching
+    /// flips to its second tab.
+    #[gpui::test]
+    fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("tab-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+        cx.run_until_parked();
+
+        // Left group: two tabs, showing the first. Right group: one tab.
+        let (_first, _second, right) = cx.update(|window, cx| {
+            let first = cx.new(|cx| Stub::new("first", cx));
+            let second = cx.new(|cx| Stub::new("second", cx));
+            let right = cx.new(|cx| Stub::new("right", cx));
+            let layout = DockLayout::h_split()
+                .child(
+                    DockLayout::tabs()
+                        .panel_view(panel_handle(first.clone()), cx)
+                        .panel_view(panel_handle(second.clone()), cx),
+                    None,
+                )
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(right.clone()), cx),
+                    None,
+                );
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+            (first, second, right)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+            vec![Some("first"), Some("right")],
+            "each group starts on its own first tab"
+        );
+
+        // Add a tab to the *right* group, then look at the left one again.
+        cx.update(|window, cx| {
+            let right_group = dock
+                .read(cx)
+                .layout(DockPlacement::Center)
+                .and_then(|tree| tree.find_panel_node(PanelId::from(right.entity_id())))
+                .expect("the right pane's group");
+            let third = cx.new(|cx| Stub::new("third", cx));
+            dock.update(cx, |dock, cx| {
+                open_panel(dock, third, Some(right_group), Placement::Right, window, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+            vec![Some("first"), Some("third")],
+            "the group the tab was added to shows it, and the other keeps its own"
+        );
     }
 }
