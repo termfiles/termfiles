@@ -18,16 +18,20 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, AnyView, App, AppContext, AsyncWindowContext, Bounds, Context, DragMoveEvent, Empty,
-    Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, WeakEntity,
-    Window, div, px, rgb,
+    Action, Anchor, AnyView, App, AppContext, AsyncWindowContext, Bounds, Context, DragMoveEvent,
+    Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task,
+    WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     BasePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId,
     PaneRef, Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
 };
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{IconName, Sizable as _};
+
 use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
@@ -66,6 +70,21 @@ pub struct FloatPanel(pub EntityId);
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = termfiles, no_json)]
 pub struct DockPanel(pub EntityId);
+
+/// Open another terminal as a tab beside the pane whose title bar asked.
+///
+/// The two "new pane" actions are what the `+` in a pane's title bar carries.
+/// They name the pane the button belongs to, so the workspace can find that
+/// pane's tab group and add the new pane to it instead of beside it — which is
+/// what makes a group hold a terminal and a file pane together.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = termfiles, no_json)]
+pub struct NewTerminalTab(pub EntityId);
+
+/// Open another file pane as a tab beside the pane whose title bar asked.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = termfiles, no_json)]
+pub struct NewFilesTab(pub EntityId);
 
 /// A pane lifted out of the dock, drawn over the layout instead.
 ///
@@ -157,14 +176,16 @@ fn dispatch_title_action(action: TitleAction, panel: EntityId, window: &mut Wind
     }
 }
 
-/// The title-bar controls for a pane while it is docked: pop it out, or close
-/// it. [`floating_title_suffix`] is the pair it gets once it is floating.
+/// The title-bar controls for a pane while it is docked: add a tab beside it,
+/// pop it out, or close it. [`floating_title_suffix`] is what it gets once it
+/// is floating — no `+` there, since a floating pane has no group to add to.
 fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(2.0))
+        .child(new_tab_button(panel))
         .child(title_button(panel, "⇱", TitleAction::Float))
         .child(title_button(panel, "×", TitleAction::Close))
 }
@@ -179,6 +200,28 @@ fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
         .gap(px(2.0))
         .child(title_button(panel, "⇲", TitleAction::Dock))
         .child(title_button(panel, "×", TitleAction::Close))
+}
+
+/// The `+` that opens another pane as a tab beside this one.
+///
+/// A dock toolbar button, so the dock positions it among the other trailing
+/// controls; the menu it drops asks for a terminal or a file pane, and the
+/// action names this pane so the workspace adds the new one to *this* pane's
+/// group. That is the whole of "several tabs in one panel, terminals and file
+/// panes mixed".
+fn new_tab_button(panel: EntityId) -> impl IntoElement {
+    Button::new(format!("new-tab-{panel:?}"))
+        .icon(IconName::Plus)
+        .tooltip("New tab")
+        .xsmall()
+        .ghost()
+        .debug_selector(|| "new-tab-button".to_string())
+        // Under the button, like the dock's own ellipsis menu, rather than over
+        // the title it belongs to.
+        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _window, _cx| {
+            menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel))))
+                .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel))))
+        })
 }
 
 /// Draw the last of a terminal's output and tell the workspace it has ended.
@@ -800,12 +843,12 @@ impl Workspace {
         }
         match view.downcast::<TerminalPanel>() {
             Ok(terminal) => self.dock.update(cx, |dock, cx| {
-                open_beside(dock, terminal, Placement::Right, window, cx);
+                open_panel(dock, terminal, None, Placement::Right, window, cx);
             }),
             Err(view) => {
                 if let Ok(files) = view.downcast::<FilesPanel>() {
                     self.dock.update(cx, |dock, cx| {
-                        open_beside(dock, files, Placement::Right, window, cx);
+                        open_panel(dock, files, None, Placement::Right, window, cx);
                     });
                 }
             }
@@ -891,43 +934,122 @@ impl Workspace {
     /// Open another terminal, in the directory the file pane is showing.
     ///
     /// This is how more than one terminal gets on screen: the dock can move and
-    /// stack the panels it is given, but only the app can make a new one.
+    /// stack the panels it is given, but only the app can make a new one. No
+    /// `beside`: the keyboard asked for a terminal, not for a place, so it lands
+    /// where the workspace's own `open_beside` puts it.
     pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
-        self.terminals.push(terminal.clone());
-        self.dock.update(cx, |dock, cx| {
-            open_beside(dock, terminal, Placement::Right, window, cx);
-        });
+        self.open_new_tab(NewPane::Terminal, None, window, cx);
     }
 
     /// Open another file pane.
     pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_tab(NewPane::Files, None, window, cx);
+    }
+
+    /// Open a terminal as a tab beside `panel` — the pane whose title bar asked.
+    pub fn new_terminal_tab(
+        &mut self,
+        panel: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_new_tab(NewPane::Terminal, Some(panel), window, cx);
+    }
+
+    /// Open a file pane as a tab beside `panel`.
+    pub fn new_files_tab(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_new_tab(NewPane::Files, Some(panel), window, cx);
+    }
+
+    /// Make a pane and put it in the dock: in `beside`'s tab group as one more
+    /// tab, or in a group of its own beside the last one.
+    ///
+    /// One body for both, because the only difference is the insert target, and
+    /// the two differ in exactly the way a user reads them: the `+` adds a tab
+    /// to *this* pane, the keyboard adds a pane next to the others.
+    fn open_new_tab(
+        &mut self,
+        pane: NewPane,
+        beside: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
-        files.update(cx, |files, cx| files.reload(cx));
-        self.dock.update(cx, |dock, cx| {
-            open_beside(dock, files, Placement::Right, window, cx);
-        });
+        let target = beside.and_then(|panel| self.group_of(panel, cx));
+        match pane {
+            NewPane::Terminal => {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+                let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
+                self.terminals.push(terminal.clone());
+                self.dock.update(cx, |dock, cx| {
+                    open_panel(dock, terminal, target, Placement::Right, window, cx);
+                });
+            }
+            NewPane::Files => {
+                let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+                files.update(cx, |files, cx| files.reload(cx));
+                self.dock.update(cx, |dock, cx| {
+                    open_panel(dock, files, target, Placement::Right, window, cx);
+                });
+            }
+        }
+    }
+
+    /// The tab group holding `panel`, if the dock still holds it.
+    ///
+    /// A pane can be closed between the click that named it and the action
+    /// reaching here — the `+` menu dispatches through the window, so the tick
+    /// is not the same one. `None` then, and the new pane falls back to a group
+    /// of its own rather than vanishing.
+    fn group_of(&self, panel: EntityId, cx: &App) -> Option<NodeId> {
+        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+        tree.find_panel_node(PanelId::from(panel))
     }
 }
 
-/// Put a freshly made panel in a tab group of its own, beside the last one.
+/// Which kind of pane a [`Workspace::open_new_tab`] should make.
+#[derive(Clone, Copy)]
+enum NewPane {
+    Terminal,
+    Files,
+}
+
+/// Put a freshly made panel in the dock: in `beside`'s tab group, or in a group
+/// of its own beside the last one.
 ///
-/// Two dock calls, because neither does the whole job. `add_panel_view` takes
-/// the view but always merges into the *first* tab group — the file pane — so a
-/// second terminal would become a tab over the listing. `move_panel` can carve
-/// out a new group, but only for a panel the dock already holds. Register
-/// first, then move: the panel ends up beside `target` instead of inside it.
-fn open_beside<P: ComponentPanel>(
+/// `beside` is what mixes the pane kinds: a group is a list of panels and the
+/// dock does not care what they are, so pointing at a terminal's group puts a
+/// file pane in among the terminals. Without one, two dock calls are needed,
+/// because neither does the whole job — `add_panel_view` takes the view but
+/// always merges into the *first* tab group (the file pane), so a second
+/// terminal would become a tab over the listing, and `move_panel` can carve out
+/// a new group but only for a panel the dock already holds.
+fn open_panel<P: ComponentPanel>(
     dock: &mut DockArea,
     panel: Entity<P>,
+    beside: Option<NodeId>,
     placement: Placement,
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
     let id = PanelId::from(panel.entity_id());
+    if let Some(node) = beside {
+        // Straight into the target group as a new tab: `add_panel_view` writes
+        // the registration, and the insert finds its group by `panel_id`, which
+        // it has by then. The early return is what skips the split below.
+        dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+        dock.move_panel(
+            id,
+            InsertTarget::Tabs {
+                node,
+                ix: None,
+                activate: true,
+            },
+            window,
+            cx,
+        );
+        return;
+    }
     dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
     let Some(target) = last_tab_group(dock) else {
         return;
@@ -977,6 +1099,14 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, action: &DockPanel, window, cx| {
                 workspace.dock_panel(action.0, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
+                    workspace.new_terminal_tab(action.0, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
+                workspace.new_files_tab(action.0, window, cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
@@ -1261,6 +1391,13 @@ mod tests {
         expected: &'static str,
     ) {
         let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+        // The `+` button is gpui-component chrome and reads that crate's
+        // globals while it lays itself out, so a test app has to install them
+        // the way the app does at startup or the draw panics.
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
         let (view, cx) = cx.add_window_view({
             let seen = seen.clone();
             move |window, cx| {

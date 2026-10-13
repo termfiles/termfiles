@@ -14,5 +14,12 @@ fn main() {
     // has no `new()`. gpui-kit ships its own wrapper (`gpui_kit::application()`)
     // that does the same, but calling the platform crate directly keeps the app
     // usable if the dock is ever dropped.
-    gpui_platform::application().run(app::open);
+    //
+    // `with_assets` is what makes the kit's icons draw at all: an `IconName`
+    // resolves to a path, and without a source nothing answers, so every one —
+    // the dock's own ellipsis and zoom glyphs included — renders blank. The
+    // bundled set carries the whole Lucide catalog gpui-kit names.
+    gpui_platform::application()
+        .with_assets(gpui_kit::assets::Assets::new(""))
+        .run(app::open);
 }
