@@ -83,6 +83,7 @@ fn shell_label(program: &str) -> &str {
 fn close_button(panel: EntityId) -> impl IntoElement {
     div()
         .id("panel-close")
+        .debug_selector(|| "panel-close".to_string())
         .flex()
         .items_center()
         .justify_center()
@@ -93,9 +94,14 @@ fn close_button(panel: EntityId) -> impl IntoElement {
         .hover(|style| style.bg(rgb(0x3a3a44)).text_color(rgb(0xe4e4ea)))
         .cursor_pointer()
         .child("×")
-        .on_click(move |_event, _window, cx| {
+        .on_click(move |_event, window, cx| {
             cx.stop_propagation();
-            cx.dispatch_action(&ClosePanel(panel));
+            // `window`, not `cx`: `App::dispatch_action` reaches the active
+            // window through `WindowHandle::update`, and doing that from inside
+            // this click's own dispatch re-enters the window and is refused
+            // (it logs "window not found" and does nothing). This form defers
+            // the dispatch to the next tick, once the click is done.
+            window.dispatch_action(Box::new(ClosePanel(panel)), cx);
         })
 }
 
@@ -815,8 +821,11 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 
 #[cfg(test)]
 mod tests {
-    use super::{grid_for, shell_label};
-    use gpui::{px, size};
+    use super::{ClosePanel, close_button, grid_for, shell_label};
+    use gpui::{
+        Context, EntityId, FocusHandle, InteractiveElement, IntoElement, Modifiers, MouseButton,
+        ParentElement, Render, Styled, TestAppContext, Window, div, px, size,
+    };
     use termfiles_terminal::metrics::CellMetrics;
 
     /// A tab shows the program's own name, not the path it was found at.
@@ -876,5 +885,64 @@ mod tests {
         };
         let grid = grid_for(&metrics, gpui::Bounds::default());
         assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
+    }
+
+    /// The close button asks the workspace to close *that* pane.
+    ///
+    /// The button dispatches an action rather than reaching the workspace
+    /// directly, and it dispatches it through the *window* rather than the
+    /// context. That matters: `App::dispatch_action` reaches the active window
+    /// with `WindowHandle::update`, which is refused while the click that would
+    /// make the call is still being dispatched — the failure logs a bare
+    /// `window not found` and the pane stays put. So the click is simulated for
+    /// real here, and the assertion is that the workspace is asked at all, and
+    /// asked about the right pane.
+    #[gpui::test]
+    fn clicking_the_close_button_asks_to_close_its_own_pane(cx: &mut TestAppContext) {
+        use std::cell::Cell;
+        use std::rc::Rc;
+
+        /// A view that stands in for the workspace: it draws one close button
+        /// and records which pane that button asked to close.
+        struct Probe {
+            asked: Rc<Cell<Option<EntityId>>>,
+            focus: FocusHandle,
+        }
+
+        impl Render for Probe {
+            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .track_focus(&self.focus)
+                    .on_action(cx.listener(|probe, action: &ClosePanel, _window, _cx| {
+                        probe.asked.set(Some(action.0));
+                    }))
+                    .child(close_button(cx.entity_id()))
+            }
+        }
+
+        let asked = Rc::new(Cell::new(None));
+        let (view, cx) = cx.add_window_view({
+            let asked = asked.clone();
+            move |window, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                Probe { asked, focus }
+            }
+        });
+        cx.run_until_parked();
+
+        let button = cx
+            .debug_bounds("panel-close")
+            .expect("the pane drew its close button");
+        cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        assert_eq!(
+            asked.get(),
+            Some(view.entity_id()),
+            "the close button must ask to close the pane it was drawn on"
+        );
     }
 }
