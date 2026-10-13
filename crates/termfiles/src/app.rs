@@ -12,7 +12,7 @@
 //! nothing). Wire an action on the element that owns the state.
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, SharedString, TitlebarOptions,
+    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, QuitMode, SharedString, TitlebarOptions,
     WindowBounds, WindowOptions, actions, px, size,
 };
 
@@ -40,6 +40,10 @@ pub fn open(cx: &mut App) {
         ],
         disabled: false,
     }]);
+
+    // Closing the last pane takes the window with it, so quitting has to come
+    // from that window going away, not from the platform's own count.
+    cx.set_quit_mode(QuitMode::LastWindowClosed);
 
     let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
     cx.open_window(

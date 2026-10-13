@@ -18,14 +18,14 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, AsyncWindowContext, Bounds, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta,
+    Action, App, AppContext, AsyncWindowContext, Bounds, Context, Entity, EntityId, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta,
     ScrollWheelEvent, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId, PaneRef,
-    Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
+    BasePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget, NodeId,
+    PaneRef, Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
 };
 use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
@@ -41,6 +41,16 @@ use crate::app::{NewFiles, NewTerminal};
 /// whole channel before each paint lets a fast producer make the amount to draw
 /// grow with the backlog, so the screen falls further behind with every frame.
 const MAX_CHUNKS_PER_FRAME: usize = 64;
+
+/// Ask the workspace to close one pane, by its tab's close button.
+///
+/// An action rather than a click handler because the panel has no handle on the
+/// workspace: only the dock may tell a panel it is on its way out, and only the
+/// workspace knows what is still open. The click dispatches from the title bar,
+/// which is inside the workspace element, so the action reaches its handler.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = termfiles, no_json)]
+pub struct ClosePanel(pub EntityId);
 
 /// The grid a laid-out area implies.
 fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
@@ -63,6 +73,30 @@ fn shell_label(program: &str) -> &str {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(program)
+}
+
+/// The close (×) control both panes put at the end of their title bar.
+///
+/// A hand-rolled button rather than the dock's own: that one refuses to appear
+/// in a dock's last tab group, which is exactly the pane the user asked to be
+/// able to close.
+fn close_button(panel: EntityId) -> impl IntoElement {
+    div()
+        .id("panel-close")
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .flex_shrink_0()
+        .rounded(px(4.0))
+        .text_color(rgb(0x9a9aa5))
+        .hover(|style| style.bg(rgb(0x3a3a44)).text_color(rgb(0xe4e4ea)))
+        .cursor_pointer()
+        .child("×")
+        .on_click(move |_event, _window, cx| {
+            cx.stop_propagation();
+            cx.dispatch_action(&ClosePanel(panel));
+        })
 }
 
 /// Draw the last of a terminal's output and tell the workspace it has ended.
@@ -102,6 +136,12 @@ pub struct TerminalPanel {
     pump: Option<Task<()>>,
     /// The program this pane runs, for the tab label.
     shell: String,
+    /// Set when the dock takes this panel out of its layout.
+    ///
+    /// Latching, because the workspace reads it from the dock's layout event
+    /// rather than from a signal of its own, and that event may be delivered
+    /// more than once.
+    removed: bool,
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
@@ -197,6 +237,7 @@ impl TerminalPanel {
             area: Rc::new(Cell::new(None)),
             pump: None,
             shell: program.to_string(),
+            removed: false,
         })
     }
 
@@ -261,7 +302,8 @@ impl TerminalPanel {
             return;
         }
         self.pty_size = size;
-        self.terminal.update(cx, |terminal, _| terminal.resize(size));
+        self.terminal
+            .update(cx, |terminal, _| terminal.resize(size));
     }
 }
 
@@ -271,6 +313,14 @@ impl BasePanel for TerminalPanel {
         // two apart. Layouts are not persisted yet; give each panel a distinct
         // name before they are.
         "terminal"
+    }
+
+    /// The dock says so, not the pump: a panel can leave without its child
+    /// doing anything (a close button, a drag out), and this is the only signal
+    /// that covers every way. `removed` stays set, so the workspace can prune
+    /// its list on the same layout pass.
+    fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
+        self.removed = true;
     }
 }
 
@@ -283,6 +333,14 @@ impl ComponentPanel for TerminalPanel {
             .filter(|title| !title.trim().is_empty())
             .unwrap_or_else(|| shell_label(self.shell()).to_string());
         div().child(title)
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(close_button(cx.entity_id()))
     }
 }
 
@@ -368,7 +426,9 @@ impl FilesPanel {
                 .spawn(async move { read_listing(&dir) })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                panel.files.update(cx, |files, _| files.set_listing(listing));
+                panel
+                    .files
+                    .update(cx, |files, _| files.set_listing(listing));
                 cx.notify();
             });
         })
@@ -444,6 +504,14 @@ impl ComponentPanel for FilesPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div().child("files")
     }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(close_button(cx.entity_id()))
+    }
 }
 
 impl Render for FilesPanel {
@@ -461,8 +529,10 @@ impl Render for FilesPanel {
 /// The window's contents: a dock with the file pane and one or more terminals.
 pub struct Workspace {
     dock: Entity<DockArea>,
-    /// The listing this workspace keeps in view. New terminals start in its
-    /// directory.
+    /// The listing the workspace was built with. New terminals start in its
+    /// directory, so this is the *original* pane: any file pane the user opens
+    /// later is the dock's to track, and this one cannot be the window's last
+    /// content while it is still here.
     files: Entity<FilesPanel>,
     terminals: Vec<Entity<TerminalPanel>>,
 }
@@ -507,6 +577,12 @@ impl Workspace {
         workspace.terminals[0].update(cx, |terminal, cx| {
             terminal.take_focus(window, cx);
         });
+
+        // One listener catches every removal, whatever asked for it: a pane's
+        // own close button, or a terminal whose child exited.
+        let dock = workspace.dock.clone();
+        cx.subscribe_in(&dock, window, Workspace::on_dock_layout_changed)
+            .detach();
         workspace
     }
 
@@ -524,47 +600,69 @@ impl Workspace {
     ) -> Entity<TerminalPanel> {
         let program = shell.to_string();
         let dir = cwd.to_path_buf();
-        let panel = cx.new(|cx| match TerminalPanel::new(&program, &[], Some(&dir), window, cx) {
-            Ok(panel) => panel,
-            Err(err) => {
-                log::error!("failed to start {program}: {err:#}; falling back to /bin/sh");
-                TerminalPanel::new("/bin/sh", &[], Some(&dir), window, cx)
-                    .expect("a shell must exist")
-            }
-        });
+        let panel = cx.new(
+            |cx| match TerminalPanel::new(&program, &[], Some(&dir), window, cx) {
+                Ok(panel) => panel,
+                Err(err) => {
+                    log::error!("failed to start {program}: {err:#}; falling back to /bin/sh");
+                    TerminalPanel::new("/bin/sh", &[], Some(&dir), window, cx)
+                        .expect("a shell must exist")
+                }
+            },
+        );
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
-        // `subscribe_in`, not `subscribe`: closing a pane needs a `Window`.
+        // A terminal whose child exits is closed through the same door as any
+        // other pane: ask for it by id, and the dock's own layout event does
+        // the rest.
         cx.subscribe_in(
             &panel,
             window,
             |workspace, terminal, _: &TerminalExited, window, cx| {
-                workspace.close_terminal(terminal, window, cx);
+                workspace.remove_panel(terminal.entity_id(), window, cx);
             },
         )
         .detach();
         panel
     }
 
-    /// Close the terminal at `ended` because its child process has exited.
+    /// Close one pane, by the event id of the panel that asked.
     ///
-    /// No last-pane guard: the pane is meant to go even when it is the only
-    /// terminal, and the file pane keeps the window from being empty. The dock
-    /// still lays out a new terminal when one is asked for, because the file
-    /// pane's tab group remains to split from. `remove_panel` takes the pane out
-    /// of the dock, which drops the panel and so ends the shell.
-    fn close_terminal(
+    /// The named panel is one of the two kinds this app docks, and the id alone
+    /// does not say which — so the view is recovered from the dock and cast,
+    /// because `remove_panel` takes the entity itself.
+    fn remove_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.dock.read(cx).panel(PanelId::from(panel)).cloned() else {
+            return;
+        };
+        self.dock.update(cx, |dock, cx| {
+            match view.view().downcast::<TerminalPanel>() {
+                Ok(terminal) => dock.remove_panel(terminal, window, cx),
+                Err(view) => {
+                    if let Ok(files) = view.downcast::<FilesPanel>() {
+                        dock.remove_panel(files, window, cx);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The dock's layout changed — a pane left, or one was rearranged.
+    ///
+    /// This is where a removed terminal is forgotten and where an emptied dock
+    /// closes the window. Both come from here rather than from the removal
+    /// itself because a pane can leave many ways: its close button, its child
+    /// exiting, or a drag, and only the dock sees all of them.
+    fn on_dock_layout_changed(
         &mut self,
-        ended: &Entity<TerminalPanel>,
+        _dock: &Entity<DockArea>,
+        _event: &DockEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ix) = self.terminals.iter().position(|panel| panel == ended) else {
-            return;
-        };
-        self.terminals.remove(ix);
-        self.dock.update(cx, |dock, cx| {
-            dock.remove_panel(ended.clone(), window, cx);
-        });
+        self.terminals.retain(|terminal| !terminal.read(cx).removed);
+        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
+            window.remove_window();
+        }
     }
 
     /// Route a keystroke to whichever pane holds the keyboard.
@@ -585,7 +683,9 @@ impl Workspace {
             return;
         }
         if self.files.read(cx).focus_handle(cx).is_focused(window) {
-            let consumed = self.files.update(cx, |files, cx| files.handle_key(event, cx));
+            let consumed = self
+                .files
+                .update(cx, |files, cx| files.handle_key(event, cx));
             if consumed {
                 cx.stop_propagation();
             }
@@ -691,6 +791,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
                 workspace.new_files(window, cx);
             }))
+            .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
+                workspace.remove_panel(action.0, window, cx);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .child(self.dock.clone())
@@ -713,7 +816,7 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 #[cfg(test)]
 mod tests {
     use super::{grid_for, shell_label};
-    use gpui::{size, px};
+    use gpui::{px, size};
     use termfiles_terminal::metrics::CellMetrics;
 
     /// A tab shows the program's own name, not the path it was found at.
@@ -735,10 +838,13 @@ mod tests {
             advance: px(8.0),
             line_height: px(16.0),
         };
-        let grid = grid_for(&metrics, gpui::Bounds {
-            origin: gpui::Point::default(),
-            size: size(px(800.0), px(400.0)),
-        });
+        let grid = grid_for(
+            &metrics,
+            gpui::Bounds {
+                origin: gpui::Point::default(),
+                size: size(px(800.0), px(400.0)),
+            },
+        );
         assert_eq!((grid.cols, grid.rows), (100, 25));
     }
 
@@ -750,10 +856,13 @@ mod tests {
             advance: px(8.0),
             line_height: px(16.0),
         };
-        let grid = grid_for(&metrics, gpui::Bounds {
-            origin: gpui::Point::default(),
-            size: size(px(805.0), px(407.0)),
-        });
+        let grid = grid_for(
+            &metrics,
+            gpui::Bounds {
+                origin: gpui::Point::default(),
+                size: size(px(805.0), px(407.0)),
+            },
+        );
         assert_eq!((grid.cols, grid.rows), (100, 25));
     }
 
