@@ -18,9 +18,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, App, AppContext, AsyncWindowContext, Bounds, Context, Entity, EntityId, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, Pixels, Render, ScrollDelta,
-    ScrollWheelEvent, Task, WeakEntity, Window, div, px, rgb,
+    Action, AnyView, App, AppContext, AsyncWindowContext, Bounds, Context, DragMoveEvent, Empty,
+    Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, WeakEntity,
+    Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
@@ -52,6 +53,39 @@ const MAX_CHUNKS_PER_FRAME: usize = 64;
 #[action(namespace = termfiles, no_json)]
 pub struct ClosePanel(pub EntityId);
 
+/// Pop one pane out of the dock so it floats over the others.
+///
+/// Like [`ClosePanel`], an action rather than a click handler: only the
+/// workspace holds both the dock and the floating list, and the click is
+/// dispatched from a title bar it draws.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = termfiles, no_json)]
+pub struct FloatPanel(pub EntityId);
+
+/// Put a floating pane back into the dock, where it came from.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = termfiles, no_json)]
+pub struct DockPanel(pub EntityId);
+
+/// A pane lifted out of the dock, drawn over the layout instead.
+///
+/// The entity is held here, not in the dock: popping a pane out removes it
+/// from the dock's tree and this list is what keeps it alive. `view` is the
+/// same entity the dock was given, so an open terminal does not restart when
+/// it floats.
+struct FloatingPane {
+    view: AnyView,
+    /// Where the top-left corner sits, in window coordinates. Absolute, so it
+    /// stays put when the window resizes.
+    origin: gpui::Point<Pixels>,
+    /// How far the pointer was from that corner when the drag started.
+    ///
+    /// `None` between drags, and the gate that tells a drag move apart from any
+    /// other pointer move: only the pane whose title bar is being dragged has
+    /// one, and subtracting it keeps the pane from jumping to the pointer.
+    grab: Option<gpui::Point<Pixels>>,
+}
+
 /// The grid a laid-out area implies.
 fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
     let (cols, rows) = metrics.grid_size(area.size);
@@ -75,15 +109,15 @@ fn shell_label(program: &str) -> &str {
         .unwrap_or(program)
 }
 
-/// The close (×) control both panes put at the end of their title bar.
+/// A small control at the end of a pane's title bar: a × to close, a ⇱ to pop
+/// the pane out, a ⇲ to put it back.
 ///
-/// A hand-rolled button rather than the dock's own: that one refuses to appear
-/// in a dock's last tab group, which is exactly the pane the user asked to be
-/// able to close.
-fn close_button(panel: EntityId) -> impl IntoElement {
+/// Hand-rolled rather than the dock's own ×, which refuses to appear in a
+/// dock's last tab group — the very pane the user asked to be able to close.
+fn title_button(panel: EntityId, glyph: &'static str, action: TitleAction) -> impl IntoElement {
     div()
-        .id("panel-close")
-        .debug_selector(|| "panel-close".to_string())
+        .id(format!("title-button-{glyph}-{panel:?}"))
+        .debug_selector(move || format!("title-button-{glyph}"))
         .flex()
         .items_center()
         .justify_center()
@@ -93,16 +127,58 @@ fn close_button(panel: EntityId) -> impl IntoElement {
         .text_color(rgb(0x9a9aa5))
         .hover(|style| style.bg(rgb(0x3a3a44)).text_color(rgb(0xe4e4ea)))
         .cursor_pointer()
-        .child("×")
+        .child(glyph)
         .on_click(move |_event, window, cx| {
             cx.stop_propagation();
-            // `window`, not `cx`: `App::dispatch_action` reaches the active
-            // window through `WindowHandle::update`, and doing that from inside
-            // this click's own dispatch re-enters the window and is refused
-            // (it logs "window not found" and does nothing). This form defers
-            // the dispatch to the next tick, once the click is done.
-            window.dispatch_action(Box::new(ClosePanel(panel)), cx);
+            dispatch_title_action(action, panel, window, cx);
         })
+}
+
+/// Which action a [`title_button`] carries.
+#[derive(Clone, Copy)]
+enum TitleAction {
+    Close,
+    Float,
+    Dock,
+}
+
+/// Ask the workspace to act on `panel`, from inside a click.
+///
+/// `window`, not `cx`: `App::dispatch_action` reaches the active window through
+/// `WindowHandle::update`, and doing that from inside this click's own dispatch
+/// re-enters the window and is refused (it logs `window not found` and does
+/// nothing). This form defers the dispatch to the next tick, once the click is
+/// done.
+fn dispatch_title_action(action: TitleAction, panel: EntityId, window: &mut Window, cx: &mut App) {
+    match action {
+        TitleAction::Close => window.dispatch_action(Box::new(ClosePanel(panel)), cx),
+        TitleAction::Float => window.dispatch_action(Box::new(FloatPanel(panel)), cx),
+        TitleAction::Dock => window.dispatch_action(Box::new(DockPanel(panel)), cx),
+    }
+}
+
+/// The title-bar controls for a pane while it is docked: pop it out, or close
+/// it. [`floating_title_suffix`] is the pair it gets once it is floating.
+fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .child(title_button(panel, "⇱", TitleAction::Float))
+        .child(title_button(panel, "×", TitleAction::Close))
+}
+
+/// The title-bar controls for a pane that is floating: put it back in the dock,
+/// or close it (which drops it for good, floating or not).
+fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .child(title_button(panel, "⇲", TitleAction::Dock))
+        .child(title_button(panel, "×", TitleAction::Close))
 }
 
 /// Draw the last of a terminal's output and tell the workspace it has ended.
@@ -346,7 +422,7 @@ impl ComponentPanel for TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(close_button(cx.entity_id()))
+        Some(docked_title_suffix(cx.entity_id()))
     }
 }
 
@@ -516,7 +592,7 @@ impl ComponentPanel for FilesPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(close_button(cx.entity_id()))
+        Some(docked_title_suffix(cx.entity_id()))
     }
 }
 
@@ -532,7 +608,8 @@ impl Render for FilesPanel {
     }
 }
 
-/// The window's contents: a dock with the file pane and one or more terminals.
+/// The window's contents: a dock with the file pane and one or more terminals,
+/// and any panes that have been popped out to float over it.
 pub struct Workspace {
     dock: Entity<DockArea>,
     /// The listing the workspace was built with. New terminals start in its
@@ -541,6 +618,9 @@ pub struct Workspace {
     /// content while it is still here.
     files: Entity<FilesPanel>,
     terminals: Vec<Entity<TerminalPanel>>,
+    /// Panes lifted out of the dock. Kept here and drawn over it, dragged by
+    /// their title bar, put back with their own ⇲ or dropped with their ×.
+    floating: Vec<FloatingPane>,
 }
 
 impl Workspace {
@@ -576,6 +656,7 @@ impl Workspace {
             dock,
             files,
             terminals: vec![terminal],
+            floating: Vec::new(),
         };
         // The listing is read once the panel exists, and the keyboard starts on
         // the terminal.
@@ -650,6 +731,97 @@ impl Workspace {
                 }
             }
         });
+    }
+
+    /// Lift a pane out of the dock so it floats over the rest.
+    ///
+    /// The pane leaves the dock's tree and the workspace takes over its
+    /// lifetime: `dock.remove_panel` tells the panel it was removed (so the
+    /// same layout event as a close fires), but the entity is still referenced
+    /// here, so nothing is destroyed. The origin is staggered by however many
+    /// are already afloat, or the second one would land exactly on the first.
+    fn float_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .floating
+            .iter()
+            .any(|pane| pane.view.entity_id() == panel)
+        {
+            return;
+        }
+        let Some(view) = self.dock.read(cx).panel(PanelId::from(panel)).cloned() else {
+            return;
+        };
+        let view = view.view();
+        self.dock.update(cx, |dock, cx| {
+            match view.clone().downcast::<TerminalPanel>() {
+                Ok(terminal) => dock.remove_panel(terminal, window, cx),
+                Err(view) => {
+                    if let Ok(files) = view.downcast::<FilesPanel>() {
+                        dock.remove_panel(files, window, cx);
+                    }
+                }
+            }
+        });
+        // The panel is off the dock now, so it is no longer being drawn and does
+        // not need to be woken by the dock's frame. `on_removed` set its
+        // `removed` flag, which the layout event would otherwise prune it with;
+        // this list is what keeps it, so clear the flag before that event runs.
+        if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
+            terminal.update(cx, |panel, _| panel.removed = false);
+        }
+        let step = px(24.0) * self.floating.len() as f32;
+        self.floating.push(FloatingPane {
+            view,
+            origin: gpui::Point::new(px(64.0) + step, px(64.0) + step),
+            grab: None,
+        });
+        // Whatever left the dock may have been the last panel there, in which
+        // case the window would close; the layout event would then be about to
+        // remove a window that still has this floating pane over it. Re-decide
+        // the window's fate from the whole picture, not the dock alone.
+        cx.defer_in(window, |workspace, window, cx| {
+            workspace.close_window_if_empty(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// Put a floating pane back into the dock, as a pane of its own.
+    fn dock_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self
+            .floating
+            .iter()
+            .position(|pane| pane.view.entity_id() == panel)
+        else {
+            return;
+        };
+        let view = self.floating.remove(ix).view;
+        if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
+            terminal.update(cx, |panel, _| panel.removed = false);
+        }
+        match view.downcast::<TerminalPanel>() {
+            Ok(terminal) => self.dock.update(cx, |dock, cx| {
+                open_beside(dock, terminal, Placement::Right, window, cx);
+            }),
+            Err(view) => {
+                if let Ok(files) = view.downcast::<FilesPanel>() {
+                    self.dock.update(cx, |dock, cx| {
+                        open_beside(dock, files, Placement::Right, window, cx);
+                    });
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Close the window if nothing is left in it.
+    ///
+    /// "Nothing" means neither a docked pane nor a floating one. A pane popped
+    /// out is still on screen, so it counts; the dock alone emptying is not the
+    /// end of the window.
+    fn close_window_if_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.floating.is_empty() && self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
+            window.remove_window();
+        }
     }
 
     /// The dock's layout changed — a pane left, or one was rearranged.
@@ -800,9 +972,142 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
                 workspace.remove_panel(action.0, window, cx);
             }))
+            .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
+                workspace.float_panel(action.0, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, action: &DockPanel, window, cx| {
+                workspace.dock_panel(action.0, window, cx);
+            }))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
-            .child(self.dock.clone())
+            .child({
+                // Built eagerly: the panes borrow `cx` while they are made, and
+                // `children` would keep the iterator (and that borrow) alive.
+                let floating: Vec<_> = self
+                    .floating
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, pane)| floating_pane(pane, ix, cx))
+                    .collect();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(self.dock.clone())
+                    .children(floating)
+            })
+    }
+}
+
+/// One floating pane: its frame at the stored origin, which is also what drags.
+///
+/// Layered over the dock rather than laid out beside it, so the panes
+/// underneath keep their sizes and the floating one does not reflow them. The
+/// frame is the drag handle — grabbing anywhere on it moves the pane, which is
+/// what a floating window's title bar does — and the buttons inside stop the
+/// click so a press on them is not also the start of a drag.
+///
+/// `use<>` because the element borrows nothing from `cx`: the listeners it
+/// builds are `'static`, so without it the returned `impl IntoElement` would
+/// capture `cx`'s lifetime and could not be collected into a `Vec` in `render`.
+fn floating_pane(
+    pane: &FloatingPane,
+    ix: usize,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement + use<> {
+    let id = pane.view.entity_id();
+    div()
+        .id(("floating-pane", id))
+        .absolute()
+        .left(pane.origin.x)
+        .top(pane.origin.y)
+        .w(px(720.0))
+        .h(px(480.0))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(rgb(0x4a4a56))
+        .bg(rgb(0x1b1b21))
+        .shadow(vec![gpui::BoxShadow {
+            color: gpui::rgba(0x00000080).into(),
+            offset: gpui::point(px(0.0), px(8.0)),
+            blur_radius: px(24.0),
+            spread_radius: px(0.0),
+            inset: false,
+        }])
+        .child(
+            div()
+                .id(("floating-title", id))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .h(px(28.0))
+                .px_2()
+                .bg(rgb(0x26262e))
+                .cursor_move()
+                .on_drag((), move |_, _, _, cx| cx.new(|_| Empty))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |workspace, event: &MouseDownEvent, _window, _cx| {
+                        // Where on the pane the pointer came down. Subtracted
+                        // from every move so the pane tracks the pointer instead
+                        // of snapping its corner to it.
+                        if let Some(pane) = workspace.floating.get_mut(ix) {
+                            let grab = event.position - pane.origin;
+                            pane.grab = Some(grab);
+                        }
+                    }),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xc8c8d2))
+                        .child(floating_title(pane, cx)),
+                )
+                .child(floating_title_suffix(id)),
+        )
+        .on_drag_move(
+            cx.listener(move |workspace, event: &DragMoveEvent<()>, _window, cx| {
+                // One listener per floating pane. Only the one whose title bar
+                // was grabbed has an offset, and only the topmost of the panes
+                // under the pointer can be; checking the index first means a
+                // drag that passes over a pane it did not start on is ignored.
+                let Some(pane) = workspace.floating.get_mut(ix) else {
+                    return;
+                };
+                let Some(grab) = pane.grab else {
+                    return;
+                };
+                pane.origin = event.event.position - grab;
+                cx.notify();
+            }),
+        )
+        .child(div().flex_1().min_h_0().child(pane.view.clone()))
+}
+
+/// A floating pane's label: the terminal's own title, or the file pane's name.
+///
+/// Read from the view rather than carried alongside it, so the label stays a
+/// property of the pane and not a second copy that can drift.
+fn floating_title(pane: &FloatingPane, cx: &mut App) -> String {
+    let view = pane.view.clone();
+    match view.downcast::<TerminalPanel>() {
+        Ok(terminal) => {
+            let title = terminal
+                .read(cx)
+                .shell_title(cx)
+                .filter(|t| !t.trim().is_empty());
+            title.unwrap_or_else(|| shell_label(terminal.read(cx).shell()).to_string())
+        }
+        Err(view) => {
+            if view.downcast::<FilesPanel>().is_ok() {
+                "files".to_string()
+            } else {
+                "pane".to_string()
+            }
+        }
     }
 }
 
@@ -821,7 +1126,10 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClosePanel, close_button, grid_for, shell_label};
+    use super::{
+        ClosePanel, DockPanel, FloatPanel, docked_title_suffix, floating_title_suffix, grid_for,
+        shell_label,
+    };
     use gpui::{
         Context, EntityId, FocusHandle, InteractiveElement, IntoElement, Modifiers, MouseButton,
         ParentElement, Render, Styled, TestAppContext, Window, div, px, size,
@@ -887,62 +1195,118 @@ mod tests {
         assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
     }
 
-    /// The close button asks the workspace to close *that* pane.
+    /// The actions a title-bar button can carry, as the label a probe records.
+    const CLOSE: &str = "close";
+    const FLOAT: &str = "float";
+    const DOCK: &str = "dock";
+
+    /// A view that stands in for the workspace: it draws one pane's title
+    /// buttons and records which action arrived, and for which pane.
     ///
-    /// The button dispatches an action rather than reaching the workspace
-    /// directly, and it dispatches it through the *window* rather than the
-    /// context. That matters: `App::dispatch_action` reaches the active window
-    /// with `WindowHandle::update`, which is refused while the click that would
-    /// make the call is still being dispatched — the failure logs a bare
-    /// `window not found` and the pane stays put. So the click is simulated for
-    /// real here, and the assertion is that the workspace is asked at all, and
-    /// asked about the right pane.
-    #[gpui::test]
-    fn clicking_the_close_button_asks_to_close_its_own_pane(cx: &mut TestAppContext) {
-        use std::cell::Cell;
-        use std::rc::Rc;
+    /// `label` is the id the buttons carry; it is the probe's own entity id, so
+    /// a correct dispatch comes back with exactly that.
+    struct Probe {
+        seen: std::rc::Rc<std::cell::Cell<Option<(&'static str, EntityId)>>>,
+        focus: FocusHandle,
+        docked: bool,
+        label: EntityId,
+    }
 
-        /// A view that stands in for the workspace: it draws one close button
-        /// and records which pane that button asked to close.
-        struct Probe {
-            asked: Rc<Cell<Option<EntityId>>>,
-            focus: FocusHandle,
+    impl Render for Probe {
+        fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let _ = cx;
+            let suffix: gpui::AnyElement = if self.docked {
+                docked_title_suffix(self.label).into_any_element()
+            } else {
+                floating_title_suffix(self.label).into_any_element()
+            };
+            let seen_close = self.seen.clone();
+            let seen_float = self.seen.clone();
+            let seen_dock = self.seen.clone();
+            div()
+                .size_full()
+                .track_focus(&self.focus)
+                .on_action(
+                    cx.listener(move |_probe, action: &ClosePanel, _window, _cx| {
+                        seen_close.set(Some((CLOSE, action.0)));
+                    }),
+                )
+                .on_action(
+                    cx.listener(move |_probe, action: &FloatPanel, _window, _cx| {
+                        seen_float.set(Some((FLOAT, action.0)));
+                    }),
+                )
+                .on_action(
+                    cx.listener(move |_probe, action: &DockPanel, _window, _cx| {
+                        seen_dock.set(Some((DOCK, action.0)));
+                    }),
+                )
+                .child(suffix)
         }
+    }
 
-        impl Render for Probe {
-            fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .size_full()
-                    .track_focus(&self.focus)
-                    .on_action(cx.listener(|probe, action: &ClosePanel, _window, _cx| {
-                        probe.asked.set(Some(action.0));
-                    }))
-                    .child(close_button(cx.entity_id()))
-            }
-        }
-
-        let asked = Rc::new(Cell::new(None));
+    /// Click the named button on a docked or floating title bar, and assert the
+    /// action that reaches the workspace.
+    ///
+    /// The buttons dispatch through the *window*, not the context: `cx` reaches
+    /// the active window with `WindowHandle::update`, which is refused while the
+    /// click that would make the call is still being dispatched — the failure
+    /// logs a bare `window not found` and nothing happens. A simulated click on
+    /// the real button is what covers that, and the assertion on the id covers
+    /// the action arriving for the right pane.
+    fn clicking_a_title_button_dispatches(
+        cx: &mut TestAppContext,
+        selector: &'static str,
+        docked: bool,
+        expected: &'static str,
+    ) {
+        let seen = std::rc::Rc::new(std::cell::Cell::new(None));
         let (view, cx) = cx.add_window_view({
-            let asked = asked.clone();
+            let seen = seen.clone();
             move |window, cx| {
                 let focus = cx.focus_handle();
                 focus.focus(window, cx);
-                Probe { asked, focus }
+                let label = cx.entity_id();
+                Probe {
+                    seen,
+                    focus,
+                    docked,
+                    label,
+                }
             }
         });
         cx.run_until_parked();
 
         let button = cx
-            .debug_bounds("panel-close")
-            .expect("the pane drew its close button");
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("the pane drew its {selector} button"));
         cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
         cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
 
         assert_eq!(
-            asked.get(),
-            Some(view.entity_id()),
-            "the close button must ask to close the pane it was drawn on"
+            seen.get(),
+            Some((expected, view.entity_id())),
+            "{selector} must ask the workspace to {expected} the pane it was drawn on"
         );
+    }
+
+    /// A docked pane's ⇱ asks to float it.
+    #[gpui::test]
+    fn clicking_float_asks_to_float_the_pane(cx: &mut TestAppContext) {
+        clicking_a_title_button_dispatches(cx, "title-button-⇱", true, FLOAT);
+    }
+
+    /// A docked pane's × asks to close it.
+    #[gpui::test]
+    fn clicking_close_asks_to_close_the_pane(cx: &mut TestAppContext) {
+        clicking_a_title_button_dispatches(cx, "title-button-×", true, CLOSE);
+    }
+
+    /// A floating pane's ⇲ asks to dock it, and its × to close it.
+    #[gpui::test]
+    fn a_floating_pane_can_be_docked_or_closed(cx: &mut TestAppContext) {
+        clicking_a_title_button_dispatches(cx, "title-button-⇲", false, DOCK);
+        clicking_a_title_button_dispatches(cx, "title-button-×", false, CLOSE);
     }
 }
