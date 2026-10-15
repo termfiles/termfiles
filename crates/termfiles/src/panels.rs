@@ -20,8 +20,8 @@ use gpui::prelude::*;
 use gpui::{
     Action, Anchor, AnyView, App, AppContext, AsyncWindowContext, Bounds, Context, DragMoveEvent,
     Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    KeyUpEvent, MouseButton, MouseDownEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task,
-    WeakEntity, Window, div, px, rgb,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, ScrollDelta,
+    ScrollWheelEvent, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -66,11 +66,6 @@ pub struct ClosePanel(pub EntityId);
 #[action(namespace = termfiles, no_json)]
 pub struct FloatPanel(pub EntityId);
 
-/// Put a floating pane back into the dock, where it came from.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = termfiles, no_json)]
-pub struct DockPanel(pub EntityId);
-
 /// Open another terminal as a tab beside the pane whose title bar asked.
 ///
 /// The two "new pane" actions are what the `+` in a pane's title bar carries.
@@ -103,6 +98,42 @@ struct FloatingPane {
     /// other pointer move: only the pane whose title bar is being dragged has
     /// one, and subtracting it keeps the pane from jumping to the pointer.
     grab: Option<gpui::Point<Pixels>>,
+    /// Where the dock says a drop would land while this pane is dragged over
+    /// it, or `None` while it is not.
+    ///
+    /// Kept until the release because the dock reports it through an event and
+    /// a drag's target arrives many times, while the drop happens once, on
+    /// mouse-up — when there is no longer a drag event to ask.
+    drop: Option<DropLanding>,
+}
+
+/// Where the dock said a dragged pane would land.
+///
+/// The workspace's own copy of the dock's `DropTarget` answer — a tab group,
+/// plus the edge of it that was hovered, or no edge for its middle, which
+/// merges the pane in as a tab. Kept as plain data rather than the dock's type
+/// for two reasons: that type's constructor is the dock's to call, and what a
+/// drop *means* is a decision this module makes and can be tested on its own.
+#[derive(Clone, Copy)]
+struct DropLanding {
+    node: NodeId,
+    /// `None` merges into that group; `Some` splits a new group off that edge.
+    placement: Option<Placement>,
+}
+
+/// What a floating pane's title bar drags, so the dock will take it back.
+///
+/// The payload travels through the dock's *host-owned* drag channel
+/// (`AnyDrag` → `DockEvent::DragDrop`) rather than its own tab-dragging one:
+/// that channel is for items the dock does not hold, which is exactly a pane
+/// that has been floated out of the tree. In exchange the dock answers with a
+/// `DropTarget` — the group under the pointer, and which edge of it — and the
+/// workspace applies that on release. It is a value, not an action, because a
+/// drag has no destination until it is dropped.
+#[derive(Clone)]
+struct FloatingDrag {
+    /// Which floating pane is being moved.
+    panel: EntityId,
 }
 
 /// The grid a laid-out area implies.
@@ -158,7 +189,6 @@ fn title_button(panel: EntityId, glyph: &'static str, action: TitleAction) -> im
 enum TitleAction {
     Close,
     Float,
-    Dock,
 }
 
 /// Ask the workspace to act on `panel`, from inside a click.
@@ -172,7 +202,6 @@ fn dispatch_title_action(action: TitleAction, panel: EntityId, window: &mut Wind
     match action {
         TitleAction::Close => window.dispatch_action(Box::new(ClosePanel(panel)), cx),
         TitleAction::Float => window.dispatch_action(Box::new(FloatPanel(panel)), cx),
-        TitleAction::Dock => window.dispatch_action(Box::new(DockPanel(panel)), cx),
     }
 }
 
@@ -190,15 +219,18 @@ fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
         .child(title_button(panel, "×", TitleAction::Close))
 }
 
-/// The title-bar controls for a pane that is floating: put it back in the dock,
-/// or close it (which drops it for good, floating or not).
+/// The title-bar controls for a pane that is floating: only a ×.
+///
+/// There is no "put it back" button. A floating pane goes back into the dock by
+/// dragging its title bar onto a pane there — which also says *where* it lands,
+/// the one thing a button cannot ask — so a second control for the same job
+/// would only be a worse version of the drag.
 fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
     div()
         .flex()
         .flex_row()
         .items_center()
         .gap(px(2.0))
-        .child(title_button(panel, "⇲", TitleAction::Dock))
         .child(title_button(panel, "×", TitleAction::Close))
 }
 
@@ -709,9 +741,11 @@ impl Workspace {
         });
 
         // One listener catches every removal, whatever asked for it: a pane's
-        // own close button, or a terminal whose child exited.
+        // own close button, a terminal whose child exited, or a floating pane
+        // dropped back in. The same subscription also carries the dock's
+        // host-owned drop reports, since the dock has one event type.
         let dock = workspace.dock.clone();
-        cx.subscribe_in(&dock, window, Workspace::on_dock_layout_changed)
+        cx.subscribe_in(&dock, window, Workspace::on_dock_event)
             .detach();
         workspace
     }
@@ -830,6 +864,7 @@ impl Workspace {
             view,
             origin: gpui::Point::new(px(64.0) + step, px(64.0) + step),
             grab: None,
+            drop: None,
         });
         // Whatever left the dock may have been the last panel there, in which
         // case the window would close; the layout event would then be about to
@@ -841,8 +876,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Put a floating pane back into the dock, as a pane of its own.
-    fn dock_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    /// Put a floating pane back into the dock, at whatever the drag landed on.
+    ///
+    /// `landing` is how the dock reports a host-owned drop: the tab group under
+    /// the pointer and which edge of it, or no edge for its middle, which
+    /// merges into that group as another tab. Without one — a release that never
+    /// resolved a group — the pane lands in a group of its own beside the last
+    /// one, which is where a pane put back by any other caller would go too.
+    fn dock_panel(
+        &mut self,
+        panel: EntityId,
+        landing: Option<DropLanding>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(ix) = self
             .floating
             .iter()
@@ -856,17 +903,57 @@ impl Workspace {
         }
         match view.downcast::<TerminalPanel>() {
             Ok(terminal) => self.dock.update(cx, |dock, cx| {
-                open_panel(dock, terminal, None, Placement::Right, window, cx);
+                apply_drop(dock, terminal, landing, window, cx);
             }),
             Err(view) => {
                 if let Ok(files) = view.downcast::<FilesPanel>() {
                     self.dock.update(cx, |dock, cx| {
-                        open_panel(dock, files, None, Placement::Right, window, cx);
+                        apply_drop(dock, files, landing, window, cx);
                     });
                 }
             }
         }
         cx.notify();
+    }
+
+    /// The dock resolved where a dragged floating pane would land.
+    ///
+    /// The pane is still floating — this arrives many times during one drag —
+    /// so the landing is only remembered, and the drop itself happens on
+    /// release, from [`Self::dock_panel`]. The dock's own `DropTarget` cannot be
+    /// built outside it (its constructor is the dock's), so the two facts it
+    /// carries are unpacked here and the recording is left testable on its own.
+    fn on_drop_target(&mut self, event: &DockEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let DockEvent::DragDrop { item, target } = event else {
+            return;
+        };
+        let Some(drag) = item.value().downcast_ref::<FloatingDrag>() else {
+            return;
+        };
+        self.note_landing(
+            drag.panel,
+            DropLanding {
+                node: target.node(),
+                placement: target.placement(),
+            },
+            cx,
+        );
+    }
+
+    /// Remember, on the named floating pane, where its drag would land.
+    ///
+    /// Ignored unless that pane is actually afloat, so a report that outlives
+    /// its drag — or names a pane that is already back in the dock — cannot be
+    /// misfiled onto whichever pane happens to be there.
+    fn note_landing(&mut self, panel: EntityId, landing: DropLanding, cx: &mut Context<Self>) {
+        if let Some(pane) = self
+            .floating
+            .iter_mut()
+            .find(|pane| pane.view.entity_id() == panel)
+        {
+            pane.drop = Some(landing);
+            cx.notify();
+        }
     }
 
     /// Close the window if nothing is left in it.
@@ -880,19 +967,23 @@ impl Workspace {
         }
     }
 
-    /// The dock's layout changed — a pane left, or one was rearranged.
+    /// Something the dock reported — its layout changed, or a host-owned drag
+    /// resolved a place to land.
     ///
-    /// This is where a removed terminal is forgotten and where an emptied dock
-    /// closes the window. Both come from here rather than from the removal
-    /// itself because a pane can leave many ways: its close button, its child
-    /// exiting, or a drag, and only the dock sees all of them.
-    fn on_dock_layout_changed(
+    /// Both come through the one subscription because the dock has a single
+    /// event type. The layout half is where a removed terminal is forgotten and
+    /// where an emptied dock closes the window; those come from here rather
+    /// than from the removal itself because a pane can leave many ways — its
+    /// close button, its child exiting, or a drag — and only the dock sees all
+    /// of them.
+    fn on_dock_event(
         &mut self,
         _dock: &Entity<DockArea>,
-        _event: &DockEvent,
+        event: &DockEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.on_drop_target(event, window, cx);
         self.terminals.retain(|terminal| !terminal.read(cx).removed);
         // Not `dock.is_empty` alone: floating a pane *out* of the dock empties
         // the dock while the pane is still on screen, so the same "both are
@@ -1030,6 +1121,54 @@ enum NewPane {
     Files,
 }
 
+/// Put a pane into the dock where a drag landed.
+///
+/// A landing is the dock's own answer to "where would this go": a tab group,
+/// plus the edge it resolved, or no edge for the group's middle. So the same
+/// gesture covers both ways to dock — dropping on the middle merges the pane in
+/// as another tab (the same call the `+` makes), and dropping on an edge splits
+/// a new group off in that direction.
+///
+/// [`open_panel`] is still what merges, because the activation it has to undo
+/// applies to the first group either way; it just has to be told *which*
+/// group, so the merge passes the landing's node and the split names it too.
+fn apply_drop<P: ComponentPanel>(
+    dock: &mut DockArea,
+    panel: Entity<P>,
+    landing: Option<DropLanding>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    // A landing with no edge is the group's middle: merge in, as another tab of
+    // that group. An edge carves out a new group in that direction. Either way
+    // the node comes from the dock's answer; without one there is nothing to
+    // land on and the pane falls back to a group of its own.
+    match landing {
+        Some(DropLanding {
+            node,
+            placement: Some(placement),
+        }) => {
+            let id = PanelId::from(panel.entity_id());
+            dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
+            dock.move_panel(
+                id,
+                InsertTarget::Split {
+                    node,
+                    placement,
+                    size: None,
+                },
+                window,
+                cx,
+            );
+        }
+        Some(DropLanding {
+            node,
+            placement: None,
+        }) => open_panel(dock, panel, Some(node), Placement::Right, window, cx),
+        None => open_panel(dock, panel, None, Placement::Right, window, cx),
+    }
+}
+
 /// Put a freshly made panel in the dock: in `beside`'s tab group, or in a group
 /// of its own beside the last one.
 ///
@@ -1164,9 +1303,6 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
                 workspace.float_panel(action.0, window, cx);
             }))
-            .on_action(cx.listener(|workspace, action: &DockPanel, window, cx| {
-                workspace.dock_panel(action.0, window, cx);
-            }))
             .on_action(
                 cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
                     workspace.new_terminal_tab(action.0, window, cx);
@@ -1202,6 +1338,16 @@ impl Render for Workspace {
 /// frame is the drag handle — grabbing anywhere on it moves the pane, which is
 /// what a floating window's title bar does — and the buttons inside stop the
 /// click so a press on them is not also the start of a drag.
+///
+/// The same drag does two jobs, and which one happens is decided on release.
+/// The pane follows the pointer, so it is *always* over something; whether that
+/// became a docking drop cannot be read off the pointer alone. It is read off
+/// the dock instead: the dock reports a landing for every hover over one of its
+/// groups (which is also what makes it draw the drop placeholder), so a landing
+/// in `pane.drop` on release means the pane was dropped on the dock, and a
+/// release elsewhere leaves it floating where the drag let go. Control at
+/// release forces the leave-alone meaning, which is how a pane is moved without
+/// docking it.
 ///
 /// `use<>` because the element borrows nothing from `cx`: the listeners it
 /// builds are `'static`, so without it the returned `impl IntoElement` would
@@ -1244,16 +1390,24 @@ fn floating_pane(
                 .px_2()
                 .bg(rgb(0x26262e))
                 .cursor_move()
-                .on_drag((), move |_, _, _, cx| cx.new(|_| Empty))
+                // The payload is what carries this pane across to the dock:
+                // the drag channel for host-owned items is the one a pane the
+                // dock does not hold belongs on, and `on_drop_target` reads it
+                // back out of the `DockEvent` the dock answers with.
+                .on_drag(FloatingDrag { panel: id }, |_, _, _, cx| cx.new(|_| Empty))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |workspace, event: &MouseDownEvent, _window, _cx| {
+                    cx.listener(move |workspace, event: &MouseDownEvent, _window, cx| {
                         // Where on the pane the pointer came down. Subtracted
                         // from every move so the pane tracks the pointer instead
-                        // of snapping its corner to it.
+                        // of snapping its corner to it. A new drag starts with
+                        // no destination: the one from a drag that was
+                        // abandoned must not dock the pane on the next release.
                         if let Some(pane) = workspace.floating.get_mut(ix) {
                             let grab = event.position - pane.origin;
                             pane.grab = Some(grab);
+                            pane.drop = None;
+                            cx.notify();
                         }
                     }),
                 )
@@ -1265,8 +1419,8 @@ fn floating_pane(
                 )
                 .child(floating_title_suffix(id)),
         )
-        .on_drag_move(
-            cx.listener(move |workspace, event: &DragMoveEvent<()>, _window, cx| {
+        .on_drag_move(cx.listener(
+            move |workspace, event: &DragMoveEvent<FloatingDrag>, _window, cx| {
                 // One listener per floating pane. Only the one whose title bar
                 // was grabbed has an offset, and only the topmost of the panes
                 // under the pointer can be; checking the index first means a
@@ -1279,6 +1433,28 @@ fn floating_pane(
                 };
                 pane.origin = event.event.position - grab;
                 cx.notify();
+            },
+        ))
+        // Fires on the release, before the drop reaches the dock: dock if the
+        // dock resolved a landing and Control is not held, and leave the pane
+        // where it landed either way.
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |workspace, event: &MouseUpEvent, window, cx| {
+                let Some(pane) = workspace.floating.get_mut(ix) else {
+                    return;
+                };
+                pane.grab = None;
+                let Some(landing) = pane.drop.take() else {
+                    return;
+                };
+                // Control means "just move it": the pane has still been
+                // following the pointer, and this is the release that leaves it
+                // where it was put.
+                if event.modifiers.control {
+                    return;
+                }
+                workspace.dock_panel(id, Some(landing), window, cx);
             }),
         )
         .child(div().flex_1().min_h_0().child(pane.view.clone()))
@@ -1324,8 +1500,9 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClosePanel, DockPanel, FilesPanel, FloatPanel, FloatingPane, Workspace,
-        docked_title_suffix, floating_title_suffix, grid_for, open_panel, shell_label,
+        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, Workspace, apply_drop,
+        docked_title_suffix, first_tab_group, floating_title_suffix, grid_for, open_panel,
+        shell_label,
     };
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -1334,8 +1511,8 @@ mod tests {
     };
     use gpui_kit::base::Placement;
     use gpui_kit::component::dock::{
-        BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PaneRef, Panel as ComponentPanel,
-        PanelEvent, PanelId, panel_handle,
+        BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, NodeId, PaneRef,
+        Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
     };
     use std::path::PathBuf;
     use termfiles_terminal::metrics::CellMetrics;
@@ -1402,7 +1579,6 @@ mod tests {
     /// The actions a title-bar button can carry, as the label a probe records.
     const CLOSE: &str = "close";
     const FLOAT: &str = "float";
-    const DOCK: &str = "dock";
 
     /// A view that stands in for the workspace: it draws one pane's title
     /// buttons and records which action arrived, and for which pane.
@@ -1426,7 +1602,6 @@ mod tests {
             };
             let seen_close = self.seen.clone();
             let seen_float = self.seen.clone();
-            let seen_dock = self.seen.clone();
             div()
                 .size_full()
                 .track_focus(&self.focus)
@@ -1438,11 +1613,6 @@ mod tests {
                 .on_action(
                     cx.listener(move |_probe, action: &FloatPanel, _window, _cx| {
                         seen_float.set(Some((FLOAT, action.0)));
-                    }),
-                )
-                .on_action(
-                    cx.listener(move |_probe, action: &DockPanel, _window, _cx| {
-                        seen_dock.set(Some((DOCK, action.0)));
                     }),
                 )
                 .child(suffix)
@@ -1514,11 +1684,35 @@ mod tests {
         clicking_a_title_button_dispatches(cx, "title-button-×", true, CLOSE);
     }
 
-    /// A floating pane's ⇲ asks to dock it, and its × to close it.
+    /// A floating pane has no dock button: it goes back by being dragged, so
+    /// its title bar carries only the ×.
     #[gpui::test]
-    fn a_floating_pane_can_be_docked_or_closed(cx: &mut TestAppContext) {
-        clicking_a_title_button_dispatches(cx, "title-button-⇲", false, DOCK);
-        clicking_a_title_button_dispatches(cx, "title-button-×", false, CLOSE);
+    fn a_floating_pane_offers_only_close(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (_view, cx) = cx.add_window_view(|window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let label = cx.entity_id();
+            Probe {
+                seen: std::rc::Rc::new(std::cell::Cell::new(None)),
+                focus,
+                docked: false,
+                label,
+            }
+        });
+        cx.run_until_parked();
+
+        assert!(
+            cx.debug_bounds("title-button-×").is_some(),
+            "a floating pane can still be closed"
+        );
+        assert!(
+            cx.debug_bounds("title-button-⇲").is_none(),
+            "and has no button to dock it back — that is the drag's job"
+        );
     }
 
     // ---- opening a tab must not switch a group the user did not touch ----
@@ -1596,6 +1790,28 @@ mod tests {
         groups
     }
 
+    /// The tab group whose first panel is the stub named `name`.
+    ///
+    /// A drop's destination is a node, and a test has to name the one it means
+    /// to check — the group holding the pane that was dropped on.
+    fn group_of_named(dock: &DockArea, name: &'static str, cx: &App) -> Option<NodeId> {
+        let tree = dock.layout(DockPlacement::Center)?;
+        let mut found = None;
+        tree.root().walk(&mut |node| {
+            if found.is_none()
+                && let PaneRef::Tabs { panels, .. } = node.kind()
+                && let Some(stub) = panels
+                    .first()
+                    .and_then(|panel| dock.panel(*panel))
+                    .and_then(|view| view.view().downcast::<Stub>().ok())
+                && stub.read(cx).name == name
+            {
+                found = Some(node.id());
+            }
+        });
+        found
+    }
+
     /// Adding a tab to one group leaves every other group on the tab it showed.
     ///
     /// The regression this guards is invisible in the group that was used, and
@@ -1666,6 +1882,151 @@ mod tests {
         );
     }
 
+    // ---- dropping a floating pane back into the dock ----
+
+    /// A landing with no edge merges the pane into that group as a tab.
+    ///
+    /// This is the plain case of dropping onto a pane that is already docked,
+    /// and it must land in *that* group: the dock reports the node, and a merge
+    /// that ignored it would fall back to the last group instead.
+    #[gpui::test]
+    fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("drop-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+        cx.run_until_parked();
+
+        // Two groups, so "the group the drop named" is distinguishable from
+        // "the last one".
+        cx.update(|window, cx| {
+            let left = cx.new(|cx| Stub::new("left", cx));
+            let right = cx.new(|cx| Stub::new("right", cx));
+            let layout = DockLayout::h_split()
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(left.clone()), cx),
+                    None,
+                )
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(right.clone()), cx),
+                    None,
+                );
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let left_group =
+                group_of_named(dock.read(cx), "left", cx).expect("the left pane's group");
+
+            let dropped = cx.new(|cx| Stub::new("dropped", cx));
+            dock.update(cx, |dock, cx| {
+                apply_drop(
+                    dock,
+                    dropped,
+                    Some(DropLanding {
+                        node: left_group,
+                        placement: None,
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        // The left group now holds two tabs and shows the pane that was dropped
+        // into it; the right group is untouched and no third group appeared.
+        assert_eq!(
+            cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+            vec![Some("dropped"), Some("right")],
+            "the drop is displayed in the group it landed on, and the other keeps its own"
+        );
+        let tab_counts = cx.update(|_window, cx| {
+            let mut counts = Vec::new();
+            dock.read(cx)
+                .layout(DockPlacement::Center)
+                .expect("a center tree")
+                .root()
+                .walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind() {
+                        counts.push(panels.len());
+                    }
+                });
+            counts
+        });
+        assert_eq!(
+            tab_counts,
+            vec![2, 1],
+            "the pane joined the named group rather than opening a new one"
+        );
+    }
+
+    /// A landing on an edge splits a *new* group off in that direction.
+    #[gpui::test]
+    fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("drop-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let only = cx.new(|cx| Stub::new("only", cx));
+            let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let node = first_tab_group(dock.read(cx)).expect("the only group");
+
+            let dropped = cx.new(|cx| Stub::new("dropped", cx));
+            dock.update(cx, |dock, cx| {
+                apply_drop(
+                    dock,
+                    dropped,
+                    Some(DropLanding {
+                        node,
+                        placement: Some(Placement::Right),
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        let tab_counts = cx.update(|_window, cx| {
+            let mut counts = Vec::new();
+            dock.read(cx)
+                .layout(DockPlacement::Center)
+                .expect("a center tree")
+                .root()
+                .walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind() {
+                        counts.push(panels.len());
+                    }
+                });
+            counts
+        });
+        assert_eq!(
+            tab_counts,
+            vec![1, 1],
+            "an edge drop makes a second group rather than another tab"
+        );
+    }
+
     // ---- a floating pane is closed by dropping it from the floating list ----
 
     /// Closing a floating pane drops it, and does not go looking for it in the dock.
@@ -1699,6 +2060,7 @@ mod tests {
                     view: gpui::AnyView::from(floating.clone()),
                     origin: gpui::Point::new(px(0.0), px(0.0)),
                     grab: None,
+                    drop: None,
                 }],
             });
             window.refresh();
@@ -1794,6 +2156,116 @@ mod tests {
                 .read(cx)
                 .is_empty(DockPlacement::Center, cx)),
             "and the dock is now empty, which is the state that used to close the window"
+        );
+    }
+
+    // ---- the drop target the dock resolves is what docks the pane ----
+
+    /// A landing is remembered on the pane the drag named, and only that pane.
+    ///
+    /// This is the half of the drag that a synthetic pointer cannot reach: the
+    /// dock's `DragDrop` arrives from a hover over its hitboxes, which a
+    /// simulated drag never crosses. Handing its two facts to the recorder
+    /// directly covers what can go wrong here — a landing filed onto the wrong
+    /// pane, or onto one that is not afloat at all.
+    #[gpui::test]
+    fn a_landing_is_recorded_on_the_pane_it_names(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("landing-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+        let (docked, floating, other) = cx.update(|window, cx| {
+            let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+            (docked, floating, other)
+        });
+        cx.run_until_parked();
+
+        let node = cx
+            .update(|_window, cx| first_tab_group(dock.read(cx)).expect("the docked pane's group"));
+
+        let workspace = cx.update(|window, cx| {
+            let workspace = cx.new(|_cx| Workspace {
+                dock: dock.clone(),
+                files: docked.clone(),
+                terminals: Vec::new(),
+                floating: vec![FloatingPane {
+                    view: gpui::AnyView::from(floating.clone()),
+                    origin: gpui::Point::new(px(0.0), px(0.0)),
+                    grab: None,
+                    drop: None,
+                }],
+            });
+            window.refresh();
+            workspace
+        });
+        cx.run_until_parked();
+
+        // The pane the drag named remembers the group, with the edge the dock
+        // resolved and no edge meaning "merge into that group".
+        cx.update(|_window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.note_landing(
+                    floating.entity_id(),
+                    DropLanding {
+                        node,
+                        placement: Some(Placement::Right),
+                    },
+                    cx,
+                );
+            });
+        });
+        let recorded = cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .floating
+                .first()
+                .and_then(|pane| pane.drop)
+        });
+        assert_eq!(
+            recorded.map(|landing| (landing.node, landing.placement)),
+            Some((node, Some(Placement::Right))),
+            "the dragged pane keeps the group and edge the dock resolved"
+        );
+
+        // A landing naming a pane that is not afloat is dropped, not misfiled
+        // onto the one that is.
+        cx.update(|_window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace
+                    .floating
+                    .first_mut()
+                    .expect("one floating pane")
+                    .drop = None;
+                workspace.note_landing(
+                    other.entity_id(),
+                    DropLanding {
+                        node,
+                        placement: None,
+                    },
+                    cx,
+                );
+            });
+        });
+        let still_none = cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .floating
+                .first()
+                .and_then(|pane| pane.drop)
+        });
+        assert!(
+            still_none.is_none(),
+            "a landing for another pane does not dock this one"
         );
     }
 }
