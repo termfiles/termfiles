@@ -758,9 +758,22 @@ impl Workspace {
     /// Close one pane, by the event id of the panel that asked.
     ///
     /// The named panel is one of the two kinds this app docks, and the id alone
-    /// does not say which — so the view is recovered from the dock and cast,
-    /// because `remove_panel` takes the entity itself.
+    /// does not say which — so the view is recovered and cast, because the dock's
+    /// `remove_panel` takes the entity itself. A pane that is floating is not in
+    /// the dock at all, so it cannot be asked for there; dropping it from the
+    /// floating list is what closes it, and the window is re-decided either way.
     fn remove_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(ix) = self
+            .floating
+            .iter()
+            .position(|pane| pane.view.entity_id() == panel)
+        {
+            // Last reference to the view, so the terminal's child goes with it.
+            self.floating.remove(ix);
+            self.close_window_if_empty(window, cx);
+            cx.notify();
+            return;
+        }
         let Some(view) = self.dock.read(cx).panel(PanelId::from(panel)).cloned() else {
             return;
         };
@@ -881,9 +894,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.terminals.retain(|terminal| !terminal.read(cx).removed);
-        if self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
-            window.remove_window();
-        }
+        // Not `dock.is_empty` alone: floating a pane *out* of the dock empties
+        // the dock while the pane is still on screen, so the same "both are
+        // empty" rule the deferred path uses has to apply here too. Deciding on
+        // the dock alone closed the window the moment the last docked pane was
+        // floated.
+        self.close_window_if_empty(window, cx);
     }
 
     /// Route a keystroke to whichever pane holds the keyboard.
@@ -1308,8 +1324,8 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClosePanel, DockPanel, FloatPanel, docked_title_suffix, floating_title_suffix, grid_for,
-        open_panel, shell_label,
+        ClosePanel, DockPanel, FilesPanel, FloatPanel, FloatingPane, Workspace,
+        docked_title_suffix, floating_title_suffix, grid_for, open_panel, shell_label,
     };
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -1321,6 +1337,7 @@ mod tests {
         BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, PaneRef, Panel as ComponentPanel,
         PanelEvent, PanelId, panel_handle,
     };
+    use std::path::PathBuf;
     use termfiles_terminal::metrics::CellMetrics;
 
     /// A tab shows the program's own name, not the path it was found at.
@@ -1646,6 +1663,137 @@ mod tests {
             cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
             vec![Some("first"), Some("third")],
             "the group the tab was added to shows it, and the other keeps its own"
+        );
+    }
+
+    // ---- a floating pane is closed by dropping it from the floating list ----
+
+    /// Closing a floating pane drops it, and does not go looking for it in the dock.
+    ///
+    /// The pane was removed from the dock when it floated, so a close that only
+    /// consults `dock.panel(id)` finds nothing and silently does nothing — the ×
+    /// on a floating pane did not work at all. A docked pane is kept alongside so
+    /// that the window survives the close and there is something left to assert.
+    #[gpui::test]
+    fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("float-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+        let (workspace, floating) = cx.update(|window, cx| {
+            let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+            let workspace = cx.new(|_cx| Workspace {
+                dock: dock.clone(),
+                files: docked.clone(),
+                terminals: Vec::new(),
+                floating: vec![FloatingPane {
+                    view: gpui::AnyView::from(floating.clone()),
+                    origin: gpui::Point::new(px(0.0), px(0.0)),
+                    grab: None,
+                }],
+            });
+            window.refresh();
+            (workspace, floating.entity_id())
+        });
+        cx.run_until_parked();
+
+        // Precondition: one pane afloat over a dock that still holds the other.
+        cx.update(|_window, cx| {
+            assert_eq!(workspace.read(cx).floating.len(), 1);
+            assert!(
+                !workspace
+                    .read(cx)
+                    .dock
+                    .read(cx)
+                    .is_empty(DockPlacement::Center, cx),
+                "the docked pane must still be there for the window to live on"
+            );
+        });
+
+        // Close it the way the × button does.
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(floating, window, cx)
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| workspace.read(cx).floating.len()),
+            0,
+            "the × on a floating pane drops it from the floating list"
+        );
+        assert!(
+            !cx.update(|_window, cx| workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .is_empty(DockPlacement::Center, cx)),
+            "and the docked pane it floated over is untouched"
+        );
+    }
+
+    /// Floating the last docked pane leaves the window up.
+    ///
+    /// The dock's own layout event fires with the dock empty, and a lifecycle
+    /// rule that looks at the dock alone closes the window right there — before
+    /// the panel was even pushed onto the floating list, so it took a pane the
+    /// user had just popped out down with it.
+    #[gpui::test]
+    fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let (dock, _skin) = DockSkin::dock_area("float-test", Some(1), window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+        let workspace = cx.update(|window, cx| {
+            let only = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+            let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+            cx.new(|_cx| Workspace {
+                dock: dock.clone(),
+                files: only.clone(),
+                terminals: Vec::new(),
+                floating: Vec::new(),
+            })
+        });
+        cx.run_until_parked();
+
+        // Float the only pane that is docked: the dock empties.
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let only = workspace.files.entity_id();
+                workspace.float_panel(only, window, cx)
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| workspace.read(cx).floating.len()),
+            1,
+            "the pane floated, so the window must still be alive to draw it"
+        );
+        assert!(
+            cx.update(|_window, cx| workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .is_empty(DockPlacement::Center, cx)),
+            "and the dock is now empty, which is the state that used to close the window"
         );
     }
 }
