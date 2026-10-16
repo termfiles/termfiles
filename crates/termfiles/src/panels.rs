@@ -909,6 +909,12 @@ impl Workspace {
     /// inside the dock from a state it never exposes), and this event does not
     /// exist at all for a release somewhere else, which is exactly the release
     /// that should leave the pane floating.
+    ///
+    /// Docking needs Shift held. The drag's other job is just to move the pane,
+    /// and a pane let go over the dock is far more often being repositioned
+    /// than put back, so the release that means "put it back" is the one the
+    /// user says so on. Without Shift the event is ignored and the pane stays
+    /// where it was dropped.
     fn on_drop_target(&mut self, event: &DockEvent, window: &mut Window, cx: &mut Context<Self>) {
         let DockEvent::DragDrop { item, target } = event else {
             return;
@@ -916,6 +922,12 @@ impl Workspace {
         let Some(drag) = item.value().downcast_ref::<FloatingDrag>() else {
             return;
         };
+        // The mouse-up set `window`'s modifiers before this event was emitted,
+        // and nothing else runs in between, so this is the Shift state at the
+        // release. `DockEvent` carries no modifiers of its own.
+        if !window.modifiers().shift {
+            return;
+        }
         // The dock's `DropTarget` cannot be built outside the dock, so the two
         // facts it carries are unpacked here and the rest of the workspace works
         // with its own copy.
@@ -1445,7 +1457,7 @@ mod tests {
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
         InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
-        TestAppContext, Window, div, px, size,
+        TestAppContext, VisualTestContext, Window, div, px, size,
     };
     use gpui_kit::base::Placement;
     use gpui_kit::component::dock::{
@@ -2101,8 +2113,79 @@ mod tests {
     /// one simulates the pointer — down on the floating title bar, moves across
     /// the dock, up over a group — and asserts the pane ends up in the dock.
     /// If the wiring is wrong the pane is still floating at the end.
+    ///
+    /// Shift is held from the press on, because docking asks for it; the
+    /// sibling test below covers the release that does not.
     #[gpui::test]
     fn dragging_a_floating_title_bar_docks_the_pane(cx: &mut TestAppContext) {
+        let (workspace, cx) = floating_over_dock(cx);
+
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let title = cx
+            .debug_bounds("floating-title")
+            .expect("the floating pane drew its title bar");
+        assert!(
+            title.size.width > px(100.0),
+            "the title bar spans the floating pane, not a collapsed strip: {title:?}"
+        );
+
+        // Drop into the left group — the one the docked pane fills — at a point
+        // well away from its edges so the landing is a merge, not a split.
+        let target = gpui::Point::new(px(180.0), viewport.height * 0.5);
+        let grab = gpui::Point::new(title.origin.x + px(60.0), title.origin.y + px(14.0));
+
+        drag_and_release(cx, grab, target, Modifiers::shift());
+
+        assert!(
+            cx.update(|_window, cx| workspace.read(cx).floating.is_empty()),
+            "releasing the drag over the dock put the pane back into it"
+        );
+        let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+        assert_eq!(
+            tab_counts,
+            vec![2, 1],
+            "and it merged into the group it was dropped on"
+        );
+    }
+
+    /// The same gesture with no Shift: the pane moves and stays afloat.
+    ///
+    /// Docking is the deliberate act, so a plain release over the dock must
+    /// leave the pane where it was put. The dock still reports the drop and the
+    /// indicator still lights up — the modifier decides what the workspace does
+    /// with that report, not whether the dock offers it.
+    #[gpui::test]
+    fn releasing_a_floating_drag_without_shift_leaves_it_floating(cx: &mut TestAppContext) {
+        let (workspace, cx) = floating_over_dock(cx);
+
+        let viewport = cx.update(|window, _| window.viewport_size());
+        let title = cx
+            .debug_bounds("floating-title")
+            .expect("the floating pane drew its title bar");
+        let target = gpui::Point::new(px(180.0), viewport.height * 0.5);
+        let grab = gpui::Point::new(title.origin.x + px(60.0), title.origin.y + px(14.0));
+
+        drag_and_release(cx, grab, target, Modifiers::none());
+
+        assert_eq!(
+            cx.update(|_window, cx| workspace.read(cx).floating.len()),
+            1,
+            "a release with no Shift is a move, not a dock"
+        );
+        let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+        assert_eq!(
+            tab_counts,
+            vec![1, 1],
+            "and the dock is untouched: neither group gained a tab"
+        );
+    }
+
+    /// A workspace with two docked groups and a floating pane over them.
+    ///
+    /// Both drop tests want the same screen — a group to aim at, and a pane
+    /// that a drag can carry — so the fixture is shared and each test supplies
+    /// only the gesture and its assertion.
+    fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
@@ -2142,47 +2225,31 @@ mod tests {
             workspace.update(cx, |workspace, cx| workspace.watch_dock(window, cx));
         });
         cx.run_until_parked();
+        (workspace, cx)
+    }
 
-        let viewport = cx.update(|window, _| window.viewport_size());
-        let title = cx
-            .debug_bounds("floating-title")
-            .expect("the floating pane drew its title bar");
-        assert!(
-            title.size.width > px(100.0),
-            "the title bar spans the floating pane, not a collapsed strip: {title:?}"
-        );
-
-        // Drop into the left group — the one the docked pane fills — at a point
-        // well away from its edges so the landing is a merge, not a split.
-        let target = gpui::Point::new(px(180.0), viewport.height * 0.5);
-        let grab = gpui::Point::new(title.origin.x + px(60.0), title.origin.y + px(14.0));
-
-        cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+    /// Press on `from`, drag across to `to`, release there, all with the same
+    /// modifiers.
+    ///
+    /// The moves are stepped because the drag starts on the second one: the
+    /// first only records that the pointer left the press. The modifiers ride
+    /// on every event, including the release — that is the one the drop reads.
+    fn drag_and_release(
+        cx: &mut VisualTestContext,
+        from: gpui::Point<gpui::Pixels>,
+        to: gpui::Point<gpui::Pixels>,
+        modifiers: Modifiers,
+    ) {
+        cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
         cx.run_until_parked();
-        // Several moves, because the drag starts on the second one: the first
-        // move only records that the pointer left the press.
         for step in 1..=6 {
             let t = step as f32 / 6.0;
-            let at = gpui::Point::new(
-                grab.x + (target.x - grab.x) * t,
-                grab.y + (target.y - grab.y) * t,
-            );
-            cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+            let at = gpui::Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+            cx.simulate_mouse_move(at, Some(MouseButton::Left), modifiers);
             cx.run_until_parked();
         }
-        cx.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
         cx.run_until_parked();
-
-        assert!(
-            cx.update(|_window, cx| workspace.read(cx).floating.is_empty()),
-            "releasing the drag over the dock put the pane back into it"
-        );
-        let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
-        assert_eq!(
-            tab_counts,
-            vec![2, 1],
-            "and it merged into the group it was dropped on"
-        );
     }
 
     /// A drop docks the pane it named, and leaves the floating list.
