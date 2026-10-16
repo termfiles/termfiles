@@ -152,11 +152,22 @@ fn shell_label(program: &str) -> &str {
 }
 
 /// A small control at the end of a pane's title bar: a × to close, a ⇱ to pop
-/// the pane out, a ⇲ to put it back.
+/// the pane out.
 ///
 /// Hand-rolled rather than the dock's own ×, which refuses to appear in a
 /// dock's last tab group — the very pane the user asked to be able to close.
-fn title_button(panel: EntityId, glyph: &'static str, action: TitleAction) -> impl IntoElement {
+///
+/// `action` is what the click will ask the workspace to do, and it is dispatched
+/// through `window` rather than `cx`: `App::dispatch_action` reaches the active
+/// window with `WindowHandle::update`, and doing that from inside this click's
+/// own dispatch re-enters the window and is refused (it logs `window not found`
+/// and does nothing). The `window` form defers the dispatch to the next tick,
+/// once the click is done.
+fn title_button(
+    panel: EntityId,
+    glyph: &'static str,
+    action: impl Action + Clone + 'static,
+) -> impl IntoElement {
     div()
         .id(format!("title-button-{glyph}-{panel:?}"))
         .debug_selector(move || format!("title-button-{glyph}"))
@@ -172,29 +183,8 @@ fn title_button(panel: EntityId, glyph: &'static str, action: TitleAction) -> im
         .child(glyph)
         .on_click(move |_event, window, cx| {
             cx.stop_propagation();
-            dispatch_title_action(action, panel, window, cx);
+            window.dispatch_action(Box::new(action.clone()), cx);
         })
-}
-
-/// Which action a [`title_button`] carries.
-#[derive(Clone, Copy)]
-enum TitleAction {
-    Close,
-    Float,
-}
-
-/// Ask the workspace to act on `panel`, from inside a click.
-///
-/// `window`, not `cx`: `App::dispatch_action` reaches the active window through
-/// `WindowHandle::update`, and doing that from inside this click's own dispatch
-/// re-enters the window and is refused (it logs `window not found` and does
-/// nothing). This form defers the dispatch to the next tick, once the click is
-/// done.
-fn dispatch_title_action(action: TitleAction, panel: EntityId, window: &mut Window, cx: &mut App) {
-    match action {
-        TitleAction::Close => window.dispatch_action(Box::new(ClosePanel(panel)), cx),
-        TitleAction::Float => window.dispatch_action(Box::new(FloatPanel(panel)), cx),
-    }
 }
 
 /// The title-bar controls for a pane while it is docked: add a tab beside it,
@@ -207,8 +197,8 @@ fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
         .items_center()
         .gap(px(2.0))
         .child(new_tab_button(panel))
-        .child(title_button(panel, "⇱", TitleAction::Float))
-        .child(title_button(panel, "×", TitleAction::Close))
+        .child(title_button(panel, "⇱", FloatPanel(panel)))
+        .child(title_button(panel, "×", ClosePanel(panel)))
 }
 
 /// The title-bar controls for a pane that is floating: only a ×.
@@ -223,7 +213,7 @@ fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(2.0))
-        .child(title_button(panel, "×", TitleAction::Close))
+        .child(title_button(panel, "×", ClosePanel(panel)))
 }
 
 /// The `+` that opens another pane as a tab beside this one.
@@ -867,12 +857,10 @@ impl Workspace {
             grab: None,
         });
         // Whatever left the dock may have been the last panel there, in which
-        // case the window would close; the layout event would then be about to
-        // remove a window that still has this floating pane over it. Re-decide
-        // the window's fate from the whole picture, not the dock alone.
-        cx.defer_in(window, |workspace, window, cx| {
-            workspace.close_window_if_empty(window, cx);
-        });
+        // case the dock now looks empty. That is not the end of the window while
+        // this pane is on screen, and `on_dock_event` already decides on both
+        // lists together — the dock's layout event it fires is only queued by
+        // `remove_panel`, so the pane above is in `floating` by the time it runs.
         cx.notify();
     }
 
@@ -896,9 +884,6 @@ impl Workspace {
             return;
         };
         let view = self.floating.remove(ix).view;
-        if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
-            terminal.update(cx, |panel, _| panel.removed = false);
-        }
         match view.downcast::<TerminalPanel>() {
             Ok(terminal) => self.dock.update(cx, |dock, cx| {
                 apply_drop(dock, terminal, landing, window, cx);
@@ -1032,63 +1017,57 @@ impl Workspace {
     /// This is how more than one terminal gets on screen: the dock can move and
     /// stack the panels it is given, but only the app can make a new one. No
     /// `beside`: the keyboard asked for a terminal, not for a place, so it lands
-    /// where the workspace's own `open_beside` puts it.
+    /// beside the others.
     pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_new_tab(NewPane::Terminal, None, window, cx);
+        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
+        self.terminals.push(terminal.clone());
+        self.dock.update(cx, |dock, cx| {
+            open_panel(dock, terminal, None, window, cx);
+        });
     }
 
     /// Open another file pane.
     pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_new_tab(NewPane::Files, None, window, cx);
+        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
+        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+        files.update(cx, |files, cx| files.reload(cx));
+        self.dock.update(cx, |dock, cx| {
+            open_panel(dock, files, None, window, cx);
+        });
     }
 
-    /// Open a terminal as a tab beside `panel` — the pane whose title bar asked.
+    /// Open another terminal as a tab beside `panel` — the pane whose title bar
+    /// asked. That is the whole of "several tabs in one panel, terminals and
+    /// file panes mixed": a group is a list of panels and the dock does not care
+    /// what they are, so pointing at a terminal's group puts the new pane in
+    /// among the terminals.
     pub fn new_terminal_tab(
         &mut self,
         panel: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_new_tab(NewPane::Terminal, Some(panel), window, cx);
+        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
+        self.terminals.push(terminal.clone());
+        let beside = self.group_of(panel, cx);
+        self.dock.update(cx, |dock, cx| {
+            open_panel(dock, terminal, beside, window, cx);
+        });
     }
 
     /// Open a file pane as a tab beside `panel`.
     pub fn new_files_tab(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_new_tab(NewPane::Files, Some(panel), window, cx);
-    }
-
-    /// Make a pane and put it in the dock: in `beside`'s tab group as one more
-    /// tab, or in a group of its own beside the last one.
-    ///
-    /// One body for both, because the only difference is the insert target, and
-    /// the two differ in exactly the way a user reads them: the `+` adds a tab
-    /// to *this* pane, the keyboard adds a pane next to the others.
-    fn open_new_tab(
-        &mut self,
-        pane: NewPane,
-        beside: Option<EntityId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
         let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let target = beside.and_then(|panel| self.group_of(panel, cx));
-        match pane {
-            NewPane::Terminal => {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-                let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
-                self.terminals.push(terminal.clone());
-                self.dock.update(cx, |dock, cx| {
-                    open_panel(dock, terminal, target, Placement::Right, window, cx);
-                });
-            }
-            NewPane::Files => {
-                let files = cx.new(|cx| FilesPanel::new(cwd, cx));
-                files.update(cx, |files, cx| files.reload(cx));
-                self.dock.update(cx, |dock, cx| {
-                    open_panel(dock, files, target, Placement::Right, window, cx);
-                });
-            }
-        }
+        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+        files.update(cx, |files, cx| files.reload(cx));
+        let beside = self.group_of(panel, cx);
+        self.dock.update(cx, |dock, cx| {
+            open_panel(dock, files, beside, window, cx);
+        });
     }
 
     /// The tab group holding `panel`, if the dock still holds it.
@@ -1101,13 +1080,6 @@ impl Workspace {
         let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
         tree.find_panel_node(PanelId::from(panel))
     }
-}
-
-/// Which kind of pane a [`Workspace::open_new_tab`] should make.
-#[derive(Clone, Copy)]
-enum NewPane {
-    Terminal,
-    Files,
 }
 
 /// Put a pane into the dock where a drag landed.
@@ -1147,7 +1119,7 @@ fn apply_drop<P: ComponentPanel>(
                 cx,
             );
         }
-        None => open_panel(dock, panel, Some(node), Placement::Right, window, cx),
+        None => open_panel(dock, panel, Some(node), window, cx),
     }
 }
 
@@ -1172,7 +1144,6 @@ fn open_panel<P: ComponentPanel>(
     dock: &mut DockArea,
     panel: Entity<P>,
     beside: Option<NodeId>,
-    placement: Placement,
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
@@ -1203,14 +1174,14 @@ fn open_panel<P: ComponentPanel>(
             cx,
         ),
         None => {
-            let Some(target) = last_tab_group(dock) else {
+            let Some(target) = tab_groups(dock).last().copied() else {
                 return;
             };
             dock.move_panel(
                 id,
                 InsertTarget::Split {
                     node: target,
-                    placement,
+                    placement: Placement::Right,
                     size: None,
                 },
                 window,
@@ -1229,20 +1200,30 @@ fn open_panel<P: ComponentPanel>(
     }
 }
 
+/// Every tab group in the center tree, in pre-order.
+///
+/// Pre-order is left-to-right, top-to-bottom layout order, which is what makes
+/// the first and last entries the leftmost and rightmost groups.
+fn tab_groups(dock: &DockArea) -> Vec<NodeId> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    tree.root().walk(&mut |node| {
+        if matches!(node.kind(), PaneRef::Tabs { .. }) {
+            groups.push(node.id());
+        }
+    });
+    groups
+}
+
 /// The tab group the dock inserts into first: the leftmost, in a pre-order walk.
 ///
 /// It is never named by the dock's own API — `add_panel_view` picks it — so a
 /// caller that needs to know which group its registration touched has to find
 /// it the same way the dock does.
 fn first_tab_group(dock: &DockArea) -> Option<NodeId> {
-    let tree = dock.layout(DockPlacement::Center)?;
-    let mut found = None;
-    tree.root().walk(&mut |node| {
-        if found.is_none() && matches!(node.kind(), PaneRef::Tabs { .. }) {
-            found = Some(node.id());
-        }
-    });
-    found
+    tab_groups(dock).first().copied()
 }
 
 /// The panel a tab group is displaying, by its place in the tree.
@@ -1252,21 +1233,6 @@ fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
         PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
         PaneRef::Split { .. } => None,
     }
-}
-
-/// The tab group furthest along the center tree, which is where a new pane
-/// wants to land.
-///
-/// Pre-order walk, so the last one seen is the rightmost group in the layout.
-fn last_tab_group(dock: &DockArea) -> Option<NodeId> {
-    let tree = dock.layout(DockPlacement::Center)?;
-    let mut found = None;
-    tree.root().walk(&mut |node| {
-        if matches!(node.kind(), PaneRef::Tabs { .. }) {
-            found = Some(node.id());
-        }
-    });
-    found
 }
 
 impl Render for Workspace {
@@ -1472,9 +1438,9 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, Workspace, apply_drop,
-        docked_title_suffix, first_tab_group, floating_title_suffix, grid_for, open_panel,
-        shell_label,
+        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, Workspace, active_panel_of,
+        apply_drop, docked_title_suffix, first_tab_group, floating_title_suffix, grid_for,
+        open_panel, shell_label, tab_groups,
     };
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -1762,24 +1728,22 @@ mod tests {
         groups
     }
 
-    /// Each group's displayed panel, in tree order.
+    /// How many tabs each group holds, in tree order.
     ///
-    /// The panel kinds differ between tests — the drop tests dock real
-    /// `FilesPanel`s — so this reports the panel the group is showing rather
-    /// than digging for one particular panel type.
-    fn displayed_panels(dock: &DockArea) -> Vec<PanelId> {
+    /// The measure a drop is judged by: a merge grows one group's count, and a
+    /// split adds a group. Counting is insensitive to the pane kinds the tests
+    /// use, unlike naming a group's panel.
+    fn group_sizes(dock: &DockArea) -> Vec<usize> {
         let Some(tree) = dock.layout(DockPlacement::Center) else {
             return Vec::new();
         };
-        let mut shown = Vec::new();
+        let mut counts = Vec::new();
         tree.root().walk(&mut |node| {
-            if let PaneRef::Tabs { panels, active_ix } = node.kind()
-                && let Some(id) = panels.get(active_ix)
-            {
-                shown.push(*id);
+            if let PaneRef::Tabs { panels, .. } = node.kind() {
+                counts.push(panels.len());
             }
         });
-        shown
+        counts
     }
 
     /// The tab group whose first panel is the stub named `name`.
@@ -1862,7 +1826,7 @@ mod tests {
                 .expect("the right pane's group");
             let third = cx.new(|cx| Stub::new("third", cx));
             dock.update(cx, |dock, cx| {
-                open_panel(dock, third, Some(right_group), Placement::Right, window, cx);
+                open_panel(dock, third, Some(right_group), window, cx);
             });
         });
         cx.run_until_parked();
@@ -1939,19 +1903,7 @@ mod tests {
             vec![Some("dropped"), Some("right")],
             "the drop is displayed in the group it landed on, and the other keeps its own"
         );
-        let tab_counts = cx.update(|_window, cx| {
-            let mut counts = Vec::new();
-            dock.read(cx)
-                .layout(DockPlacement::Center)
-                .expect("a center tree")
-                .root()
-                .walk(&mut |node| {
-                    if let PaneRef::Tabs { panels, .. } = node.kind() {
-                        counts.push(panels.len());
-                    }
-                });
-            counts
-        });
+        let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
         assert_eq!(
             tab_counts,
             vec![2, 1],
@@ -1999,19 +1951,7 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let tab_counts = cx.update(|_window, cx| {
-            let mut counts = Vec::new();
-            dock.read(cx)
-                .layout(DockPlacement::Center)
-                .expect("a center tree")
-                .root()
-                .walk(&mut |node| {
-                    if let PaneRef::Tabs { panels, .. } = node.kind() {
-                        counts.push(panels.len());
-                    }
-                });
-            counts
-        });
+        let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
         assert_eq!(
             tab_counts,
             vec![1, 1],
@@ -2237,20 +2177,7 @@ mod tests {
             cx.update(|_window, cx| workspace.read(cx).floating.is_empty()),
             "releasing the drag over the dock put the pane back into it"
         );
-        let tab_counts = cx.update(|_window, cx| {
-            let dock = workspace.read(cx).dock.clone();
-            let dock = dock.read(cx);
-            let mut counts = Vec::new();
-            dock.layout(DockPlacement::Center)
-                .expect("a center tree")
-                .root()
-                .walk(&mut |node| {
-                    if let PaneRef::Tabs { panels, .. } = node.kind() {
-                        counts.push(panels.len());
-                    }
-                });
-            counts
-        });
+        let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
         assert_eq!(
             tab_counts,
             vec![2, 1],
@@ -2351,23 +2278,17 @@ mod tests {
             "the docked pane left the floating list"
         );
         assert_eq!(
-            cx.update(|_window, cx| displayed_panels(dock.read(cx))),
+            cx.update(|_window, cx| {
+                let dock = dock.read(cx);
+                tab_groups(dock)
+                    .into_iter()
+                    .filter_map(|node| active_panel_of(dock, node))
+                    .collect::<Vec<_>>()
+            }),
             vec![PanelId::from(floating.entity_id())],
             "and it is now the group's displayed tab, merged in beside the docked pane"
         );
-        let tab_counts = cx.update(|_window, cx| {
-            let mut counts = Vec::new();
-            dock.read(cx)
-                .layout(DockPlacement::Center)
-                .expect("a center tree")
-                .root()
-                .walk(&mut |node| {
-                    if let PaneRef::Tabs { panels, .. } = node.kind() {
-                        counts.push(panels.len());
-                    }
-                });
-            counts
-        });
+        let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
         assert_eq!(
             tab_counts,
             vec![2],
