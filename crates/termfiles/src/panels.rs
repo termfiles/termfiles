@@ -15,19 +15,24 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, Anchor, AnyView, App, AppContext, AsyncWindowContext, Bounds, Context, DragMoveEvent,
-    Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, ScrollDelta,
-    ScrollWheelEvent, Task, WeakEntity, Window, div, px, rgb,
+    Action, Anchor, AnyElement, AnyView, App, AppContext, AsyncWindowContext, Axis, Bounds,
+    Context, Div, DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
+    Render, ScrollDelta, ScrollWheelEvent, SharedString, Stateful, Task, WeakEntity, Window, div,
+    px, rgb,
 };
 use gpui_kit::base::Placement;
+use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
-    AnyDrag, BasePanel, DockArea, DockEvent, DockLayout, DockPlacement, DockSkin, InsertTarget,
-    NodeId, PaneRef, Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
+    AnyDrag, BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockEvent,
+    DockLayout, DockPlacement, DockSkin, DropIndicator, InsertTarget, NodeId, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, PanelState, TabGroupContext, TabGroupRenderer,
+    panel_handle,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{IconName, Sizable as _};
@@ -126,6 +131,185 @@ struct DropLanding {
 struct FloatingDrag {
     /// Which floating pane is being moved.
     panel: EntityId,
+}
+
+/// The drag session a dock reports for a drag it does not own.
+///
+/// The dock numbers its own tab drags from 1 up; a host-owned item — which is
+/// what a floating pane's title bar drags — shares 0. `DropIndicator` is the
+/// only thing a renderer is handed while a drag hovers a group, so this is how
+/// a renderer tells a floating pane apart from a tab being rearranged.
+const HOST_DRAG_SESSION: u64 = 0;
+
+/// Whether a group should paint its drop area at all.
+///
+/// Docking asks for Shift, so the area that shows *where* a pane would land is
+/// only worth drawing while it is held: an unmodified drag over the dock is a
+/// pane being moved, and lighting up a landing zone for a release that will
+/// ignore it promises something the release does not do. A dock tab's own drag
+/// keeps its area either way — rearranging tabs never asked for a modifier, and
+/// the session id is the only thing that tells the two drags apart once the
+/// dock has already resolved the hover into an indicator.
+///
+/// The session id rather than the indicator itself, so the rule can be tested:
+/// `DropIndicator` is built only by the dock.
+fn drop_indicator_visible(drag_session: u64, shift: bool) -> bool {
+    drag_session != HOST_DRAG_SESSION || shift
+}
+
+/// The component skin with its drop area gated on Shift.
+///
+/// The area is painted inside the dock — `TabGroupRenderer` builds it from
+/// state the area never exposes — so a renderer of our own is the only place
+/// the decision can be made; and the renderer is only reachable through
+/// `DockAreaRenderer::tab_group_renderer`, so this wraps the skin at that seam.
+/// Every other hook is passed straight through, which is what keeps the dock's
+/// appearance the component skin's — this adds a rule, not a look.
+struct ShiftGatedSkin {
+    inner: Rc<DockSkin>,
+}
+
+impl DockAreaRenderer for ShiftGatedSkin {
+    fn frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        self.inner.frame(window, cx)
+    }
+
+    fn split_frame(
+        &self,
+        node: NodeId,
+        axis: Axis,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        self.inner.split_frame(node, axis, window, cx)
+    }
+
+    fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        self.inner.center_frame(window, cx)
+    }
+
+    fn render_split_handle(
+        &self,
+        handle: &ResizeHandleContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.inner.render_split_handle(handle, window, cx)
+    }
+
+    fn render_dock(
+        &self,
+        dock: &DockContext,
+        content: AnyElement,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.inner.render_dock(dock, content, window, cx)
+    }
+
+    fn build_placeholder(
+        &self,
+        state: &PanelState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Arc<dyn BasePanelView>> {
+        self.inner.build_placeholder(state, window, cx)
+    }
+
+    fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
+        Rc::new(ShiftGatedTabs {
+            inner: self.inner.tab_group_renderer(),
+        })
+    }
+}
+
+/// One group's appearance, with the drop area the one hook that differs.
+struct ShiftGatedTabs {
+    inner: Rc<dyn TabGroupRenderer>,
+}
+
+impl TabGroupRenderer for ShiftGatedTabs {
+    fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+        self.inner.frame(group, window, cx)
+    }
+
+    fn content_frame(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Stateful<Div> {
+        self.inner.content_frame(group, window, cx)
+    }
+
+    fn render_tab_bar(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.inner.render_tab_bar(group, window, cx)
+    }
+
+    fn render_active_panel(
+        &self,
+        panel: AnyView,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        self.inner.render_active_panel(panel, group, window, cx)
+    }
+
+    /// The one hook that is ours rather than the skin's; see
+    /// [`drop_indicator_visible`].
+    ///
+    /// The modifiers are read when the group paints, not when the drag started,
+    /// so pressing or letting go of Shift mid-drag is picked up by the next
+    /// frame — and a drag repaints on every move.
+    fn render_drop_indicator(
+        &self,
+        indicator: DropIndicator,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        if !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift) {
+            return None;
+        }
+        self.inner.render_drop_indicator(indicator, window, cx)
+    }
+
+    fn render_empty(
+        &self,
+        group: &TabGroupContext,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<AnyElement> {
+        self.inner.render_empty(group, window, cx)
+    }
+}
+
+/// Build the app's dock: the component skin, with its drop area gated on Shift.
+///
+/// `DockSkin::dock_area` builds the area around its own renderer, which leaves
+/// no seam to wrap, so the area is built here instead and wears the skin
+/// through [`ShiftGatedSkin`]. The skin handle still comes back, for the
+/// settings it carries.
+fn dock_area(
+    id: impl Into<SharedString>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (Entity<DockArea>, Rc<DockSkin>) {
+    let mut skin = None;
+    let area = cx.new(|cx| {
+        let inner = DockSkin::new(cx);
+        skin = Some(inner.clone());
+        DockArea::new(id, Some(1), window, cx).with_renderer(Rc::new(ShiftGatedSkin { inner }))
+    });
+    (
+        area,
+        skin.expect("DockSkin::new ran inside the constructor"),
+    )
 }
 
 /// The grid a laid-out area implies.
@@ -685,7 +869,7 @@ impl Workspace {
         let cwd = home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let files = cx.new(|cx| FilesPanel::new(cwd.clone(), cx));
 
-        let (dock, _skin) = DockSkin::dock_area("termfiles", Some(1), window, cx);
+        let (dock, _skin) = dock_area("termfiles", window, cx);
 
         // The shell is the user's, falling back to a bare one; a shell that
         // will not start must not take the window with it, so the fallback is
@@ -1450,9 +1634,10 @@ fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, Workspace, active_panel_of,
-        apply_drop, docked_title_suffix, first_tab_group, floating_title_suffix, grid_for,
-        open_panel, shell_label, tab_groups,
+        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, HOST_DRAG_SESSION,
+        Workspace, active_panel_of, apply_drop, dock_area, docked_title_suffix,
+        drop_indicator_visible, first_tab_group, floating_title_suffix, grid_for, open_panel,
+        shell_label, tab_groups,
     };
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -1461,8 +1646,8 @@ mod tests {
     };
     use gpui_kit::base::Placement;
     use gpui_kit::component::dock::{
-        BasePanel, DockArea, DockLayout, DockPlacement, DockSkin, NodeId, PaneRef,
-        Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
+        BasePanel, DockArea, DockLayout, DockPlacement, NodeId, PaneRef, Panel as ComponentPanel,
+        PanelEvent, PanelId, panel_handle,
     };
     use std::path::PathBuf;
     use termfiles_terminal::metrics::CellMetrics;
@@ -1524,6 +1709,22 @@ mod tests {
         };
         let grid = grid_for(&metrics, gpui::Bounds::default());
         assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
+    }
+
+    /// The drop area appears for a floating drag only while Shift is held, and
+    /// for a tab being rearranged regardless.
+    ///
+    /// The area is painted by the dock, so the rule is stated here on the two
+    /// facts a renderer is handed — the drag session and the modifiers — rather
+    /// than on the indicator the dock builds.
+    #[test]
+    fn the_drop_area_is_gated_on_shift_for_a_host_drag() {
+        assert!(!drop_indicator_visible(HOST_DRAG_SESSION, false));
+        assert!(drop_indicator_visible(HOST_DRAG_SESSION, true));
+        // A tab's own drag is numbered from 1, and its area is never gated: the
+        // gesture never asked for a modifier.
+        assert!(drop_indicator_visible(1, false));
+        assert!(drop_indicator_visible(7, false));
     }
 
     /// The actions a title-bar button can carry, as the label a probe records.
@@ -1797,7 +1998,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("tab-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("tab-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -1864,7 +2065,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("drop-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("drop-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -1931,7 +2132,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("drop-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("drop-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -1986,7 +2187,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("float-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("float-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2060,7 +2261,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("float-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("float-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2151,9 +2352,10 @@ mod tests {
     /// The same gesture with no Shift: the pane moves and stays afloat.
     ///
     /// Docking is the deliberate act, so a plain release over the dock must
-    /// leave the pane where it was put. The dock still reports the drop and the
-    /// indicator still lights up — the modifier decides what the workspace does
-    /// with that report, not whether the dock offers it.
+    /// leave the pane where it was put. The dock still reports the drop — the
+    /// modifier decides what the workspace does with that report — and since
+    /// the drop area is only shown for a Shift-held drag, nothing promised the
+    /// pane would land at all.
     #[gpui::test]
     fn releasing_a_floating_drag_without_shift_leaves_it_floating(cx: &mut TestAppContext) {
         let (workspace, cx) = floating_over_dock(cx);
@@ -2192,7 +2394,7 @@ mod tests {
         });
 
         let (workspace, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("drag-dock-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("drag-dock-test", window, cx);
             let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
             let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
             let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
@@ -2270,7 +2472,7 @@ mod tests {
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         });
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = DockSkin::dock_area("dock-panel-test", Some(1), window, cx);
+            let (dock, _skin) = dock_area("dock-panel-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
