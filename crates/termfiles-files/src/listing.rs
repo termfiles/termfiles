@@ -42,9 +42,17 @@ impl FilesPane {
         }
     }
 
-    /// Apply a freshly read listing, keeping the selection on the same name if
-    /// it still exists.
-    pub fn set_listing(&mut self, result: Result<Vec<Entry>, String>) {
+    /// Apply a freshly read listing of `dir`, keeping the selection on the same
+    /// name if it still exists.
+    ///
+    /// Reads finish in any order, so a listing for a directory the pane has
+    /// since left is dropped: otherwise a slow read of the old directory that
+    /// lands after the new one would show the old contents under the new
+    /// path. Returns whether the listing was applied.
+    pub fn set_listing(&mut self, dir: &Path, result: Result<Vec<Entry>, String>) -> bool {
+        if dir != self.cwd {
+            return false;
+        }
         let previous = self.selected_name().map(str::to_owned);
         self.listing = match result {
             Ok(entries) => {
@@ -58,6 +66,7 @@ impl FilesPane {
                 Listing::Error(err)
             }
         };
+        true
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -117,7 +126,10 @@ mod tests {
 
     fn pane(names: &[&str]) -> FilesPane {
         let mut pane = FilesPane::new(PathBuf::from("/tmp"));
-        pane.set_listing(Ok(names.iter().map(|name| entry(name)).collect()));
+        pane.set_listing(
+            Path::new("/tmp"),
+            Ok(names.iter().map(|name| entry(name)).collect()),
+        );
         pane
     }
 
@@ -136,7 +148,7 @@ mod tests {
 
         // A different directory order must not move the highlight off the entry
         // the user was looking at.
-        pane.set_listing(Ok(vec![entry("c"), entry("a")]));
+        pane.set_listing(Path::new("/tmp"), Ok(vec![entry("c"), entry("a")]));
         assert_eq!(pane.selected_entry().map(|e| e.name.as_str()), Some("c"));
     }
 
@@ -160,7 +172,7 @@ mod tests {
     #[test]
     fn an_error_replaces_the_listing() {
         let mut pane = pane(&["a"]);
-        pane.set_listing(Err("permission denied".into()));
+        pane.set_listing(Path::new("/tmp"), Err("permission denied".into()));
         assert!(pane.entries().is_empty());
         assert_eq!(pane.selected, None);
         assert!(matches!(pane.listing, Listing::Error(message) if message == "permission denied"));
@@ -169,9 +181,26 @@ mod tests {
     #[test]
     fn an_empty_directory_is_empty_not_an_error() {
         let mut pane = pane(&["a"]);
-        pane.set_listing(Ok(Vec::new()));
+        pane.set_listing(Path::new("/tmp"), Ok(Vec::new()));
         assert!(pane.entries().is_empty());
         assert!(matches!(pane.listing, Listing::Entries(entries) if entries.is_empty()));
         assert_eq!(pane.selected, None);
+    }
+
+    /// A slow read of a directory the pane has already left must not land on
+    /// top of the directory it moved to.
+    #[test]
+    fn a_listing_for_a_directory_already_left_is_dropped() {
+        let mut pane = pane(&["a"]);
+        pane.cwd = PathBuf::from("/new");
+
+        assert!(!pane.set_listing(Path::new("/tmp"), Ok(vec![entry("stale")])));
+        assert_eq!(pane.selected_entry().map(|e| e.name.as_str()), Some("a"));
+
+        assert!(pane.set_listing(Path::new("/new"), Ok(vec![entry("fresh")])));
+        assert_eq!(
+            pane.selected_entry().map(|e| e.name.as_str()),
+            Some("fresh")
+        );
     }
 }

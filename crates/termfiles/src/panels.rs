@@ -618,13 +618,18 @@ impl FilesPanel {
         cx.spawn(async move |this, cx| {
             let listing = cx
                 .background_executor()
-                .spawn(async move { read_listing(&dir) })
+                .spawn({
+                    let dir = dir.clone();
+                    async move { read_listing(&dir) }
+                })
                 .await;
             let _ = this.update(cx, |panel, cx| {
-                panel
+                let applied = panel
                     .files
-                    .update(cx, |files, _| files.set_listing(listing));
-                cx.notify();
+                    .update(cx, |files, _| files.set_listing(&dir, listing));
+                if applied {
+                    cx.notify();
+                }
             });
         })
         .detach();
