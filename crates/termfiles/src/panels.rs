@@ -10,20 +10,21 @@
 //! - [`FilesPanel`] — a directory listing.
 //!
 //! Both implement gpui-kit's [`Panel`], which is what lets the dock move them
-//! between docks, stack them into tabs, and split them.
+//! between docks, stack them into tabs, and split them. Each one handles its
+//! own keys on its own element, so the workspace does not track which panes
+//! exist: the dock owns the docked ones, and the workspace only the floating.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, AppContext, AsyncWindowContext, Axis, Bounds,
-    Context, Div, DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels,
-    Render, ScrollDelta, ScrollWheelEvent, SharedString, Stateful, Task, WeakEntity, Window, div,
-    px, rgb,
+    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, Context, Div,
+    DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render,
+    ScrollDelta, ScrollWheelEvent, SharedString, Stateful, Task, WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::base::ResizeHandleContext;
@@ -41,7 +42,7 @@ use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
-use termfiles_terminal::{Size, TerminalStyle};
+use termfiles_terminal::{KeyAction, Size, TerminalStyle};
 
 use crate::app::{NewFiles, NewTerminal};
 
@@ -54,117 +55,85 @@ const MAX_CHUNKS_PER_FRAME: usize = 64;
 
 /// Ask the workspace to close one pane, by its tab's close button.
 ///
-/// An action rather than a click handler because the panel has no handle on the
-/// workspace: only the dock may tell a panel it is on its way out, and only the
-/// workspace knows what is still open. The click dispatches from the title bar,
-/// which is inside the workspace element, so the action reaches its handler.
+/// The title-bar buttons are actions rather than click handlers because a
+/// panel has no handle on the workspace: only the workspace holds both the dock
+/// and the floating list. Each one names the pane whose title bar asked.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = termfiles, no_json)]
 pub struct ClosePanel(pub EntityId);
 
 /// Pop one pane out of the dock so it floats over the others.
-///
-/// Like [`ClosePanel`], an action rather than a click handler: only the
-/// workspace holds both the dock and the floating list, and the click is
-/// dispatched from a title bar it draws.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = termfiles, no_json)]
 pub struct FloatPanel(pub EntityId);
 
-/// Open another terminal as a tab beside the pane whose title bar asked.
-///
-/// The two "new pane" actions are what the `+` in a pane's title bar carries.
-/// They name the pane the button belongs to, so the workspace can find that
-/// pane's tab group and add the new pane to it instead of beside it — which is
-/// what makes a group hold a terminal and a file pane together.
+/// Open another terminal as a tab in the group of the pane that asked.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = termfiles, no_json)]
 pub struct NewTerminalTab(pub EntityId);
 
-/// Open another file pane as a tab beside the pane whose title bar asked.
+/// Open another file pane as a tab in the group of the pane that asked.
 #[derive(Clone, PartialEq, Action)]
 #[action(namespace = termfiles, no_json)]
 pub struct NewFilesTab(pub EntityId);
 
 /// A pane lifted out of the dock, drawn over the layout instead.
 ///
-/// The entity is held here, not in the dock: popping a pane out removes it
-/// from the dock's tree and this list is what keeps it alive. `view` is the
-/// same entity the dock was given, so an open terminal does not restart when
-/// it floats.
+/// `handle` is the very handle the dock held, so the pane goes back in exactly
+/// as it came out — no downcast to its concrete type, and an open terminal does
+/// not restart. While afloat this list is the only owner that keeps it alive.
 struct FloatingPane {
-    view: AnyView,
-    /// Where the top-left corner sits, in window coordinates. Absolute, so it
-    /// stays put when the window resizes.
+    handle: Arc<dyn BasePanelView>,
+    /// Where the top-left corner sits, in window coordinates.
     origin: gpui::Point<Pixels>,
-    /// How far the pointer was from that corner when the drag started.
-    ///
-    /// `None` between drags, and the gate that tells a drag move apart from any
-    /// other pointer move: only the pane whose title bar is being dragged has
-    /// one, and subtracting it keeps the pane from jumping to the pointer.
+    /// How far the pointer was from that corner when the drag started; `None`
+    /// between drags. Only the pane whose title bar was grabbed has one, which
+    /// is what tells its drag moves apart from any other pane's.
     grab: Option<gpui::Point<Pixels>>,
 }
 
-/// Where the dock said a dragged pane would land.
+impl FloatingPane {
+    fn id(&self) -> EntityId {
+        self.handle.view().entity_id()
+    }
+}
+
+/// Where a pane should go in the dock: a tab group, plus the edge of it to
+/// split off, or no edge to merge in as another tab.
 ///
-/// The workspace's own copy of the dock's `DropTarget` answer — a tab group,
-/// plus the edge of it that was hovered, or no edge for its middle, which merges
-/// the pane in as a tab. Kept as plain data rather than the dock's type because
-/// that type's constructor is the dock's to call: this way the placement rule is
-/// a decision this module owns, and can be tested without a drag.
+/// The workspace's own copy of the dock's `DropTarget`, whose constructor is
+/// the dock's to call — this way placement can be tested without a drag.
 #[derive(Clone, Copy)]
 struct DropLanding {
     node: NodeId,
-    /// `None` merges into that group; `Some` splits a new group off that edge.
     placement: Option<Placement>,
 }
 
 /// What a floating pane's title bar drags, so the dock will take it back.
 ///
-/// The payload travels through the dock's *host-owned* drag channel rather than
-/// its own tab-dragging one: that channel is for items the dock does not hold,
-/// which is exactly a pane that has been floated out of the tree. In exchange
-/// the dock answers with a `DropTarget` — the group under the pointer, and
-/// which edge of it — and the workspace applies that on release. It is a value,
-/// not an action, because a drag has no destination until it is dropped.
+/// It travels through the dock's host-owned drag channel (wrapped in
+/// [`AnyDrag`]), and the dock answers with `DockEvent::DragDrop` on release.
 #[derive(Clone)]
 struct FloatingDrag {
-    /// Which floating pane is being moved.
     panel: EntityId,
 }
 
-/// The drag session a dock reports for a drag it does not own.
-///
-/// The dock numbers its own tab drags from 1 up; a host-owned item — which is
-/// what a floating pane's title bar drags — shares 0. `DropIndicator` is the
-/// only thing a renderer is handed while a drag hovers a group, so this is how
-/// a renderer tells a floating pane apart from a tab being rearranged.
+/// The drag session a dock reports for a drag it does not own — what a
+/// floating pane's title bar drags. The dock numbers its own tab drags from 1.
 const HOST_DRAG_SESSION: u64 = 0;
 
 /// Whether a group should paint its drop area at all.
 ///
-/// Docking asks for Shift, so the area that shows *where* a pane would land is
-/// only worth drawing while it is held: an unmodified drag over the dock is a
-/// pane being moved, and lighting up a landing zone for a release that will
-/// ignore it promises something the release does not do. A dock tab's own drag
-/// keeps its area either way — rearranging tabs never asked for a modifier, and
-/// the session id is the only thing that tells the two drags apart once the
-/// dock has already resolved the hover into an indicator.
-///
-/// The session id rather than the indicator itself, so the rule can be tested:
-/// `DropIndicator` is built only by the dock.
+/// Docking a floating pane asks for Shift, so its landing zone is only drawn
+/// while Shift is held. A dock tab's own drag keeps its area either way.
 fn drop_indicator_visible(drag_session: u64, shift: bool) -> bool {
     drag_session != HOST_DRAG_SESSION || shift
 }
 
 /// The component skin with its drop area gated on Shift.
 ///
-/// The area is painted inside the dock — `TabGroupRenderer` builds it from
-/// state the area never exposes — so a renderer of our own is the only place
-/// the decision can be made; and the renderer is only reachable through
-/// `DockAreaRenderer::tab_group_renderer`, so this wraps the skin at that seam.
-/// Every other hook is passed straight through, which is what keeps the dock's
-/// appearance the component skin's — this adds a rule, not a look.
+/// The drop area is painted inside the dock, so wrapping the renderer is the
+/// only place the rule can go. Every other hook is passed straight through.
 struct ShiftGatedSkin {
     inner: Rc<DockSkin>,
 }
@@ -261,12 +230,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
         self.inner.render_active_panel(panel, group, window, cx)
     }
 
-    /// The one hook that is ours rather than the skin's; see
-    /// [`drop_indicator_visible`].
-    ///
-    /// The modifiers are read when the group paints, not when the drag started,
-    /// so pressing or letting go of Shift mid-drag is picked up by the next
-    /// frame — and a drag repaints on every move.
+    /// Read when the group paints, and a drag repaints on every move, so
+    /// pressing or releasing Shift mid-drag shows on the next frame.
     fn render_drop_indicator(
         &self,
         indicator: DropIndicator,
@@ -291,25 +256,18 @@ impl TabGroupRenderer for ShiftGatedTabs {
 
 /// Build the app's dock: the component skin, with its drop area gated on Shift.
 ///
-/// `DockSkin::dock_area` builds the area around its own renderer, which leaves
-/// no seam to wrap, so the area is built here instead and wears the skin
-/// through [`ShiftGatedSkin`]. The skin handle still comes back, for the
-/// settings it carries.
-fn dock_area(
-    id: impl Into<SharedString>,
-    window: &mut Window,
-    cx: &mut App,
-) -> (Entity<DockArea>, Rc<DockSkin>) {
-    let mut skin = None;
-    let area = cx.new(|cx| {
+/// `DockSkin::dock_area` builds the area around its own renderer, leaving no
+/// seam to wrap, so the area is built here instead.
+fn dock_area(id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
+    cx.new(|cx| {
         let inner = DockSkin::new(cx);
-        skin = Some(inner.clone());
         DockArea::new(id, Some(1), window, cx).with_renderer(Rc::new(ShiftGatedSkin { inner }))
-    });
-    (
-        area,
-        skin.expect("DockSkin::new ran inside the constructor"),
-    )
+    })
+}
+
+/// The user's shell, falling back to a bare one.
+fn default_shell() -> String {
+    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
 }
 
 /// The grid a laid-out area implies.
@@ -324,12 +282,10 @@ fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
     }
 }
 
-/// A short name for the program a terminal runs, for its tab.
-///
-/// The whole path is long enough to crowd the tab bar, and the program name is
-/// what the user called it: `/bin/bash` reads as `bash`.
+/// A short name for the program a terminal runs, for its tab: `/bin/bash`
+/// reads as `bash`.
 fn shell_label(program: &str) -> &str {
-    std::path::Path::new(program)
+    Path::new(program)
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(program)
@@ -339,14 +295,9 @@ fn shell_label(program: &str) -> &str {
 /// the pane out.
 ///
 /// Hand-rolled rather than the dock's own ×, which refuses to appear in a
-/// dock's last tab group — the very pane the user asked to be able to close.
-///
-/// `action` is what the click will ask the workspace to do, and it is dispatched
-/// through `window` rather than `cx`: `App::dispatch_action` reaches the active
-/// window with `WindowHandle::update`, and doing that from inside this click's
-/// own dispatch re-enters the window and is refused (it logs `window not found`
-/// and does nothing). The `window` form defers the dispatch to the next tick,
-/// once the click is done.
+/// dock's last tab group. The action is dispatched through `window`, not `cx`:
+/// `App::dispatch_action` re-enters the window from inside this click and is
+/// refused (it logs `window not found`), while the window form defers it.
 fn title_button(
     panel: EntityId,
     glyph: &'static str,
@@ -371,42 +322,25 @@ fn title_button(
         })
 }
 
-/// The title-bar controls for a pane while it is docked: add a tab beside it,
-/// pop it out, or close it. [`floating_title_suffix`] is what it gets once it
-/// is floating — no `+` there, since a floating pane has no group to add to.
+fn title_controls() -> Div {
+    div().flex().flex_row().items_center().gap(px(2.0))
+}
+
+/// A docked pane's title-bar controls: add a tab beside it, pop it out, close.
 fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(2.0))
+    title_controls()
         .child(new_tab_button(panel))
         .child(title_button(panel, "⇱", FloatPanel(panel)))
         .child(title_button(panel, "×", ClosePanel(panel)))
 }
 
-/// The title-bar controls for a pane that is floating: only a ×.
-///
-/// There is no "put it back" button. A floating pane goes back into the dock by
-/// dragging its title bar onto a pane there — which also says *where* it lands,
-/// the one thing a button cannot ask — so a second control for the same job
-/// would only be a worse version of the drag.
+/// A floating pane's title-bar controls: only a ×. It goes back into the dock
+/// by Shift-dragging its title bar, which also says *where* it lands.
 fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
-    div()
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(2.0))
-        .child(title_button(panel, "×", ClosePanel(panel)))
+    title_controls().child(title_button(panel, "×", ClosePanel(panel)))
 }
 
-/// The `+` that opens another pane as a tab beside this one.
-///
-/// A dock toolbar button, so the dock positions it among the other trailing
-/// controls; the menu it drops asks for a terminal or a file pane, and the
-/// action names this pane so the workspace adds the new one to *this* pane's
-/// group. That is the whole of "several tabs in one panel, terminals and file
-/// panes mixed".
+/// The `+` that opens another pane as a tab in this pane's group.
 fn new_tab_button(panel: EntityId) -> impl IntoElement {
     Button::new(format!("new-tab-{panel:?}"))
         .icon(IconName::Plus)
@@ -414,65 +348,48 @@ fn new_tab_button(panel: EntityId) -> impl IntoElement {
         .xsmall()
         .ghost()
         .debug_selector(|| "new-tab-button".to_string())
-        // Under the button, like the dock's own ellipsis menu, rather than over
-        // the title it belongs to.
+        // Under the button, like the dock's own ellipsis menu.
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _window, _cx| {
             menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel))))
                 .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel))))
         })
 }
 
-/// Draw the last of a terminal's output and tell the workspace it has ended.
-///
-/// The child's end is reported by `is_running`, not by the channel: the reader
-/// thread's sender lives inside the `Pty`, so the receiver stays connected after
-/// the child exits and `recv_async` never disconnects. Both endings — the last
-/// chunk and a disconnected reader — come through here.
-fn finish_terminal(this: &WeakEntity<TerminalPanel>, cx: &mut AsyncWindowContext) {
-    let _ = this.update_in(cx, |panel, window, cx| {
-        panel.terminal.update(cx, |terminal, _| terminal.pump());
-        cx.notify();
-        window.refresh();
-        cx.emit(TerminalExited);
-    });
+/// The action a key-down carries: gpui marks a key that is already down with
+/// `is_held`, the platform's own repeat detection.
+fn action_of(event: &KeyDownEvent) -> KeyAction {
+    if event.is_held {
+        KeyAction::Repeat
+    } else {
+        KeyAction::Press
+    }
 }
 
 /// One terminal, as a dock panel.
 ///
 /// The pane owns the child process and the screen; this owns the read loop, so
-/// a panel that is closed stops reading with it.
+/// a panel that is dropped stops reading and ends its child with it.
 pub struct TerminalPanel {
     terminal: Entity<TerminalPane>,
     focus: FocusHandle,
     style: TerminalStyle,
     metrics: CellMetrics,
-    /// The grid the emulator last agreed to. Kept so a resize that does not move
-    /// a whole cell does not ask the child to redraw.
+    /// The grid the emulator last agreed to, so a resize that does not move a
+    /// whole cell does not ask the child to redraw.
     pty_size: Size,
-    /// Where the grid was last laid out, captured during prepaint.
-    ///
-    /// A cell rather than a field because the prepaint hook is handed the
-    /// application context, not this view's; and captured rather than measured
-    /// because the dock, not this panel, decides the size.
+    /// Where the grid was last laid out, captured during prepaint (whose hook
+    /// gets the app context, not this view's — hence the shared cell).
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Holds the read loop alive; dropped with the panel.
     pump: Option<Task<()>>,
     /// The program this pane runs, for the tab label.
     shell: String,
-    /// Set when the dock takes this panel out of its layout.
-    ///
-    /// Latching, because the workspace reads it from the dock's layout event
-    /// rather than from a signal of its own, and that event may be delivered
-    /// more than once.
-    removed: bool,
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
 
-/// Raised once when a terminal's child process has ended.
-///
-/// The pump is the only thing watching the child, and it has nobody to tell, so
-/// the news travels by event and the workspace closes the pane on receipt.
+/// Raised once when a terminal's child process has ended, so the workspace
+/// closes the pane.
 pub struct TerminalExited;
 
 impl EventEmitter<TerminalExited> for TerminalPanel {}
@@ -484,64 +401,11 @@ impl Focusable for TerminalPanel {
 }
 
 impl TerminalPanel {
-    /// Whether this panel currently holds the keyboard.
-    pub fn is_focused(&self, window: &Window, cx: &App) -> bool {
-        self.focus.is_focused(window) && self.terminal.read(cx).is_running()
-    }
-
-    /// Send a key to the child, if this panel has focus.
-    ///
-    /// Returns whether the keystroke was consumed: the terminal owns every key
-    /// while it is focused, and the event must not also reach the input handler,
-    /// which would type it a second time (`ls` → `llss`).
-    pub fn handle_key(
-        &mut self,
-        keystroke: &gpui::Keystroke,
-        action: termfiles_terminal::KeyAction,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if !self.is_focused(window, cx) {
-            return false;
-        }
-        self.terminal
-            .update(cx, |terminal, _| terminal.key(keystroke, action));
-        true
-    }
-
-    /// Send the release of a key that [`Self::handle_key`] carried.
-    pub fn handle_key_up(
-        &mut self,
-        keystroke: &gpui::Keystroke,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.focus.is_focused(window) {
-            self.terminal
-                .update(cx, |pane, _| pane.key_released(keystroke));
-        }
-    }
-
-    /// Move the keyboard to this terminal.
-    pub fn take_focus(&self, window: &mut Window, cx: &mut App) {
-        self.focus.focus(window, cx);
-    }
-
-    /// The shell's title, for the tab.
-    pub fn shell_title(&self, cx: &App) -> Option<String> {
-        self.terminal.read(cx).title().map(str::to_owned)
-    }
-
-    /// The program this pane runs, e.g. `/bin/bash`.
-    fn shell(&self) -> &str {
-        &self.shell
-    }
-
     /// Build a panel around a freshly started shell.
     pub fn new(
         program: &str,
         args: &[String],
-        cwd: Option<&std::path::Path>,
+        cwd: Option<&Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self, anyhow::Error> {
@@ -560,102 +424,105 @@ impl TerminalPanel {
             area: Rc::new(Cell::new(None)),
             pump: None,
             shell: program.to_string(),
-            removed: false,
         })
+    }
+
+    /// The label for this pane's tab: the shell's own title, or the program's
+    /// name when it has set none (or an empty one — a mangled `PS1` can).
+    fn label(&self, cx: &App) -> String {
+        self.terminal
+            .read(cx)
+            .title()
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| shell_label(&self.shell).to_string())
     }
 
     /// Start reading the shell's output into the screen.
     ///
     /// Separate from [`Self::new`] because a background read loop started at
-    /// construction is a side thread, which a test scheduler refuses; the
-    /// workspace starts it once the panel is built.
+    /// construction is a side thread, which a test scheduler refuses.
+    ///
+    /// The loop ends when the child exits or the reader goes away. The child's
+    /// end is reported by `is_running`, not by the channel: the reader thread's
+    /// sender lives inside the `Pty`, so the channel stays connected after the
+    /// child exits.
     pub fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(output) = self.terminal.read(cx).output() else {
+            return;
+        };
         self.pump = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                let Some(output) = this
-                    .read_with(cx, |panel, cx| panel.terminal.read(cx).output())
-                    .ok()
-                    .flatten()
-                else {
+            while let Ok(chunk) = output.recv_async().await {
+                let alive = this.update(cx, |panel, cx| {
+                    panel.terminal.update(cx, |terminal, _| {
+                        terminal.feed(&chunk);
+                        terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
+                    });
+                    cx.notify();
+                    panel.terminal.read(cx).is_running()
+                });
+                if !matches!(alive, Ok(true)) {
                     break;
-                };
-
-                match output.recv_async().await {
-                    Ok(chunk) => {
-                        let alive = this.update_in(cx, |panel, _window, cx| {
-                            panel.terminal.update(cx, |terminal, _| {
-                                terminal.feed(&chunk);
-                                terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
-                            });
-                            cx.notify();
-                            panel.terminal.read(cx).is_running()
-                        });
-                        match alive {
-                            Ok(true) => {}
-                            // The child is gone: draw what it left and close the
-                            // pane, the way a shell exits on `Ctrl-D`.
-                            Ok(false) | Err(_) => {
-                                finish_terminal(&this, cx);
-                                break;
-                            }
-                        }
-                    }
-                    // The reader thread is gone. That is the end too, whether or
-                    // not a final chunk reported it.
-                    Err(_) => {
-                        finish_terminal(&this, cx);
-                        break;
-                    }
                 }
             }
+            // Draw what the child left, then close the pane, the way a shell
+            // exits on `Ctrl-D`.
+            let _ = this.update_in(cx, |panel, window, cx| {
+                panel.terminal.update(cx, |terminal, _| terminal.pump());
+                cx.notify();
+                window.refresh();
+                cx.emit(TerminalExited);
+            });
         }));
     }
 
     /// Match the child's grid to the area the dock gave the panel.
     ///
-    /// Run from `render`, against the area the previous frame prepainted: the
-    /// dock hands out a new size during layout, which happens after prepaint, so
-    /// reading the cell here costs one frame of lag and no tearing.
+    /// Run from `render`, against the area the previous frame prepainted: one
+    /// frame of lag and no tearing.
     fn sync_size(&mut self, cx: &mut Context<Self>) {
         let Some(area) = self.area.get() else {
             return;
         };
         let size = grid_for(&self.metrics, area);
-        if size == self.pty_size {
+        if size != self.pty_size {
+            self.pty_size = size;
+            self.terminal
+                .update(cx, |terminal, _| terminal.resize(size));
+        }
+    }
+
+    /// Send a key to the child. The terminal owns every key while it is
+    /// focused and running — the arrows included — and stops the event so the
+    /// input handler does not type it a second time (`ls` → `llss`).
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.terminal.read(cx).is_running() {
             return;
         }
-        self.pty_size = size;
+        self.terminal.update(cx, |terminal, _| {
+            terminal.key(&event.keystroke, action_of(event))
+        });
+        cx.stop_propagation();
+    }
+
+    /// A release is a keystroke of its own under the Kitty keyboard protocol.
+    fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
         self.terminal
-            .update(cx, |terminal, _| terminal.resize(size));
+            .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
     }
 }
 
 impl BasePanel for TerminalPanel {
     fn panel_name(&self) -> &'static str {
         // Every terminal shares this name, so a persisted layout could not tell
-        // two apart. Layouts are not persisted yet; give each panel a distinct
-        // name before they are.
+        // two apart. Give each a distinct name before layouts are persisted.
         "terminal"
-    }
-
-    /// The dock says so, not the pump: a panel can leave without its child
-    /// doing anything (a close button, a drag out), and this is the only signal
-    /// that covers every way. `removed` stays set, so the workspace can prune
-    /// its list on the same layout pass.
-    fn on_removed(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {
-        self.removed = true;
     }
 }
 
 impl ComponentPanel for TerminalPanel {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A shell that sets its title to the empty string (a mangled `PS1`
-        // can) would otherwise draw a tab with no label at all.
-        let title = self
-            .shell_title(cx)
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| shell_label(self.shell()).to_string());
-        div().child(title)
+        div().child(self.label(cx))
     }
 
     fn title_suffix(
@@ -672,10 +539,11 @@ impl Render for TerminalPanel {
         self.sync_size(cx);
 
         let screen = self.terminal.read(cx).screen();
-        let background = {
-            let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
-            screen.background.to_hex()
-        };
+        let background = screen
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .background
+            .to_hex();
         let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.terminal.clone(), self.focus.clone());
 
@@ -686,6 +554,8 @@ impl Render for TerminalPanel {
             .size_full()
             .min_w_0()
             .bg(rgb(background))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
             .on_scroll_wheel(cx.listener(|panel, event: &ScrollWheelEvent, _window, cx| {
                 let lines = match event.delta {
                     ScrollDelta::Lines(point) => point.y.round() as isize,
@@ -730,19 +600,21 @@ impl Focusable for FilesPanel {
 
 impl FilesPanel {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
-        let files = cx.new(|_| FilesPane::new(cwd));
         Self {
-            files,
+            files: cx.new(|_| FilesPane::new(cwd)),
             focus: cx.focus_handle(),
         }
     }
 
-    /// Read the directory now in view, off the UI thread.
-    ///
-    /// A directory listing touches the filesystem, and doing it on the main
-    /// thread is what makes file managers stutter on a network mount.
+    /// The directory now in view.
+    fn cwd(&self, cx: &App) -> PathBuf {
+        self.files.read(cx).cwd.clone()
+    }
+
+    /// Read the directory now in view, off the UI thread — a listing touches
+    /// the filesystem, and on a network mount that stalls.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let dir = self.files.read(cx).cwd.clone();
+        let dir = self.cwd(cx);
         cx.spawn(async move |this, cx| {
             let listing = cx
                 .background_executor()
@@ -756,11 +628,6 @@ impl FilesPanel {
             });
         })
         .detach();
-    }
-
-    /// The listing behind this panel, for the workspace's own wiring.
-    pub fn pane(&self) -> &Entity<FilesPane> {
-        &self.files
     }
 
     /// Move to a directory and repopulate the list.
@@ -788,32 +655,26 @@ impl FilesPanel {
         }
     }
 
-    /// The file pane's own keys. Only handled when this panel has focus; the
-    /// terminal claims its own keys before the app ever sees them.
-    pub fn handle_key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) -> bool {
+    /// The file pane's own keys, while it holds the keyboard.
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "up" => self.files.update(cx, |files, _| files.move_selection(-1)),
             "down" => self.files.update(cx, |files, _| files.move_selection(1)),
-            "enter" => {
-                self.open_selected(cx);
-                return true;
-            }
+            "enter" => self.open_selected(cx),
             "backspace" => {
                 if let Some(parent) = self.files.read(cx).cwd.parent() {
                     self.navigate_to(parent.to_path_buf(), cx);
                 }
-                return true;
             }
             "home" => {
                 if let Some(home) = home_dir() {
                     self.navigate_to(home, cx);
                 }
-                return true;
             }
-            _ => return false,
+            _ => return,
         }
+        cx.stop_propagation();
         cx.notify();
-        true
     }
 }
 
@@ -838,13 +699,14 @@ impl ComponentPanel for FilesPanel {
 }
 
 impl Render for FilesPanel {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
+            .on_key_down(cx.listener(Self::on_key_down))
             .child(FilesPaneElement::new(self.files.clone()))
     }
 }
@@ -853,14 +715,11 @@ impl Render for FilesPanel {
 /// and any panes that have been popped out to float over it.
 pub struct Workspace {
     dock: Entity<DockArea>,
-    /// The listing the workspace was built with. New terminals start in its
-    /// directory, so this is the *original* pane: any file pane the user opens
-    /// later is the dock's to track, and this one cannot be the window's last
-    /// content while it is still here.
-    files: Entity<FilesPanel>,
-    terminals: Vec<Entity<TerminalPanel>>,
-    /// Panes lifted out of the dock. Kept here and drawn over it, dragged by
-    /// their title bar, put back with their own ⇲ or dropped with their ×.
+    /// The listing the workspace was built with; new panes start in its
+    /// directory. Weak, so closing it really drops it — new panes then start
+    /// in the home directory.
+    files: WeakEntity<FilesPanel>,
+    /// Panes lifted out of the dock, drawn over it. This list owns them.
     floating: Vec<FloatingPane>,
 }
 
@@ -868,19 +727,13 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let cwd = home_dir().unwrap_or_else(|| PathBuf::from("/"));
         let files = cx.new(|cx| FilesPanel::new(cwd.clone(), cx));
+        files.update(cx, |files, cx| files.reload(cx));
+        let terminal = Self::spawn_terminal(&cwd, window, cx);
 
-        let (dock, _skin) = dock_area("termfiles", window, cx);
-
-        // The shell is the user's, falling back to a bare one; a shell that
-        // will not start must not take the window with it, so the fallback is
-        // tried too.
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
-
+        let dock = dock_area("termfiles", window, cx);
         dock.update(cx, |dock, cx| {
             // `panel_view` + `panel_handle`, not `panel`: the dock needs the
-            // skin's own presentation handle to draw a panel's title, and a bare
-            // entity reaches it without one (it then falls back to the name).
+            // skin's own presentation handle to draw a panel's title.
             let layout = DockLayout::h_split()
                 .child(
                     DockLayout::tabs().panel_view(panel_handle(files.clone()), cx),
@@ -892,67 +745,55 @@ impl Workspace {
                 );
             dock.set_center(layout, window, cx);
         });
+        // The keyboard starts on the terminal.
+        terminal.read(cx).focus.clone().focus(window, cx);
 
         let workspace = Self {
             dock,
-            files,
-            terminals: vec![terminal],
+            files: files.downgrade(),
             floating: Vec::new(),
         };
-        // The listing is read once the panel exists, and the keyboard starts on
-        // the terminal.
-        workspace.files.update(cx, |files, cx| files.reload(cx));
-        workspace.terminals[0].update(cx, |terminal, cx| {
-            terminal.take_focus(window, cx);
-        });
-
-        // One listener catches every removal, whatever asked for it: a pane's
-        // own close button, a terminal whose child exited, or a floating pane
-        // dropped back in. The same subscription also carries the dock's
-        // host-owned drop reports, since the dock has one event type.
         workspace.watch_dock(window, cx);
         workspace
     }
 
-    /// Subscribe to the dock's one event type: removals and host-owned drops.
-    ///
-    /// Split out of [`Workspace::new`] because the wiring is what a drag has to
-    /// travel, and a test that assembles a workspace by hand must not be able to
-    /// leave it out and then fail for a reason the app does not have.
+    /// Subscribe to the dock's one event type: layout changes and host-owned
+    /// drops. Split out so a test that assembles a workspace by hand wires the
+    /// same path a real drag travels.
     fn watch_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let dock = self.dock.clone();
-        cx.subscribe_in(&dock, window, Workspace::on_dock_event)
+        cx.subscribe_in(&self.dock, window, Workspace::on_dock_event)
             .detach();
     }
 
-    /// Build a terminal panel and start its read loop.
+    /// The directory new panes start in.
+    fn cwd(&self, cx: &App) -> PathBuf {
+        self.files
+            .upgrade()
+            .map(|files| files.read(cx).cwd(cx))
+            .or_else(home_dir)
+            .unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    /// Build a terminal panel running the user's shell, and start its read
+    /// loop. A shell that will not start must not take the window with it, so
+    /// `/bin/sh` is tried next.
     ///
     /// Every terminal is subscribed here, so a pane whose child process ends is
-    /// closed no matter where it sits in the dock. The subscription is detached
-    /// rather than stored: it has to outlive this call, and the workspace that
-    /// would otherwise hold it does not exist yet.
+    /// closed wherever it sits, docked or floating.
     fn spawn_terminal(
-        shell: &str,
-        cwd: &std::path::Path,
+        cwd: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
-        let program = shell.to_string();
-        let dir = cwd.to_path_buf();
-        let panel = cx.new(
-            |cx| match TerminalPanel::new(&program, &[], Some(&dir), window, cx) {
-                Ok(panel) => panel,
-                Err(err) => {
-                    log::error!("failed to start {program}: {err:#}; falling back to /bin/sh");
-                    TerminalPanel::new("/bin/sh", &[], Some(&dir), window, cx)
-                        .expect("a shell must exist")
-                }
-            },
-        );
+        let shell = default_shell();
+        let panel = cx.new(|cx| {
+            TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
+                log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
+                TerminalPanel::new("/bin/sh", &[], Some(cwd), window, cx)
+                    .expect("a shell must exist")
+            })
+        });
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
-        // A terminal whose child exits is closed through the same door as any
-        // other pane: ask for it by id, and the dock's own layout event does
-        // the rest.
         cx.subscribe_in(
             &panel,
             window,
@@ -964,95 +805,107 @@ impl Workspace {
         panel
     }
 
-    /// Close one pane, by the event id of the panel that asked.
+    /// Open a terminal, as a tab in `beside`'s group or in a group of its own.
+    fn open_terminal(
+        &mut self,
+        beside: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let terminal = Self::spawn_terminal(&self.cwd(cx), window, cx);
+        self.open_in_dock(panel_handle(terminal), beside, window, cx);
+    }
+
+    /// Open a file pane, as a tab in `beside`'s group or in a group of its own.
+    fn open_files(
+        &mut self,
+        beside: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let cwd = self.cwd(cx);
+        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
+        files.update(cx, |files, cx| files.reload(cx));
+        self.open_in_dock(panel_handle(files), beside, window, cx);
+    }
+
+    /// Put a new pane in the dock. A `beside` the dock no longer holds (it was
+    /// closed between the click and the action) falls back to a group of its
+    /// own rather than losing the pane.
+    fn open_in_dock(
+        &mut self,
+        handle: Arc<dyn BasePanelView>,
+        beside: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = beside
+            .and_then(|panel| {
+                self.dock
+                    .read(cx)
+                    .layout(DockPlacement::Center)?
+                    .find_panel_node(PanelId::from(panel))
+            })
+            .map(|node| DropLanding {
+                node,
+                placement: None,
+            });
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, handle, landing, window, cx);
+        });
+    }
+
+    fn floating_ix(&self, panel: EntityId) -> Option<usize> {
+        self.floating.iter().position(|pane| pane.id() == panel)
+    }
+
+    fn floating_mut(&mut self, panel: EntityId) -> Option<&mut FloatingPane> {
+        self.floating.iter_mut().find(|pane| pane.id() == panel)
+    }
+
+    /// Close one pane, docked or floating.
     ///
-    /// The named panel is one of the two kinds this app docks, and the id alone
-    /// does not say which — so the view is recovered and cast, because the dock's
-    /// `remove_panel` takes the entity itself. A pane that is floating is not in
-    /// the dock at all, so it cannot be asked for there; dropping it from the
-    /// floating list is what closes it, and the window is re-decided either way.
+    /// A floating pane is not in the dock at all; dropping it from the list is
+    /// what closes it. A docked one is closed by the dock, whose layout event
+    /// then decides whether the window goes too.
     fn remove_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ix) = self
-            .floating
-            .iter()
-            .position(|pane| pane.view.entity_id() == panel)
-        {
-            // Last reference to the view, so the terminal's child goes with it.
+        if let Some(ix) = self.floating_ix(panel) {
             self.floating.remove(ix);
             self.close_window_if_empty(window, cx);
             cx.notify();
             return;
         }
-        let Some(view) = self.dock.read(cx).panel(PanelId::from(panel)).cloned() else {
-            return;
-        };
         self.dock.update(cx, |dock, cx| {
-            match view.view().downcast::<TerminalPanel>() {
-                Ok(terminal) => dock.remove_panel(terminal, window, cx),
-                Err(view) => {
-                    if let Ok(files) = view.downcast::<FilesPanel>() {
-                        dock.remove_panel(files, window, cx);
-                    }
-                }
-            }
+            remove_from_dock(dock, panel, window, cx);
         });
     }
 
     /// Lift a pane out of the dock so it floats over the rest.
     ///
-    /// The pane leaves the dock's tree and the workspace takes over its
-    /// lifetime: `dock.remove_panel` tells the panel it was removed (so the
-    /// same layout event as a close fires), but the entity is still referenced
-    /// here, so nothing is destroyed. The origin is staggered by however many
-    /// are already afloat, or the second one would land exactly on the first.
+    /// The dock's layout event this fires is only queued, so the pane is in
+    /// `floating` by the time [`Self::on_dock_event`] decides whether the
+    /// window is empty. The origin is staggered so a second pane does not land
+    /// exactly on the first.
     fn float_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        if self
-            .floating
-            .iter()
-            .any(|pane| pane.view.entity_id() == panel)
-        {
+        if self.floating_ix(panel).is_some() {
             return;
         }
-        let Some(view) = self.dock.read(cx).panel(PanelId::from(panel)).cloned() else {
+        let Some(handle) = self
+            .dock
+            .update(cx, |dock, cx| remove_from_dock(dock, panel, window, cx))
+        else {
             return;
         };
-        let view = view.view();
-        self.dock.update(cx, |dock, cx| {
-            match view.clone().downcast::<TerminalPanel>() {
-                Ok(terminal) => dock.remove_panel(terminal, window, cx),
-                Err(view) => {
-                    if let Ok(files) = view.downcast::<FilesPanel>() {
-                        dock.remove_panel(files, window, cx);
-                    }
-                }
-            }
-        });
-        // The panel is off the dock now, so it is no longer being drawn and does
-        // not need to be woken by the dock's frame. `on_removed` set its
-        // `removed` flag, which the layout event would otherwise prune it with;
-        // this list is what keeps it, so clear the flag before that event runs.
-        if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
-            terminal.update(cx, |panel, _| panel.removed = false);
-        }
         let step = px(24.0) * self.floating.len() as f32;
         self.floating.push(FloatingPane {
-            view,
+            handle,
             origin: gpui::Point::new(px(64.0) + step, px(64.0) + step),
             grab: None,
         });
-        // Whatever left the dock may have been the last panel there, in which
-        // case the dock now looks empty. That is not the end of the window while
-        // this pane is on screen, and `on_dock_event` already decides on both
-        // lists together — the dock's layout event it fires is only queued by
-        // `remove_panel`, so the pane above is in `floating` by the time it runs.
         cx.notify();
     }
 
-    /// Put a floating pane back into the dock, at whatever the drag landed on.
-    ///
-    /// `landing` is the dock's own report of a host-owned drop: the tab group
-    /// under the pointer and which edge of it, or no edge for its middle, which
-    /// merges into that group as another tab.
+    /// Put a floating pane back into the dock, where the drop landed.
     fn dock_panel(
         &mut self,
         panel: EntityId,
@@ -1060,92 +913,32 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ix) = self
-            .floating
-            .iter()
-            .position(|pane| pane.view.entity_id() == panel)
-        else {
+        let Some(ix) = self.floating_ix(panel) else {
             return;
         };
-        let view = self.floating.remove(ix).view;
-        match view.downcast::<TerminalPanel>() {
-            Ok(terminal) => self.dock.update(cx, |dock, cx| {
-                apply_drop(dock, terminal, landing, window, cx);
-            }),
-            Err(view) => {
-                if let Ok(files) = view.downcast::<FilesPanel>() {
-                    self.dock.update(cx, |dock, cx| {
-                        apply_drop(dock, files, landing, window, cx);
-                    });
-                }
-            }
-        }
+        let handle = self.floating.remove(ix).handle;
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, handle, Some(landing), window, cx);
+        });
         cx.notify();
     }
 
-    /// A dragged floating pane was released over the dock.
-    ///
-    /// `DockEvent::DragDrop` arrives once, on the release, and only when the
-    /// release was over one of the dock's groups — so this is both the report
-    /// of where it landed and the signal that it landed at all. That is why the
-    /// drop is applied here rather than from the pane's own mouse-up: nothing
-    /// tells the pane which group it is over (the drop indicator is drawn
-    /// inside the dock from a state it never exposes), and this event does not
-    /// exist at all for a release somewhere else, which is exactly the release
-    /// that should leave the pane floating.
-    ///
-    /// Docking needs Shift held. The drag's other job is just to move the pane,
-    /// and a pane let go over the dock is far more often being repositioned
-    /// than put back, so the release that means "put it back" is the one the
-    /// user says so on. Without Shift the event is ignored and the pane stays
-    /// where it was dropped.
-    fn on_drop_target(&mut self, event: &DockEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let DockEvent::DragDrop { item, target } = event else {
-            return;
-        };
-        let Some(drag) = item.value().downcast_ref::<FloatingDrag>() else {
-            return;
-        };
-        // The mouse-up set `window`'s modifiers before this event was emitted,
-        // and nothing else runs in between, so this is the Shift state at the
-        // release. `DockEvent` carries no modifiers of its own.
-        if !window.modifiers().shift {
-            return;
-        }
-        // The dock's `DropTarget` cannot be built outside the dock, so the two
-        // facts it carries are unpacked here and the rest of the workspace works
-        // with its own copy.
-        self.dock_panel(
-            drag.panel,
-            DropLanding {
-                node: target.node(),
-                placement: target.placement(),
-            },
-            window,
-            cx,
-        );
-    }
-
-    /// Close the window if nothing is left in it.
-    ///
-    /// "Nothing" means neither a docked pane nor a floating one. A pane popped
-    /// out is still on screen, so it counts; the dock alone emptying is not the
-    /// end of the window.
+    /// Close the window if neither a docked nor a floating pane is left.
     fn close_window_if_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.floating.is_empty() && self.dock.read(cx).is_empty(DockPlacement::Center, cx) {
             window.remove_window();
         }
     }
 
-    /// Something the dock reported — its layout changed, or a host-owned drag
-    /// resolved a place to land.
+    /// Something the dock reported: its layout changed, or a floating pane's
+    /// drag was released over one of its groups.
     ///
-    /// Both come through the one subscription because the dock has a single
-    /// event type. The layout half is where a removed terminal is forgotten and
-    /// where an emptied dock closes the window; those come from here rather
-    /// than from the removal itself because a pane can leave many ways — its
-    /// close button, its child exiting, or a drag — and only the dock sees all
-    /// of them.
+    /// `DragDrop` arrives only for a release over a group, so it is both where
+    /// the pane landed and the signal that it landed at all. Docking needs
+    /// Shift held at the release — a plain release over the dock is a pane
+    /// being moved — and the mouse-up has already set the window's modifiers by
+    /// the time this runs. Every event also re-decides the window, since a pane
+    /// can leave the dock many ways and only the dock sees all of them.
     fn on_dock_event(
         &mut self,
         _dock: &Entity<DockArea>,
@@ -1153,253 +946,109 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.on_drop_target(event, window, cx);
-        self.terminals.retain(|terminal| !terminal.read(cx).removed);
-        // Not `dock.is_empty` alone: floating a pane *out* of the dock empties
-        // the dock while the pane is still on screen, so the same "both are
-        // empty" rule the deferred path uses has to apply here too. Deciding on
-        // the dock alone closed the window the moment the last docked pane was
-        // floated.
+        if let DockEvent::DragDrop { item, target } = event
+            && let Some(drag) = item.value().downcast_ref::<FloatingDrag>()
+            && window.modifiers().shift
+        {
+            let landing = DropLanding {
+                node: target.node(),
+                placement: target.placement(),
+            };
+            self.dock_panel(drag.panel, landing, window, cx);
+        }
         self.close_window_if_empty(window, cx);
     }
-
-    /// Route a keystroke to whichever pane holds the keyboard.
-    ///
-    /// The terminal claims every key while it is focused — including the arrows,
-    /// which the file pane would otherwise take — and the event is stopped so it
-    /// is not also typed by the input handler (`ls` → `llss`).
-    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let consumed = if let Some(terminal) = self.focused_terminal(window, cx) {
-            terminal.update(cx, |terminal, cx| {
-                terminal.handle_key(&event.keystroke, action_of(event), window, cx)
-            })
-        } else {
-            false
-        };
-        if consumed {
-            cx.stop_propagation();
-            return;
-        }
-        if self.files.read(cx).focus_handle(cx).is_focused(window) {
-            let consumed = self
-                .files
-                .update(cx, |files, cx| files.handle_key(event, cx));
-            if consumed {
-                cx.stop_propagation();
-            }
-        }
-    }
-
-    /// A key that came up. Only the terminal cares: a release is a keystroke of
-    /// its own under the Kitty keyboard protocol.
-    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(terminal) = self.focused_terminal(window, cx) {
-            terminal.update(cx, |terminal, cx| {
-                terminal.handle_key_up(&event.keystroke, window, cx)
-            });
-        }
-    }
-
-    /// The terminal panel that currently holds the keyboard, if any.
-    fn focused_terminal(&self, window: &Window, cx: &App) -> Option<Entity<TerminalPanel>> {
-        self.terminals
-            .iter()
-            .find(|terminal| terminal.read(cx).is_focused(window, cx))
-            .cloned()
-    }
-
-    /// Open another terminal, in the directory the file pane is showing.
-    ///
-    /// This is how more than one terminal gets on screen: the dock can move and
-    /// stack the panels it is given, but only the app can make a new one. No
-    /// `beside`: the keyboard asked for a terminal, not for a place, so it lands
-    /// beside the others.
-    pub fn new_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
-        self.terminals.push(terminal.clone());
-        self.dock.update(cx, |dock, cx| {
-            open_panel(dock, terminal, None, window, cx);
-        });
-    }
-
-    /// Open another file pane.
-    pub fn new_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
-        files.update(cx, |files, cx| files.reload(cx));
-        self.dock.update(cx, |dock, cx| {
-            open_panel(dock, files, None, window, cx);
-        });
-    }
-
-    /// Open another terminal as a tab beside `panel` — the pane whose title bar
-    /// asked. That is the whole of "several tabs in one panel, terminals and
-    /// file panes mixed": a group is a list of panels and the dock does not care
-    /// what they are, so pointing at a terminal's group puts the new pane in
-    /// among the terminals.
-    pub fn new_terminal_tab(
-        &mut self,
-        panel: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
-        let terminal = Self::spawn_terminal(&shell, &cwd, window, cx);
-        self.terminals.push(terminal.clone());
-        let beside = self.group_of(panel, cx);
-        self.dock.update(cx, |dock, cx| {
-            open_panel(dock, terminal, beside, window, cx);
-        });
-    }
-
-    /// Open a file pane as a tab beside `panel`.
-    pub fn new_files_tab(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let cwd = self.files.read(cx).pane().read(cx).cwd.clone();
-        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
-        files.update(cx, |files, cx| files.reload(cx));
-        let beside = self.group_of(panel, cx);
-        self.dock.update(cx, |dock, cx| {
-            open_panel(dock, files, beside, window, cx);
-        });
-    }
-
-    /// The tab group holding `panel`, if the dock still holds it.
-    ///
-    /// A pane can be closed between the click that named it and the action
-    /// reaching here — the `+` menu dispatches through the window, so the tick
-    /// is not the same one. `None` then, and the new pane falls back to a group
-    /// of its own rather than vanishing.
-    fn group_of(&self, panel: EntityId, cx: &App) -> Option<NodeId> {
-        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
-        tree.find_panel_node(PanelId::from(panel))
-    }
 }
 
-/// Put a pane into the dock where a drag landed.
+/// Take a pane out of the dock, handing back the handle the dock held.
 ///
-/// A `DropTarget` is the dock's own answer to "where would this go": a tab
-/// group, plus the edge it resolved, or `None` for the group's middle. So the
-/// same gesture covers both ways to dock — dropping on the middle merges the
-/// pane in as another tab (the same call the `+` makes), and dropping on an
-/// edge splits a new group off in that direction.
-///
-/// [`open_panel`] is still what merges, because the activation it has to undo
-/// applies to the first group either way; it just has to be told *which*
-/// group, so the merge passes the target's node and the split names it too.
-fn apply_drop<P: ComponentPanel>(
+/// The dock removes by concrete entity type, so the view is cast to the two
+/// kinds this app docks. The dock tells the panel it was removed; whoever
+/// keeps the returned handle decides whether the pane lives on.
+fn remove_from_dock(
     dock: &mut DockArea,
-    panel: Entity<P>,
-    landing: DropLanding,
+    panel: EntityId,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) -> Option<Arc<dyn BasePanelView>> {
+    let handle = dock.panel(PanelId::from(panel))?.clone();
+    let view = handle.view();
+    if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
+        dock.remove_panel(terminal, window, cx);
+    } else if let Ok(files) = view.downcast::<FilesPanel>() {
+        dock.remove_panel(files, window, cx);
+    } else {
+        return None;
+    }
+    Some(handle)
+}
+
+/// Put a pane into the dock: at `landing` (merged into that group, or split
+/// off one of its edges), or with no landing in a group of its own right of
+/// the last one.
+///
+/// Two dock calls, because neither does the whole job: `add_panel_view`
+/// registers the panel but always merges into the *first* tab group, and
+/// `move_panel` places it anywhere but only once the dock holds it.
+///
+/// `add_panel_view` also activates the panel in the first group, and the move
+/// leaves that group's displayed index where the insert put it — so a group
+/// the user never touched would switch tabs. What it was displaying is
+/// captured first and restored at the end, unless the pane was meant for that
+/// very group as a tab.
+fn insert_panel(
+    dock: &mut DockArea,
+    handle: Arc<dyn BasePanelView>,
+    landing: Option<DropLanding>,
     window: &mut Window,
     cx: &mut Context<DockArea>,
 ) {
-    // A landing with no edge is the group's middle: merge in, as another tab of
-    // that group. An edge carves out a new group in that direction. Either way
-    // the node is the dock's own answer to which group was under the pointer.
-    let DropLanding { node, placement } = landing;
-    match placement {
-        Some(placement) => {
-            let id = PanelId::from(panel.entity_id());
-            dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
-            dock.move_panel(
-                id,
-                InsertTarget::Split {
-                    node,
-                    placement,
-                    size: None,
-                },
-                window,
-                cx,
-            );
-        }
-        None => open_panel(dock, panel, Some(node), window, cx),
-    }
-}
+    let id = handle.panel_id(cx);
+    let target = match landing {
+        Some(DropLanding {
+            node,
+            placement: None,
+        }) => Some(InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate: true,
+        }),
+        Some(DropLanding {
+            node,
+            placement: Some(placement),
+        }) => Some(InsertTarget::Split {
+            node,
+            placement,
+            size: None,
+        }),
+        None => tab_groups(dock).last().map(|&node| InsertTarget::Split {
+            node,
+            placement: Placement::Right,
+            size: None,
+        }),
+    };
 
-/// Put a freshly made panel in the dock: in `beside`'s tab group, or in a group
-/// of its own beside the last one.
-///
-/// `beside` is what mixes the pane kinds: a group is a list of panels and the
-/// dock does not care what they are, so pointing at a terminal's group puts a
-/// file pane in among the terminals. Without one, two dock calls are needed,
-/// because neither does the whole job — `add_panel_view` takes the view but
-/// always merges into the *first* tab group (the file pane), so a second
-/// terminal would become a tab over the listing, and `move_panel` can carve out
-/// a new group but only for a panel the dock already holds.
-///
-/// Neither call can be dropped, but the first has a side effect that has to be
-/// undone. `add_panel_view` inserts with `activate: true`, so it repoints the
-/// first group's displayed tab at the new panel even when that panel is about
-/// to be moved somewhere else; the move then relocates the panel and leaves the
-/// index where the insert left it. The user sees a group they never touched
-/// switch to a tab they did not ask for. See the restore at the end.
-fn open_panel<P: ComponentPanel>(
-    dock: &mut DockArea,
-    panel: Entity<P>,
-    beside: Option<NodeId>,
-    window: &mut Window,
-    cx: &mut Context<DockArea>,
-) {
-    let id = PanelId::from(panel.entity_id());
-    let first = first_tab_group(dock);
-
-    // What the first group was displaying, captured only when the new panel is
-    // not headed for it. An insert *into* the first group is meant to display
-    // the new tab, and restoring would undo that; the two intents are told
-    // apart by comparing `beside` against `first`.
-    let displaced = match (beside, first) {
-        (Some(node), Some(first)) if node == first => None,
+    let first = tab_groups(dock).first().copied();
+    let displaced = match (target, first) {
+        (Some(InsertTarget::Tabs { node, .. }), Some(first)) if node == first => None,
         (_, Some(first)) => active_panel_of(dock, first),
         (_, None) => None,
     };
 
-    dock.add_panel_view(panel_handle(panel), DockPlacement::Center, None, window, cx);
-
-    match beside {
-        Some(node) => dock.move_panel(
-            id,
-            InsertTarget::Tabs {
-                node,
-                ix: None,
-                activate: true,
-            },
-            window,
-            cx,
-        ),
-        None => {
-            let Some(target) = tab_groups(dock).last().copied() else {
-                return;
-            };
-            dock.move_panel(
-                id,
-                InsertTarget::Split {
-                    node: target,
-                    placement: Placement::Right,
-                    size: None,
-                },
-                window,
-                cx,
-            );
-        }
+    dock.add_panel_view(handle, DockPlacement::Center, None, window, cx);
+    if let Some(target) = target {
+        dock.move_panel(id, target, window, cx);
     }
 
-    // Undo the first group's stray activation, if the panel did not land there.
-    // Compared first because `select_panel` is silent for a display that did not
-    // move, and skipping it keeps a no-op edit out of the dock.
-    if let (Some(node), Some(displaced)) = (first, displaced)
-        && active_panel_of(dock, node) != Some(displaced)
+    if let (Some(first), Some(displaced)) = (first, displaced)
+        && active_panel_of(dock, first) != Some(displaced)
     {
         dock.select_panel(displaced, window, cx);
     }
 }
 
-/// Every tab group in the center tree, in pre-order.
-///
-/// Pre-order is left-to-right, top-to-bottom layout order, which is what makes
-/// the first and last entries the leftmost and rightmost groups.
+/// Every tab group in the center tree, in pre-order — left-to-right,
+/// top-to-bottom, which is also the order `add_panel_view` picks its first from.
 fn tab_groups(dock: &DockArea) -> Vec<NodeId> {
     let Some(tree) = dock.layout(DockPlacement::Center) else {
         return Vec::new();
@@ -1413,16 +1062,7 @@ fn tab_groups(dock: &DockArea) -> Vec<NodeId> {
     groups
 }
 
-/// The tab group the dock inserts into first: the leftmost, in a pre-order walk.
-///
-/// It is never named by the dock's own API — `add_panel_view` picks it — so a
-/// caller that needs to know which group its registration touched has to find
-/// it the same way the dock does.
-fn first_tab_group(dock: &DockArea) -> Option<NodeId> {
-    tab_groups(dock).first().copied()
-}
-
-/// The panel a tab group is displaying, by its place in the tree.
+/// The panel a tab group is displaying.
 fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
     let tree = dock.layout(DockPlacement::Center)?;
     match tree.find_node(node)?.kind() {
@@ -1433,13 +1073,27 @@ fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Built eagerly: the panes borrow `cx` while they are made.
+        let floating: Vec<_> = self
+            .floating
+            .iter()
+            .map(|pane| floating_pane(pane, cx))
+            .collect();
         div()
             .size_full()
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
-                workspace.new_terminal(window, cx);
+                workspace.open_terminal(None, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
-                workspace.new_files(window, cx);
+                workspace.open_files(None, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
+                    workspace.open_terminal(Some(action.0), window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
+                workspace.open_files(Some(action.0), window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
                 workspace.remove_panel(action.0, window, cx);
@@ -1447,57 +1101,34 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
                 workspace.float_panel(action.0, window, cx);
             }))
-            .on_action(
-                cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
-                    workspace.new_terminal_tab(action.0, window, cx);
-                }),
-            )
-            .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
-                workspace.new_files_tab(action.0, window, cx);
-            }))
-            .on_key_down(cx.listener(Self::on_key_down))
-            .on_key_up(cx.listener(Self::on_key_up))
-            .child({
-                // Built eagerly: the panes borrow `cx` while they are made, and
-                // `children` would keep the iterator (and that borrow) alive.
-                let floating: Vec<_> = self
-                    .floating
-                    .iter()
-                    .enumerate()
-                    .map(|(ix, pane)| floating_pane(pane, ix, cx))
-                    .collect();
+            .child(
                 div()
                     .relative()
                     .size_full()
                     .child(self.dock.clone())
-                    .children(floating)
-            })
+                    .children(floating),
+            )
     }
 }
 
-/// One floating pane: its frame at the stored origin, which is also what drags.
+/// One floating pane: a frame at the stored origin, layered over the dock so
+/// the panes underneath keep their sizes.
 ///
-/// Layered over the dock rather than laid out beside it, so the panes
-/// underneath keep their sizes and the floating one does not reflow them. The
-/// frame is the drag handle — grabbing anywhere on it moves the pane, which is
-/// what a floating window's title bar does — and the buttons inside stop the
-/// click so a press on them is not also the start of a drag.
+/// Its title bar is the drag handle. The pane follows the pointer while it
+/// moves; a Shift-release over one of the dock's groups docks it there (see
+/// [`Workspace::on_dock_event`]), and any other release leaves it where it was
+/// put. The listeners find the pane by id, not by its place in the list, so a
+/// pane closed or docked in between can never steer another one.
 ///
-/// The same drag does two jobs, and the release decides which. The pane follows
-/// the pointer while it moves, which is what a floating window's title bar does;
-/// if it is let go over one of the dock's groups, the dock reports that as a
-/// drop and the pane goes back in there. Let go anywhere else, there is no drop
-/// event at all and it stays afloat where it was put.
-///
-/// `use<>` because the element borrows nothing from `cx`: the listeners it
-/// builds are `'static`, so without it the returned `impl IntoElement` would
-/// capture `cx`'s lifetime and could not be collected into a `Vec` in `render`.
-fn floating_pane(
-    pane: &FloatingPane,
-    ix: usize,
-    cx: &mut Context<Workspace>,
-) -> impl IntoElement + use<> {
-    let id = pane.view.entity_id();
+/// `use<>` because the element borrows nothing from `cx`; without it the
+/// result would capture `cx`'s lifetime and could not be collected.
+fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let id = pane.id();
+    let view = pane.handle.view();
+    let title = match view.clone().downcast::<TerminalPanel>() {
+        Ok(terminal) => terminal.read(cx).label(cx),
+        Err(_) => "files".to_string(),
+    };
     div()
         .id(("floating-pane", id))
         .absolute()
@@ -1530,114 +1161,54 @@ fn floating_pane(
                 .px_2()
                 .bg(rgb(0x26262e))
                 .cursor_move()
-                // The drag starts on the title bar, so a test that drives the
-                // real pointer has to be able to point at it. One selector for
-                // all of them because a test floats one pane.
                 .debug_selector(|| "floating-title".to_string())
-                // The payload is what carries this pane across to the dock. It
-                // has to be an `AnyDrag` and not the bare struct inside it: the
-                // dock's handlers are registered as `on_drag_move::<AnyDrag>` /
-                // `on_drop::<AnyDrag>`, and both gate on the *dragged value's*
-                // type id, so a drag of any other type is skipped without a
-                // word — no drop indicator, no report, no drop.
+                // It has to be an `AnyDrag`, not the bare struct: the dock's
+                // drag handlers gate on the dragged value's type and skip any
+                // other without a word.
                 .on_drag(AnyDrag::new(FloatingDrag { panel: id }), |_, _, _, cx| {
                     cx.new(|_| Empty)
                 })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |workspace, event: &MouseDownEvent, _window, _cx| {
-                        // Where on the pane the pointer came down. Subtracted
-                        // from every move so the pane tracks the pointer instead
-                        // of snapping its corner to it.
-                        if let Some(pane) = workspace.floating.get_mut(ix) {
-                            let grab = event.position - pane.origin;
-                            pane.grab = Some(grab);
+                        // Subtracted from every move so the pane tracks the
+                        // pointer instead of snapping its corner to it.
+                        if let Some(pane) = workspace.floating_mut(id) {
+                            pane.grab = Some(event.position - pane.origin);
                         }
                     }),
                 )
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(0xc8c8d2))
-                        .child(floating_title(pane, cx)),
-                )
+                .child(div().text_sm().text_color(rgb(0xc8c8d2)).child(title))
                 .child(floating_title_suffix(id)),
         )
         .on_drag_move(cx.listener(
             move |workspace, event: &DragMoveEvent<AnyDrag>, _window, cx| {
-                // One listener per floating pane. Only the one whose title bar
-                // was grabbed has an offset, and only the topmost of the panes
-                // under the pointer can be; checking the index first means a
-                // drag that passes over a pane it did not start on is ignored.
-                let Some(pane) = workspace.floating.get_mut(ix) else {
-                    return;
-                };
-                let Some(grab) = pane.grab else {
-                    return;
-                };
-                pane.origin = event.event.position - grab;
-                cx.notify();
+                if let Some(pane) = workspace.floating_mut(id)
+                    && let Some(grab) = pane.grab
+                {
+                    pane.origin = event.event.position - grab;
+                    cx.notify();
+                }
             },
         ))
-        // Fires on the release. The pane keeps the position the drag left it
-        // at — where it was put — and the release that docks it is the dock's
-        // own drop event, which arrives only if the release was over a group.
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |workspace, _event: &MouseUpEvent, _window, cx| {
-                if let Some(pane) = workspace.floating.get_mut(ix) {
+                if let Some(pane) = workspace.floating_mut(id) {
                     pane.grab = None;
                     cx.notify();
                 }
             }),
         )
-        .child(div().flex_1().min_h_0().child(pane.view.clone()))
-}
-
-/// A floating pane's label: the terminal's own title, or the file pane's name.
-///
-/// Read from the view rather than carried alongside it, so the label stays a
-/// property of the pane and not a second copy that can drift.
-fn floating_title(pane: &FloatingPane, cx: &mut App) -> String {
-    let view = pane.view.clone();
-    match view.downcast::<TerminalPanel>() {
-        Ok(terminal) => {
-            let title = terminal
-                .read(cx)
-                .shell_title(cx)
-                .filter(|t| !t.trim().is_empty());
-            title.unwrap_or_else(|| shell_label(terminal.read(cx).shell()).to_string())
-        }
-        Err(view) => {
-            if view.downcast::<FilesPanel>().is_ok() {
-                "files".to_string()
-            } else {
-                "pane".to_string()
-            }
-        }
-    }
-}
-
-/// The action a key-down carries, from whether the platform marked it held.
-///
-/// gpui reports a key that is already down as another key-down with `is_held`
-/// set; that is the platform's own repeat detection, passed through rather than
-/// re-derived from a timer.
-fn action_of(event: &KeyDownEvent) -> termfiles_terminal::KeyAction {
-    if event.is_held {
-        termfiles_terminal::KeyAction::Repeat
-    } else {
-        termfiles_terminal::KeyAction::Press
-    }
+        .child(div().flex_1().min_h_0().child(view))
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, HOST_DRAG_SESSION,
-        Workspace, active_panel_of, apply_drop, dock_area, docked_title_suffix,
-        drop_indicator_visible, first_tab_group, floating_title_suffix, grid_for, open_panel,
-        shell_label, tab_groups,
+        Workspace, active_panel_of, dock_area, docked_title_suffix, drop_indicator_visible,
+        floating_title_suffix, grid_for, insert_panel, shell_label, tab_groups,
     };
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -1651,6 +1222,15 @@ mod tests {
     };
     use std::path::PathBuf;
     use termfiles_terminal::metrics::CellMetrics;
+
+    /// Install gpui-kit's globals the way the app does at startup: its chrome
+    /// reads them while it lays itself out, and the draw panics without them.
+    fn init_kit(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        });
+    }
 
     /// A tab shows the program's own name, not the path it was found at.
     #[test]
@@ -1789,10 +1369,7 @@ mod tests {
         // The `+` button is gpui-component chrome and reads that crate's
         // globals while it lays itself out, so a test app has to install them
         // the way the app does at startup or the draw panics.
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (view, cx) = cx.add_window_view({
             let seen = seen.clone();
             move |window, cx| {
@@ -1839,10 +1416,7 @@ mod tests {
     /// its title bar carries only the ×.
     #[gpui::test]
     fn a_floating_pane_offers_only_close(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (_view, cx) = cx.add_window_view(|window, cx| {
             let focus = cx.focus_handle();
             focus.focus(window, cx);
@@ -1993,12 +1567,9 @@ mod tests {
     /// flips to its second tab.
     #[gpui::test]
     fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("tab-test", window, cx);
+            let dock = dock_area("tab-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2039,7 +1610,16 @@ mod tests {
                 .expect("the right pane's group");
             let third = cx.new(|cx| Stub::new("third", cx));
             dock.update(cx, |dock, cx| {
-                open_panel(dock, third, Some(right_group), window, cx);
+                insert_panel(
+                    dock,
+                    panel_handle(third),
+                    Some(DropLanding {
+                        node: right_group,
+                        placement: None,
+                    }),
+                    window,
+                    cx,
+                );
             });
         });
         cx.run_until_parked();
@@ -2060,12 +1640,9 @@ mod tests {
     /// that ignored it would fall back to the last group instead.
     #[gpui::test]
     fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("drop-test", window, cx);
+            let dock = dock_area("drop-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2095,13 +1672,13 @@ mod tests {
 
             let dropped = cx.new(|cx| Stub::new("dropped", cx));
             dock.update(cx, |dock, cx| {
-                apply_drop(
+                insert_panel(
                     dock,
-                    dropped,
-                    DropLanding {
+                    panel_handle(dropped),
+                    Some(DropLanding {
                         node: left_group,
                         placement: None,
-                    },
+                    }),
                     window,
                     cx,
                 );
@@ -2127,12 +1704,9 @@ mod tests {
     /// A landing on an edge splits a *new* group off in that direction.
     #[gpui::test]
     fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("drop-test", window, cx);
+            let dock = dock_area("drop-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2146,17 +1720,20 @@ mod tests {
         cx.run_until_parked();
 
         cx.update(|window, cx| {
-            let node = first_tab_group(dock.read(cx)).expect("the only group");
+            let node = tab_groups(dock.read(cx))
+                .first()
+                .copied()
+                .expect("the only group");
 
             let dropped = cx.new(|cx| Stub::new("dropped", cx));
             dock.update(cx, |dock, cx| {
-                apply_drop(
+                insert_panel(
                     dock,
-                    dropped,
-                    DropLanding {
+                    panel_handle(dropped),
+                    Some(DropLanding {
                         node,
                         placement: Some(Placement::Right),
-                    },
+                    }),
                     window,
                     cx,
                 );
@@ -2172,6 +1749,62 @@ mod tests {
         );
     }
 
+    /// An edge drop elsewhere leaves the first group on the tab it showed.
+    ///
+    /// The same stray activation `add_panel_view` makes for a new tab applies
+    /// to a split too, so a drop onto the right group's edge must not flip the
+    /// left group to its second tab.
+    #[gpui::test]
+    fn an_edge_drop_elsewhere_leaves_the_first_group_displayed(cx: &mut TestAppContext) {
+        init_kit(cx);
+        let (host, cx) = cx.add_window_view(|window, cx| {
+            let dock = dock_area("edge-drop-test", window, cx);
+            DockHost { dock }
+        });
+        let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let first = cx.new(|cx| Stub::new("first", cx));
+            let second = cx.new(|cx| Stub::new("second", cx));
+            let right = cx.new(|cx| Stub::new("right", cx));
+            let layout = DockLayout::h_split()
+                .child(
+                    DockLayout::tabs()
+                        .panel_view(panel_handle(first), cx)
+                        .panel_view(panel_handle(second), cx),
+                    None,
+                )
+                .child(DockLayout::tabs().panel_view(panel_handle(right), cx), None);
+            dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        });
+        cx.run_until_parked();
+
+        cx.update(|window, cx| {
+            let node = group_of_named(dock.read(cx), "right", cx).expect("the right group");
+            let dropped = cx.new(|cx| Stub::new("dropped", cx));
+            dock.update(cx, |dock, cx| {
+                insert_panel(
+                    dock,
+                    panel_handle(dropped),
+                    Some(DropLanding {
+                        node,
+                        placement: Some(Placement::Bottom),
+                    }),
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+            vec![Some("first"), Some("right"), Some("dropped")],
+            "the untouched group keeps its tab, and the drop gets a group of its own"
+        );
+    }
+
     // ---- a floating pane is closed by dropping it from the floating list ----
 
     /// Closing a floating pane drops it, and does not go looking for it in the dock.
@@ -2182,12 +1815,9 @@ mod tests {
     /// that the window survives the close and there is something left to assert.
     #[gpui::test]
     fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("float-test", window, cx);
+            let dock = dock_area("float-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2199,10 +1829,9 @@ mod tests {
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             let workspace = cx.new(|_cx| Workspace {
                 dock: dock.clone(),
-                files: docked.clone(),
-                terminals: Vec::new(),
+                files: docked.downgrade(),
                 floating: vec![FloatingPane {
-                    view: gpui::AnyView::from(floating.clone()),
+                    handle: panel_handle(floating.clone()),
                     origin: gpui::Point::new(px(0.0), px(0.0)),
                     grab: None,
                 }],
@@ -2256,12 +1885,9 @@ mod tests {
     /// user had just popped out down with it.
     #[gpui::test]
     fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("float-test", window, cx);
+            let dock = dock_area("float-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2272,8 +1898,7 @@ mod tests {
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             cx.new(|_cx| Workspace {
                 dock: dock.clone(),
-                files: only.clone(),
-                terminals: Vec::new(),
+                files: only.downgrade(),
                 floating: Vec::new(),
             })
         });
@@ -2388,13 +2013,10 @@ mod tests {
     /// that a drag can carry — so the fixture is shared and each test supplies
     /// only the gesture and its assertion.
     fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
 
         let (workspace, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("drag-dock-test", window, cx);
+            let dock = dock_area("drag-dock-test", window, cx);
             let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
             let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
             let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
@@ -2412,10 +2034,9 @@ mod tests {
             });
             Workspace {
                 dock,
-                files: docked.clone(),
-                terminals: Vec::new(),
+                files: docked.downgrade(),
                 floating: vec![FloatingPane {
-                    view: gpui::AnyView::from(floating.clone()),
+                    handle: panel_handle(floating.clone()),
                     origin: gpui::Point::new(px(64.0), px(64.0)),
                     grab: None,
                 }],
@@ -2467,12 +2088,9 @@ mod tests {
     fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(
         cx: &mut TestAppContext,
     ) {
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
-        });
+        init_kit(cx);
         let (host, cx) = cx.add_window_view(|window, cx| {
-            let (dock, _skin) = dock_area("dock-panel-test", window, cx);
+            let dock = dock_area("dock-panel-test", window, cx);
             DockHost { dock }
         });
         let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -2486,16 +2104,19 @@ mod tests {
         });
         cx.run_until_parked();
 
-        let node = cx
-            .update(|_window, cx| first_tab_group(dock.read(cx)).expect("the docked pane's group"));
+        let node = cx.update(|_window, cx| {
+            tab_groups(dock.read(cx))
+                .first()
+                .copied()
+                .expect("the docked pane's group")
+        });
 
         let workspace = cx.update(|window, cx| {
             let workspace = cx.new(|_cx| Workspace {
                 dock: dock.clone(),
-                files: docked.clone(),
-                terminals: Vec::new(),
+                files: docked.downgrade(),
                 floating: vec![FloatingPane {
-                    view: gpui::AnyView::from(floating.clone()),
+                    handle: panel_handle(floating.clone()),
                     origin: gpui::Point::new(px(0.0), px(0.0)),
                     grab: None,
                 }],
