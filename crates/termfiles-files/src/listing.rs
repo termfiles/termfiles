@@ -86,7 +86,8 @@ impl FilesPane {
         // arrow-key navigation in a short listing wants.
         let next = (current + delta).rem_euclid(len as isize) as usize;
         self.selected = Some(next);
-        self.scroll.scroll_to_item(next, gpui::ScrollStrategy::Center);
+        self.scroll
+            .scroll_to_item(next, gpui::ScrollStrategy::Center);
     }
 
     /// The path a listing of `cwd` should show, without reading it.

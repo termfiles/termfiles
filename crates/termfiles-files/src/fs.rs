@@ -61,8 +61,11 @@ pub fn read_dir(dir: &Path) -> anyhow::Result<Vec<Entry>> {
         // so `README` and `readme` land next to each other. Written out rather
         // than through a helper closure because the tuple holds a borrow of the
         // name, which a closure cannot tie to its argument's lifetime.
-        (!a.kind.is_dir(), a.name.to_lowercase(), &a.name)
-            .cmp(&(!b.kind.is_dir(), b.name.to_lowercase(), &b.name))
+        (!a.kind.is_dir(), a.name.to_lowercase(), &a.name).cmp(&(
+            !b.kind.is_dir(),
+            b.name.to_lowercase(),
+            &b.name,
+        ))
     });
     Ok(entries)
 }

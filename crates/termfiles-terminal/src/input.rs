@@ -9,8 +9,8 @@
 //! in one place, with the mismatches it can't express collected at the bottom.
 
 use gpui::{Keystroke, Modifiers as GpuiModifiers};
-use libghostty_vt::key::{Action, Encoder, Event, Key, Mods};
 use libghostty_vt::Terminal;
+use libghostty_vt::key::{Action, Encoder, Event, Key, Mods};
 
 /// Which event a keystroke is.
 ///
@@ -144,7 +144,9 @@ impl KeyEncoder {
                     return;
                 }
                 Err(err) => match err {
-                    libghostty_vt::Error::OutOfSpace { required } => spare = required.max(spare * 2),
+                    libghostty_vt::Error::OutOfSpace { required } => {
+                        spare = required.max(spare * 2)
+                    }
                     other => {
                         log::warn!("failed to encode a key event: {other}");
                         return;

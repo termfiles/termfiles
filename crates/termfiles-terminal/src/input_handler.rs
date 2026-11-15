@@ -60,7 +60,11 @@ impl EntityInputHandler for TerminalPane {
         })
     }
 
-    fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Range<usize>> {
         // A terminal has no document being composed, but this is also the only
         // hook Wayland gives us to say where the caret is: `get_ime_area` asks
         // for the marked range first and skips `bounds_for_range` entirely when

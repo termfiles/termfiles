@@ -39,7 +39,11 @@ fn base64(data: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in data.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let n = u32::from_be_bytes([0, b[0], b[1], b[2]]);
         for shift in [18u32, 12, 6, 0] {
             out.push(TABLE[((n >> shift) & 0x3f) as usize] as char);
@@ -100,11 +104,9 @@ fn wait_for_image(pane: &mut TerminalPane, timeout: Duration) -> Result<(usize, 
 fn a_printed_image_reaches_the_screen() {
     // The escape sequence goes through the pty, so the child's own quoting has to
     // survive: write it with printf and an octal escape for ESC.
-    let script = format!(
-        "printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30"
-    );
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
-        .expect("spawn shell");
+    let script = format!("printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, placements) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
     assert_eq!(images, 1, "the decoded image should be in the snapshot");
@@ -125,17 +127,19 @@ fn a_printed_image_reaches_the_screen() {
         &[0xff, 0x00, 0x00],
         "the test PNG is red, so the decoder must not have mangled the channels"
     );
-    assert!(image.generation > 0, "a stored image has a non-zero generation");
+    assert!(
+        image.generation > 0,
+        "a stored image has a non-zero generation"
+    );
 }
 
 /// The image is anchored to the grid cell the cursor was on, not to the origin.
 #[test]
 fn a_placement_lands_at_the_cursor() {
-    let script = format!(
-        "printf '\\033[3;5H'; printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30"
-    );
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
-        .expect("spawn shell");
+    let script =
+        format!("printf '\\033[3;5H'; printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
 
     wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 
@@ -187,8 +191,8 @@ fn a_chunked_image_is_reassembled() {
         .replace('\\', "\\134")
         .replace('\x1b', "\\033");
     let script = format!("printf '{escaped}'; sleep 30");
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
-        .expect("spawn shell");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
     assert_eq!(images, 1, "the chunks belong to one image");
@@ -202,9 +206,12 @@ fn a_chunked_image_is_reassembled() {
 /// output while everything else looks fine, which is exactly what happened.
 #[test]
 fn a_raw_rgb_image_is_reported_as_rgb() {
-    let script = format!("printf '{}'; sleep 30", escape_for_printf(&raw_rgb_upload()));
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
-        .expect("spawn shell");
+    let script = format!(
+        "printf '{}'; sleep 30",
+        escape_for_printf(&raw_rgb_upload())
+    );
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 
@@ -225,9 +232,12 @@ fn a_raw_rgb_image_is_reported_as_rgb() {
 /// A decoded PNG is RGBA, so the two paths are distinguishable.
 #[test]
 fn a_png_image_is_reported_as_rgba() {
-    let script = format!("printf '{}'; sleep 30", escape_for_printf(&kitty_upload(RED_PNG)));
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script], None, size())
-        .expect("spawn shell");
+    let script = format!(
+        "printf '{}'; sleep 30",
+        escape_for_printf(&kitty_upload(RED_PNG))
+    );
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
 
     wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 

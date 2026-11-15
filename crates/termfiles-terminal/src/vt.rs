@@ -198,7 +198,10 @@ fn rebuild(
         Some(colors) => (
             rgb8(colors.foreground),
             rgb8(colors.background),
-            colors.cursor.map(rgb8).unwrap_or_else(|| rgb8(colors.foreground)),
+            colors
+                .cursor
+                .map(rgb8)
+                .unwrap_or_else(|| rgb8(colors.foreground)),
         ),
         None => (DEFAULT_FG, DEFAULT_BG, DEFAULT_CURSOR),
     };

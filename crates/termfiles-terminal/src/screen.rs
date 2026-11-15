@@ -94,7 +94,11 @@ impl Cell {
     /// The text to shape for this cell. A cell the child never wrote into holds
     /// no text at all, which still occupies a column and so paints as a space.
     pub fn text_or_space(&self) -> &str {
-        if self.text.is_empty() { " " } else { &self.text }
+        if self.text.is_empty() {
+            " "
+        } else {
+            &self.text
+        }
     }
 }
 
@@ -224,7 +228,8 @@ impl Screen {
         if row >= self.rows || col >= self.cols {
             return None;
         }
-        self.cells.get(row as usize * self.cols as usize + col as usize)
+        self.cells
+            .get(row as usize * self.cols as usize + col as usize)
     }
 
     pub fn row(&self, row: u16) -> &[Cell] {

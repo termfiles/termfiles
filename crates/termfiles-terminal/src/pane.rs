@@ -79,11 +79,9 @@ impl TerminalPane {
         // Buffer instead, and let `pump` flush once parsing is done.
         let replies = Arc::new(Mutex::new(Vec::<u8>::new()));
         let replies_for_handler = replies.clone();
-        vt.set_write_handler(move |bytes| {
-            match replies_for_handler.lock() {
-                Ok(mut buffer) => buffer.extend_from_slice(bytes),
-                Err(_) => log::warn!("terminal reply buffer poisoned; dropping reply"),
-            }
+        vt.set_write_handler(move |bytes| match replies_for_handler.lock() {
+            Ok(mut buffer) => buffer.extend_from_slice(bytes),
+            Err(_) => log::warn!("terminal reply buffer poisoned; dropping reply"),
         })?;
 
         Ok(Self {

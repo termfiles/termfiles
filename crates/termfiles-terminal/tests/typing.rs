@@ -49,7 +49,9 @@ fn wait_for(pane: &mut TerminalPane, needle: &str, timeout: Duration) -> Result<
             return Ok(text);
         }
         if Instant::now() >= deadline {
-            return Err(format!("timed out waiting for {needle:?}; screen was:\n{text}"));
+            return Err(format!(
+                "timed out waiting for {needle:?}; screen was:\n{text}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -66,8 +68,8 @@ fn shifted_and_symbol_characters_reach_the_child() {
         cell_height: 16,
     };
     // `cat` with no argument echoes every line typed at it.
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size)
-        .expect("spawn cat");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
 
     let symbols = ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"];
     for key in symbols {
@@ -95,17 +97,25 @@ fn layout_specific_and_non_ascii_characters_reach_the_child() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size)
-        .expect("spawn cat");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
 
     // A brace/pipe row user, a JP-layout `_`, and a non-ASCII character all have
     // to arrive as their own UTF-8 text.
-    for (key, ch) in [("{", "{"), ("}", "}"), ("|", "|"), ("_", "_"), ("あ", "あ"), ("é", "é")] {
+    for (key, ch) in [
+        ("{", "{"),
+        ("}", "}"),
+        ("|", "|"),
+        ("_", "_"),
+        ("あ", "あ"),
+        ("é", "é"),
+    ] {
         type_keystroke(&mut pane, key, Some(ch));
     }
     type_keystroke(&mut pane, "enter", None);
 
-    let text = wait_for(&mut pane, "あ", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
+    let text =
+        wait_for(&mut pane, "あ", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
     for ch in ["{", "}", "|", "_", "é"] {
         assert!(text.contains(ch), "{ch:?} missing; screen:\n{text}");
     }
@@ -119,8 +129,8 @@ fn control_chords_are_not_sent_as_text() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size)
-        .expect("spawn cat");
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
 
     // Ctrl-C must arrive as 0x03, not as the letter `c` (which is what setting
     // the UTF-8 text alongside CTRL would produce).
@@ -137,8 +147,12 @@ fn control_chords_are_not_sent_as_text() {
     );
     type_keystroke(&mut pane, "enter", None);
 
-    let text = wait_for(&mut pane, "^C", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
-    assert!(text.contains("^C"), "Ctrl-C should be echoed as ^C; screen:\n{text}");
+    let text =
+        wait_for(&mut pane, "^C", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
+    assert!(
+        text.contains("^C"),
+        "Ctrl-C should be echoed as ^C; screen:\n{text}"
+    );
 }
 
 /// A key release reaches the child when it asked for events, and lands as a

@@ -8,11 +8,7 @@ use std::time::{Duration, Instant};
 use termfiles_terminal::{Size, TerminalPane};
 
 /// Wait until `pump` yields a screen whose text contains `needle`, or give up.
-fn wait_for(
-    pane: &mut TerminalPane,
-    needle: &str,
-    timeout: Duration,
-) -> Result<String, String> {
+fn wait_for(pane: &mut TerminalPane, needle: &str, timeout: Duration) -> Result<String, String> {
     let deadline = Instant::now() + timeout;
     loop {
         pane.pump();
@@ -21,7 +17,9 @@ fn wait_for(
             return Ok(text);
         }
         if Instant::now() >= deadline {
-            return Err(format!("timed out waiting for {needle:?}; screen was:\n{text}"));
+            return Err(format!(
+                "timed out waiting for {needle:?}; screen was:\n{text}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -48,8 +46,13 @@ fn child_output_reaches_the_screen() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "printf hello-termfiles".into()], None, size)
-        .expect("spawn shell");
+    let mut pane = TerminalPane::new(
+        "/bin/sh",
+        &["-c".into(), "printf hello-termfiles".into()],
+        None,
+        size,
+    )
+    .expect("spawn shell");
 
     let text = wait_for(&mut pane, "hello-termfiles", Duration::from_secs(10)).expect("output");
     assert!(text.contains("hello-termfiles"), "screen:\n{text}");

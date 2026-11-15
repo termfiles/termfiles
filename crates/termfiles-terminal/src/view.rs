@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use gpui::{
     App, Bounds, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, Rgba, SharedString, Style, StrikethroughStyle, TextAlign,
+    IntoElement, LayoutId, Pixels, Point, Rgba, SharedString, StrikethroughStyle, Style, TextAlign,
     TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
@@ -158,7 +158,11 @@ impl TerminalElement {
 
     /// Offer the window's text input (IME included) to `pane` while `focus`
     /// holds focus.
-    pub fn with_input(mut self, pane: gpui::Entity<crate::pane::TerminalPane>, focus: gpui::FocusHandle) -> Self {
+    pub fn with_input(
+        mut self,
+        pane: gpui::Entity<crate::pane::TerminalPane>,
+        focus: gpui::FocusHandle,
+    ) -> Self {
         self.input = Some(InputTarget { pane, focus });
         self
     }
@@ -208,7 +212,9 @@ impl TerminalElement {
             // Drop the cache with the images: a pane that cleared its graphics
             // must not keep the textures alive.
             if let Some(global_id) = global_id {
-                window.with_element_state::<ImageCache, _>(global_id, |_, _| ((), ImageCache::default()));
+                window.with_element_state::<ImageCache, _>(global_id, |_, _| {
+                    ((), ImageCache::default())
+                });
             }
             return Vec::new();
         }
@@ -248,8 +254,10 @@ struct ImageCache {
 impl ImageCache {
     /// Bring the textures in line with `images`, uploading only what changed.
     fn sync(&mut self, images: &[crate::screen::Image]) {
-        self.textures.retain(|id, _| images.iter().any(|image| image.id == *id));
-        self.generations.retain(|id, _| self.textures.contains_key(id));
+        self.textures
+            .retain(|id, _| images.iter().any(|image| image.id == *id));
+        self.generations
+            .retain(|id, _| self.textures.contains_key(id));
 
         for image in images {
             if self.generations.get(&image.id) == Some(&image.generation) {
@@ -463,14 +471,9 @@ impl Element for TerminalElement {
                 // Source = destination means "the whole image, here", which is
                 // what the crates.io `gpui` 0.2.2 call meant; the content mask
                 // still trims a placement that hangs past the pane.
-                if let Err(err) = window.paint_image(
-                    quad,
-                    quad,
-                    gpui::Corners::all(px(0.0)),
-                    image,
-                    0,
-                    false,
-                ) {
+                if let Err(err) =
+                    window.paint_image(quad, quad, gpui::Corners::all(px(0.0)), image, 0, false)
+                {
                     log::warn!("failed to paint terminal image: {err}");
                 }
             }
@@ -493,13 +496,11 @@ impl Element for TerminalElement {
             // quad was computed in prepaint — this is the only place that has it.
             // Recording it on the pane lets `bounds_for_range` answer between
             // paints, when the platform asks.
-            let moved = input
-                .pane
-                .update(cx, |pane, _| {
-                    let moved = pane.ime_caret() != caret;
-                    pane.set_ime_caret(caret);
-                    moved
-                });
+            let moved = input.pane.update(cx, |pane, _| {
+                let moved = pane.ime_caret() != caret;
+                pane.set_ime_caret(caret);
+                moved
+            });
 
             // The platform only pushes the caret rectangle when the IME is
             // enabled or when there is composing text — a plain cursor move does
@@ -622,8 +623,9 @@ pub(crate) fn render_image(image: &crate::screen::Image) -> gpui::RenderImage {
     pixels.resize(pixel_count * 4, 0);
     pixels.truncate(pixel_count * 4);
 
-    let buffer = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(image.width, image.height, pixels)
-        .expect("the buffer is resized to width * height * 4 above");
+    let buffer =
+        image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(image.width, image.height, pixels)
+            .expect("the buffer is resized to width * height * 4 above");
     // `RenderImage` is a list of frames; every image protocol here is a single
     // still, so the one frame is passed as a one-element array.
     gpui::RenderImage::new([image::Frame::new(buffer)])

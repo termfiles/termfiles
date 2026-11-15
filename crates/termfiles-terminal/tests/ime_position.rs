@@ -15,7 +15,9 @@ use gpui::{
     AppContext, Context, Entity, EntityInputHandler, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, ParentElement, Render, Styled, TestAppContext, VisualTestContext, Window,
 };
-use termfiles_terminal::{CellMetrics, KeyAction, Size, TerminalElement, TerminalPane, TerminalStyle};
+use termfiles_terminal::{
+    CellMetrics, KeyAction, Size, TerminalElement, TerminalPane, TerminalStyle,
+};
 
 fn size() -> Size {
     Size {
@@ -142,7 +144,10 @@ fn the_caret_rectangle_follows_the_cursor(cx: &mut TestAppContext) {
         let screen = screen.lock().unwrap();
         screen.cursor.map(|c| c.col).unwrap_or(0)
     });
-    assert!(cursor > 0, "the child printed five columns, so the cursor moved");
+    assert!(
+        cursor > 0,
+        "the child printed five columns, so the cursor moved"
+    );
     assert!(
         bounds.origin.x > element_bounds.origin.x,
         "the rectangle ignores the cursor column: cursor={cursor}, caret={bounds:?}, element={element_bounds:?}"
@@ -155,7 +160,8 @@ fn the_caret_rectangle_follows_the_cursor(cx: &mut TestAppContext) {
 fn the_caret_range_is_reported_so_wayland_asks_for_a_position(cx: &mut TestAppContext) {
     let (pane, mut window) = painted(cx);
 
-    let range = window.update(|window, cx| pane.update(cx, |pane, cx| pane.marked_text_range(window, cx)));
+    let range =
+        window.update(|window, cx| pane.update(cx, |pane, cx| pane.marked_text_range(window, cx)));
 
     assert!(
         range.is_some(),
@@ -168,12 +174,16 @@ fn the_caret_range_is_reported_so_wayland_asks_for_a_position(cx: &mut TestAppCo
 #[gpui::test]
 fn no_caret_means_no_rectangle(cx: &mut TestAppContext) {
     let pane = cx.new(|_| {
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size())
-            .expect("spawn cat")
+        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size()).expect("spawn cat")
     });
     let window = cx.add_empty_window();
     let bounds = window.update(|window, cx| {
-        pane.update(cx, |pane, cx| pane.bounds_for_range(0..0, window.bounds(), window, cx))
+        pane.update(cx, |pane, cx| {
+            pane.bounds_for_range(0..0, window.bounds(), window, cx)
+        })
     });
-    assert!(bounds.is_none(), "a caret that was never drawn has no rectangle");
+    assert!(
+        bounds.is_none(),
+        "a caret that was never drawn has no rectangle"
+    );
 }

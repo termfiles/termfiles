@@ -49,7 +49,9 @@ fn wait_for(pane: &mut TerminalPane, needle: &str, timeout: Duration) -> Result<
             return Ok(text);
         }
         if Instant::now() >= deadline {
-            return Err(format!("timed out waiting for {needle:?}; screen was:\n{text}"));
+            return Err(format!(
+                "timed out waiting for {needle:?}; screen was:\n{text}"
+            ));
         }
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -58,8 +60,7 @@ fn wait_for(pane: &mut TerminalPane, needle: &str, timeout: Duration) -> Result<
 /// A child that enables the protocol on startup (`CSI > 1 u`), the way an
 /// interactive application does, prints a marker so the test can tell the
 /// enable sequence has been parsed, then echoes its input in hex.
-const ENABLE_THEN_HEXDUMP: &str =
-    "printf '\\033[>1u'; printf 'READY\\n'; while read -r line; do printf 'GOT:%s\\n' \"$(printf %s \"$line\" | od -An -tx1 | tr -d ' \\n')\"; done";
+const ENABLE_THEN_HEXDUMP: &str = "printf '\\033[>1u'; printf 'READY\\n'; while read -r line; do printf 'GOT:%s\\n' \"$(printf %s \"$line\" | od -An -tx1 | tr -d ' \\n')\"; done";
 
 #[test]
 fn ctrl_letter_becomes_csi_u_after_the_child_enables_the_protocol() {
@@ -88,7 +89,8 @@ fn ctrl_letter_becomes_csi_u_after_the_child_enables_the_protocol() {
     pane.key(&ks("enter", None, Modifiers::default()), KeyAction::Press);
 
     // CSI 99 ; 5 u is `ESC [ 99;5u`: the `c` key with Ctrl.
-    let text = wait_for(&mut pane, "GOT:", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
+    let text =
+        wait_for(&mut pane, "GOT:", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
     assert!(
         text.contains("1b5b39393b3575"),
         "Ctrl+C should be the Kitty form of `c`; screen:\n{text}"
@@ -112,12 +114,16 @@ fn encoder_uses_the_terminal_modes_it_is_given() {
     encoder.configure();
 
     let ctrl_c = ks("c", Some("c"), ctrl());
-    let before = encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press).to_vec();
+    let before = encoder
+        .encode(vt.terminal(), &ctrl_c, KeyAction::Press)
+        .to_vec();
     assert_eq!(before, vec![0x03], "legacy Ctrl+C is the control byte");
 
     vt.feed(b"\x1b[>1u");
 
-    let after = encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press).to_vec();
+    let after = encoder
+        .encode(vt.terminal(), &ctrl_c, KeyAction::Press)
+        .to_vec();
     assert_eq!(
         after, b"\x1b[99;5u",
         "after the child enables the protocol, Ctrl+C is the Kitty form"
@@ -134,15 +140,24 @@ fn encoder_uses_the_terminal_modes_it_is_given() {
             ..Modifiers::default()
         },
     );
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_shift_a, KeyAction::Press), b"\x1b[97;6u");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &ctrl_shift_a, KeyAction::Press),
+        b"\x1b[97;6u"
+    );
 
     // Ctrl+Space has no text at all, so it depends on the codepoint alone.
     let ctrl_space = ks("space", None, ctrl());
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_space, KeyAction::Press), b"\x1b[32;5u");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &ctrl_space, KeyAction::Press),
+        b"\x1b[32;5u"
+    );
 
     // Turning the protocol back off returns to legacy bytes.
     vt.feed(b"\x1b[=0u");
-    assert_eq!(encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press), &[0x03]);
+    assert_eq!(
+        encoder.encode(vt.terminal(), &ctrl_c, KeyAction::Press),
+        &[0x03]
+    );
 }
 
 /// Once the child asks for events, a hold's repeat and its release are encoded
@@ -219,7 +234,10 @@ fn legacy_mode_reports_no_events() {
         b"",
         "legacy encoding does not know releases"
     );
-    assert_eq!(encoder.encode(vt.terminal(), &up, KeyAction::Press), b"\x1b[A");
+    assert_eq!(
+        encoder.encode(vt.terminal(), &up, KeyAction::Press),
+        b"\x1b[A"
+    );
     assert_eq!(
         encoder.encode(vt.terminal(), &up, KeyAction::Repeat),
         b"\x1b[A",
