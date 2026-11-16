@@ -84,7 +84,7 @@ impl EntityInputHandler for TerminalPane {
         _cx: &mut Context<Self>,
     ) {
         // What the IME committed: the user finished composing, so this is input.
-        self.paste(text);
+        self.type_text(text);
     }
 
     fn replace_and_mark_text_in_range(

@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::panels::Workspace;
 
-actions!(termfiles, [NewTerminal, NewFiles]);
+actions!(termfiles, [NewTerminal, NewFiles, Paste]);
 
 /// Open the window and put a workspace in it.
 pub fn open(cx: &mut App) {
@@ -30,6 +30,10 @@ pub fn open(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-t", NewTerminal, None),
         KeyBinding::new("ctrl-shift-f", NewFiles, None),
+        // The terminal's paste: plain Ctrl+V is a keystroke of its own there
+        // (readline's quoted insert), so the shifted chord is the convention.
+        // Handled by the focused terminal, so it does nothing elsewhere.
+        KeyBinding::new("ctrl-shift-v", Paste, None),
     ]);
 
     cx.set_menus(vec![Menu {

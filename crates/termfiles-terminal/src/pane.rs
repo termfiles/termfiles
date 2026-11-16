@@ -264,9 +264,23 @@ impl TerminalPane {
         }
     }
 
-    /// Send literal text, such as a paste or an IME commit, to the child.
-    pub fn paste(&mut self, text: &str) {
+    /// Send text the user typed, such as an IME commit, to the child as is.
+    pub fn type_text(&mut self, text: &str) {
         self.write(text.as_bytes());
+    }
+
+    /// Paste text into the child.
+    ///
+    /// Unlike [`Self::type_text`], a paste is not trusted as keystrokes: it is
+    /// bracketed when the child asked for that, so a shell inserts a multi-line
+    /// paste instead of running each line, and control bytes are stripped so
+    /// the text cannot close the bracket itself. Pasting jumps back to the live
+    /// end, where the text lands.
+    pub fn paste(&mut self, text: &str) {
+        let bytes = self.vt.encode_paste(text);
+        self.write(&bytes);
+        self.vt.scroll_to_bottom();
+        self.refresh();
     }
 
     /// Resize the emulator and the child's window.

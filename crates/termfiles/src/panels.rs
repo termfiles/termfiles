@@ -44,7 +44,7 @@ use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
 use termfiles_terminal::{KeyAction, Size, TerminalStyle};
 
-use crate::app::{NewFiles, NewTerminal};
+use crate::app::{NewFiles, NewTerminal, Paste};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -510,6 +510,19 @@ impl TerminalPanel {
         self.terminal
             .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
     }
+
+    /// Paste the clipboard's text into the child; see [`TerminalPane::paste`].
+    fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if text.is_empty() || !self.terminal.read(cx).is_running() {
+            return;
+        }
+        self.terminal
+            .update(cx, |terminal, _| terminal.paste(&text));
+        cx.notify();
+    }
 }
 
 impl BasePanel for TerminalPanel {
@@ -556,6 +569,7 @@ impl Render for TerminalPanel {
             .bg(rgb(background))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::paste))
             .on_scroll_wheel(cx.listener(|panel, event: &ScrollWheelEvent, _window, cx| {
                 let lines = match event.delta {
                     ScrollDelta::Lines(point) => point.y.round() as isize,

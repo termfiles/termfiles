@@ -120,7 +120,7 @@ fn an_ime_commit_reaches_the_child(cx: &mut TestAppContext) {
         pane.update(cx, |pane, cx| {
             pane.replace_text_in_range(None, "日本語", window, cx);
             // The child echoes in canonical mode, so close the line to get it out.
-            pane.paste("\n");
+            pane.type_text("\n");
         });
     });
 
@@ -148,7 +148,7 @@ fn a_typed_letter_is_sent_once(cx: &mut TestAppContext) {
     let (pane, window) = spawn(cx);
 
     cx.simulate_keystrokes(window, "l s");
-    pane.update(cx, |pane, _| pane.paste("\n"));
+    pane.update(cx, |pane, _| pane.type_text("\n"));
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

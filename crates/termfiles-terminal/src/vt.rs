@@ -17,10 +17,11 @@
 use anyhow::Context as _;
 use libghostty_vt::error::Result as VtResult;
 use libghostty_vt::kitty::graphics::{ImageFormat, PlacementIterator, set_png_decoder};
+use libghostty_vt::paste;
 use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
-use libghostty_vt::terminal::ScrollViewport;
+use libghostty_vt::terminal::{Mode, ScrollViewport};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 
 use crate::png::PngDecoder;
@@ -139,6 +140,30 @@ impl Vt {
     /// Jump back to the live end of the buffer.
     pub fn scroll_to_bottom(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
+    }
+
+    /// The bytes a paste of `text` should put on the wire.
+    ///
+    /// Ghostty's own encoder does the work: it replaces control bytes (ESC
+    /// among them, which defuses a pasted `ESC[201~` that would end the
+    /// bracket early and run what follows), wraps the text in bracketed-paste
+    /// markers when the child has turned mode 2004 on, and otherwise turns
+    /// newlines into carriage returns, the way a keyboard Enter sends them.
+    pub fn encode_paste(&self, text: &str) -> Vec<u8> {
+        let bracketed = self.terminal.mode(Mode::BRACKETED_PASTE).unwrap_or(false);
+        let mut data = text.as_bytes().to_vec();
+        // Encoding is byte-for-byte, plus `ESC[200~` and `ESC[201~` around it.
+        let mut buf = vec![0; data.len() + 12];
+        match paste::encode(&mut data, bracketed, &mut buf) {
+            Ok(len) => {
+                buf.truncate(len);
+                buf
+            }
+            Err(err) => {
+                log::warn!("failed to encode a paste of {} bytes: {err}", text.len());
+                Vec::new()
+            }
+        }
     }
 
     /// The terminal title, as set by the child via OSC 0/2.
