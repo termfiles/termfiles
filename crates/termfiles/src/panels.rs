@@ -48,7 +48,15 @@ use termfiles_terminal::{
     TerminalStyle,
 };
 
-use crate::app::{Copy, NewFiles, NewTerminal, Paste, SelectAll};
+// The title-bar buttons are actions rather than click handlers because a
+// panel has no handle on the workspace: only the workspace holds both the
+// dock and the floating list.
+use crate::actions::context;
+use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
+use crate::actions::terminal::{Copy, Paste, SelectAll};
+use crate::actions::workspace::{
+    ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
+};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -56,30 +64,6 @@ use crate::app::{Copy, NewFiles, NewTerminal, Paste, SelectAll};
 /// whole channel before each paint lets a fast producer make the amount to draw
 /// grow with the backlog, so the screen falls further behind with every frame.
 const MAX_CHUNKS_PER_FRAME: usize = 64;
-
-/// Ask the workspace to close one pane, by its tab's close button.
-///
-/// The title-bar buttons are actions rather than click handlers because a
-/// panel has no handle on the workspace: only the workspace holds both the dock
-/// and the floating list. Each one names the pane whose title bar asked.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = termfiles, no_json)]
-pub struct ClosePanel(pub EntityId);
-
-/// Pop one pane out of the dock so it floats over the others.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = termfiles, no_json)]
-pub struct FloatPanel(pub EntityId);
-
-/// Open another terminal as a tab in the group of the pane that asked.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = termfiles, no_json)]
-pub struct NewTerminalTab(pub EntityId);
-
-/// Open another file pane as a tab in the group of the pane that asked.
-#[derive(Clone, PartialEq, Action)]
-#[action(namespace = termfiles, no_json)]
-pub struct NewFilesTab(pub EntityId);
 
 /// A pane lifted out of the dock, drawn over the layout instead.
 ///
@@ -793,6 +777,7 @@ impl Render for TerminalPanel {
 
         let pane = div()
             .id(("terminal-pane", cx.entity_id()))
+            .key_context(context::TERMINAL)
             .track_focus(&self.focus)
             .flex()
             .flex_col()
@@ -931,25 +916,35 @@ impl FilesPanel {
         }
     }
 
-    /// The file pane's own keys, while it holds the keyboard.
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "up" => self.files.update(cx, |files, _| files.move_selection(-1)),
-            "down" => self.files.update(cx, |files, _| files.move_selection(1)),
-            "enter" => self.open_selected(cx),
-            "backspace" => {
-                if let Some(parent) = self.files.read(cx).cwd.parent() {
-                    self.navigate_to(parent.to_path_buf(), cx);
-                }
-            }
-            "home" => {
-                if let Some(home) = home_dir() {
-                    self.navigate_to(home, cx);
-                }
-            }
-            _ => return,
+    // The file pane's actions. Which keys reach them is the keymap's
+    // business; see `crate::keymap`.
+
+    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, _| files.move_selection(-1));
+        cx.notify();
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.files.update(cx, |files, _| files.move_selection(1));
+        cx.notify();
+    }
+
+    fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_selected(cx);
+        cx.notify();
+    }
+
+    fn go_to_parent(&mut self, _: &GoToParent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(parent) = self.files.read(cx).cwd.parent() {
+            self.navigate_to(parent.to_path_buf(), cx);
         }
-        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn go_home(&mut self, _: &GoHome, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(home) = home_dir() {
+            self.navigate_to(home, cx);
+        }
         cx.notify();
     }
 }
@@ -977,12 +972,17 @@ impl ComponentPanel for FilesPanel {
 impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .key_context(context::FILES)
             .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()
             .min_w_0()
-            .on_key_down(cx.listener(Self::on_key_down))
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::go_to_parent))
+            .on_action(cx.listener(Self::go_home))
             .child(FilesPaneElement::new(self.files.clone()))
     }
 }
@@ -1356,6 +1356,7 @@ impl Render for Workspace {
             .map(|pane| floating_pane(pane, cx))
             .collect();
         div()
+            .key_context(context::WORKSPACE)
             .size_full()
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
                 workspace.open_terminal(None, window, cx);
@@ -1487,7 +1488,7 @@ mod tests {
         drop_indicator_visible, floating_title_suffix, grid_for, insert_panel, shell_label,
         tab_groups,
     };
-    use crate::app::Copy;
+    use crate::actions::terminal::{Copy, SelectAll};
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
         InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
@@ -1501,12 +1502,14 @@ mod tests {
     use std::path::PathBuf;
     use termfiles_terminal::metrics::CellMetrics;
 
-    /// Install gpui-kit's globals the way the app does at startup: its chrome
-    /// reads them while it lays itself out, and the draw panics without them.
+    /// Set the app up the way it starts: gpui-kit's globals (its chrome reads
+    /// them while it lays itself out, and the draw panics without them) and
+    /// the built-in keymap, so a simulated keystroke resolves as a real one.
     fn init_kit(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::init(cx);
             gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+            crate::keymap::install(cx);
         });
     }
 
@@ -2732,7 +2735,7 @@ mod tests {
         cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
 
-        cx.dispatch_action(super::SelectAll);
+        cx.dispatch_action(SelectAll);
         cx.dispatch_action(Copy);
         cx.run_until_parked();
 
@@ -2740,5 +2743,101 @@ mod tests {
             cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
             Some("first\nsecond".to_string()),
         );
+    }
+
+    mod keymap {
+        //! The keymap's contexts, through real keystrokes: a binding fires in
+        //! the pane whose context it names, and nowhere else.
+
+        use super::*;
+        use termfiles_files::{Entry, Kind};
+
+        fn entry(name: &str) -> Entry {
+            Entry {
+                name: name.to_string(),
+                path: PathBuf::from("/").join(name),
+                kind: Kind::File,
+                len: 0,
+                ok: true,
+            }
+        }
+
+        /// A file pane, focused, listing `names` under `/`.
+        fn files_showing<'a>(
+            cx: &'a mut TestAppContext,
+            names: &[&str],
+        ) -> (Entity<FilesPanel>, &'a mut VisualTestContext) {
+            init_kit(cx);
+            let entries: Vec<Entry> = names.iter().map(|name| entry(name)).collect();
+            let (panel, cx) = cx.add_window_view(|window, cx| {
+                let panel = FilesPanel::new(PathBuf::from("/"), cx);
+                panel.files.update(cx, |files, _| {
+                    files.set_listing(&PathBuf::from("/"), Ok(entries))
+                });
+                panel.focus.focus(window, cx);
+                panel
+            });
+            cx.run_until_parked();
+            (panel, cx)
+        }
+
+        fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<String> {
+            cx.update(|_window, cx| {
+                panel
+                    .read(cx)
+                    .files
+                    .read(cx)
+                    .selected_entry()
+                    .map(|entry| entry.name.clone())
+            })
+        }
+
+        /// The file pane's keys are bindings now, in its own context.
+        #[gpui::test]
+        fn the_arrow_keys_move_the_file_selection(cx: &mut TestAppContext) {
+            let (panel, cx) = files_showing(cx, &["a", "b", "c"]);
+            assert_eq!(selected_name(&panel, cx).as_deref(), Some("a"));
+
+            cx.simulate_keystrokes("down down");
+            assert_eq!(selected_name(&panel, cx).as_deref(), Some("c"));
+            cx.simulate_keystrokes("up");
+            assert_eq!(selected_name(&panel, cx).as_deref(), Some("b"));
+        }
+
+        /// Ctrl+Shift+C is bound in the terminal's context, and copies there.
+        #[gpui::test]
+        fn the_copy_chord_copies_in_a_terminal(cx: &mut TestAppContext) {
+            let (panel, cx) = terminal_showing(cx, b"hello world");
+            let from = cell_point(&panel, 6.1, cx);
+            let to = cell_point(&panel, 10.9, cx);
+            cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+            cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            cx.simulate_keystrokes("ctrl-shift-c");
+            assert_eq!(
+                cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+                Some("world".to_string()),
+            );
+        }
+
+        /// A key the file pane binds still reaches the program in a terminal:
+        /// the binding lives in the `Files` context, which a terminal is not in.
+        /// Home in a terminal is the program's own key, `ESC [ H`.
+        #[gpui::test]
+        fn a_file_pane_binding_does_not_take_a_terminal_key(cx: &mut TestAppContext) {
+            let (panel, cx) = terminal_showing(cx, b"");
+            let at = cell_point(&panel, 0.5, cx);
+            // Focus the terminal, as a click on it does.
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            cx.simulate_keystrokes("home");
+            cx.run_until_parked();
+            wait_for_screen(&panel, "^[[H", cx)
+                .unwrap_or_else(|screen| panic!("Home never reached the program:\n{screen}"));
+        }
     }
 }

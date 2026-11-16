@@ -4,7 +4,9 @@
 //! self-contained crate ([`termfiles_files`], [`termfiles_terminal`]) that the
 //! dock arranges. This crate owns the window, the dock, and the keys.
 
+mod actions;
 mod app;
+mod keymap;
 mod panels;
 
 fn main() {

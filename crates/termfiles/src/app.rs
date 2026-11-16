@@ -1,24 +1,25 @@
 //! The window: a dock holding the file pane and the terminals, plus the theme
 //! and keys that go with it.
 //!
-//! The panes and their arrangement live in [`crate::panels`]. What is here is
-//! the shell around them — the entry point, the theme, and the key bindings.
+//! The panes and their arrangement live in [`crate::panels`], the actions in
+//! [`crate::actions`] and the keys in [`crate::keymap`]. What is here is the
+//! shell around them — the entry point and the theme.
 //!
-//! The bindings are declared here but handled on the workspace element, not
-//! through a global `Application::on_action`: an action dispatched on the view's
-//! path already carries the window, while a global listener would have to reach
+//! Actions are handled on the element that owns the state, not through a
+//! global `Application::on_action`: an action dispatched on the view's path
+//! already carries the window, while a global listener would have to reach
 //! one with `WindowHandle::update` — and calling that from inside the action
-//! re-enters the window and is refused (`update` returns `Err`, silently doing
-//! nothing). Wire an action on the element that owns the state.
+//! re-enters the window and is refused (`update` returns `Err`, silently
+//! doing nothing).
 
 use gpui::{
-    App, AppContext, Bounds, KeyBinding, Menu, MenuItem, QuitMode, SharedString, TitlebarOptions,
-    WindowBounds, WindowOptions, actions, px, size,
+    App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, QuitMode, SharedString,
+    TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
 
+use crate::actions::workspace::{NewFiles, NewTerminal};
+use crate::keymap;
 use crate::panels::Workspace;
-
-actions!(termfiles, [NewTerminal, NewFiles, Copy, Paste, SelectAll]);
 
 /// Open the window and put a workspace in it.
 pub fn open(cx: &mut App) {
@@ -27,18 +28,14 @@ pub fn open(cx: &mut App) {
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
-    cx.bind_keys([
-        KeyBinding::new("ctrl-shift-t", NewTerminal, None),
-        KeyBinding::new("ctrl-shift-f", NewFiles, None),
-        // The terminal's copy, paste and select-all: plain Ctrl+C, Ctrl+V and
-        // Ctrl+A are keystrokes of their own there (interrupt, readline's
-        // quoted insert, start of line), so the shifted chords are the
-        // convention. Handled by the focused terminal, so they do nothing
-        // elsewhere.
-        KeyBinding::new("ctrl-shift-c", Copy, None),
-        KeyBinding::new("ctrl-shift-v", Paste, None),
-        KeyBinding::new("ctrl-shift-a", SelectAll, None),
-    ]);
+    keymap::install(cx);
+
+    // gpui hides the mouse pointer on a key press until the mouse moves, and
+    // by default also on any key that runs an action. In a file manager the
+    // keys that run actions are navigation — the arrows, Enter — between
+    // which the pointer is still in use, so only typing (a key that produces
+    // text) hides it.
+    cx.set_cursor_hide_mode(CursorHideMode::OnTyping);
 
     cx.set_menus(vec![Menu {
         name: "Termfiles".into(),
