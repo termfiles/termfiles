@@ -30,7 +30,9 @@ use libghostty_vt::terminal::{Point, PointCoordinate};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 use std::time::{Duration, Instant};
 
+use crate::mouse::{MouseInput, MouseReporter};
 use crate::png::PngDecoder;
+use crate::pty::Size;
 use crate::screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
 
 /// How much scrollback the emulator keeps.
@@ -59,6 +61,7 @@ pub struct Vt {
     /// Declared before `terminal` so it is dropped first: the gesture holds
     /// tracked references into the terminal's grid.
     selection: SelectionGesture,
+    mouse: MouseReporter,
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
     /// Scratch buffer reused while snapshotting, so filling a screen does not
@@ -139,6 +142,7 @@ impl Vt {
                 changed: false,
                 active: false,
             },
+            mouse: MouseReporter::new()?,
             terminal,
             render_state: RenderState::new()?,
             text_buf: String::new(),
@@ -250,6 +254,21 @@ impl Vt {
         }
         self.selection.active = false;
         self.selection.changed = true;
+    }
+
+    /// Whether the child has turned on a mouse tracking mode, and so wants
+    /// clicks, drags and the wheel instead of the terminal acting on them.
+    pub fn is_mouse_tracking(&self) -> bool {
+        self.terminal.is_mouse_tracking().unwrap_or(false)
+    }
+
+    /// The bytes a mouse event should send the child, in whatever protocol
+    /// it asked for; empty when its tracking mode does not report this event.
+    pub fn encode_mouse(&mut self, input: MouseInput, size: Size) -> Vec<u8> {
+        let Self {
+            mouse, terminal, ..
+        } = self;
+        mouse.encode(terminal, input, size)
     }
 
     /// Whether anything is selected.
@@ -376,6 +395,7 @@ impl Vt {
             terminal,
             render_state,
             text_buf,
+            ..
         } = self;
         let selection_changed = std::mem::take(&mut selection.changed);
 

@@ -21,6 +21,7 @@ use flume::{Receiver, TryRecvError};
 use gpui::{Bounds, Keystroke, Pixels};
 
 use crate::input::{KeyAction, KeyEncoder};
+use crate::mouse::MouseInput;
 use crate::pty::{Pty, Size};
 use crate::screen::Screen;
 use crate::vt::{PointerPos, Vt};
@@ -285,6 +286,20 @@ impl TerminalPane {
     /// selected.
     pub fn selected_text(&self) -> Option<String> {
         self.vt.selected_text()
+    }
+
+    /// Whether the child wants the mouse; see [`Vt::is_mouse_tracking`].
+    pub fn is_mouse_tracking(&self) -> bool {
+        self.vt.is_mouse_tracking()
+    }
+
+    /// Report a mouse event to the child, in the protocol it asked for.
+    ///
+    /// Does nothing when the child is not tracking the mouse, or its mode
+    /// does not report this kind of event.
+    pub fn mouse(&mut self, input: MouseInput) {
+        let bytes = self.vt.encode_mouse(input, self.size);
+        self.write(&bytes);
     }
 
     /// Send the release of a key that [`TerminalPane::key`] was called for.

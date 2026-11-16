@@ -39,6 +39,7 @@
 pub mod input;
 pub mod input_handler;
 pub mod metrics;
+pub mod mouse;
 pub mod pane;
 pub mod png;
 pub mod pty;
@@ -49,6 +50,7 @@ pub mod vt;
 pub use input::{KeyAction, KeyEncoder};
 pub use input_handler::handle_ime;
 pub use metrics::{CellMetrics, TerminalStyle};
+pub use mouse::{MouseAction, MouseButton, MouseInput};
 pub use pane::TerminalPane;
 pub use pty::{Pty, Size};
 pub use screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};

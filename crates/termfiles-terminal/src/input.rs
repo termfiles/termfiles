@@ -233,7 +233,7 @@ fn key_codepoint(key: Key) -> Option<char> {
     }
 }
 
-fn mods_from_gpui(modifiers: &GpuiModifiers) -> Mods {
+pub(crate) fn mods_from_gpui(modifiers: &GpuiModifiers) -> Mods {
     let mut mods = Mods::empty();
     mods.set(Mods::SHIFT, modifiers.shift);
     mods.set(Mods::CTRL, modifiers.control);

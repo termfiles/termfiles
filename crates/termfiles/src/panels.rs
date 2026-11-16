@@ -43,7 +43,10 @@ use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
-use termfiles_terminal::{KeyAction, PointerPos, Size, TerminalStyle};
+use termfiles_terminal::{
+    KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Size,
+    TerminalStyle,
+};
 
 use crate::app::{Copy, NewFiles, NewTerminal, Paste};
 
@@ -385,9 +388,31 @@ pub struct TerminalPanel {
     pump: Option<Task<()>>,
     /// The program this pane runs, for the tab label.
     shell: String,
-    /// Whether a left-button press started on the grid and has not been
-    /// released, so moves extend a selection and a release ends it.
-    selecting: bool,
+    /// Who a button press on the grid went to, until it is released.
+    ///
+    /// Decided once, at the press, so a gesture cannot start as a report to
+    /// the child and end as a selection (or the other way round) because the
+    /// child switched modes or Shift was let go halfway.
+    grab: Option<MouseGrab>,
+}
+
+/// Where the mouse button that is down was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MouseGrab {
+    /// The terminal itself took it: the left button selects.
+    Selecting,
+    /// The child asked for the mouse, and this button is being reported.
+    Reporting(TermMouseButton),
+}
+
+/// The terminal's name for a gpui button, if the terminal has one.
+fn term_button(button: MouseButton) -> Option<TermMouseButton> {
+    match button {
+        MouseButton::Left => Some(TermMouseButton::Left),
+        MouseButton::Middle => Some(TermMouseButton::Middle),
+        MouseButton::Right => Some(TermMouseButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
@@ -428,8 +453,34 @@ impl TerminalPanel {
             area: Rc::new(Cell::new(None)),
             pump: None,
             shell: program.to_string(),
-            selecting: false,
+            grab: None,
         })
+    }
+
+    /// Whether the mouse goes to the child: it asked for it, and Shift is not
+    /// held. Shift is the usual way to select text in spite of a program
+    /// that tracks the mouse, so it is never reported.
+    fn reports_mouse(&self, modifiers: gpui::Modifiers, cx: &App) -> bool {
+        !modifiers.shift && self.terminal.read(cx).is_mouse_tracking()
+    }
+
+    /// Send one mouse event to the child.
+    fn report(
+        &self,
+        action: MouseAction,
+        button: Option<TermMouseButton>,
+        modifiers: gpui::Modifiers,
+        pos: PointerPos,
+        cx: &mut App,
+    ) {
+        let input = MouseInput {
+            action,
+            button,
+            modifiers,
+            pos,
+        };
+        self.terminal
+            .update(cx, |terminal, _| terminal.mouse(input));
     }
 
     /// The grid position under a window-space point.
@@ -459,13 +510,41 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         self.focus.focus(window, cx);
-        let Some(pos) = self.pointer_at(event.position) else {
+        // A second button going down mid-gesture belongs to that gesture.
+        if self.grab.is_some() {
+            return;
+        }
+        let (Some(pos), Some(button)) =
+            (self.pointer_at(event.position), term_button(event.button))
+        else {
             return;
         };
-        self.selecting = true;
-        self.terminal
-            .update(cx, |terminal, _| terminal.select_press(pos));
-        cx.notify();
+        if self.reports_mouse(event.modifiers, cx) {
+            self.grab = Some(MouseGrab::Reporting(button));
+            self.report(MouseAction::Press, Some(button), event.modifiers, pos, cx);
+            return;
+        }
+        match button {
+            TermMouseButton::Left => {
+                self.grab = Some(MouseGrab::Selecting);
+                self.terminal
+                    .update(cx, |terminal, _| terminal.select_press(pos));
+                cx.notify();
+            }
+            // The X11 and Wayland convention: a middle click pastes what was
+            // last selected anywhere on the desktop.
+            TermMouseButton::Middle => {
+                if let Some(text) = cx.read_from_primary().and_then(|item| item.text())
+                    && !text.is_empty()
+                    && self.terminal.read(cx).is_running()
+                {
+                    self.terminal
+                        .update(cx, |terminal, _| terminal.paste(&text));
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn on_mouse_move(
@@ -474,31 +553,89 @@ impl TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
-            return;
-        }
         let Some(pos) = self.pointer_at(event.position) else {
             return;
         };
-        self.terminal
-            .update(cx, |terminal, _| terminal.select_drag(pos));
-        cx.notify();
+        match self.grab {
+            Some(MouseGrab::Selecting) => {
+                self.terminal
+                    .update(cx, |terminal, _| terminal.select_drag(pos));
+                cx.notify();
+            }
+            // A drag; whether the mode reports it is the encoder's call.
+            Some(MouseGrab::Reporting(button)) => {
+                self.report(MouseAction::Motion, Some(button), event.modifiers, pos, cx);
+            }
+            // A plain move, which only any-event tracking (1003) reports.
+            None if self.reports_mouse(event.modifiers, cx) => {
+                self.report(MouseAction::Motion, None, event.modifiers, pos, cx);
+            }
+            None => {}
+        }
     }
 
-    /// End the gesture, wherever the button came up. What it selected also
-    /// goes to the primary selection, as an X11 or Wayland desktop expects,
-    /// so a middle click elsewhere pastes it.
+    /// End the gesture, wherever the button came up — only for the button
+    /// that started it. A finished selection also goes to the primary
+    /// selection, as an X11 or Wayland desktop expects, so a middle click
+    /// elsewhere pastes it.
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !std::mem::take(&mut self.selecting) {
+        let button = term_button(event.button);
+        let pos = self.pointer_at(event.position);
+        match self.grab {
+            Some(MouseGrab::Selecting) if button == Some(TermMouseButton::Left) => {
+                self.grab = None;
+                if let Some(pos) = pos {
+                    self.terminal
+                        .update(cx, |terminal, _| terminal.select_release(pos));
+                }
+                if let Some(text) = self.terminal.read(cx).selected_text() {
+                    cx.write_to_primary(ClipboardItem::new_string(text));
+                }
+                cx.notify();
+            }
+            Some(MouseGrab::Reporting(held)) if button == Some(held) => {
+                self.grab = None;
+                if let Some(pos) = pos {
+                    self.report(MouseAction::Release, Some(held), event.modifiers, pos, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The wheel: notches for a child that tracks the mouse, the scrollback
+    /// otherwise.
+    fn on_scroll_wheel(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Positive is the wheel turned up, away from the user.
+        let lines = match event.delta {
+            ScrollDelta::Lines(point) => point.y.round() as isize,
+            ScrollDelta::Pixels(point) => (point.y / px(16.0)).round() as isize,
+        };
+        if lines == 0 {
             return;
         }
-        if let Some(pos) = self.pointer_at(event.position) {
-            self.terminal
-                .update(cx, |terminal, _| terminal.select_release(pos));
+        if self.reports_mouse(event.modifiers, cx)
+            && let Some(pos) = self.pointer_at(event.position)
+        {
+            let notch = if lines > 0 {
+                TermMouseButton::WheelUp
+            } else {
+                TermMouseButton::WheelDown
+            };
+            for _ in 0..lines.unsigned_abs() {
+                self.report(MouseAction::Press, Some(notch), event.modifiers, pos, cx);
+            }
+            return;
         }
-        if let Some(text) = self.terminal.read(cx).selected_text() {
-            cx.write_to_primary(ClipboardItem::new_string(text));
-        }
+        // Wheel-down moves toward the live end, which is the sign the pane's
+        // own scroll expects.
+        self.terminal
+            .update(cx, |terminal, _| terminal.scroll(-lines * 3));
         cx.notify();
     }
 
@@ -655,24 +792,19 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             // Moves only arrive while the pointer is over the pane, so a drag
-            // that leaves it stops extending at the edge; the release is
-            // caught either way, so the gesture always ends.
+            // that leaves it stops at the edge; the release is caught either
+            // way, so the gesture always ends.
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_scroll_wheel(cx.listener(|panel, event: &ScrollWheelEvent, _window, cx| {
-                let lines = match event.delta {
-                    ScrollDelta::Lines(point) => point.y.round() as isize,
-                    ScrollDelta::Pixels(point) => (point.y / px(16.0)).round() as isize,
-                };
-                // Wheel-down moves toward the live end, which is the sign the
-                // pane's own scroll expects.
-                panel
-                    .terminal
-                    .update(cx, |terminal, _| terminal.scroll(-lines * 3));
-                cx.notify();
-            }))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
             .child(
                 div()
                     .flex_1()
@@ -2389,6 +2521,117 @@ mod tests {
         assert_eq!(
             cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
             Some("kept".to_string()),
+        );
+    }
+
+    // ---- reporting the mouse to a child that asked for it ----
+
+    /// Normal mouse tracking with SGR reports, the way vim or htop asks.
+    const TRACK_MOUSE: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+
+    /// Wait for `needle` on the panel's screen, pumping the child's output by
+    /// hand: the read loop is not running under the test scheduler.
+    ///
+    /// The child is `cat` in a canonical-mode tty, so whatever reached it is
+    /// echoed back — an escape shows as `^[` — which is the evidence that a
+    /// report was really written to the child.
+    fn wait_for_screen(
+        panel: &Entity<TerminalPanel>,
+        needle: &str,
+        cx: &mut VisualTestContext,
+    ) -> Result<String, String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let text = cx.update(|_window, cx| {
+                panel.update(cx, |panel, cx| {
+                    panel.terminal.update(cx, |terminal, _| {
+                        terminal.pump();
+                        let screen = terminal.screen();
+                        let screen = screen.lock().expect("screen lock");
+                        (0..screen.rows)
+                            .map(|row| {
+                                screen
+                                    .row(row)
+                                    .iter()
+                                    .map(|cell| cell.text_or_space())
+                                    .collect::<String>()
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                })
+            });
+            if text.contains(needle) {
+                return Ok(text);
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(text);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    fn selected_text(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_window, cx| panel.read(cx).terminal.read(cx).selected_text())
+    }
+
+    /// With the child tracking the mouse, a click goes to it as a press and a
+    /// release, and selects nothing.
+    #[gpui::test]
+    fn a_click_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+        let at = cell_point(&panel, 2.5, cx);
+
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        // Column 3, row 1, as 1-based cells; `M` is the press, `m` the release.
+        let screen = wait_for_screen(&panel, "^[[<0;3;1M^[[<0;3;1m", cx)
+            .unwrap_or_else(|screen| panic!("the click never reached the child:\n{screen}"));
+        assert!(!screen.is_empty());
+        assert_eq!(
+            selected_text(&panel, cx),
+            None,
+            "a reported click selects nothing"
+        );
+    }
+
+    /// The wheel goes to a tracking child as button 4/5 presses, instead of
+    /// scrolling the scrollback.
+    #[gpui::test]
+    fn the_wheel_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+        let at = cell_point(&panel, 0.5, cx);
+
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+
+        wait_for_screen(&panel, "^[[<64;1;1M", cx)
+            .unwrap_or_else(|screen| panic!("the wheel never reached the child:\n{screen}"));
+    }
+
+    /// Shift keeps the mouse for the terminal: a Shift-drag selects text even
+    /// while the child tracks the mouse, and nothing is reported.
+    #[gpui::test]
+    fn shift_selects_in_spite_of_a_tracking_child(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"\x1b[?1000h\x1b[?1006hhello world");
+        let from = cell_point(&panel, 6.1, cx);
+        let to = cell_point(&panel, 10.9, cx);
+
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::shift());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::shift());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::shift());
+        cx.run_until_parked();
+
+        assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+        assert!(
+            wait_for_screen(&panel, "^[[<", cx).is_err(),
+            "a Shift gesture is not reported to the child"
         );
     }
 }
