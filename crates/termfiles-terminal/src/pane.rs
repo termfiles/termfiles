@@ -23,7 +23,7 @@ use gpui::{Bounds, Keystroke, Pixels};
 use crate::input::{KeyAction, KeyEncoder};
 use crate::pty::{Pty, Size};
 use crate::screen::Screen;
-use crate::vt::Vt;
+use crate::vt::{PointerPos, Vt};
 
 /// A terminal running a child process.
 pub struct TerminalPane {
@@ -247,9 +247,44 @@ impl TerminalPane {
         let Some(pty) = pty.as_mut() else {
             return;
         };
+        let typed = !bytes.is_empty();
         if let Err(err) = pty.write(bytes) {
             log::warn!("failed to write keystroke to pty: {err}");
         }
+        // Typing replaces what was on screen, so a selection made before it
+        // would point at text that is about to move. A key that sent nothing
+        // (a bare release in legacy mode) leaves it alone.
+        if typed && vt.has_selection() {
+            vt.clear_selection();
+            self.refresh();
+        }
+    }
+
+    /// A mouse button went down over the grid; see [`Vt::select_press`].
+    pub fn select_press(&mut self, pos: PointerPos) {
+        self.vt.select_press(pos);
+        self.refresh();
+    }
+
+    /// The pointer moved with the button held; see [`Vt::select_drag`].
+    ///
+    /// The grid geometry is this pane's own size, so `pos.x` must be measured
+    /// in the same whole-pixel cells ([`Size::cell_width`]).
+    pub fn select_drag(&mut self, pos: PointerPos) {
+        let height = f32::from(self.size.rows) * f32::from(self.size.cell_height.max(1));
+        self.vt.select_drag(pos, self.size.cell_width, height);
+        self.refresh();
+    }
+
+    /// The button came up; see [`Vt::select_release`].
+    pub fn select_release(&mut self, pos: PointerPos) {
+        self.vt.select_release(pos);
+    }
+
+    /// The selected text, ready for the clipboard; `None` when nothing is
+    /// selected.
+    pub fn selected_text(&self) -> Option<String> {
+        self.vt.selected_text()
     }
 
     /// Send the release of a key that [`TerminalPane::key`] was called for.

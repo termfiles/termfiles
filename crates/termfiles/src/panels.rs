@@ -21,10 +21,11 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, Context, Div,
-    DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render,
-    ScrollDelta, ScrollWheelEvent, SharedString, Stateful, Task, WeakEntity, Window, div, px, rgb,
+    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, ClipboardItem, Context,
+    Div, DragMoveEvent, Empty, Entity, EntityId, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    Render, ScrollDelta, ScrollWheelEvent, SharedString, Stateful, Task, WeakEntity, Window, div,
+    px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::base::ResizeHandleContext;
@@ -42,9 +43,9 @@ use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
-use termfiles_terminal::{KeyAction, Size, TerminalStyle};
+use termfiles_terminal::{KeyAction, PointerPos, Size, TerminalStyle};
 
-use crate::app::{NewFiles, NewTerminal, Paste};
+use crate::app::{Copy, NewFiles, NewTerminal, Paste};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -384,6 +385,9 @@ pub struct TerminalPanel {
     pump: Option<Task<()>>,
     /// The program this pane runs, for the tab label.
     shell: String,
+    /// Whether a left-button press started on the grid and has not been
+    /// released, so moves extend a selection and a release ends it.
+    selecting: bool,
 }
 
 impl EventEmitter<PanelEvent> for TerminalPanel {}
@@ -424,7 +428,86 @@ impl TerminalPanel {
             area: Rc::new(Cell::new(None)),
             pump: None,
             shell: program.to_string(),
+            selecting: false,
         })
+    }
+
+    /// The grid position under a window-space point.
+    ///
+    /// The cell comes from the painted metrics, which may be fractional; the
+    /// pixel position is restated in the pane's whole-pixel cells, which is
+    /// the grid the selection gesture is told about, so the two agree on
+    /// which side of a cell the pointer is on. A point off the grid is
+    /// clamped onto its nearest edge.
+    fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
+        let area = self.area.get()?;
+        let local = position - area.origin;
+        let col = (local.x / self.metrics.advance).max(0.0);
+        let row = (local.y / self.metrics.line_height).max(0.0);
+        Some(PointerPos {
+            col: col as u16,
+            row: row as u16,
+            x: col * f32::from(self.pty_size.cell_width),
+            y: row * f32::from(self.pty_size.cell_height),
+        })
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus.focus(window, cx);
+        let Some(pos) = self.pointer_at(event.position) else {
+            return;
+        };
+        self.selecting = true;
+        self.terminal
+            .update(cx, |terminal, _| terminal.select_press(pos));
+        cx.notify();
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.selecting || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let Some(pos) = self.pointer_at(event.position) else {
+            return;
+        };
+        self.terminal
+            .update(cx, |terminal, _| terminal.select_drag(pos));
+        cx.notify();
+    }
+
+    /// End the gesture, wherever the button came up. What it selected also
+    /// goes to the primary selection, as an X11 or Wayland desktop expects,
+    /// so a middle click elsewhere pastes it.
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.selecting) {
+            return;
+        }
+        if let Some(pos) = self.pointer_at(event.position) {
+            self.terminal
+                .update(cx, |terminal, _| terminal.select_release(pos));
+        }
+        if let Some(text) = self.terminal.read(cx).selected_text() {
+            cx.write_to_primary(ClipboardItem::new_string(text));
+        }
+        cx.notify();
+    }
+
+    /// Put the selected text on the clipboard. Nothing selected, nothing
+    /// copied: the clipboard keeps what it had.
+    fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.terminal.read(cx).selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
     }
 
     /// The label for this pane's tab: the shell's own title, or the program's
@@ -569,7 +652,15 @@ impl Render for TerminalPanel {
             .bg(rgb(background))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            // Moves only arrive while the pointer is over the pane, so a drag
+            // that leaves it stops extending at the edge; the release is
+            // caught either way, so the gesture always ends.
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_scroll_wheel(cx.listener(|panel, event: &ScrollWheelEvent, _window, cx| {
                 let lines = match event.delta {
                     ScrollDelta::Lines(point) => point.y.round() as isize,
@@ -1226,9 +1317,11 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
 mod tests {
     use super::{
         ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, HOST_DRAG_SESSION,
-        Workspace, active_panel_of, dock_area, docked_title_suffix, drop_indicator_visible,
-        floating_title_suffix, grid_for, insert_panel, shell_label, tab_groups,
+        TerminalPanel, Workspace, active_panel_of, dock_area, docked_title_suffix,
+        drop_indicator_visible, floating_title_suffix, grid_for, insert_panel, shell_label,
+        tab_groups,
     };
+    use crate::app::Copy;
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
         InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
@@ -2202,6 +2295,100 @@ mod tests {
             tab_counts,
             vec![2],
             "it merged into the named group rather than opening a new one"
+        );
+    }
+
+    // ---- selecting a terminal's text and copying it ----
+
+    /// A terminal panel in its own window, showing `text`.
+    ///
+    /// The child is `cat`, which waits quietly; the text is fed straight into
+    /// the emulator, since the read loop that would carry real output is not
+    /// started under the test scheduler.
+    fn terminal_showing<'a>(
+        cx: &'a mut TestAppContext,
+        text: &'static [u8],
+    ) -> (Entity<TerminalPanel>, &'a mut VisualTestContext) {
+        init_kit(cx);
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            TerminalPanel::new("/bin/sh", &["-c".into(), "cat".into()], None, window, cx)
+                .expect("spawn cat")
+        });
+        cx.update(|_window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.terminal.update(cx, |terminal, _| terminal.feed(text));
+                cx.notify();
+            });
+        });
+        cx.run_until_parked();
+        (panel, cx)
+    }
+
+    /// The window point a fraction of the way into a cell of the first row.
+    fn cell_point(
+        panel: &Entity<TerminalPanel>,
+        col: f32,
+        cx: &mut VisualTestContext,
+    ) -> gpui::Point<gpui::Pixels> {
+        cx.update(|_window, cx| {
+            let panel = panel.read(cx);
+            let area = panel.area.get().expect("the grid was laid out");
+            gpui::Point::new(
+                area.origin.x + panel.metrics.advance * col,
+                area.origin.y + panel.metrics.line_height * 0.5,
+            )
+        })
+    }
+
+    /// The whole gesture through the real pointer: a drag across a word, then
+    /// Ctrl+Shift+C's action, puts exactly that word on the clipboard.
+    ///
+    /// This is what covers the seam the emulator's own tests cannot: turning a
+    /// window position into the right cell, the handlers being on the panel,
+    /// and the copy action reaching the focused terminal.
+    #[gpui::test]
+    fn dragging_over_a_terminal_and_copying_puts_the_text_on_the_clipboard(
+        cx: &mut TestAppContext,
+    ) {
+        let (panel, cx) = terminal_showing(cx, b"hello world");
+        let from = cell_point(&panel, 6.1, cx);
+        let to = cell_point(&panel, 10.9, cx);
+
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.dispatch_action(Copy);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("world".to_string()),
+        );
+    }
+
+    /// With nothing selected, a copy leaves the clipboard as it was rather than
+    /// emptying it.
+    #[gpui::test]
+    fn copying_with_nothing_selected_keeps_the_clipboard(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"hello world");
+        cx.update(|_window, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+        });
+
+        // A plain click: focuses the terminal, selects nothing.
+        let at = cell_point(&panel, 2.5, cx);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.dispatch_action(Copy);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("kept".to_string()),
         );
     }
 }

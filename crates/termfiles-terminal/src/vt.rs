@@ -16,13 +16,19 @@
 
 use anyhow::Context as _;
 use libghostty_vt::error::Result as VtResult;
+use libghostty_vt::fmt::Format;
 use libghostty_vt::kitty::graphics::{ImageFormat, PlacementIterator, set_png_decoder};
 use libghostty_vt::paste;
 use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
 use libghostty_vt::screen::CellWide;
+use libghostty_vt::screen::GridRef;
+use libghostty_vt::selection::FormatOptions;
+use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
 use libghostty_vt::terminal::{Mode, ScrollViewport};
+use libghostty_vt::terminal::{Point, PointCoordinate};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
+use std::time::{Duration, Instant};
 
 use crate::png::PngDecoder;
 use crate::screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
@@ -44,13 +50,53 @@ const DEFAULT_FG: Rgb8 = Rgb8::new(0xd7, 0xde, 0xe9);
 const DEFAULT_BG: Rgb8 = Rgb8::new(0x10, 0x13, 0x18);
 const DEFAULT_CURSOR: Rgb8 = Rgb8::new(0x62, 0xa0, 0xea);
 
+/// How long two clicks may be apart and still count as a double or triple
+/// click, which select a word and a line.
+const REPEAT_CLICK_INTERVAL: Duration = Duration::from_millis(500);
+
 /// Owns the VT state for one terminal.
 pub struct Vt {
+    /// Declared before `terminal` so it is dropped first: the gesture holds
+    /// tracked references into the terminal's grid.
+    selection: SelectionGesture,
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
     /// Scratch buffer reused while snapshotting, so filling a screen does not
     /// allocate once per cell.
     text_buf: String,
+}
+
+/// Ghostty's selection gesture state machine and the reusable events fed to it.
+///
+/// The gesture turns pointer presses, drags and releases into a selection —
+/// a single click and drag selects a range, a double click a word, a triple
+/// click a line — and keeps its anchor as a *tracked* grid reference, so
+/// output arriving mid-drag does not invalidate it. The selection it returns
+/// is installed on the terminal, which tracks it from then on.
+struct SelectionGesture {
+    gesture: Gesture<'static>,
+    press: PressEvent<'static>,
+    drag: DragEvent<'static>,
+    release: ReleaseEvent<'static>,
+    /// What press times are measured from; only the gaps between them matter.
+    epoch: Instant,
+    /// Set when the selection changes. Libghostty's dirty tracking is about
+    /// grid contents, so the next snapshot is rebuilt regardless.
+    changed: bool,
+    /// Whether a selection has been installed and not cleared since. Kept so
+    /// that asking — which every keystroke does — costs nothing.
+    active: bool,
+}
+
+/// Where the pointer is, in the two forms a selection gesture wants: the cell
+/// under it, and the pixel position within the grid (for half-cell rounding
+/// and repeat-click distance).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerPos {
+    pub col: u16,
+    pub row: u16,
+    pub x: f32,
+    pub y: f32,
 }
 
 impl Vt {
@@ -80,11 +126,154 @@ impl Vt {
             .context("enable kitty graphics")?;
         set_png_decoder(Some(Box::<PngDecoder>::default()))?;
 
+        let mut press = PressEvent::new()?;
+        press.set_repeat_interval(REPEAT_CLICK_INTERVAL)?;
+
         Ok(Self {
+            selection: SelectionGesture {
+                gesture: Gesture::new()?,
+                press,
+                drag: DragEvent::new()?,
+                release: ReleaseEvent::new()?,
+                epoch: Instant::now(),
+                changed: false,
+                active: false,
+            },
             terminal,
             render_state: RenderState::new()?,
             text_buf: String::new(),
         })
+    }
+
+    /// The grid reference for a cell of the viewport, clamped onto the grid.
+    fn grid_ref_at<'t>(
+        terminal: &'t Terminal<'static, 'static>,
+        pos: PointerPos,
+    ) -> Option<GridRef<'t>> {
+        let cols = terminal.cols().unwrap_or(1).max(1);
+        let rows = terminal.rows().unwrap_or(1).max(1);
+        terminal
+            .grid_ref(Point::Viewport(PointCoordinate {
+                x: pos.col.min(cols - 1),
+                y: u32::from(pos.row.min(rows - 1)),
+            }))
+            .ok()
+    }
+
+    /// A mouse button went down over the grid: start a selection gesture.
+    ///
+    /// A single click clears any selection; a quick second or third click in
+    /// the same place selects the word or line under it.
+    pub fn select_press(&mut self, pos: PointerPos) {
+        let Self {
+            selection,
+            terminal,
+            ..
+        } = self;
+        let Some(grid_ref) = Self::grid_ref_at(terminal, pos) else {
+            return;
+        };
+        let result = selection
+            .press
+            .set_position(f64::from(pos.x), f64::from(pos.y))
+            .and_then(|press| press.set_time(selection.epoch.elapsed()))
+            .and_then(|press| press.apply(&mut selection.gesture, terminal, grid_ref))
+            .and_then(|selected| {
+                terminal.set_selection(selected.as_ref())?;
+                Ok(selected.is_some())
+            });
+        match result {
+            Ok(active) => selection.active = active,
+            Err(err) => log::warn!("selection press failed: {err}"),
+        }
+        selection.changed = true;
+    }
+
+    /// The pointer moved with the button held: extend the selection to it.
+    ///
+    /// `cell_width` and `height` describe the grid in pixels, which the gesture
+    /// needs to decide which side of a cell the pointer is on.
+    pub fn select_drag(&mut self, pos: PointerPos, cell_width: u16, height: f32) {
+        let Self {
+            selection,
+            terminal,
+            ..
+        } = self;
+        let Some(grid_ref) = Self::grid_ref_at(terminal, pos) else {
+            return;
+        };
+        let geometry = Geometry {
+            columns: u32::from(terminal.cols().unwrap_or(1).max(1)),
+            cell_width: u32::from(cell_width.max(1)),
+            padding_left: 0,
+            screen_height: (height.max(1.0)) as u32,
+        };
+        let result = selection
+            .drag
+            .set_position(f64::from(pos.x), f64::from(pos.y))
+            .and_then(|drag| drag.apply(&mut selection.gesture, terminal, grid_ref, geometry))
+            .and_then(|selected| match selected {
+                Some(selected) => terminal.set_selection(Some(&selected)).map(|_| true),
+                None => Ok(false),
+            });
+        match result {
+            Ok(true) => selection.active = true,
+            Ok(false) => {}
+            Err(err) => log::warn!("selection drag failed: {err}"),
+        }
+        selection.changed = true;
+    }
+
+    /// The button came up: finish the gesture, keeping what it selected.
+    pub fn select_release(&mut self, pos: PointerPos) {
+        let Self {
+            selection,
+            terminal,
+            ..
+        } = self;
+        let grid_ref = Self::grid_ref_at(terminal, pos);
+        if let Err(err) = selection
+            .release
+            .apply(&mut selection.gesture, terminal, grid_ref)
+        {
+            log::warn!("selection release failed: {err}");
+        }
+    }
+
+    /// Drop the selection, as typing into the terminal does.
+    pub fn clear_selection(&mut self) {
+        if !self.selection.active {
+            return;
+        }
+        if let Err(err) = self.terminal.set_selection(None) {
+            log::warn!("failed to clear the selection: {err}");
+        }
+        self.selection.active = false;
+        self.selection.changed = true;
+    }
+
+    /// Whether anything is selected.
+    pub fn has_selection(&self) -> bool {
+        self.selection.active
+    }
+
+    /// The selected text, the way Ghostty copies it: soft-wrapped lines joined
+    /// back together and trailing blanks trimmed. `None` when nothing is
+    /// selected.
+    pub fn selected_text(&self) -> Option<String> {
+        let options = FormatOptions::new()
+            .with_emit_format(Format::Plain)
+            .with_unwrap(true)
+            .with_trim(true);
+        match self.terminal.format_selection_alloc(None, options) {
+            Ok(bytes) => bytes
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .filter(|text| !text.is_empty()),
+            Err(err) => {
+                log::warn!("failed to read the selection: {err}");
+                None
+            }
+        }
     }
 
     /// The emulator handle, for things that need terminal modes rather than
@@ -183,10 +372,12 @@ impl Vt {
     /// scratch buffer are disjoint.
     pub fn update_screen(&mut self, screen: &mut Screen) {
         let Self {
+            selection,
             terminal,
             render_state,
             text_buf,
         } = self;
+        let selection_changed = std::mem::take(&mut selection.changed);
 
         let snapshot = match render_state.update(terminal) {
             Ok(snapshot) => snapshot,
@@ -198,7 +389,7 @@ impl Vt {
 
         // `Full` on a failed dirty query is the safe direction: redraw rather
         // than leave a stale screen on display.
-        if snapshot.dirty().unwrap_or(Dirty::Full) == Dirty::Clean {
+        if !selection_changed && snapshot.dirty().unwrap_or(Dirty::Full) == Dirty::Clean {
             return;
         }
 
@@ -259,6 +450,13 @@ fn rebuild(
             break;
         }
         let row_start = row_index * cols as usize;
+        // The selection is drawn as inverse video, the way xterm shows it, so
+        // the painter needs no notion of a selection at all.
+        let selected = row
+            .selection()
+            .ok()
+            .flatten()
+            .map(|range| usize::from(range.start_x)..=usize::from(range.end_x));
         let mut cell_iter = cells_iter.update(row)?;
         let mut col_index = 0usize;
         while let Some(cell) = cell_iter.next() {
@@ -270,6 +468,12 @@ fn rebuild(
                 // A single unreadable cell should not blank the whole frame.
                 log::warn!("read cell ({row_index},{col_index}) failed: {err}");
                 *slot = Cell::default();
+            }
+            if selected
+                .as_ref()
+                .is_some_and(|range| range.contains(&col_index))
+            {
+                slot.attrs.inverse = !slot.attrs.inverse;
             }
             col_index += 1;
         }
