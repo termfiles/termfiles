@@ -36,7 +36,7 @@ use gpui_kit::component::dock::{
     Panel as ComponentPanel, PanelEvent, PanelId, PanelState, TabGroupContext, TabGroupRenderer,
     panel_handle,
 };
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{IconName, Sizable as _};
 
 use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
@@ -48,7 +48,7 @@ use termfiles_terminal::{
     TerminalStyle,
 };
 
-use crate::app::{Copy, NewFiles, NewTerminal, Paste};
+use crate::app::{Copy, NewFiles, NewTerminal, Paste, SelectAll};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -647,6 +647,17 @@ impl TerminalPanel {
         }
     }
 
+    /// Select the scrollback and the screen. Like a selection made with the
+    /// mouse, it also becomes the primary selection.
+    fn select_all(&mut self, _: &SelectAll, _window: &mut Window, cx: &mut Context<Self>) {
+        self.terminal
+            .update(cx, |terminal, _| terminal.select_all());
+        if let Some(text) = self.terminal.read(cx).selected_text() {
+            cx.write_to_primary(ClipboardItem::new_string(text));
+        }
+        cx.notify();
+    }
+
     /// The label for this pane's tab: the shell's own title, or the program's
     /// name when it has set none (or an empty one — a mangled `PS1` can).
     fn label(&self, cx: &App) -> String {
@@ -780,7 +791,8 @@ impl Render for TerminalPanel {
         let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.terminal.clone(), self.focus.clone());
 
-        div()
+        let pane = div()
+            .id(("terminal-pane", cx.entity_id()))
             .track_focus(&self.focus)
             .flex()
             .flex_col()
@@ -791,6 +803,7 @@ impl Render for TerminalPanel {
             .on_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::select_all))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
@@ -817,7 +830,28 @@ impl Render for TerminalPanel {
                         }
                     })
                     .child(element),
-            )
+            );
+
+        // The menu opens on the right button's press, ahead of the pane's own
+        // handler, so it cannot be cancelled from there. While the child
+        // tracks the mouse the pane is simply not wrapped, and the right
+        // button goes to the child instead. Decided per frame, and every
+        // chunk of output repaints, so a mode change takes effect at once.
+        if self.terminal.read(cx).is_mouse_tracking() {
+            return pane.into_any_element();
+        }
+        let has_selection = self.terminal.read(cx).has_selection();
+        let focus = self.focus.clone();
+        pane.context_menu(move |menu, _window, _cx| {
+            // The actions go to the terminal the menu was opened on, and its
+            // key bindings show beside them.
+            menu.action_context(focus.clone())
+                .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
+                .menu("Paste", Box::new(Paste))
+                .separator()
+                .menu("Select All", Box::new(SelectAll))
+        })
+        .into_any_element()
     }
 }
 
@@ -2632,6 +2666,79 @@ mod tests {
         assert!(
             wait_for_screen(&panel, "^[[<", cx).is_err(),
             "a Shift gesture is not reported to the child"
+        );
+    }
+
+    // ---- the terminal's context menu ----
+
+    fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| panel.read(cx).focus.is_focused(window))
+    }
+
+    /// A right click opens the menu, and its items act on this terminal.
+    ///
+    /// The menu's items have no selector to click, so it is driven the way a
+    /// keyboard user would: it takes the focus when it opens, Up wraps to its
+    /// last item, Select All, and Enter runs it — which can only select the
+    /// terminal's text if the menu dispatched to the terminal it was opened on.
+    #[gpui::test]
+    fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"hello world");
+        let at = cell_point(&panel, 2.5, cx);
+
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+        assert!(
+            !terminal_has_focus(&panel, cx),
+            "the menu opened and took the keyboard"
+        );
+
+        cx.simulate_keystrokes("up enter");
+        cx.run_until_parked();
+
+        assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
+        assert!(
+            terminal_has_focus(&panel, cx),
+            "the keyboard goes back to the terminal once the menu is done"
+        );
+    }
+
+    /// While the child tracks the mouse the right button is its, so a right
+    /// click is reported and no menu opens.
+    #[gpui::test]
+    fn a_right_click_goes_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+        let at = cell_point(&panel, 2.5, cx);
+
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+
+        // Button 2 is the right one.
+        wait_for_screen(&panel, "^[[<2;3;1M^[[<2;3;1m", cx)
+            .unwrap_or_else(|screen| panic!("the right click never reached the child:\n{screen}"));
+        assert!(terminal_has_focus(&panel, cx), "and no menu took the focus");
+    }
+
+    /// Select All's binding selects the whole terminal, and the selection is
+    /// what a copy then takes.
+    #[gpui::test]
+    fn select_all_then_copy_copies_everything(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"first\r\nsecond");
+        // Focus the terminal, as a click on it does.
+        let at = cell_point(&panel, 0.5, cx);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.dispatch_action(super::SelectAll);
+        cx.dispatch_action(Copy);
+        cx.run_until_parked();
+
+        assert_eq!(
+            cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("first\nsecond".to_string()),
         );
     }
 }

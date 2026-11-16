@@ -244,6 +244,24 @@ impl Vt {
         }
     }
 
+    /// Select everything there is to select: the scrollback and the screen.
+    pub fn select_all(&mut self) {
+        let Self {
+            selection,
+            terminal,
+            ..
+        } = self;
+        let result = terminal.select_all().and_then(|selected| {
+            terminal.set_selection(selected.as_ref())?;
+            Ok(selected.is_some())
+        });
+        match result {
+            Ok(active) => selection.active = active,
+            Err(err) => log::warn!("failed to select all: {err}"),
+        }
+        selection.changed = true;
+    }
+
     /// Drop the selection, as typing into the terminal does.
     pub fn clear_selection(&mut self) {
         if !self.selection.active {

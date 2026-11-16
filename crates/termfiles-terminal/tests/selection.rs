@@ -172,3 +172,17 @@ fn typing_clears_the_selection() {
     );
     assert_eq!(pane.selected_text(), None);
 }
+
+/// Select All takes in every line with text on it, and a copy of it is that
+/// text, without the blank rows below.
+#[test]
+fn select_all_selects_everything() {
+    let mut vt = vt_with(b"first line\r\nsecond line");
+    assert!(!vt.has_selection());
+    vt.select_all();
+    assert!(vt.has_selection());
+    assert_eq!(
+        vt.selected_text().as_deref(),
+        Some("first line\nsecond line")
+    );
+}

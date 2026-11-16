@@ -288,6 +288,17 @@ impl TerminalPane {
         self.vt.selected_text()
     }
 
+    /// Whether anything is selected; cheap, unlike [`Self::selected_text`].
+    pub fn has_selection(&self) -> bool {
+        self.vt.has_selection()
+    }
+
+    /// Select the scrollback and the screen; see [`Vt::select_all`].
+    pub fn select_all(&mut self) {
+        self.vt.select_all();
+        self.refresh();
+    }
+
     /// Whether the child wants the mouse; see [`Vt::is_mouse_tracking`].
     pub fn is_mouse_tracking(&self) -> bool {
         self.vt.is_mouse_tracking()

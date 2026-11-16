@@ -30,6 +30,7 @@ cargo run
 | Ctrl+Shift+F | Open a file pane |
 | Ctrl+Shift+C | Copy the terminal's selection |
 | Ctrl+Shift+V | Paste into the terminal |
+| Ctrl+Shift+A | Select everything in the terminal, scrollback included |
 | `+` on a pane's title bar | Open a terminal or file pane as a tab beside it |
 | ⇱ / × on a title bar | Float the pane / close it |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
@@ -39,6 +40,7 @@ In a terminal:
 - Drag selects text; a double click selects a word, a triple click a line.
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
+- Right click opens a menu with Copy, Paste and Select All.
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
@@ -57,6 +59,10 @@ the parent, Home goes to the home directory.
   mapping, Emacs `S-mouse` bindings) do not get it. The standard way for a
   program to ask for Shift events, XTSHIFTESCAPE (`CSI > 1 s`), is not
   exposed by libghostty-vt 0.2.2.
+- **No context menu while a program tracks the mouse.** The right button
+  goes to the program then, and the menu is not offered at all — Shift does
+  not bring it back, since the menu opens before the terminal sees the
+  click. Use the key bindings instead.
 - **A drag stops at the pane's edge.** Mouse moves are only delivered while
   the pointer is over the pane, so a selection or a reported drag does not
   follow the pointer outside it (the release is still caught). Selecting does
