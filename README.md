@@ -49,7 +49,73 @@ In a terminal:
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory.
 
+## Configuration
+
+termfiles reads `$XDG_CONFIG_HOME/termfiles/config.toml` (`~/.config/termfiles/config.toml`
+when `XDG_CONFIG_HOME` is unset) at startup. Every setting is optional, and a
+missing file means the defaults. A mistake costs only the setting it is in: an
+unknown key, a value of the wrong type, or a color that does not parse is
+logged and that one setting keeps its default.
+
+```toml
+[terminal]
+shell = "/run/current-system/sw/bin/fish"  # default: $SHELL, then /bin/sh
+font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
+font-size = 14                             # pixels; default: 13
+line-height = 1.4                          # times the font's own; default: 1.4
+
+[mouse]
+hide-while-typing = true                   # hide the pointer while typing text
+
+[theme]                                    # "#rrggbb"
+background = "#101318"                     # the terminal's defaults
+foreground = "#d7dee9"
+cursor = "#62a0ea"
+files-directory = "#8ab4f8"                # the file pane
+files-executable = "#9ece6a"
+files-selection = "#1f2f46"
+files-border = "#232a35"
+files-text = "#d7dee9"
+files-text-muted = "#7d8899"
+files-error = "#e06c75"
+pane-background = "#1b1b21"                # the chrome around the panes
+pane-border = "#4a4a56"
+title-background = "#26262e"
+title-text = "#c8c8d2"
+button-text = "#9a9aa5"
+button-hover-background = "#3a3a44"
+button-hover-text = "#e4e4ea"
+
+# Rows laid over the built-in keymap. A row wins over a built-in one on the
+# same keys in the same context.
+[[keymap]]
+keys = "ctrl-shift-x"
+action = "terminal::SelectAll"
+context = "Terminal"
+```
+
+The values shown are the defaults. The actions a keymap row can name:
+
+| Context | Actions |
+|---|---|
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
+
+`Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
+while that kind of pane has the keyboard. In a terminal, a key with no binding
+goes to the program.
+
 ## Known limitations
+
+### Configuration
+
+- **Changes apply on the next start.** The file is read once, at startup.
+- **A built-in binding cannot be removed**, only bound to another action by
+  a row of your own.
+- **Not everything can be themed yet.** The dock's own tab bar and dividers
+  are drawn by gpui-kit in its dark theme, and the terminal's 256-color
+  palette is the built-in one.
 
 ### Terminal
 

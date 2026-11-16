@@ -12,6 +12,10 @@ gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"
+# The config file. Read into a `toml::Table` and taken apart item by item,
+# so `serde` is only used for each item's own value.
+toml = "0.8"
+serde = "1"
 
 [dev-dependencies]
 # The resize tests drive the real view through a real window (a mouse-down on

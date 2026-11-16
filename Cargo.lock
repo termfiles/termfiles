@@ -7023,8 +7023,10 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "log",
+ "serde",
  "termfiles-files",
  "termfiles-terminal",
+ "toml 0.8.23",
 ]
 
 [[package]]

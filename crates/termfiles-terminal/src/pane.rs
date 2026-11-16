@@ -23,7 +23,7 @@ use gpui::{Bounds, Keystroke, Pixels};
 use crate::input::{KeyAction, KeyEncoder};
 use crate::mouse::MouseInput;
 use crate::pty::{Pty, Size};
-use crate::screen::Screen;
+use crate::screen::{Rgb8, Screen};
 use crate::vt::{PointerPos, Vt};
 
 /// A terminal running a child process.
@@ -296,6 +296,13 @@ impl TerminalPane {
     /// Select the scrollback and the screen; see [`Vt::select_all`].
     pub fn select_all(&mut self) {
         self.vt.select_all();
+        self.refresh();
+    }
+
+    /// Set the default background, text and cursor colors; see
+    /// [`Vt::set_default_colors`].
+    pub fn set_default_colors(&mut self, foreground: Rgb8, background: Rgb8, cursor: Rgb8) {
+        self.vt.set_default_colors(foreground, background, cursor);
         self.refresh();
     }
 

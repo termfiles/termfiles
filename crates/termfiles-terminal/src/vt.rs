@@ -67,6 +67,9 @@ pub struct Vt {
     /// Scratch buffer reused while snapshotting, so filling a screen does not
     /// allocate once per cell.
     text_buf: String,
+    /// Set when something the snapshot's dirty tracking does not cover has
+    /// changed — the default colors — so the next one is rebuilt anyway.
+    redraw: bool,
 }
 
 /// Ghostty's selection gesture state machine and the reusable events fed to it.
@@ -146,6 +149,7 @@ impl Vt {
             terminal,
             render_state: RenderState::new()?,
             text_buf: String::new(),
+            redraw: false,
         })
     }
 
@@ -363,6 +367,23 @@ impl Vt {
         self.terminal.scroll_viewport(ScrollViewport::Delta(lines));
     }
 
+    /// Set the colors the terminal uses where the program has not set its
+    /// own: the background, the text, and the cursor.
+    ///
+    /// The terminal was created with built-in defaults; this replaces them,
+    /// and the next screen update redraws with the new ones.
+    pub fn set_default_colors(&mut self, foreground: Rgb8, background: Rgb8, cursor: Rgb8) {
+        let result = self
+            .terminal
+            .set_default_fg_color(Some(rgb_color(foreground)))
+            .and_then(|terminal| terminal.set_default_bg_color(Some(rgb_color(background))))
+            .and_then(|terminal| terminal.set_default_cursor_color(Some(rgb_color(cursor))));
+        if let Err(err) = result {
+            log::warn!("failed to set the terminal's default colors: {err}");
+        }
+        self.redraw = true;
+    }
+
     /// Jump back to the live end of the buffer.
     pub fn scroll_to_bottom(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
@@ -413,9 +434,10 @@ impl Vt {
             terminal,
             render_state,
             text_buf,
+            redraw,
             ..
         } = self;
-        let selection_changed = std::mem::take(&mut selection.changed);
+        let selection_changed = std::mem::take(&mut selection.changed) | std::mem::take(redraw);
 
         let snapshot = match render_state.update(terminal) {
             Ok(snapshot) => snapshot,

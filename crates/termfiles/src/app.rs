@@ -20,6 +20,7 @@ use gpui::{
 use crate::actions::workspace::{NewFiles, NewTerminal};
 use crate::keymap;
 use crate::panels::Workspace;
+use crate::settings::Settings;
 
 /// Open the window and put a workspace in it.
 pub fn open(cx: &mut App) {
@@ -28,14 +29,27 @@ pub fn open(cx: &mut App) {
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
+    // Settings first: the keymap and every pane read them.
+    let (settings, problems) = Settings::path()
+        .map(|path| Settings::load(&path))
+        .unwrap_or_default();
+    for problem in problems {
+        log::warn!("config: {problem}");
+    }
+    cx.set_global(settings);
+
     keymap::install(cx);
 
     // gpui hides the mouse pointer on a key press until the mouse moves, and
     // by default also on any key that runs an action. In a file manager the
     // keys that run actions are navigation — the arrows, Enter — between
-    // which the pointer is still in use, so only typing (a key that produces
-    // text) hides it.
-    cx.set_cursor_hide_mode(CursorHideMode::OnTyping);
+    // which the pointer is still in use, so at most typing (a key that
+    // produces text) hides it.
+    cx.set_cursor_hide_mode(if Settings::get(cx).mouse.hide_while_typing {
+        CursorHideMode::OnTyping
+    } else {
+        CursorHideMode::Never
+    });
 
     cx.set_menus(vec![Menu {
         name: "Termfiles".into(),

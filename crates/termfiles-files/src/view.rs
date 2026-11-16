@@ -13,7 +13,7 @@ use gpui::{
 
 use crate::fs::{self, Kind};
 use crate::listing::{FilesPane, Listing};
-use crate::style;
+use crate::style::FilesStyle;
 
 /// Row height, shared so the list and any click mapping cannot disagree.
 const ROW_HEIGHT: f32 = 24.0;
@@ -26,11 +26,12 @@ const ROW_HEIGHT: f32 = 24.0;
 #[derive(IntoElement)]
 pub struct FilesPaneElement {
     pane: Entity<FilesPane>,
+    style: FilesStyle,
 }
 
 impl FilesPaneElement {
-    pub fn new(pane: Entity<FilesPane>) -> Self {
-        Self { pane }
+    pub fn new(pane: Entity<FilesPane>, style: FilesStyle) -> Self {
+        Self { pane, style }
     }
 }
 
@@ -38,6 +39,7 @@ impl RenderOnce for FilesPaneElement {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Draw from a copy; the pane itself stays owned by the caller.
         let pane = self.pane.read(cx).clone();
+        let style = self.style;
 
         let entries = match &pane.listing {
             Listing::Entries(entries) => entries.clone(),
@@ -50,7 +52,7 @@ impl RenderOnce for FilesPaneElement {
                     .flex_1()
                     .min_w_0()
                     .p_3()
-                    .text_color(rgb(style::ERROR))
+                    .text_color(rgb(style.error))
                     .child(SharedString::from(message.clone()))
                     .into_any_element();
             }
@@ -67,9 +69,9 @@ impl RenderOnce for FilesPaneElement {
                     .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
                     .map(|(ix, entry)| {
                         let color = match entry.kind {
-                            Kind::Directory => style::DIR,
-                            Kind::Executable => style::EXEC,
-                            _ => style::TEXT,
+                            Kind::Directory => style.directory,
+                            Kind::Executable => style.executable,
+                            _ => style.text,
                         };
                         let size = if entry.kind.is_dir() {
                             String::from("—")
@@ -84,7 +86,7 @@ impl RenderOnce for FilesPaneElement {
                             .gap_3()
                             .px_3()
                             .h(px(ROW_HEIGHT))
-                            .when(selected == Some(ix), |this| this.bg(rgb(style::SELECTION)))
+                            .when(selected == Some(ix), |this| this.bg(rgb(style.selection)))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 move |_event: &MouseDownEvent, _window, cx| {
@@ -104,7 +106,7 @@ impl RenderOnce for FilesPaneElement {
                             )
                             .child(
                                 div()
-                                    .text_color(rgb(style::TEXT_MUTED))
+                                    .text_color(rgb(style.text_muted))
                                     .child(SharedString::from(size)),
                             )
                     })
@@ -128,8 +130,8 @@ impl RenderOnce for FilesPaneElement {
                     .px_3()
                     .h(px(32.0))
                     .border_b_1()
-                    .border_color(rgb(style::BORDER))
-                    .text_color(rgb(style::TEXT_MUTED))
+                    .border_color(rgb(style.border))
+                    .text_color(rgb(style.text_muted))
                     .child(SharedString::from(pane.display_path())),
             )
             .child(list)

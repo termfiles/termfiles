@@ -11,4 +11,5 @@ mod view;
 
 pub use fs::{Entry, Kind, expand_user_path, format_size, format_time, home_dir};
 pub use listing::{FilesPane, Listing, read_listing};
+pub use style::FilesStyle;
 pub use view::FilesPaneElement;

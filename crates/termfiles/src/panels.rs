@@ -39,12 +39,12 @@ use gpui_kit::component::dock::{
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{IconName, Sizable as _};
 
-use termfiles_files::{FilesPane, FilesPaneElement, home_dir, read_listing};
+use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
 use termfiles_terminal::{
-    KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Size,
+    KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Rgb8, Size,
     TerminalStyle,
 };
 
@@ -57,6 +57,7 @@ use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
 };
+use crate::settings::{Settings, TerminalSettings, Theme};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -253,9 +254,44 @@ fn dock_area(id: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> 
     })
 }
 
-/// The user's shell, falling back to a bare one.
-fn default_shell() -> String {
-    std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into())
+/// The program a new terminal runs: `[terminal] shell`, then `$SHELL`, then
+/// a bare `/bin/sh`.
+fn default_shell(cx: &App) -> String {
+    Settings::get(cx)
+        .terminal
+        .shell
+        .clone()
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// A theme color for the terminal crate, which keeps its own color type.
+fn rgb8(color: u32) -> Rgb8 {
+    let [_, r, g, b] = color.to_be_bytes();
+    Rgb8::new(r, g, b)
+}
+
+/// The file pane's colors, from the theme.
+fn files_style(theme: &Theme) -> FilesStyle {
+    FilesStyle {
+        directory: theme.files_directory,
+        executable: theme.files_executable,
+        selection: theme.files_selection,
+        border: theme.files_border,
+        text: theme.files_text,
+        text_muted: theme.files_text_muted,
+        error: theme.files_error,
+    }
+}
+
+/// The terminal's font, from `[terminal]`.
+fn terminal_style(settings: &TerminalSettings) -> TerminalStyle {
+    TerminalStyle {
+        font_family: settings.font_family.clone().into(),
+        font_size: px(settings.font_size),
+        line_height_factor: settings.line_height,
+        ..TerminalStyle::default()
+    }
 }
 
 /// The grid a laid-out area implies.
@@ -290,7 +326,9 @@ fn title_button(
     panel: EntityId,
     glyph: &'static str,
     action: impl Action + Clone + 'static,
+    theme: &Theme,
 ) -> impl IntoElement {
+    let (hover_bg, hover_text) = (theme.button_hover_background, theme.button_hover_text);
     div()
         .id(format!("title-button-{glyph}-{panel:?}"))
         .debug_selector(move || format!("title-button-{glyph}"))
@@ -300,8 +338,8 @@ fn title_button(
         .size(px(20.0))
         .flex_shrink_0()
         .rounded(px(4.0))
-        .text_color(rgb(0x9a9aa5))
-        .hover(|style| style.bg(rgb(0x3a3a44)).text_color(rgb(0xe4e4ea)))
+        .text_color(rgb(theme.button_text))
+        .hover(move |style| style.bg(rgb(hover_bg)).text_color(rgb(hover_text)))
         .cursor_pointer()
         .child(glyph)
         .on_click(move |_event, window, cx| {
@@ -315,17 +353,17 @@ fn title_controls() -> Div {
 }
 
 /// A docked pane's title-bar controls: add a tab beside it, pop it out, close.
-fn docked_title_suffix(panel: EntityId) -> impl IntoElement {
+fn docked_title_suffix(panel: EntityId, theme: &Theme) -> impl IntoElement {
     title_controls()
         .child(new_tab_button(panel))
-        .child(title_button(panel, "⇱", FloatPanel(panel)))
-        .child(title_button(panel, "×", ClosePanel(panel)))
+        .child(title_button(panel, "⇱", FloatPanel(panel), theme))
+        .child(title_button(panel, "×", ClosePanel(panel), theme))
 }
 
 /// A floating pane's title-bar controls: only a ×. It goes back into the dock
 /// by Shift-dragging its title bar, which also says *where* it lands.
-fn floating_title_suffix(panel: EntityId) -> impl IntoElement {
-    title_controls().child(title_button(panel, "×", ClosePanel(panel)))
+fn floating_title_suffix(panel: EntityId, theme: &Theme) -> impl IntoElement {
+    title_controls().child(title_button(panel, "×", ClosePanel(panel), theme))
 }
 
 /// The `+` that opens another pane as a tab in this pane's group.
@@ -422,12 +460,19 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self, anyhow::Error> {
-        let style = TerminalStyle::default();
+        let settings = Settings::get(cx);
+        let style = terminal_style(&settings.terminal);
+        let theme = settings.theme.clone();
         let metrics = CellMetrics::measure_in(&style, cx);
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
-        let pane = TerminalPane::new(program, args, cwd, pty_size)?;
+        let mut pane = TerminalPane::new(program, args, cwd, pty_size)?;
+        pane.set_default_colors(
+            rgb8(theme.foreground),
+            rgb8(theme.background),
+            rgb8(theme.cursor),
+        );
         Ok(Self {
             terminal: cx.new(|_| pane),
             focus: cx.focus_handle(),
@@ -758,7 +803,10 @@ impl ComponentPanel for TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(docked_title_suffix(cx.entity_id()))
+        Some(docked_title_suffix(
+            cx.entity_id(),
+            &Settings::get(cx).theme,
+        ))
     }
 }
 
@@ -965,7 +1013,10 @@ impl ComponentPanel for FilesPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(docked_title_suffix(cx.entity_id()))
+        Some(docked_title_suffix(
+            cx.entity_id(),
+            &Settings::get(cx).theme,
+        ))
     }
 }
 
@@ -983,7 +1034,10 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
-            .child(FilesPaneElement::new(self.files.clone()))
+            .child(FilesPaneElement::new(
+                self.files.clone(),
+                files_style(&Settings::get(cx).theme),
+            ))
     }
 }
 
@@ -1061,7 +1115,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
-        let shell = default_shell();
+        let shell = default_shell(cx);
         let panel = cx.new(|cx| {
             TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
                 log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
@@ -1406,6 +1460,7 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
         Ok(terminal) => terminal.read(cx).label(cx),
         Err(_) => "files".to_string(),
     };
+    let theme = Settings::get(cx).theme.clone();
     div()
         .id(("floating-pane", id))
         .absolute()
@@ -1418,8 +1473,8 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
         .overflow_hidden()
         .rounded(px(8.0))
         .border_1()
-        .border_color(rgb(0x4a4a56))
-        .bg(rgb(0x1b1b21))
+        .border_color(rgb(theme.pane_border))
+        .bg(rgb(theme.pane_background))
         .shadow(vec![gpui::BoxShadow {
             color: gpui::rgba(0x00000080).into(),
             offset: gpui::point(px(0.0), px(8.0)),
@@ -1436,7 +1491,7 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
                 .justify_between()
                 .h(px(28.0))
                 .px_2()
-                .bg(rgb(0x26262e))
+                .bg(rgb(theme.title_background))
                 .cursor_move()
                 .debug_selector(|| "floating-title".to_string())
                 // It has to be an `AnyDrag`, not the bare struct: the dock's
@@ -1455,8 +1510,13 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
                         }
                     }),
                 )
-                .child(div().text_sm().text_color(rgb(0xc8c8d2)).child(title))
-                .child(floating_title_suffix(id)),
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(theme.title_text))
+                        .child(title),
+                )
+                .child(floating_title_suffix(id, &theme)),
         )
         .on_drag_move(cx.listener(
             move |workspace, event: &DragMoveEvent<AnyDrag>, _window, cx| {
@@ -1489,6 +1549,7 @@ mod tests {
         tab_groups,
     };
     use crate::actions::terminal::{Copy, SelectAll};
+    use crate::settings::Theme;
     use gpui::{
         App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
         InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
@@ -1608,9 +1669,9 @@ mod tests {
         fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let _ = cx;
             let suffix: gpui::AnyElement = if self.docked {
-                docked_title_suffix(self.label).into_any_element()
+                docked_title_suffix(self.label, &Theme::default()).into_any_element()
             } else {
-                floating_title_suffix(self.label).into_any_element()
+                floating_title_suffix(self.label, &Theme::default()).into_any_element()
             };
             let seen_close = self.seen.clone();
             let seen_float = self.seen.clone();
@@ -2838,6 +2899,95 @@ mod tests {
             cx.run_until_parked();
             wait_for_screen(&panel, "^[[H", cx)
                 .unwrap_or_else(|screen| panic!("Home never reached the program:\n{screen}"));
+        }
+    }
+
+    mod settings {
+        //! The settings reach the panes they describe.
+
+        use super::*;
+        use crate::keymap::Binding;
+        use crate::settings::{Settings, TerminalSettings};
+        use std::borrow::Cow;
+
+        /// Install `settings` the way startup does, before anything reads
+        /// them: the keymap is built from them too.
+        fn install(cx: &mut TestAppContext, settings: Settings) {
+            cx.update(|cx| cx.set_global(settings));
+        }
+
+        #[gpui::test]
+        fn a_terminal_starts_with_the_theme_and_the_font(cx: &mut TestAppContext) {
+            install(
+                cx,
+                Settings {
+                    terminal: TerminalSettings {
+                        font_family: "Configured Mono".into(),
+                        ..TerminalSettings::default()
+                    },
+                    theme: Theme {
+                        background: 0x112233,
+                        foreground: 0x445566,
+                        ..Theme::default()
+                    },
+                    ..Settings::default()
+                },
+            );
+            let (panel, cx) = terminal_showing(cx, b"");
+            let (background, foreground, font) = cx.update(|_window, cx| {
+                let panel = panel.read(cx);
+                let screen = panel.terminal.read(cx).screen();
+                let screen = screen.lock().expect("screen lock");
+                (
+                    screen.background.to_hex(),
+                    screen.foreground.to_hex(),
+                    panel.style.font_family.to_string(),
+                )
+            });
+            assert_eq!((background, foreground), (0x112233, 0x445566));
+            assert_eq!(font, "Configured Mono");
+        }
+
+        #[gpui::test]
+        fn the_configured_shell_wins_over_shell(cx: &mut TestAppContext) {
+            install(
+                cx,
+                Settings {
+                    terminal: TerminalSettings {
+                        shell: Some("/configured/shell".into()),
+                        ..TerminalSettings::default()
+                    },
+                    ..Settings::default()
+                },
+            );
+            assert_eq!(
+                cx.update(|cx| super::super::default_shell(cx)),
+                "/configured/shell"
+            );
+        }
+
+        /// A `[[keymap]]` row is bound like a built-in one.
+        #[gpui::test]
+        fn a_user_keymap_row_is_bound(cx: &mut TestAppContext) {
+            install(
+                cx,
+                Settings {
+                    keymap: vec![Binding {
+                        keys: Cow::Borrowed("ctrl-shift-x"),
+                        action: Cow::Borrowed("terminal::SelectAll"),
+                        context: Cow::Borrowed("Terminal"),
+                    }],
+                    ..Settings::default()
+                },
+            );
+            let (panel, cx) = terminal_showing(cx, b"hello");
+            let at = cell_point(&panel, 0.5, cx);
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+
+            cx.simulate_keystrokes("ctrl-shift-x");
+            assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello"));
         }
     }
 }

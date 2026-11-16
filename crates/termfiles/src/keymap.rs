@@ -1,35 +1,37 @@
-//! Which keys do what: the built-in keymap.
+//! Which keys do what: the built-in keymap, and the user's laid over it.
 //!
 //! Every binding is a row of plain strings — keys, action name, context —
-//! and is built through the action registry, the same way a keymap read
-//! from a file would be. So the built-in one is not special: a user keymap
-//! can later be loaded with [`load`] and laid over it, and every action it
-//! can name is one the app already handles through a binding.
+//! and is built through the action registry. The built-in rows are built the
+//! same way as the `[[keymap]]` rows of the config file, so they are not
+//! special: a user row can rebind anything a built-in one does.
 //!
 //! A binding only fires where its context is on the focus path. That is what
 //! lets one key mean different things in different panes: Ctrl+C belongs to
 //! the program in a terminal, and can mean something else in a file pane.
 
+use std::borrow::Cow;
+
 use gpui::{App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate};
 
 use crate::actions::context;
+use crate::settings::Settings;
 
-/// One keymap row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// One keymap row: borrowed for the built-in ones, owned for a user's.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Binding {
     /// A keystroke, or a space-separated sequence: `ctrl-shift-c`, `g g`.
-    pub keys: &'static str,
+    pub keys: Cow<'static, str>,
     /// The action's full name, as its namespace spells it: `terminal::Copy`.
-    pub action: &'static str,
+    pub action: Cow<'static, str>,
     /// The key context it is bound in; see [`crate::actions::context`].
-    pub context: &'static str,
+    pub context: Cow<'static, str>,
 }
 
 const fn bind(keys: &'static str, action: &'static str, context: &'static str) -> Binding {
     Binding {
-        keys,
-        action,
-        context,
+        keys: Cow::Borrowed(keys),
+        action: Cow::Borrowed(action),
+        context: Cow::Borrowed(context),
     }
 }
 
@@ -68,11 +70,11 @@ pub struct KeymapError {
 pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     let mut bindings = Vec::with_capacity(rows.len());
     let mut errors = Vec::new();
-    for &row in rows {
+    for row in rows {
         match build(row, cx) {
             Ok(binding) => bindings.push(binding),
             Err(reason) => errors.push(KeymapError {
-                binding: row,
+                binding: row.clone(),
                 reason,
             }),
         }
@@ -80,14 +82,14 @@ pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     (bindings, errors)
 }
 
-fn build(row: Binding, cx: &App) -> Result<KeyBinding, String> {
+fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
     let action = cx
-        .build_action(row.action, None)
+        .build_action(&row.action, None)
         .map_err(|err| format!("unknown action: {err}"))?;
-    let context = KeyBindingContextPredicate::parse(row.context)
+    let context = KeyBindingContextPredicate::parse(&row.context)
         .map_err(|err| format!("bad context: {err}"))?;
     KeyBinding::load(
-        row.keys,
+        &row.keys,
         action,
         Some(context.into()),
         false,
@@ -97,9 +99,16 @@ fn build(row: Binding, cx: &App) -> Result<KeyBinding, String> {
     .map_err(|err| format!("bad keys: {err}"))
 }
 
-/// Install the built-in keymap. Rows that fail are logged; see [`load`].
+/// Install the built-in keymap, then the user's `[[keymap]]` rows over it:
+/// bound later, a user row wins on the same keys in the same context. Rows
+/// that fail are logged; see [`load`].
 pub fn install(cx: &mut App) {
-    let (bindings, errors) = load(DEFAULT, cx);
+    let rows: Vec<Binding> = DEFAULT
+        .iter()
+        .chain(&Settings::get(cx).keymap)
+        .cloned()
+        .collect();
+    let (bindings, errors) = load(&rows, cx);
     for error in errors {
         log::error!(
             "keymap: `{}` → `{}` in {}: {}",
@@ -135,7 +144,7 @@ mod tests {
         let mut seen = HashSet::new();
         for row in DEFAULT {
             assert!(
-                seen.insert((row.keys, row.context)),
+                seen.insert((&row.keys, &row.context)),
                 "`{}` is bound twice in {}",
                 row.keys,
                 row.context

@@ -128,3 +128,26 @@ fn child_exit_is_reported() {
     }
     assert!(!pane.is_running(), "child exit should be observed");
 }
+
+/// The default colors can be replaced after the terminal is made, and the
+/// screen picks them up without the program writing anything.
+#[test]
+fn the_default_colors_can_be_set() {
+    use termfiles_terminal::{Rgb8, Screen, Vt};
+
+    let mut vt = Vt::new(10, 2).expect("vt");
+    let mut screen = Screen::new(10, 2);
+    vt.update_screen(&mut screen);
+
+    let (fg, bg, cursor) = (
+        Rgb8::new(0x11, 0x22, 0x33),
+        Rgb8::new(0x44, 0x55, 0x66),
+        Rgb8::new(0x77, 0x88, 0x99),
+    );
+    vt.set_default_colors(fg, bg, cursor);
+    vt.update_screen(&mut screen);
+    assert_eq!(
+        (screen.foreground, screen.background, screen.cursor_color),
+        (fg, bg, cursor)
+    );
+}

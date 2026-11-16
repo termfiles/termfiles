@@ -8,6 +8,7 @@ mod actions;
 mod app;
 mod keymap;
 mod panels;
+mod settings;
 
 fn main() {
     env_logger::init();
