@@ -1067,6 +1067,90 @@ fn dragging_over_a_terminal_and_copying_puts_the_text_on_the_clipboard(cx: &mut 
     );
 }
 
+/// A drag that leaves the pane goes on selecting from its edge: dragged
+/// past the window's right side, the selection reaches the end of the row.
+#[gpui::test]
+fn a_drag_past_the_pane_selects_to_its_edge(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let past = gpui::Point::new(from.x + px(10_000.0), from.y);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(past, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+
+    cx.simulate_mouse_up(past, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+}
+
+/// Held above the pane, a selection scrolls back into the history and
+/// takes in the lines it brings into view.
+#[gpui::test]
+fn a_selection_held_above_the_pane_scrolls_back(cx: &mut TestAppContext) {
+    let text: &'static [u8] = Box::leak(
+        (1..=200)
+            .map(|n| format!("line {n}\r\n"))
+            .collect::<String>()
+            .into_bytes()
+            .into_boxed_slice(),
+    );
+    let (panel, cx) = terminal_showing(cx, text);
+    let top = visible_rows(&panel, cx)[0].trim().to_string();
+    let first: u32 = top["line ".len()..].parse().expect("a line number");
+
+    let from = cell_point(&panel, 3.0, cx);
+    let above = gpui::Point::new(
+        from.x,
+        from.y - cx.update(|_w, cx| panel.read(cx).metrics.line_height) * 3.0,
+    );
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(above, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    let selected = selected_text(&panel, cx).expect("a selection");
+    let earlier = format!("line {}\n", first - 10);
+    assert!(
+        selected.contains(&earlier),
+        "the view scrolled back past {earlier:?}; selected {selected:?}"
+    );
+    let before_top = format!("line {}\n", first - 1);
+    assert!(
+        selected.ends_with(&format!("{before_top}lin")),
+        "it runs down to where the press was, three cells into {top:?}; selected {selected:?}"
+    );
+
+    // Let go, the scrolling stops.
+    let now = visible_rows(&panel, cx)[0].clone();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(visible_rows(&panel, cx)[0], now);
+}
+
+/// The rows on screen, as text.
+fn visible_rows(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_window, cx| {
+        let screen = panel.read(cx).pane.read(cx).screen();
+        let screen = screen.lock().expect("screen lock");
+        (0..screen.rows)
+            .map(|row| {
+                screen
+                    .row(row)
+                    .iter()
+                    .map(|cell| cell.text_or_space())
+                    .collect::<String>()
+            })
+            .collect()
+    })
+}
+
 /// With nothing selected, a copy leaves the clipboard as it was rather than
 /// emptying it.
 #[gpui::test]

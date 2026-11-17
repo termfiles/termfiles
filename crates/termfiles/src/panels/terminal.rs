@@ -7,9 +7,10 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, Window, div, px, rgb,
+    App, AppContext, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, WeakEntity,
+    Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -34,6 +35,9 @@ use super::chrome::docked_title_suffix;
 /// whole channel before each paint lets a fast producer make the amount to draw
 /// grow with the backlog, so the screen falls further behind with every frame.
 const MAX_CHUNKS_PER_FRAME: usize = 64;
+
+/// How often a selection held past the top or bottom scrolls the view.
+const EDGE_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// The program a new terminal runs: `[terminal] shell`, then `$SHELL`, then
 /// a bare `/bin/sh`.
@@ -123,6 +127,12 @@ pub struct TerminalPanel {
     /// the child and end as a selection (or the other way round) because the
     /// child switched modes or Shift was let go halfway.
     grab: Option<MouseGrab>,
+    /// Where a selecting drag last had the pointer, which may be outside
+    /// the pane; `None` until it first moves.
+    drag_at: Option<gpui::Point<Pixels>>,
+    /// Scrolls a selecting drag held past the top or bottom; dropped, which
+    /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
+    edge_scroll: Option<Task<()>>,
 }
 
 /// Where the mouse button that is down was sent.
@@ -132,6 +142,25 @@ enum MouseGrab {
     Selecting,
     /// The child asked for the mouse, and this button is being reported.
     Reporting(TermMouseButton),
+}
+
+/// An element that paints nothing and, for the frame it is in, hears every
+/// mouse move in the window and hands it to the panel's
+/// [`TerminalPanel::on_drag`] — so a drag goes on when the pointer leaves the
+/// pane. The render includes it only while a drag lasts.
+fn drag_listener(panel: WeakEntity<TerminalPanel>) -> impl IntoElement {
+    canvas(
+        |_bounds, _window, _cx| {},
+        move |_bounds, (), window, _cx| {
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                if phase == DispatchPhase::Bubble {
+                    let _ = panel.update(cx, |panel, cx| panel.on_drag(event, cx));
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The terminal's name for a gpui button, if the terminal has one.
@@ -192,6 +221,8 @@ impl TerminalPanel {
             layout_shell: None,
             start_dir: cwd.map(Path::to_path_buf),
             grab: None,
+            drag_at: None,
+            edge_scroll: None,
         })
     }
 
@@ -226,12 +257,15 @@ impl TerminalPanel {
     /// pixel position is restated in the pane's whole-pixel cells, which is
     /// the grid the selection gesture is told about, so the two agree on
     /// which side of a cell the pointer is on. A point off the grid is
-    /// clamped onto its nearest edge.
+    /// clamped onto its nearest edge, which is where a drag that has left
+    /// the pane goes on selecting (or is reported) from.
     fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
+        // Just short of the far edge, so it still falls in the last cell.
+        let within = |value: f32, cells: u16| value.clamp(0.0, (f32::from(cells) - 0.01).max(0.0));
         let area = self.area.get()?;
         let local = position - area.origin;
-        let col = (local.x / self.metrics.advance).max(0.0);
-        let row = (local.y / self.metrics.line_height).max(0.0);
+        let col = within(local.x / self.metrics.advance, self.pty_size.cols);
+        let row = within(local.y / self.metrics.line_height, self.pty_size.rows);
         Some(PointerPos {
             col: col as u16,
             row: row as u16,
@@ -260,6 +294,7 @@ impl TerminalPanel {
         if self.reports_mouse(event.modifiers, cx) {
             self.grab = Some(MouseGrab::Reporting(button));
             self.report(MouseAction::Press, Some(button), event.modifiers, pos, cx);
+            cx.notify(); // the render starts hearing the drag window-wide
             return;
         }
         match button {
@@ -267,6 +302,7 @@ impl TerminalPanel {
                 self.grab = Some(MouseGrab::Selecting);
                 self.pane
                     .update(cx, |terminal, _| terminal.select_press(pos));
+                self.start_edge_scroll(cx);
                 cx.notify();
             }
             // The X11 and Wayland convention: a middle click pastes what was
@@ -284,31 +320,96 @@ impl TerminalPanel {
         }
     }
 
+    /// A move with no button held, over the panel: only any-event tracking
+    /// (1003) reports it. Moves during a drag go to [`Self::on_drag`].
     fn on_mouse_move(
         &mut self,
         event: &MouseMoveEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.grab.is_some() || !self.reports_mouse(event.modifiers, cx) {
+            return;
+        }
+        if let Some(pos) = self.pointer_at(event.position) {
+            self.report(MouseAction::Motion, None, event.modifiers, pos, cx);
+        }
+    }
+
+    /// A move while a button pressed on the grid is held, wherever the
+    /// pointer is: the drag goes on outside the pane, from its nearest edge.
+    ///
+    /// The panel's own handlers only hear moves over it, so while a gesture
+    /// lasts the render registers a window-wide listener that calls this.
+    fn on_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(pos) = self.pointer_at(event.position) else {
             return;
         };
         match self.grab {
             Some(MouseGrab::Selecting) => {
+                self.drag_at = Some(event.position);
                 self.pane
                     .update(cx, |terminal, _| terminal.select_drag(pos));
                 cx.notify();
             }
-            // A drag; whether the mode reports it is the encoder's call.
+            // Whether the mode reports a drag is the encoder's call.
             Some(MouseGrab::Reporting(button)) => {
                 self.report(MouseAction::Motion, Some(button), event.modifiers, pos, cx);
             }
-            // A plain move, which only any-event tracking (1003) reports.
-            None if self.reports_mouse(event.modifiers, cx) => {
-                self.report(MouseAction::Motion, None, event.modifiers, pos, cx);
-            }
             None => {}
         }
+    }
+
+    /// How many rows the pointer is past the grid's top (negative) or bottom
+    /// (positive) edge, counting a part row as one; zero within it.
+    fn rows_outside(&self, position: gpui::Point<Pixels>) -> isize {
+        let Some(area) = self.area.get() else {
+            return 0;
+        };
+        let line = f32::from(self.metrics.line_height).max(1.0);
+        let above = f32::from(area.top() - position.y);
+        let below = f32::from(position.y - area.bottom());
+        if above > 0.0 {
+            -((above / line).ceil() as isize)
+        } else if below > 0.0 {
+            (below / line).ceil() as isize
+        } else {
+            0
+        }
+    }
+
+    /// Keep a selection going while the pointer is held past the top or
+    /// bottom: the view scrolls toward it, faster the farther out it is, and
+    /// the selection follows to the edge row. Runs for as long as a
+    /// selecting drag lasts, so holding the pointer still keeps scrolling.
+    fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
+        self.edge_scroll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(EDGE_SCROLL_INTERVAL).await;
+                if this.update(cx, |panel, cx| panel.edge_scroll(cx)).is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn edge_scroll(&mut self, cx: &mut Context<Self>) {
+        let Some(position) = self.drag_at else {
+            return;
+        };
+        let rows = self.rows_outside(position);
+        let Some(pos) = self.pointer_at(position) else {
+            return;
+        };
+        if rows == 0 {
+            return;
+        }
+        let limit = self.pty_size.rows.max(1) as isize;
+        self.pane.update(cx, |terminal, _| {
+            terminal.scroll(rows.clamp(-limit, limit));
+            terminal.select_drag(pos);
+        });
+        cx.notify();
     }
 
     /// End the gesture, wherever the button came up — only for the button
@@ -321,6 +422,8 @@ impl TerminalPanel {
         match self.grab {
             Some(MouseGrab::Selecting) if button == Some(TermMouseButton::Left) => {
                 self.grab = None;
+                self.drag_at = None;
+                self.edge_scroll = None;
                 if let Some(pos) = pos {
                     self.pane
                         .update(cx, |terminal, _| terminal.select_release(pos));
@@ -545,9 +648,9 @@ impl Render for TerminalPanel {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
-            // Moves only arrive while the pointer is over the panel, so a drag
-            // that leaves it stops at the edge; the release is caught either
-            // way, so the gesture always ends.
+            // These moves only arrive while the pointer is over the panel; a
+            // drag's are heard window-wide instead (below). The release is
+            // caught either way, so the gesture always ends.
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
@@ -568,7 +671,10 @@ impl Render for TerminalPanel {
                         }
                     })
                     .child(element),
-            );
+            )
+            .when(self.grab.is_some(), |panel| {
+                panel.child(drag_listener(cx.weak_entity()))
+            });
 
         // The menu opens on the right button's press, ahead of the panel's own
         // handler, so it cannot be cancelled from there. While the child

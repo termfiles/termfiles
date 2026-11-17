@@ -280,10 +280,6 @@ message is one line of JSON, a list of strings (`["action",
   goes to the program then, and the menu is not offered at all — Shift does
   not bring it back, since the menu opens before the terminal sees the
   click. Use the key bindings instead.
-- **A drag stops at the pane's edge.** Mouse moves are only delivered while
-  the pointer is over the pane, so a selection or a reported drag does not
-  follow the pointer outside it (the release is still caught). Selecting does
-  not scroll when the pointer reaches the top or bottom.
 - **`$SHELL` has to be an interactive shell.** A new terminal runs `$SHELL`
   (falling back to `/bin/sh`) unless the config file or the layout names a
   shell. If it points at a bash built without readline,
