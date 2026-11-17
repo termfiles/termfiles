@@ -103,7 +103,7 @@ The values shown are the defaults. The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
 
@@ -171,6 +171,27 @@ app-id = "termfiles-terminal"
 [root]
 tabs = [{ terminal = {} }]
 ```
+
+### Saving a layout
+
+Arrange the window as you like, then save it from the command palette
+(Ctrl+Shift+P); neither command has a key of its own, but either can be bound:
+
+- **Workspace: Save Layout** writes over the layout the window started from.
+  A window started with no layout named, from the built-in one, saves to
+  `layouts/default.toml`, which the same `termfiles` reads next time.
+- **Workspace: Save Layout As…** asks for a name and saves to
+  `layouts/<name>.toml`. The layouts there are offered too, to replace one.
+  Afterwards, Save Layout writes to that one.
+
+A save writes the splits, each split's sizes as percentages (so the layout
+fits another window size), the tabs in each group, and where each pane is: a
+file pane's directory, and the directory its shell is in now for a terminal.
+Directories under your home are written with `~`. A terminal keeps a
+`shell` only if its layout named one, so the others follow the config.
+
+Only `[root]` is rewritten. Everything else in the file stays as you wrote
+it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
 
 ### Layer shell
 
@@ -258,10 +279,16 @@ rather than opening an ordinary window.
 
 ### Layouts
 
-- **A layout is written by hand for now.** There is no command yet to save
-  the window's current arrangement as a layout.
 - **Floating panes cannot be part of a layout**, and a window's position is
-  not set (only its size).
+  not set (only its size). Saving leaves floating panes out.
+- **Saving keeps the window size the layout gave**, not the size the window
+  has now.
+- **Comments inside `[root]` are lost on a save**, since that part is written
+  anew; comments elsewhere in the file are kept.
+- **A terminal is saved where its shell is, read from `/proc`.** That is
+  Linux only; elsewhere a terminal is saved in the directory it started in.
+  A program running in the shell (an editor that changed directory, an `ssh`
+  session) does not count: it is the shell's own directory.
 - **A layout starts fresh panes.** A terminal starts a new shell in the
   layout's directory, with no scrollback.
 - **Splits in the same direction merge.** A horizontal split nested directly

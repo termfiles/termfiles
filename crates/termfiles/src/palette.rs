@@ -1,5 +1,6 @@
 //! The command palette: every command that works where the keyboard is, by
-//! name, with the key it is bound to.
+//! name, with the key it is bound to — and the same box asking for a name,
+//! when a command needs one.
 //!
 //! The palette is gpui-component's `Command`, but its items do not carry
 //! their actions. That component dispatches a chosen action from where the
@@ -14,7 +15,9 @@
 //! commands appear when a terminal had the keyboard and not otherwise.
 
 use gpui::prelude::*;
-use gpui::{Action, App, Entity, FocusHandle, IntoElement, SharedString, Window, div, px, rgb};
+use gpui::{
+    Action, App, Entity, FocusHandle, IntoElement, SharedString, Subscription, Window, div, px, rgb,
+};
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::kbd::Kbd;
 
@@ -26,7 +29,17 @@ pub struct Palette {
     state: Entity<CommandState>,
     /// What had the keyboard when the palette opened, and gets it back.
     target: Option<FocusHandle>,
-    entries: Vec<Entry>,
+    mode: Mode,
+    /// Redraws whoever shows the palette when the query changes, for a list
+    /// made from the query.
+    _query: Option<Subscription>,
+}
+
+enum Mode {
+    /// Commands to run.
+    Commands(Vec<Entry>),
+    /// A layout name to save under, typed or picked from these.
+    LayoutName { existing: Vec<String> },
 }
 
 struct Entry {
@@ -34,6 +47,14 @@ struct Entry {
     action: Box<dyn Action>,
     /// The key bound to it where it will run.
     key: Option<Kbd>,
+}
+
+/// What confirming a row asked for.
+pub enum Chosen {
+    /// A command, which has been dispatched.
+    Ran,
+    /// A layout name; nothing is saved yet.
+    LayoutName(String),
 }
 
 impl Palette {
@@ -59,19 +80,45 @@ impl Palette {
                 })
             })
             .collect();
+        Self::with_mode(Mode::Commands(entries), target, window, cx)
+    }
+
+    /// Open asking for a layout name, offering `existing` to replace.
+    ///
+    /// `on_query` runs on each change to what is typed: the rows are made
+    /// from it, so whoever draws the palette has to draw again.
+    pub fn ask_layout_name(
+        existing: Vec<String>,
+        on_query: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let target = window.focused(cx);
+        let mut palette = Self::with_mode(Mode::LayoutName { existing }, target, window, cx);
+        palette._query = Some(cx.observe(&palette.state, move |_, cx| on_query(cx)));
+        palette
+    }
+
+    fn with_mode(
+        mode: Mode,
+        target: Option<FocusHandle>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let state = cx.new(|cx| CommandState::new(window, cx));
         state.update(cx, |state, cx| state.focus(window, cx));
         Self {
             state,
             target,
-            entries,
+            mode,
+            _query: None,
         }
     }
 
     /// The titles offered, in order.
     #[cfg(test)]
-    pub fn titles(&self) -> Vec<&'static str> {
-        self.entries.iter().map(|entry| entry.title).collect()
+    pub fn titles(&self, cx: &App) -> Vec<String> {
+        self.rows(cx).into_iter().map(|row| row.title).collect()
     }
 
     /// Give the keyboard back to what had it before the palette opened.
@@ -81,17 +128,70 @@ impl Palette {
         }
     }
 
-    /// Close and run the command in `row`, from the element it was asked for
-    /// from. The palette is consumed: it is gone before the command runs.
-    pub fn run(self, row: usize, window: &mut Window, cx: &mut App) {
-        let Some(entry) = self.entries.get(row) else {
-            return;
+    /// Close and act on `row`. The palette is consumed: it is gone, and the
+    /// keyboard back where it was, before a command runs.
+    pub fn confirm(self, row: usize, window: &mut Window, cx: &mut App) -> Option<Chosen> {
+        let chosen = match &self.mode {
+            Mode::Commands(entries) => {
+                let action = entries.get(row)?.action.boxed_clone();
+                self.restore_focus(window, cx);
+                // Deferred by gpui to after this dispatch, by which time the
+                // focus above is in place, so the action starts from the
+                // target's element.
+                window.dispatch_action(action, cx);
+                Chosen::Ran
+            }
+            Mode::LayoutName { .. } => {
+                let name = self.rows(cx).into_iter().nth(row)?.name?;
+                self.restore_focus(window, cx);
+                Chosen::LayoutName(name)
+            }
         };
-        let action = entry.action.boxed_clone();
-        self.restore_focus(window, cx);
-        // Deferred by gpui to after this dispatch, by which time the focus
-        // above is in place, so the action starts from the target's element.
-        window.dispatch_action(action, cx);
+        Some(chosen)
+    }
+
+    /// What the palette lists now.
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        match &self.mode {
+            Mode::Commands(entries) => entries
+                .iter()
+                .map(|entry| Row {
+                    title: entry.title.to_string(),
+                    key: entry.key.clone(),
+                    name: None,
+                })
+                .collect(),
+            Mode::LayoutName { existing } => {
+                let query = self.state.read(cx).query(cx).trim().to_string();
+                let replace = |name: &str| Row {
+                    title: format!("Replace “{name}”"),
+                    key: None,
+                    name: Some(name.to_string()),
+                };
+                let mut rows = Vec::new();
+                if !query.is_empty() && !existing.contains(&query) {
+                    rows.push(Row {
+                        title: format!("Save as “{query}”"),
+                        key: None,
+                        name: Some(query.clone()),
+                    });
+                }
+                // The one typed exactly first, then the rest that match.
+                rows.extend(
+                    existing
+                        .iter()
+                        .filter(|name| **name == query)
+                        .map(|name| replace(name)),
+                );
+                rows.extend(
+                    existing
+                        .iter()
+                        .filter(|name| **name != query && name.contains(&query))
+                        .map(|name| replace(name)),
+                );
+                rows
+            }
+        }
     }
 
     /// The palette's box. `confirm` gets the chosen row, `cancel` is Escape
@@ -101,14 +201,15 @@ impl Palette {
         theme: &Theme,
         confirm: Confirm,
         cancel: Cancel,
+        cx: &App,
     ) -> impl IntoElement + use<Confirm, Cancel>
     where
         Confirm: Fn(usize, &mut Window, &mut App) + 'static,
         Cancel: Fn(&mut Window, &mut App) + 'static,
     {
-        let items = self.entries.iter().map(|entry| {
-            let title = SharedString::from(entry.title);
-            let key = entry.key.clone();
+        let items = self.rows(cx).into_iter().map(|row| {
+            let title = SharedString::from(row.title);
+            let key = row.key;
             CommandItem::new()
                 .label(title.clone())
                 .child(move |_window, _cx| {
@@ -123,9 +224,15 @@ impl Palette {
                         .children(key.clone())
                 })
         });
+        let (placeholder, filterable) = match self.mode {
+            Mode::Commands(_) => ("Run a command", true),
+            // The rows are made from the query already.
+            Mode::LayoutName { .. } => ("Name the layout to save", false),
+        };
         let command = Command::new(&self.state)
             .items(items)
-            .placeholder("Run a command")
+            .placeholder(placeholder)
+            .filterable(filterable)
             .bordered(false)
             .on_confirm(move |path, window, cx| confirm(path.row, window, cx))
             .on_cancel(cancel);
@@ -145,4 +252,12 @@ impl Palette {
             .overflow_hidden()
             .child(command)
     }
+}
+
+/// One row as listed.
+struct Row {
+    title: String,
+    key: Option<Kbd>,
+    /// For a name prompt, the name this row saves under.
+    name: Option<String>,
 }

@@ -13,7 +13,7 @@
 //! [`TerminalPane::pump`] once per frame and read through [`TerminalPane::screen`].
 
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Context as _, Result};
@@ -114,6 +114,13 @@ impl TerminalPane {
 
     pub fn is_running(&self) -> bool {
         !self.exited
+    }
+
+    /// The working directory of the program this pane started (the shell),
+    /// if it can be read: see [`Pty::cwd`]. A program the shell is running
+    /// in the foreground does not change it.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        self.pty.as_ref()?.cwd()
     }
 
     pub fn title(&self) -> Option<&str> {

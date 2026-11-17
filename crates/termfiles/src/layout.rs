@@ -419,20 +419,25 @@ fn check_name(name: &str) -> Result<(), String> {
     }
 }
 
-fn read(path: &Path) -> Result<Layout, String> {
+fn read(path: &Path) -> Result<(Layout, Source), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    Layout::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
+    let layout = Layout::parse(&text).map_err(|err| format!("{}: {err}", path.display()))?;
+    let source = Source {
+        path: Some(path.to_owned()),
+        text,
+    };
+    Ok((layout, source))
 }
 
-/// The layout to start with.
+/// The layout to start with, and where it came from.
 ///
 /// `name` is a layout's name, or a path to a layout file when it has a `/`
 /// in it (`./mine.toml`, `~/layouts/x.toml`) — a name cannot, so the two
 /// never meet. Either one has to exist and be valid. With neither,
 /// `default.toml` is used if there is one (and has to be valid too: it is
 /// still the user's), and the built-in layout otherwise.
-pub fn resolve(name: Option<&str>, dir: Option<&Path>) -> Result<Layout, String> {
+pub fn resolve(name: Option<&str>, dir: Option<&Path>) -> Result<(Layout, Source), String> {
     match name {
         Some(path) if path.contains('/') => {
             // `~` for a path the shell did not expand, as when it was quoted.
@@ -456,7 +461,13 @@ pub fn resolve(name: Option<&str>, dir: Option<&Path>) -> Result<Layout, String>
         }
         None => match dir.map(|dir| dir.join("default.toml")) {
             Some(path) if path.is_file() => read(&path),
-            _ => Ok(Layout::parse(BUILTIN).expect("the built-in layout is valid")),
+            path => Ok((
+                Layout::parse(BUILTIN).expect("the built-in layout is valid"),
+                Source {
+                    path,
+                    text: BUILTIN.trim_start().to_string(),
+                },
+            )),
         },
     }
 }
@@ -476,6 +487,160 @@ pub fn list(dir: &Path) -> Result<Vec<String>, String> {
         .collect();
     names.sort();
     Ok(names)
+}
+
+// ---- saving ----
+
+/// Where a running layout came from, which is what saving it keeps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// The file "Save Layout" writes over: the one that was read, or for the
+    /// built-in layout `default.toml`, which the same command line reads
+    /// next time. `None` with no config directory to put it in.
+    pub path: Option<PathBuf>,
+    /// The text as it was read. A save keeps all of it but the `[root]`.
+    pub text: String,
+}
+
+/// The file a layout named `name` is saved to, in `dir`.
+pub fn named_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+    check_name(name)?;
+    Ok(dir.join(format!("{name}.toml")))
+}
+
+/// `base` with its `[root]` replaced by `root`, and everything else — the
+/// version, `app-id`, `[window]`, comments — left as it was written.
+///
+/// The result is read back before it is handed out, so a save can never
+/// write a file that would refuse to start.
+pub fn with_root(base: &str, root: &Node) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = base
+        .parse()
+        .map_err(|err: toml_edit::TomlError| err.to_string())?;
+    doc.remove("root");
+    let mut text = doc.to_string();
+    let trimmed = text.trim_end().len();
+    text.truncate(trimmed);
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str("[root]\n");
+    text.push_str(&root_fields(root));
+    Layout::parse(&text)?;
+    Ok(text)
+}
+
+/// Write a layout file, replacing what is there in one step: a crash halfway
+/// leaves the old file, not half of the new one.
+pub fn write(path: &Path, text: &str) -> Result<(), String> {
+    let fail = |err: std::io::Error| format!("cannot write {}: {err}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(fail)?;
+    }
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_default();
+    let temp = path.with_file_name(format!(".{name}.saving"));
+    std::fs::write(&temp, text).map_err(fail)?;
+    std::fs::rename(&temp, path).map_err(|err| {
+        let _ = std::fs::remove_file(&temp);
+        fail(err)
+    })
+}
+
+/// The root's own keys, one per line, as `[root]` holds them.
+fn root_fields(root: &Node) -> String {
+    match root {
+        Node::Tabs(tabs) => format!("tabs = {}\n", tabs_value(tabs)),
+        Node::Split { axis, children } => {
+            format!(
+                "split = {}\nchildren = {}\n",
+                axis_value(*axis),
+                children_value(children, "")
+            )
+        }
+    }
+}
+
+/// A split's children, one per line, nested splits indented under them.
+fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
+    let inner = format!("{indent}  ");
+    let mut text = String::from("[\n");
+    for (size, node) in children {
+        let mut fields = Vec::new();
+        if let Some(size) = size {
+            fields.push(format!("size = {}", length_value(*size)));
+        }
+        match node {
+            Node::Tabs(tabs) => fields.push(format!("tabs = {}", tabs_value(tabs))),
+            Node::Split { axis, children } => {
+                fields.push(format!("split = {}", axis_value(*axis)));
+                fields.push(format!("children = {}", children_value(children, &inner)));
+            }
+        }
+        text.push_str(&format!("{inner}{{ {} }},\n", fields.join(", ")));
+    }
+    text.push_str(indent);
+    text.push(']');
+    text
+}
+
+fn tabs_value(tabs: &[Tab]) -> String {
+    let tabs: Vec<String> = tabs
+        .iter()
+        .map(|tab| match tab {
+            Tab::Files { dir } => format!("{{ files = {{ dir = {} }} }}", dir_value(dir)),
+            Tab::Terminal { dir, shell } => {
+                let mut fields = vec![format!("dir = {}", dir_value(dir))];
+                if let Some(shell) = shell {
+                    fields.push(format!("shell = {}", string_value(shell)));
+                }
+                format!("{{ terminal = {{ {} }} }}", fields.join(", "))
+            }
+        })
+        .collect();
+    format!("[{}]", tabs.join(", "))
+}
+
+fn axis_value(axis: Axis) -> &'static str {
+    match axis {
+        Axis::Horizontal => "\"horizontal\"",
+        Axis::Vertical => "\"vertical\"",
+    }
+}
+
+fn length_value(length: Length) -> String {
+    match length {
+        Length::Pixels(pixels) => number(pixels),
+        Length::Percent(percent) => format!("\"{}%\"", number(percent)),
+    }
+}
+
+/// A number with no more than one decimal, and none when it is whole.
+fn number(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+/// A directory as a layout spells it: under the home directory with `~`, so
+/// the file still works for another user or a moved home.
+fn dir_value(dir: &Path) -> String {
+    let spelled = match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned))
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
+    };
+    string_value(&spelled)
+}
+
+fn string_value(text: &str) -> String {
+    toml_edit::Value::from(text).to_string().trim().to_string()
 }
 
 #[cfg(test)]
@@ -646,7 +811,10 @@ mod tests {
             "version = 1\napp-id = \"tt\"\n[root]\ntabs = [{ terminal = {} }]",
         )
         .unwrap();
-        assert_eq!(resolve(Some("terminal"), Some(&dir)).unwrap().app_id, "tt");
+        assert_eq!(
+            resolve(Some("terminal"), Some(&dir)).unwrap().0.app_id,
+            "tt"
+        );
         assert_eq!(list(&dir).unwrap(), vec!["terminal".to_string()]);
     }
 
@@ -680,6 +848,7 @@ mod tests {
         assert_eq!(
             resolve(Some(path.to_str().unwrap()), Some(&dir))
                 .unwrap()
+                .0
                 .app_id,
             "from-path"
         );
@@ -695,7 +864,7 @@ mod tests {
     fn with_no_name_default_toml_wins_over_the_builtin() {
         let dir = scratch_dir("default");
         assert_eq!(
-            resolve(None, Some(&dir)).unwrap(),
+            resolve(None, Some(&dir)).unwrap().0,
             Layout::parse(BUILTIN).unwrap(),
             "no default.toml: the built-in layout"
         );
@@ -704,7 +873,7 @@ mod tests {
             "version = 1\napp-id = \"mine\"\n[root]\ntabs = [{ files = {} }]",
         )
         .unwrap();
-        assert_eq!(resolve(None, Some(&dir)).unwrap().app_id, "mine");
+        assert_eq!(resolve(None, Some(&dir)).unwrap().0.app_id, "mine");
         std::fs::write(dir.join("default.toml"), "version = 1\n[root]\ntabs = []").unwrap();
         assert!(
             resolve(None, Some(&dir)).is_err(),
@@ -794,5 +963,106 @@ mod tests {
                 "for {line:?}, expected the error to mention {needle:?}, got: {message}"
             );
         }
+    }
+
+    // ---- saving ----
+
+    use super::{named_path, with_root, write};
+
+    fn nested_root() -> Node {
+        let home = termfiles_files::home_dir().unwrap();
+        Node::Split {
+            axis: Axis::Horizontal,
+            children: vec![
+                (
+                    Some(Length::Percent(30.5)),
+                    Node::Tabs(vec![Tab::Files { dir: home.clone() }]),
+                ),
+                (
+                    None,
+                    Node::Split {
+                        axis: Axis::Vertical,
+                        children: vec![
+                            (
+                                Some(Length::Pixels(240.0)),
+                                Node::Tabs(vec![
+                                    Tab::Terminal {
+                                        dir: home.join("src"),
+                                        shell: Some("/bin/bash".into()),
+                                    },
+                                    Tab::Terminal {
+                                        dir: PathBuf::from("/tmp/a \"quoted\" dir"),
+                                        shell: None,
+                                    },
+                                ]),
+                            ),
+                            (None, Node::Tabs(vec![Tab::Files { dir: "/".into() }])),
+                        ],
+                    },
+                ),
+            ],
+        }
+    }
+
+    /// What is saved reads back as the same arrangement.
+    #[test]
+    fn a_saved_root_reads_back_the_same() {
+        let text = with_root(BUILTIN, &nested_root()).unwrap();
+        assert_eq!(parse(&text).root, nested_root(), "saved as:\n{text}");
+        assert!(
+            text.contains("dir = \"~/src\""),
+            "a directory under home is spelled with `~`:\n{text}"
+        );
+        let single = Node::Tabs(vec![Tab::Files { dir: "/".into() }]);
+        assert_eq!(parse(&with_root(BUILTIN, &single).unwrap()).root, single);
+    }
+
+    /// Only `[root]` is rewritten: the rest of the file, comments included,
+    /// stays as the user wrote it.
+    #[test]
+    fn saving_keeps_the_rest_of_the_file() {
+        let base = "# my dropdown\nversion = 1\napp-id = \"drop\" # its own app\n\n[root]\n# old arrangement\ntabs = [{ files = {} }]\n\n[window.layer-shell]\nlayer = \"overlay\"\n";
+        let text = with_root(base, &nested_root()).unwrap();
+        let layout = parse(&text);
+        assert_eq!(layout.app_id, "drop");
+        assert!(layout.layer_shell.is_some());
+        assert_eq!(layout.root, nested_root());
+        assert!(text.starts_with("# my dropdown\n"), "saved as:\n{text}");
+        assert!(text.contains("# its own app"), "saved as:\n{text}");
+        assert!(!text.contains("old arrangement"), "saved as:\n{text}");
+    }
+
+    #[test]
+    fn a_layout_is_saved_by_name_and_replaced_whole() {
+        let dir = scratch_dir("save");
+        assert!(named_path(&dir, "../escape").is_err());
+        let path = named_path(&dir.join("layouts"), "mine").unwrap();
+        write(&path, "version = 1\n[root]\ntabs = [{ files = {} }]\n").unwrap();
+        write(
+            &path,
+            "version = 1\napp-id = \"second\"\n[root]\ntabs = [{ files = {} }]\n",
+        )
+        .unwrap();
+        assert_eq!(
+            resolve(Some("mine"), Some(&dir.join("layouts")))
+                .unwrap()
+                .0
+                .app_id,
+            "second"
+        );
+        assert_eq!(
+            list(&dir.join("layouts")).unwrap(),
+            vec!["mine".to_string()]
+        );
+    }
+
+    /// With nothing named and no `default.toml`, saving goes to
+    /// `default.toml`: the file the same command line reads next time.
+    #[test]
+    fn the_builtin_layout_saves_to_default_toml() {
+        let dir = scratch_dir("builtin-source");
+        let (_, source) = resolve(None, Some(&dir)).unwrap();
+        assert_eq!(source.path, Some(dir.join("default.toml")));
+        assert_eq!(parse(&source.text), parse(BUILTIN));
     }
 }

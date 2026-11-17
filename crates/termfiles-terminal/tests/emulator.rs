@@ -169,3 +169,20 @@ fn the_emulator_is_built_optimized() {
         "libghostty-vt was built in Zig's Debug mode; see [profile.dev.package.libghostty-vt-sys]"
     );
 }
+
+/// The pane reads its shell's directory from the kernel, so it follows a
+/// `cd` the shell never reported.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_cwd_follows_the_shell() {
+    let start = std::env::temp_dir().canonicalize().unwrap();
+    let mut pane = TerminalPane::new(
+        "/bin/sh",
+        &["-c".into(), "cd / && echo moved && sleep 5".into()],
+        Some(&start),
+        Size::default(),
+    )
+    .expect("spawn shell");
+    wait_for(&mut pane, "moved", Duration::from_secs(10)).expect("output");
+    assert_eq!(pane.cwd(), Some(std::path::PathBuf::from("/")));
+}

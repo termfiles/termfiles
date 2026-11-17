@@ -24,7 +24,7 @@ use gpui::{
 
 use crate::actions::workspace::{NewFiles, NewTerminal};
 use crate::keymap;
-use crate::layout::{Edge, Keyboard, LayerShell, Layout, ShellLayer};
+use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
 use crate::panels::Workspace;
 use crate::settings::Settings;
 
@@ -32,8 +32,9 @@ use crate::settings::Settings;
 const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
 /// Open the window, arranged as `layout` says, with the settings in `config`
-/// (`--config`) or else the usual config file.
-pub fn open(layout: Layout, config: Option<PathBuf>, cx: &mut App) {
+/// (`--config`) or else the usual config file. `source` is where the layout
+/// came from, which saving it writes back to.
+pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut App) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panes.
     gpui_kit::init(cx);
@@ -112,7 +113,7 @@ pub fn open(layout: Layout, config: Option<PathBuf>, cx: &mut App) {
     }
 
     let opened = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| Workspace::new(&layout.root, window, cx))
+        cx.new(|cx| Workspace::new(&layout.root, window, cx).saving_to(source, layout::dir_path()))
     });
     if let Err(err) = opened {
         // The layout asked for this window; starting without it would be

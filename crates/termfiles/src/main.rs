@@ -124,7 +124,7 @@ fn main() {
     // Decided before the window opens: a layout or a config file that was
     // asked for and cannot be used ends the run, rather than starting with
     // something else.
-    let layout = layout::resolve(layout.as_deref(), layout::dir_path().as_deref())
+    let (layout, source) = layout::resolve(layout.as_deref(), layout::dir_path().as_deref())
         .unwrap_or_else(|err| fail(&err));
     // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
     // display, and its X11 backend opens an ordinary window for a layer
@@ -153,7 +153,7 @@ fn main() {
     // bundled set carries the whole Lucide catalog gpui-kit names.
     gpui_platform::application()
         .with_assets(gpui_kit::assets::Assets::new(""))
-        .run(move |cx| app::open(layout, config, cx));
+        .run(move |cx| app::open(layout, source, config, cx));
 }
 
 fn fail(err: &str) -> ! {

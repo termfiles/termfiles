@@ -32,9 +32,9 @@ use gpui_kit::base::ResizeHandleContext;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     AnyDrag, BasePanel, BasePanelView, DockArea, DockAreaRenderer, DockContext, DockEvent,
-    DockLayout, DockPlacement, DockSkin, DropIndicator, InsertTarget, NodeId, PaneRef,
-    Panel as ComponentPanel, PanelEvent, PanelId, PanelState, TabGroupContext, TabGroupRenderer,
-    panel_handle,
+    DockLayout, DockPlacement, DockSkin, DropIndicator, InsertTarget, NodeId, PaneNode, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, PanelInfo, PanelState, TabGroupContext,
+    TabGroupRenderer, panel_handle,
 };
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{IconName, Sizable as _};
@@ -56,9 +56,10 @@ use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious
 use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab, OpenCommandPalette,
+    SaveLayout, SaveLayoutAs,
 };
 use crate::layout;
-use crate::palette::Palette;
+use crate::palette::{Chosen, Palette};
 use crate::settings::{Settings, TerminalSettings, Theme};
 
 /// How much output one frame may consume from a busy shell.
@@ -412,6 +413,11 @@ pub struct TerminalPanel {
     pump: Option<Task<()>>,
     /// The program this pane runs, for the tab label.
     shell: String,
+    /// The shell a layout asked for, which saving the layout keeps; `None`
+    /// for the configured one, so a saved layout follows the config.
+    asked_shell: Option<String>,
+    /// Where the shell started, for when its directory now cannot be read.
+    start_dir: Option<PathBuf>,
     /// Who a button press on the grid went to, until it is released.
     ///
     /// Decided once, at the press, so a gesture cannot start as a report to
@@ -484,6 +490,8 @@ impl TerminalPanel {
             area: Rc::new(Cell::new(None)),
             pump: None,
             shell: program.to_string(),
+            asked_shell: None,
+            start_dir: cwd.map(Path::to_path_buf),
             grab: None,
         })
     }
@@ -1062,6 +1070,123 @@ pub struct Workspace {
     floating: Vec<FloatingPane>,
     /// The command palette, while it is open.
     palette: Option<Palette>,
+    saving: Saving,
+}
+
+/// What saving the layout needs, and what it last said.
+#[derive(Default)]
+struct Saving {
+    /// The layout this window started from; "Save Layout" writes over it.
+    /// `None` when the workspace was not built from a file (the tests).
+    source: Option<layout::Source>,
+    /// Where "Save Layout As" puts a named layout.
+    dir: Option<PathBuf>,
+    /// The last save's outcome, shown for a few seconds.
+    notice: Option<Notice>,
+}
+
+struct Notice {
+    text: SharedString,
+    error: bool,
+    /// Takes the notice down; dropped with it, so a newer one is not taken
+    /// down early by an older one's timer.
+    _dismiss: Task<()>,
+}
+
+/// How long a save's outcome stays on screen.
+const NOTICE_SECONDS: u64 = 4;
+
+/// A layout tab for a docked pane, if it is one of this app's panes.
+fn tab_of(view: AnyView, cx: &App) -> Option<layout::Tab> {
+    match view.downcast::<TerminalPanel>() {
+        Ok(terminal) => {
+            let terminal = terminal.read(cx);
+            let dir = terminal
+                .terminal
+                .read(cx)
+                .cwd()
+                .or_else(|| terminal.start_dir.clone())
+                .or_else(home_dir)?;
+            Some(layout::Tab::Terminal {
+                dir,
+                shell: terminal.asked_shell.clone(),
+            })
+        }
+        Err(view) => {
+            let files = view.downcast::<FilesPanel>().ok()?;
+            Some(layout::Tab::Files {
+                dir: files.read(cx).cwd(cx),
+            })
+        }
+    }
+}
+
+/// The dock's center as a layout node: `node` from its tree and `state`, the
+/// same node from its dump, which is where the sizes on screen are. Panes the
+/// layout cannot describe are left out, and a split left with one child is
+/// that child.
+///
+/// A split's sizes are saved as percentages, so the layout fits a window of
+/// another size; the last child takes what is left, so rounding can never
+/// make them add up to more than the split.
+fn layout_node(
+    dock: &DockArea,
+    node: &PaneNode,
+    state: &PanelState,
+    cx: &App,
+) -> Option<layout::Node> {
+    match node.kind() {
+        PaneRef::Tabs { panels, .. } => {
+            let tabs: Vec<_> = panels
+                .iter()
+                .filter_map(|panel| tab_of(dock.panel(*panel)?.view(), cx))
+                .collect();
+            (!tabs.is_empty()).then_some(layout::Node::Tabs(tabs))
+        }
+        PaneRef::Split { axis, children, .. } => {
+            let measured: Vec<f32> = match &state.info {
+                PanelInfo::Stack { sizes, .. } => {
+                    sizes.iter().map(|size| f32::from(*size)).collect()
+                }
+                _ => Vec::new(),
+            };
+            let mut kept: Vec<(Option<f32>, layout::Node)> = Vec::new();
+            for (ix, child) in children.iter().enumerate() {
+                let Some(child) = state
+                    .children
+                    .get(ix)
+                    .and_then(|state| layout_node(dock, child, state, cx))
+                else {
+                    continue;
+                };
+                kept.push((measured.get(ix).copied().filter(|size| *size > 0.0), child));
+            }
+            if kept.len() <= 1 {
+                return kept.pop().map(|(_, child)| child);
+            }
+            let total: f32 = kept.iter().filter_map(|(size, _)| *size).sum();
+            let measured_all = kept.iter().all(|(size, _)| size.is_some());
+            let last = kept.len() - 1;
+            let children = kept
+                .into_iter()
+                .enumerate()
+                .map(|(ix, (size, child))| {
+                    let share = size.filter(|_| measured_all && ix < last).map(|size| {
+                        let percent = (size / total * 1000.0).round() / 10.0;
+                        layout::Length::Percent(percent.max(0.1))
+                    });
+                    (share, child)
+                })
+                .collect();
+            Some(layout::Node::Split {
+                axis: match axis {
+                    Axis::Horizontal => layout::Axis::Horizontal,
+                    Axis::Vertical => layout::Axis::Vertical,
+                },
+                children,
+            })
+        }
+    }
 }
 
 impl Workspace {
@@ -1093,6 +1218,7 @@ impl Workspace {
 
         let workspace = Self {
             palette: None,
+            saving: Saving::default(),
             dock,
             files: built
                 .first_files
@@ -1205,15 +1331,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
-        let shell = shell
-            .map(str::to_owned)
-            .unwrap_or_else(|| default_shell(cx));
+        let asked_shell = shell.map(str::to_owned);
+        let shell = asked_shell.clone().unwrap_or_else(|| default_shell(cx));
         let panel = cx.new(|cx| {
-            TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
-                log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
-                TerminalPanel::new("/bin/sh", &[], Some(cwd), window, cx)
-                    .expect("a shell must exist")
-            })
+            let mut panel =
+                TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
+                    log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
+                    TerminalPanel::new("/bin/sh", &[], Some(cwd), window, cx)
+                        .expect("a shell must exist")
+                });
+            panel.asked_shell = asked_shell;
+            panel
         });
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
         cx.subscribe_in(
@@ -1513,10 +1641,157 @@ impl Workspace {
     }
 
     fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(palette) = self.palette.take() {
-            palette.run(row, window, cx);
+        if let Some(palette) = self.palette.take()
+            && let Some(Chosen::LayoutName(name)) = palette.confirm(row, window, cx)
+        {
+            self.save_layout_as(&name, cx);
         }
         cx.notify();
+    }
+
+    /// Where this window's layout came from, and where named layouts go, so
+    /// it can be saved.
+    pub fn saving_to(mut self, source: layout::Source, dir: Option<PathBuf>) -> Self {
+        self.saving.source = Some(source);
+        self.saving.dir = dir;
+        self
+    }
+
+    /// The arrangement in the dock now, as a layout's root. Floating panes are
+    /// not part of it: a layout has no place for them.
+    fn current_root(&self, cx: &App) -> Option<layout::Node> {
+        let dock = self.dock.read(cx);
+        let tree = dock.layout(DockPlacement::Center)?;
+        layout_node(dock, tree.root(), &dock.dump(cx).center, cx)
+    }
+
+    /// "Save Layout": over the layout this window started from.
+    fn save_layout(&mut self, cx: &mut Context<Self>) {
+        let path = self
+            .saving
+            .source
+            .as_ref()
+            .and_then(|source| source.path.clone());
+        match path {
+            Some(path) => self.save_to(path, cx),
+            None => self.notify(Err("nowhere to save: no config directory".into()), cx),
+        }
+    }
+
+    /// "Save Layout As": ask for a name, offering the layouts there are.
+    fn ask_layout_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let existing = self
+            .saving
+            .dir
+            .as_deref()
+            .and_then(|dir| layout::list(dir).ok())
+            .unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let redraw = move |cx: &mut App| {
+            let _ = this.update(cx, |_, cx| cx.notify());
+        };
+        self.palette = Some(Palette::ask_layout_name(existing, redraw, window, cx));
+        cx.notify();
+    }
+
+    fn save_layout_as(&mut self, name: &str, cx: &mut Context<Self>) {
+        let path = self
+            .saving
+            .dir
+            .as_deref()
+            .ok_or_else(|| "nowhere to save: no config directory".to_string())
+            .and_then(|dir| layout::named_path(dir, name));
+        match path {
+            Ok(path) => self.save_to(path, cx),
+            Err(err) => self.notify(Err(err), cx),
+        }
+    }
+
+    /// Write the arrangement on screen to `path`, keeping everything else
+    /// the layout file says. The file there now is what is kept, if it
+    /// reads, so edits made to it since the window opened are not lost;
+    /// otherwise the layout the window started from.
+    ///
+    /// After a save, "Save Layout" writes to the same file.
+    fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let result = (|| {
+            let root = self
+                .current_root(cx)
+                .ok_or("there is nothing in the window to save")?;
+            let started = self
+                .saving
+                .source
+                .as_ref()
+                .map(|source| source.text.as_str());
+            let on_disk = std::fs::read_to_string(&path).ok();
+            let text = on_disk
+                .as_deref()
+                .and_then(|base| layout::with_root(base, &root).ok())
+                .map(Ok)
+                .unwrap_or_else(|| layout::with_root(started.unwrap_or(layout::BUILTIN), &root))?;
+            layout::write(&path, &text)?;
+            Ok::<_, String>(text)
+        })();
+        match result {
+            Ok(text) => {
+                self.notify(Ok(format!("Saved the layout to {}", path.display())), cx);
+                self.saving.source = Some(layout::Source {
+                    path: Some(path),
+                    text,
+                });
+            }
+            Err(err) => self.notify(Err(format!("Could not save the layout: {err}")), cx),
+        }
+    }
+
+    /// Show how a save went, for a few seconds.
+    fn notify(&mut self, outcome: Result<String, String>, cx: &mut Context<Self>) {
+        let (text, error) = match outcome {
+            Ok(text) => (text, false),
+            Err(text) => {
+                log::warn!("{text}");
+                (text, true)
+            }
+        };
+        let dismiss = cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(NOTICE_SECONDS))
+                .await;
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.saving.notice = None;
+                cx.notify();
+            });
+        });
+        self.saving.notice = Some(Notice {
+            text: text.into(),
+            error,
+            _dismiss: dismiss,
+        });
+        cx.notify();
+    }
+
+    fn render_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let notice = self.saving.notice.as_ref()?;
+        let theme = &Settings::get(cx).theme;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(16.0))
+                .right(px(16.0))
+                .max_w(px(560.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(rgb(if notice.error {
+                    theme.files_error
+                } else {
+                    theme.pane_border
+                }))
+                .bg(rgb(theme.pane_background))
+                .text_color(rgb(theme.foreground))
+                .child(notice.text.clone()),
+        )
     }
 
     /// The open palette, over everything else, and a backdrop whose click
@@ -1533,7 +1808,7 @@ impl Workspace {
         let cancel = move |window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |workspace, cx| workspace.close_palette(window, cx));
         };
-        let palette = palette.render(&Settings::get(cx).theme, confirm, cancel);
+        let palette = palette.render(&Settings::get(cx).theme, confirm, cancel, cx);
         Some(
             div()
                 .absolute()
@@ -1570,6 +1845,7 @@ impl Render for Workspace {
             .map(|pane| floating_pane(pane, cx))
             .collect();
         let palette = self.render_palette(cx);
+        let notice = self.render_notice(cx);
         div()
             .key_context(context::WORKSPACE)
             .size_full()
@@ -1580,6 +1856,12 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
                 workspace.open_terminal(None, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &SaveLayout, _window, cx| {
+                workspace.save_layout(cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &SaveLayoutAs, window, cx| {
+                workspace.ask_layout_name(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
                 workspace.open_files(None, window, cx);
@@ -1604,7 +1886,8 @@ impl Render for Workspace {
                     .size_full()
                     .child(self.dock.clone())
                     .children(floating)
-                    .children(palette),
+                    .children(palette)
+                    .children(notice),
             )
     }
 }
@@ -1710,7 +1993,7 @@ fn floating_pane(pane: &FloatingPane, cx: &mut Context<Workspace>) -> impl IntoE
 #[cfg(test)]
 mod tests {
     use super::{
-        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, HOST_DRAG_SESSION,
+        ClosePanel, DropLanding, FilesPanel, FloatPanel, FloatingPane, HOST_DRAG_SESSION, Saving,
         TerminalPanel, Workspace, active_panel_of, dock_area, docked_title_suffix,
         drop_indicator_visible, floating_title_suffix, grid_for, insert_panel, shell_label,
         tab_groups,
@@ -2338,6 +2621,7 @@ mod tests {
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             let workspace = cx.new(|_cx| Workspace {
                 palette: None,
+                saving: Saving::default(),
                 dock: dock.clone(),
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -2408,6 +2692,7 @@ mod tests {
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             cx.new(|_cx| Workspace {
                 palette: None,
+                saving: Saving::default(),
                 dock: dock.clone(),
                 files: only.downgrade(),
                 floating: Vec::new(),
@@ -2545,6 +2830,7 @@ mod tests {
             });
             Workspace {
                 palette: None,
+                saving: Saving::default(),
                 dock,
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -2626,6 +2912,7 @@ mod tests {
         let workspace = cx.update(|window, cx| {
             let workspace = cx.new(|_cx| Workspace {
                 palette: None,
+                saving: Saving::default(),
                 dock: dock.clone(),
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -3317,8 +3604,9 @@ mod tests {
         //! that a command runs on the pane it was asked for from.
 
         use super::*;
-        use crate::layout::Layout;
+        use crate::layout::{self, Layout};
         use gpui_kit::component::dock::PaneRef;
+        use std::path::Path;
 
         /// A workspace of a file pane beside a terminal showing `text`, and
         /// the two panes.
@@ -3378,13 +3666,13 @@ mod tests {
         fn offered(
             workspace: &Entity<Workspace>,
             cx: &mut VisualTestContext,
-        ) -> Option<Vec<&'static str>> {
+        ) -> Option<Vec<String>> {
             cx.update(|_window, cx| {
                 workspace
                     .read(cx)
                     .palette
                     .as_ref()
-                    .map(|palette| palette.titles())
+                    .map(|palette| palette.titles(cx))
             })
         }
 
@@ -3395,8 +3683,16 @@ mod tests {
             let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
             cx.simulate_keystrokes("ctrl-shift-p");
             let titles = offered(&workspace, cx).expect("the palette opened");
-            assert!(titles.contains(&"Terminal: Copy"), "{titles:?}");
-            assert!(titles.contains(&"Workspace: New Terminal"), "{titles:?}");
+            assert!(
+                titles.iter().any(|title| title == "Terminal: Copy"),
+                "{titles:?}"
+            );
+            assert!(
+                titles
+                    .iter()
+                    .any(|title| title == "Workspace: New Terminal"),
+                "{titles:?}"
+            );
             assert!(
                 !titles.iter().any(|title| title.starts_with("Files:")),
                 "a file pane's commands mean nothing in a terminal: {titles:?}"
@@ -3415,7 +3711,10 @@ mod tests {
             cx.run_until_parked();
             cx.simulate_keystrokes("ctrl-shift-p");
             let titles = offered(&workspace, cx).expect("the palette opened");
-            assert!(titles.contains(&"Files: Open"), "{titles:?}");
+            assert!(
+                titles.iter().any(|title| title == "Files: Open"),
+                "{titles:?}"
+            );
             assert!(
                 !titles.iter().any(|title| title.starts_with("Terminal:")),
                 "{titles:?}"
@@ -3467,6 +3766,196 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(offered(&workspace, cx), None);
             assert!(cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)));
+        }
+
+        // ---- saving the layout ----
+
+        fn scratch_dir(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir()
+                .join(format!("termfiles-save-test-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.canonicalize().unwrap()
+        }
+
+        /// Point the workspace's saving at `dir`, as though it started from
+        /// `source`.
+        fn save_into(
+            workspace: &Entity<Workspace>,
+            source: layout::Source,
+            dir: &Path,
+            cx: &mut VisualTestContext,
+        ) {
+            let dir = dir.to_owned();
+            cx.update(|_window, cx| {
+                workspace.update(cx, |workspace, _| {
+                    workspace.saving.source = Some(source);
+                    workspace.saving.dir = Some(dir);
+                })
+            });
+        }
+
+        fn run_command(title: &str, cx: &mut VisualTestContext) {
+            cx.simulate_keystrokes("ctrl-shift-p");
+            cx.simulate_input(title);
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+        }
+
+        fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+            cx.update(|_window, cx| {
+                workspace
+                    .read(cx)
+                    .saving
+                    .notice
+                    .as_ref()
+                    .map(|notice| notice.text.to_string())
+            })
+        }
+
+        /// "Save Layout As" asks for a name in the palette, and saves what is
+        /// on screen under it: the split, its share, each pane and where it is.
+        #[gpui::test]
+        fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+            let dir = scratch_dir("save-as");
+            let source = layout::Source {
+                path: None,
+                text: "version = 1\napp-id = \"kept\"\n[root]\ntabs = [{ files = {} }]\n".into(),
+            };
+            save_into(&workspace, source, &dir, cx);
+
+            run_command("Save Layout As", cx);
+            assert!(
+                offered(&workspace, cx).is_some_and(|rows| rows.is_empty()),
+                "the palette now asks for a name, and nothing is typed yet"
+            );
+            cx.simulate_input("mine");
+            cx.run_until_parked();
+            assert_eq!(
+                offered(&workspace, cx),
+                Some(vec!["Save as “mine”".to_string()])
+            );
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+
+            assert_eq!(offered(&workspace, cx), None, "saving closes the palette");
+            let text =
+                std::fs::read_to_string(dir.join("mine.toml")).expect("the layout was saved");
+            let saved = Layout::parse(&text).unwrap();
+            assert_eq!(
+                saved.app_id, "kept",
+                "the rest of the layout it started from is kept"
+            );
+            let layout::Node::Split { axis, children } = saved.root else {
+                panic!("a split, as on screen:\n{text}");
+            };
+            assert_eq!(axis, layout::Axis::Horizontal);
+            assert!(
+                matches!(children[0].0, Some(layout::Length::Percent(_))),
+                "the first pane's share is saved:\n{text}"
+            );
+            assert_eq!(children[1].0, None, "the last takes the rest");
+            assert_eq!(
+                children[0].1,
+                layout::Node::Tabs(vec![layout::Tab::Files { dir: "/".into() }])
+            );
+            assert_eq!(
+                children[1].1,
+                layout::Node::Tabs(vec![layout::Tab::Terminal {
+                    dir: "/".into(),
+                    shell: Some("/bin/sh".into()),
+                }])
+            );
+            assert!(
+                notice(&workspace, cx).is_some_and(|text| text.starts_with("Saved")),
+                "the save says so"
+            );
+        }
+
+        /// An existing layout is offered to replace, and the name typed
+        /// exactly comes first.
+        #[gpui::test]
+        fn save_layout_as_offers_the_layouts_there_are(cx: &mut TestAppContext) {
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+            let dir = scratch_dir("offers");
+            for name in ["terminal", "files", "term"] {
+                std::fs::write(dir.join(format!("{name}.toml")), "").unwrap();
+            }
+            let source = layout::Source {
+                path: None,
+                text: layout::BUILTIN.into(),
+            };
+            save_into(&workspace, source, &dir, cx);
+
+            run_command("Save Layout As", cx);
+            cx.simulate_input("term");
+            cx.run_until_parked();
+            assert_eq!(
+                offered(&workspace, cx),
+                Some(vec![
+                    "Replace “term”".to_string(),
+                    "Replace “terminal”".to_string()
+                ])
+            );
+        }
+
+        /// "Save Layout" writes over the file the window started from,
+        /// following the shell's `cd`, and keeps the rest of that file.
+        #[gpui::test]
+        fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
+            let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"");
+            let dir = scratch_dir("save");
+            let path = dir.join("mine.toml");
+            let text = "# mine\nversion = 1\n[root]\ntabs = [{ files = {} }]\n";
+            std::fs::write(&path, text).unwrap();
+            let source = layout::Source {
+                path: Some(path.clone()),
+                text: text.into(),
+            };
+            save_into(&workspace, source, &dir, cx);
+
+            // The read loop is stopped first: the shell's reply would wake it
+            // from the reader thread, which the test scheduler refuses. The
+            // output waits in the channel instead.
+            cx.update(|_window, cx| {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.pump = None;
+                    terminal.terminal.update(cx, |pane, _| {
+                        pane.type_text(&format!("cd {}\r", dir.display()))
+                    })
+                })
+            });
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while cx.update(|_window, cx| terminal.read(cx).terminal.read(cx).cwd())
+                != Some(dir.clone())
+            {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the shell never moved"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+
+            run_command("Save Layout", cx);
+            let text = std::fs::read_to_string(&path).unwrap();
+            assert!(
+                text.starts_with("# mine\n"),
+                "the file's own text is kept:\n{text}"
+            );
+            let saved = Layout::parse(&text).unwrap();
+            let layout::Node::Split { children, .. } = saved.root else {
+                panic!("a split:\n{text}");
+            };
+            assert_eq!(
+                children[1].1,
+                layout::Node::Tabs(vec![layout::Tab::Terminal {
+                    dir: dir.clone(),
+                    shell: Some("/bin/sh".into()),
+                }]),
+                "the terminal is saved where its shell is now"
+            );
         }
     }
 }

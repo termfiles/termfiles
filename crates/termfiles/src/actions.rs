@@ -18,6 +18,10 @@ pub mod workspace {
             NewFiles,
             /// List the commands that work where the keyboard is, and run one.
             OpenCommandPalette,
+            /// Write the arrangement on screen over the layout it started from.
+            SaveLayout,
+            /// Write the arrangement on screen as a layout of a name to be asked.
+            SaveLayoutAs,
         ]
     );
 
@@ -101,6 +105,8 @@ const fn command(action: &'static str, title: &'static str) -> Command {
 pub const COMMANDS: &[Command] = &[
     command("workspace::NewTerminal", "Workspace: New Terminal"),
     command("workspace::NewFiles", "Workspace: New File Pane"),
+    command("workspace::SaveLayout", "Workspace: Save Layout"),
+    command("workspace::SaveLayoutAs", "Workspace: Save Layout As…"),
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),

@@ -7,7 +7,7 @@
 //! instead of polling.
 
 use std::io::{Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 use anyhow::{Context as _, Result};
@@ -108,6 +108,15 @@ impl Pty {
     /// Whether the child is still alive.
     pub fn is_running(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
+    }
+
+    /// The child's working directory now, as the kernel has it.
+    ///
+    /// Read from `/proc`, so it follows every `cd` without the child having to
+    /// report it, but only on Linux, and only while the child is alive.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        let pid = self.child.process_id()?;
+        std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
     /// Signal the child to exit. Does not wait for it.

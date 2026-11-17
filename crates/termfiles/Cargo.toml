@@ -16,6 +16,9 @@ env_logger = "0.11"
 # `toml::Table` and taken apart item by item; a layout, which is checked
 # strictly, is read straight into its own types with serde's derive.
 toml = "0.8"
+# Saving a layout rewrites only its `[root]`, keeping the rest of the file —
+# comments, `app-id`, `[window]` — as the user wrote it.
+toml_edit = "0.22"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
