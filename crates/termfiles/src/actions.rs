@@ -25,25 +25,25 @@ pub mod workspace {
         ]
     );
 
-    // The title-bar buttons name the pane they were pressed on. That is
+    // The title-bar buttons name the panel they were pressed on. That is
     // nothing a key can say, so these are not built from a keymap (`no_json`).
 
-    /// Close one pane.
+    /// Close one panel.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct ClosePanel(pub EntityId);
 
-    /// Pop one pane out of the dock so it floats over the others.
+    /// Pop one panel out of the dock so it floats over the others.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct FloatPanel(pub EntityId);
 
-    /// Open another terminal as a tab in the group of the pane that asked.
+    /// Open another terminal as a tab in the group of the panel that asked.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct NewTerminalTab(pub EntityId);
 
-    /// Open another file pane as a tab in the group of the pane that asked.
+    /// Open another file pane as a tab in the group of the panel that asked.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct NewFilesTab(pub EntityId);
@@ -77,7 +77,7 @@ pub mod files {
     );
 }
 
-/// The key contexts the panes declare, which a binding's context names.
+/// The key contexts the panels declare, which a binding's context names.
 pub mod context {
     pub const WORKSPACE: &str = "Workspace";
     pub const TERMINAL: &str = "Terminal";

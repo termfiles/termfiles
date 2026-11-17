@@ -366,10 +366,10 @@ impl TerminalPane {
         self.size = size;
         self.vt
             .resize(size.cols, size.rows, size.cell_width, size.cell_height);
-        if let Some(pty) = self.pty.as_ref() {
-            if let Err(err) = pty.resize(size) {
-                log::warn!("failed to resize pty: {err}");
-            }
+        if let Some(pty) = self.pty.as_ref()
+            && let Err(err) = pty.resize(size)
+        {
+            log::warn!("failed to resize pty: {err}");
         }
         self.refresh();
     }

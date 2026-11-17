@@ -4,11 +4,11 @@
 //!
 //! The palette is gpui-component's `Command`, but its items do not carry
 //! their actions. That component dispatches a chosen action from where the
-//! keyboard is — its own search field — and a pane's actions (`terminal::Copy`,
-//! `files::Open`) are handled on that pane, which is not on that path. So the
+//! keyboard is — its own search field — and a panel's actions (`terminal::Copy`,
+//! `files::Open`) are handled on that panel, which is not on that path. So the
 //! palette remembers the element that had the keyboard when it opened, and
 //! running a command gives the keyboard back to it first and dispatches from
-//! there: the command acts on the pane it was asked for from.
+//! there: the command acts on the panel it was asked for from.
 //!
 //! The list is decided when the palette opens: a command is offered if
 //! something on the path to that element handles it, so a terminal's

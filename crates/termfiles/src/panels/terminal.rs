@@ -1,0 +1,595 @@
+//! A terminal as a dock panel: the shell, its screen, and the loop that reads
+//! the shell's output.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, Window, div, px, rgb,
+};
+use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+use gpui_kit::component::menu::ContextMenuExt as _;
+
+use termfiles_terminal::metrics::CellMetrics;
+use termfiles_terminal::pane::TerminalPane;
+use termfiles_terminal::view::TerminalElement;
+use termfiles_terminal::{
+    KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Rgb8, Size,
+    TerminalStyle,
+};
+
+use crate::actions::context;
+use crate::actions::terminal::{Copy, Paste, SelectAll};
+use crate::settings::{Settings, TerminalSettings};
+
+use super::chrome::docked_title_suffix;
+
+/// How much output one frame may consume from a busy shell.
+///
+/// Bounded because the painter, not the parser, is what costs: draining the
+/// whole channel before each paint lets a fast producer make the amount to draw
+/// grow with the backlog, so the screen falls further behind with every frame.
+const MAX_CHUNKS_PER_FRAME: usize = 64;
+
+/// The program a new terminal runs: `[terminal] shell`, then `$SHELL`, then
+/// a bare `/bin/sh`.
+pub(super) fn default_shell(cx: &App) -> String {
+    Settings::get(cx)
+        .terminal
+        .shell
+        .clone()
+        .or_else(|| std::env::var("SHELL").ok())
+        .unwrap_or_else(|| "/bin/sh".into())
+}
+
+/// A theme color for the terminal crate, which keeps its own color type.
+fn rgb8(color: u32) -> Rgb8 {
+    let [_, r, g, b] = color.to_be_bytes();
+    Rgb8::new(r, g, b)
+}
+
+/// The terminal's font, from `[terminal]`.
+fn terminal_style(settings: &TerminalSettings) -> TerminalStyle {
+    TerminalStyle {
+        font_family: settings.font_family.clone().into(),
+        font_size: px(settings.font_size),
+        line_height_factor: settings.line_height,
+        ..TerminalStyle::default()
+    }
+}
+
+/// The grid a laid-out area implies.
+pub(super) fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
+    let (cols, rows) = metrics.grid_size(area.size);
+    let (cell_width, cell_height) = metrics.cell_size_px();
+    Size {
+        cols,
+        rows,
+        cell_width,
+        cell_height,
+    }
+}
+
+/// A short name for the program a terminal runs, for its tab: `/bin/bash`
+/// reads as `bash`.
+pub(super) fn shell_label(program: &str) -> &str {
+    Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(program)
+}
+
+/// The action a key-down carries: gpui marks a key that is already down with
+/// `is_held`, the platform's own repeat detection.
+fn key_action(event: &KeyDownEvent) -> KeyAction {
+    if event.is_held {
+        KeyAction::Repeat
+    } else {
+        KeyAction::Press
+    }
+}
+
+/// One terminal, as a dock panel.
+///
+/// The pane owns the child process and the screen; this owns the read loop, so
+/// a panel that is dropped stops reading and ends its child with it.
+pub struct TerminalPanel {
+    pub(super) pane: Entity<TerminalPane>,
+    pub(super) focus: FocusHandle,
+    pub(super) style: TerminalStyle,
+    pub(super) metrics: CellMetrics,
+    /// The grid the emulator last agreed to, so a resize that does not move a
+    /// whole cell does not ask the child to redraw.
+    pty_size: Size,
+    /// Where the grid was last laid out, captured during prepaint (whose hook
+    /// gets the app context, not this view's — hence the shared cell).
+    pub(super) area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Holds the read loop alive; dropped with the panel.
+    pump: Option<Task<()>>,
+    /// The program this panel runs, for the tab label.
+    shell: String,
+    /// The shell a layout asked for, which saving the layout keeps; `None`
+    /// for the configured one, so a saved layout follows the config.
+    pub(super) layout_shell: Option<String>,
+    /// Where the shell started, for when its directory now cannot be read.
+    pub(super) start_dir: Option<PathBuf>,
+    /// Who a button press on the grid went to, until it is released.
+    ///
+    /// Decided once, at the press, so a gesture cannot start as a report to
+    /// the child and end as a selection (or the other way round) because the
+    /// child switched modes or Shift was let go halfway.
+    grab: Option<MouseGrab>,
+}
+
+/// Where the mouse button that is down was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MouseGrab {
+    /// The terminal itself took it: the left button selects.
+    Selecting,
+    /// The child asked for the mouse, and this button is being reported.
+    Reporting(TermMouseButton),
+}
+
+/// The terminal's name for a gpui button, if the terminal has one.
+fn terminal_button(button: MouseButton) -> Option<TermMouseButton> {
+    match button {
+        MouseButton::Left => Some(TermMouseButton::Left),
+        MouseButton::Middle => Some(TermMouseButton::Middle),
+        MouseButton::Right => Some(TermMouseButton::Right),
+        MouseButton::Navigate(_) => None,
+    }
+}
+
+impl EventEmitter<PanelEvent> for TerminalPanel {}
+
+/// Raised once when a terminal's child process has ended, so the workspace
+/// closes the panel.
+pub struct TerminalExited;
+
+impl EventEmitter<TerminalExited> for TerminalPanel {}
+
+impl Focusable for TerminalPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TerminalPanel {
+    /// Build a panel around a freshly started shell.
+    pub fn new(
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, anyhow::Error> {
+        let settings = Settings::get(cx);
+        let style = terminal_style(&settings.terminal);
+        let theme = settings.theme.clone();
+        let metrics = CellMetrics::measure_in(&style, cx);
+        let pty_size = grid_for(&metrics, window.bounds());
+        // The child is started first: it is the fallible step, and `cx.new`
+        // cannot hand a `Result` back.
+        let mut pane = TerminalPane::new(program, args, cwd, pty_size)?;
+        pane.set_default_colors(
+            rgb8(theme.foreground),
+            rgb8(theme.background),
+            rgb8(theme.cursor),
+        );
+        Ok(Self {
+            pane: cx.new(|_| pane),
+            focus: cx.focus_handle(),
+            style,
+            metrics,
+            pty_size,
+            area: Rc::new(Cell::new(None)),
+            pump: None,
+            shell: program.to_string(),
+            layout_shell: None,
+            start_dir: cwd.map(Path::to_path_buf),
+            grab: None,
+        })
+    }
+
+    /// Whether the mouse goes to the child: it asked for it, and Shift is not
+    /// held. Shift is the usual way to select text in spite of a program
+    /// that tracks the mouse, so it is never reported.
+    fn reports_mouse(&self, modifiers: gpui::Modifiers, cx: &App) -> bool {
+        !modifiers.shift && self.pane.read(cx).is_mouse_tracking()
+    }
+
+    /// Send one mouse event to the child.
+    fn report(
+        &self,
+        action: MouseAction,
+        button: Option<TermMouseButton>,
+        modifiers: gpui::Modifiers,
+        pos: PointerPos,
+        cx: &mut App,
+    ) {
+        let input = MouseInput {
+            action,
+            button,
+            modifiers,
+            pos,
+        };
+        self.pane.update(cx, |terminal, _| terminal.mouse(input));
+    }
+
+    /// The grid position under a window-space point.
+    ///
+    /// The cell comes from the painted metrics, which may be fractional; the
+    /// pixel position is restated in the pane's whole-pixel cells, which is
+    /// the grid the selection gesture is told about, so the two agree on
+    /// which side of a cell the pointer is on. A point off the grid is
+    /// clamped onto its nearest edge.
+    fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
+        let area = self.area.get()?;
+        let local = position - area.origin;
+        let col = (local.x / self.metrics.advance).max(0.0);
+        let row = (local.y / self.metrics.line_height).max(0.0);
+        Some(PointerPos {
+            col: col as u16,
+            row: row as u16,
+            x: col * f32::from(self.pty_size.cell_width),
+            y: row * f32::from(self.pty_size.cell_height),
+        })
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus.focus(window, cx);
+        // A second button going down mid-gesture belongs to that gesture.
+        if self.grab.is_some() {
+            return;
+        }
+        let (Some(pos), Some(button)) = (
+            self.pointer_at(event.position),
+            terminal_button(event.button),
+        ) else {
+            return;
+        };
+        if self.reports_mouse(event.modifiers, cx) {
+            self.grab = Some(MouseGrab::Reporting(button));
+            self.report(MouseAction::Press, Some(button), event.modifiers, pos, cx);
+            return;
+        }
+        match button {
+            TermMouseButton::Left => {
+                self.grab = Some(MouseGrab::Selecting);
+                self.pane
+                    .update(cx, |terminal, _| terminal.select_press(pos));
+                cx.notify();
+            }
+            // The X11 and Wayland convention: a middle click pastes what was
+            // last selected anywhere on the desktop.
+            TermMouseButton::Middle => {
+                if let Some(text) = cx.read_from_primary().and_then(|item| item.text())
+                    && !text.is_empty()
+                    && self.pane.read(cx).is_running()
+                {
+                    self.pane.update(cx, |terminal, _| terminal.paste(&text));
+                    cx.notify();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_mouse_move(
+        &mut self,
+        event: &MouseMoveEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pos) = self.pointer_at(event.position) else {
+            return;
+        };
+        match self.grab {
+            Some(MouseGrab::Selecting) => {
+                self.pane
+                    .update(cx, |terminal, _| terminal.select_drag(pos));
+                cx.notify();
+            }
+            // A drag; whether the mode reports it is the encoder's call.
+            Some(MouseGrab::Reporting(button)) => {
+                self.report(MouseAction::Motion, Some(button), event.modifiers, pos, cx);
+            }
+            // A plain move, which only any-event tracking (1003) reports.
+            None if self.reports_mouse(event.modifiers, cx) => {
+                self.report(MouseAction::Motion, None, event.modifiers, pos, cx);
+            }
+            None => {}
+        }
+    }
+
+    /// End the gesture, wherever the button came up — only for the button
+    /// that started it. A finished selection also goes to the primary
+    /// selection, as an X11 or Wayland desktop expects, so a middle click
+    /// elsewhere pastes it.
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let button = terminal_button(event.button);
+        let pos = self.pointer_at(event.position);
+        match self.grab {
+            Some(MouseGrab::Selecting) if button == Some(TermMouseButton::Left) => {
+                self.grab = None;
+                if let Some(pos) = pos {
+                    self.pane
+                        .update(cx, |terminal, _| terminal.select_release(pos));
+                }
+                if let Some(text) = self.pane.read(cx).selected_text() {
+                    cx.write_to_primary(ClipboardItem::new_string(text));
+                }
+                cx.notify();
+            }
+            Some(MouseGrab::Reporting(held)) if button == Some(held) => {
+                self.grab = None;
+                if let Some(pos) = pos {
+                    self.report(MouseAction::Release, Some(held), event.modifiers, pos, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The wheel: notches for a child that tracks the mouse, the scrollback
+    /// otherwise.
+    fn on_scroll_wheel(
+        &mut self,
+        event: &ScrollWheelEvent,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Positive is the wheel turned up, away from the user.
+        let lines = match event.delta {
+            ScrollDelta::Lines(point) => point.y.round() as isize,
+            ScrollDelta::Pixels(point) => (point.y / px(16.0)).round() as isize,
+        };
+        if lines == 0 {
+            return;
+        }
+        if self.reports_mouse(event.modifiers, cx)
+            && let Some(pos) = self.pointer_at(event.position)
+        {
+            let notch = if lines > 0 {
+                TermMouseButton::WheelUp
+            } else {
+                TermMouseButton::WheelDown
+            };
+            for _ in 0..lines.unsigned_abs() {
+                self.report(MouseAction::Press, Some(notch), event.modifiers, pos, cx);
+            }
+            return;
+        }
+        // Wheel-down moves toward the live end, which is the sign the pane's
+        // own scroll expects.
+        self.pane
+            .update(cx, |terminal, _| terminal.scroll(-lines * 3));
+        cx.notify();
+    }
+
+    /// Put the selected text on the clipboard. Nothing selected, nothing
+    /// copied: the clipboard keeps what it had.
+    fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.pane.read(cx).selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Select the scrollback and the screen. Like a selection made with the
+    /// mouse, it also becomes the primary selection.
+    fn select_all(&mut self, _: &SelectAll, _window: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |terminal, _| terminal.select_all());
+        if let Some(text) = self.pane.read(cx).selected_text() {
+            cx.write_to_primary(ClipboardItem::new_string(text));
+        }
+        cx.notify();
+    }
+
+    /// The label for this panel's tab: the shell's own title, or the program's
+    /// name when it has set none (or an empty one — a mangled `PS1` can).
+    pub(super) fn label(&self, cx: &App) -> String {
+        self.pane
+            .read(cx)
+            .title()
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| shell_label(&self.shell).to_string())
+    }
+
+    /// Start reading the shell's output into the screen.
+    ///
+    /// Separate from [`Self::new`] because a background read loop started at
+    /// construction is a side thread, which a test scheduler refuses.
+    ///
+    /// The loop ends when the child exits or the reader goes away. The child's
+    /// end is reported by `is_running`, not by the channel: the reader thread's
+    /// sender lives inside the `Pty`, so the channel stays connected after the
+    /// child exits.
+    pub fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(output) = self.pane.read(cx).output() else {
+            return;
+        };
+        self.pump = Some(cx.spawn_in(window, async move |this, cx| {
+            while let Ok(chunk) = output.recv_async().await {
+                let alive = this.update(cx, |panel, cx| {
+                    panel.pane.update(cx, |terminal, _| {
+                        terminal.feed(&chunk);
+                        terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
+                    });
+                    cx.notify();
+                    panel.pane.read(cx).is_running()
+                });
+                if !matches!(alive, Ok(true)) {
+                    break;
+                }
+            }
+            // Draw what the child left, then close the panel, the way a shell
+            // exits on `Ctrl-D`.
+            let _ = this.update_in(cx, |panel, window, cx| {
+                panel.pane.update(cx, |terminal, _| terminal.pump());
+                cx.notify();
+                window.refresh();
+                cx.emit(TerminalExited);
+            });
+        }));
+    }
+
+    /// Match the child's grid to the area the dock gave the panel.
+    ///
+    /// Run from `render`, against the area the previous frame prepainted: one
+    /// frame of lag and no tearing.
+    fn sync_size(&mut self, cx: &mut Context<Self>) {
+        let Some(area) = self.area.get() else {
+            return;
+        };
+        let size = grid_for(&self.metrics, area);
+        if size != self.pty_size {
+            self.pty_size = size;
+            self.pane.update(cx, |terminal, _| terminal.resize(size));
+        }
+    }
+
+    /// Send a key to the child. The terminal owns every key while it is
+    /// focused and running — the arrows included — and stops the event so the
+    /// input handler does not type it a second time (`ls` → `llss`).
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pane.read(cx).is_running() {
+            return;
+        }
+        self.pane.update(cx, |terminal, _| {
+            terminal.key(&event.keystroke, key_action(event))
+        });
+        cx.stop_propagation();
+    }
+
+    /// A release is a keystroke of its own under the Kitty keyboard protocol.
+    fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.pane
+            .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
+    }
+
+    /// Paste the clipboard's text into the child; see [`TerminalPane::paste`].
+    fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if text.is_empty() || !self.pane.read(cx).is_running() {
+            return;
+        }
+        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        cx.notify();
+    }
+}
+
+impl BasePanel for TerminalPanel {
+    fn panel_name(&self) -> &'static str {
+        // Every terminal shares this name, so a persisted layout could not tell
+        // two apart. Give each a distinct name before layouts are persisted.
+        "terminal"
+    }
+}
+
+impl ComponentPanel for TerminalPanel {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.label(cx))
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(docked_title_suffix(
+            cx.entity_id(),
+            &Settings::get(cx).theme,
+        ))
+    }
+}
+
+impl Render for TerminalPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_size(cx);
+
+        let screen = self.pane.read(cx).screen();
+        let background = screen
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .background
+            .to_hex();
+        let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
+            .with_input(self.pane.clone(), self.focus.clone());
+
+        let panel = div()
+            .id(("terminal-pane", cx.entity_id()))
+            .key_context(context::TERMINAL)
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .bg(rgb(background))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::select_all))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            // Moves only arrive while the pointer is over the panel, so a drag
+            // that leaves it stops at the edge; the release is caught either
+            // way, so the gesture always ends.
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .on_children_prepainted({
+                        let area = self.area.clone();
+                        move |bounds: Vec<Bounds<Pixels>>, _window, _cx| {
+                            area.set(bounds.first().copied());
+                        }
+                    })
+                    .child(element),
+            );
+
+        // The menu opens on the right button's press, ahead of the panel's own
+        // handler, so it cannot be cancelled from there. While the child
+        // tracks the mouse the panel is simply not wrapped, and the right
+        // button goes to the child instead. Decided per frame, and every
+        // chunk of output repaints, so a mode change takes effect at once.
+        if self.pane.read(cx).is_mouse_tracking() {
+            return panel.into_any_element();
+        }
+        let has_selection = self.pane.read(cx).has_selection();
+        let focus = self.focus.clone();
+        panel
+            .context_menu(move |menu, _window, _cx| {
+                // The actions go to the terminal the menu was opened on, and its
+                // key bindings show beside them.
+                menu.action_context(focus.clone())
+                    .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
+                    .menu("Paste", Box::new(Paste))
+                    .separator()
+                    .menu("Select All", Box::new(SelectAll))
+            })
+            .into_any_element()
+    }
+}

@@ -216,7 +216,7 @@ fn a_held_key_reports_its_repeat_and_release() {
 /// text, which is the legacy behaviour every terminal has.
 #[test]
 fn legacy_mode_reports_no_events() {
-    let mut vt = Vt::new(80, 24).expect("vt");
+    let vt = Vt::new(80, 24).expect("vt");
     let mut encoder = KeyEncoder::new().expect("encoder");
     encoder.configure();
 

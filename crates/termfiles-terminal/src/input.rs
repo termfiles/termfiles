@@ -197,10 +197,10 @@ fn unshifted_codepoint(keystroke: &Keystroke, key: Key, text: Option<&str>) -> c
     // A control, super, or alt chord is not the key's identity: GPUI reports a
     // Ctrl chord against the key's base character, so its text (when present)
     // already is the unshifted character.
-    if mods.control || mods.alt || mods.platform {
-        if let Some(ch) = text_char {
-            return ch;
-        }
+    if (mods.control || mods.alt || mods.platform)
+        && let Some(ch) = text_char
+    {
+        return ch;
     }
 
     // The key's name, which is the unshifted character for printable keys.

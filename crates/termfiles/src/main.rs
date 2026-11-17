@@ -41,7 +41,7 @@ beside a terminal otherwise.";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
-enum Command {
+enum Invocation {
     /// Open the window: no subcommand.
     Run {
         /// A layout's name, or a path to a layout file.
@@ -65,7 +65,7 @@ enum Command {
 /// `msg`'s own arguments: `--to` first, then the message. Everything after
 /// the first word that is not `--to` is the message, as it is, so a message
 /// can carry words that look like options.
-fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Invocation, String> {
     let mut to = None;
     let mut message = Vec::new();
     while let Some(arg) = args.next() {
@@ -74,7 +74,7 @@ fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
         } else if arg == "--to" || arg == "-t" {
             to = Some(args.next().ok_or("--to needs a layout name or a pid")?);
         } else if arg == "-h" || arg == "--help" {
-            return Ok(Command::Help);
+            return Ok(Invocation::Help);
         } else {
             message.push(arg);
             message.extend(args.by_ref());
@@ -82,9 +82,9 @@ fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Command, String> 
     }
     match message.first().map(String::as_str) {
         None => Err("`msg` needs a message, like `msg action workspace::NewTerminal`".into()),
-        Some("list") if message.len() == 1 && to.is_none() => Ok(Command::ListInstances),
+        Some("list") if message.len() == 1 && to.is_none() => Ok(Invocation::ListInstances),
         Some("list") => Err("`msg list` takes nothing else".into()),
-        Some(_) => Ok(Command::Msg { to, message }),
+        Some(_) => Ok(Invocation::Msg { to, message }),
     }
 }
 
@@ -110,7 +110,7 @@ fn send_message(to: Option<&str>, message: &[String]) {
 
 /// Read the command line: a subcommand (`<noun> <verb>`, so each noun has
 /// room for more verbs), or the options to open a window with.
-fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
     let mut args = args.peekable();
     if args.peek().is_some_and(|first| first == "msg") {
         args.next();
@@ -120,13 +120,13 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
         let noun = args.next().unwrap_or_default();
         let verb = args.next();
         let command = match (noun.as_str(), verb.as_deref()) {
-            ("layout", Some("list")) => Command::ListLayouts,
+            ("layout", Some("list")) => Invocation::ListLayouts,
             ("layout", Some(verb)) => return Err(format!("`layout` has no subcommand {verb:?}")),
             ("layout", None) => return Err("`layout` needs a subcommand: list".into()),
             (noun, _) => return Err(format!("unknown subcommand {noun:?}")),
         };
         return match args.next() {
-            Some(arg) if arg == "-h" || arg == "--help" => Ok(Command::Help),
+            Some(arg) if arg == "-h" || arg == "--help" => Ok(Invocation::Help),
             Some(arg) => Err(format!(
                 "`{noun} {}` takes no {arg:?}",
                 verb.unwrap_or_default()
@@ -150,7 +150,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
                 .ok_or_else(|| format!("{flag} needs {what}"))
         };
         match flag {
-            "-h" | "--help" => return Ok(Command::Help),
+            "-h" | "--help" => return Ok(Invocation::Help),
             "-l" | "--layout" => layout = Some(value("a layout name or path")?),
             "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
             _ if !arg.starts_with('-') => {
@@ -161,19 +161,19 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
-    Ok(Command::Run { layout, config })
+    Ok(Invocation::Run { layout, config })
 }
 
 fn main() {
     env_logger::init();
 
     let layout = match parse_args(std::env::args().skip(1)) {
-        Ok(Command::Help) => {
+        Ok(Invocation::Help) => {
             println!("{USAGE}");
             return;
         }
-        Ok(Command::ListLayouts) => {
-            let names = layout::dir_path()
+        Ok(Invocation::ListLayouts) => {
+            let names = layout::layouts_dir()
                 .ok_or_else(|| "no config directory: set XDG_CONFIG_HOME or HOME".to_string())
                 .and_then(|dir| layout::list(&dir));
             match names {
@@ -182,11 +182,11 @@ fn main() {
             }
             return;
         }
-        Ok(Command::Msg { to, message }) => {
+        Ok(Invocation::Msg { to, message }) => {
             send_message(to.as_deref(), &message);
             return;
         }
-        Ok(Command::ListInstances) => {
+        Ok(Invocation::ListInstances) => {
             let dir = ipc::socket_dir().unwrap_or_else(|| fail("XDG_RUNTIME_DIR is not set"));
             for instance in ipc::instances(&dir) {
                 let info = instance.info;
@@ -194,7 +194,7 @@ fn main() {
             }
             return;
         }
-        Ok(Command::Run { layout, config }) => (layout, config),
+        Ok(Invocation::Run { layout, config }) => (layout, config),
         Err(err) => {
             eprintln!("termfiles: {err}\n\n{USAGE}");
             std::process::exit(2);
@@ -204,7 +204,7 @@ fn main() {
     // Decided before the window opens: a layout or a config file that was
     // asked for and cannot be used ends the run, rather than starting with
     // something else.
-    let (layout, source) = layout::resolve(layout.as_deref(), layout::dir_path().as_deref())
+    let (layout, source) = layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
         .unwrap_or_else(|err| fail(&err));
     // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
     // display, and its X11 backend opens an ordinary window for a layer
@@ -243,14 +243,14 @@ fn fail(err: &str) -> ! {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, parse_args};
+    use super::{Invocation, parse_args};
 
-    fn parse(args: &[&str]) -> Result<Command, String> {
+    fn parse(args: &[&str]) -> Result<Invocation, String> {
         parse_args(args.iter().map(|arg| arg.to_string()))
     }
 
-    fn run(layout: Option<&str>, config: Option<&str>) -> Result<Command, String> {
-        Ok(Command::Run {
+    fn run(layout: Option<&str>, config: Option<&str>) -> Result<Invocation, String> {
+        Ok(Invocation::Run {
             layout: layout.map(str::to_owned),
             config: config.map(std::path::PathBuf::from),
         })
@@ -283,19 +283,19 @@ mod tests {
             parse(&["-c", "a.toml", "-l", "terminal"]),
             run(Some("terminal"), Some("a.toml"))
         );
-        assert_eq!(parse(&["-h"]), Ok(Command::Help));
+        assert_eq!(parse(&["-h"]), Ok(Invocation::Help));
     }
 
     #[test]
     fn a_subcommand_is_read() {
-        assert_eq!(parse(&["layout", "list"]), Ok(Command::ListLayouts));
-        assert_eq!(parse(&["layout", "list", "--help"]), Ok(Command::Help));
+        assert_eq!(parse(&["layout", "list"]), Ok(Invocation::ListLayouts));
+        assert_eq!(parse(&["layout", "list", "--help"]), Ok(Invocation::Help));
     }
 
     #[test]
     fn a_message_is_read() {
         let msg = |to: Option<&str>, words: &[&str]| {
-            Ok(Command::Msg {
+            Ok(Invocation::Msg {
                 to: to.map(str::to_owned),
                 message: words.iter().map(|word| word.to_string()).collect(),
             })
@@ -321,7 +321,7 @@ mod tests {
             msg(None, &["save-layout", "--to"]),
             "after the first word, everything is the message"
         );
-        assert_eq!(parse(&["msg", "list"]), Ok(Command::ListInstances));
+        assert_eq!(parse(&["msg", "list"]), Ok(Invocation::ListInstances));
         assert!(parse(&["msg"]).is_err());
         assert!(parse(&["msg", "--to"]).is_err());
         assert!(parse(&["msg", "--to", "x", "list"]).is_err());

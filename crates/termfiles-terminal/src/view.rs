@@ -355,7 +355,7 @@ impl Element for TerminalElement {
                 runs.push(cell, &screen);
 
                 // One quad per run of identical backgrounds, not one per cell.
-                let key = effective_bg(cell, &screen).map(Rgb8::to_hex);
+                let key = painted_background(cell, &screen).map(Rgb8::to_hex);
                 match (span, key) {
                     (None, Some(key)) => span = Some((col, key)),
                     (Some((start, key)), next) if next != Some(key) => {
@@ -516,7 +516,7 @@ impl Element for TerminalElement {
 }
 
 /// The background a cell will actually paint, taking inverse video into account.
-fn effective_bg(cell: &Cell, screen: &Screen) -> Option<Rgb8> {
+fn painted_background(cell: &Cell, screen: &Screen) -> Option<Rgb8> {
     if cell.attrs.inverse {
         Some(cell.fg.unwrap_or(screen.foreground))
     } else {
@@ -595,19 +595,18 @@ pub(crate) fn render_image(image: &crate::screen::Image) -> gpui::RenderImage {
 
     match image.format {
         PixelFormat::Rgba => {
-            for pixel in image.data.chunks_exact(4) {
-                // BGRA: swap red and blue, keep alpha.
-                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+            // BGRA: swap red and blue, keep alpha.
+            for &[red, green, blue, alpha] in image.data.as_chunks::<4>().0 {
+                pixels.extend_from_slice(&[blue, green, red, alpha]);
             }
         }
         PixelFormat::Rgb => {
-            for pixel in image.data.chunks_exact(3) {
-                pixels.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 0xff]);
+            for &[red, green, blue] in image.data.as_chunks::<3>().0 {
+                pixels.extend_from_slice(&[blue, green, red, 0xff]);
             }
         }
         PixelFormat::GrayAlpha => {
-            for pixel in image.data.chunks_exact(2) {
-                let [gray, alpha] = [pixel[0], pixel[1]];
+            for &[gray, alpha] in image.data.as_chunks::<2>().0 {
                 pixels.extend_from_slice(&[gray, gray, gray, alpha]);
             }
         }

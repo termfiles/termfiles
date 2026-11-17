@@ -1,7 +1,7 @@
 //! The window: a dock holding the file pane and the terminals, plus the theme
 //! and keys that go with it.
 //!
-//! The panes and their arrangement live in [`crate::panels`], the actions in
+//! The panels and their arrangement live in [`crate::panels`], the actions in
 //! [`crate::actions`] and the keys in [`crate::keymap`]. What is here is the
 //! shell around them — the entry point and the theme.
 //!
@@ -37,11 +37,11 @@ const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 /// came from, which saving it writes back to.
 pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut App) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
-    // its light palette, which does not match the panes.
+    // its light palette, which does not match the panels.
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
-    // Settings first: the keymap and every pane read them.
+    // Settings first: the keymap and every panel read them.
     let (settings, problems) = config
         .or_else(Settings::path)
         .map(|path| Settings::load(&path))
@@ -119,7 +119,9 @@ pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut Ap
         app_id: layout.app_id.clone(),
     };
     let opened = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| Workspace::new(&layout.root, window, cx).saving_to(source, layout::dir_path()))
+        cx.new(|cx| {
+            Workspace::new(&layout.root, window, cx).with_saving(source, layout::layouts_dir())
+        })
     });
     let window = match opened {
         Ok(window) => window,

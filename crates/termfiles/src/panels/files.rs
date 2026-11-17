@@ -1,0 +1,184 @@
+//! A directory listing as a dock panel.
+
+use std::path::PathBuf;
+
+use gpui::prelude::*;
+use gpui::{
+    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
+    Window, div,
+};
+use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+
+use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing};
+
+use crate::actions::context;
+use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
+use crate::settings::{Settings, Theme};
+
+use super::chrome::docked_title_suffix;
+
+/// The file pane's colors, from the theme.
+fn files_style(theme: &Theme) -> FilesStyle {
+    FilesStyle {
+        directory: theme.files_directory,
+        executable: theme.files_executable,
+        selection: theme.files_selection,
+        border: theme.files_border,
+        text: theme.files_text,
+        text_muted: theme.files_text_muted,
+        error: theme.files_error,
+    }
+}
+
+/// One directory listing, as a dock panel.
+pub struct FilesPanel {
+    pub(super) pane: Entity<FilesPane>,
+    pub(super) focus: FocusHandle,
+}
+
+impl EventEmitter<PanelEvent> for FilesPanel {}
+
+impl Focusable for FilesPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl FilesPanel {
+    pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+        Self {
+            pane: cx.new(|_| FilesPane::new(cwd)),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    /// The directory now in view.
+    pub(super) fn cwd(&self, cx: &App) -> PathBuf {
+        self.pane.read(cx).cwd.clone()
+    }
+
+    /// Read the directory now in view, off the UI thread — a listing touches
+    /// the filesystem, and on a network mount that stalls.
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        let dir = self.cwd(cx);
+        cx.spawn(async move |this, cx| {
+            let listing = cx
+                .background_executor()
+                .spawn({
+                    let dir = dir.clone();
+                    async move { read_listing(&dir) }
+                })
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                let applied = panel
+                    .pane
+                    .update(cx, |files, _| files.set_listing(&dir, listing));
+                if applied {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Move to a directory and repopulate the list.
+    fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.cwd = dir);
+        self.reload(cx);
+    }
+
+    /// Act on the selected row, the way Enter does.
+    fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let Some((path, kind)) = self
+            .pane
+            .read(cx)
+            .selected_entry()
+            .map(|entry| (entry.path.clone(), entry.kind))
+        else {
+            return;
+        };
+        if kind.is_dir() {
+            self.navigate_to(path, cx);
+        } else {
+            // TODO: hand non-directory selections to an external opener
+            // (`xdg-open`) or a built-in viewer, once there is one to hand to.
+            log::info!("opening {} is not implemented yet", path.display());
+        }
+    }
+
+    // The file pane's actions. Which keys reach them is the keymap's
+    // business; see `crate::keymap`.
+
+    fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.move_selection(-1));
+        cx.notify();
+    }
+
+    fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.move_selection(1));
+        cx.notify();
+    }
+
+    fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
+        self.open_selected(cx);
+        cx.notify();
+    }
+
+    fn go_to_parent(&mut self, _: &GoToParent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(parent) = self.pane.read(cx).cwd.parent() {
+            self.navigate_to(parent.to_path_buf(), cx);
+        }
+        cx.notify();
+    }
+
+    fn go_home(&mut self, _: &GoHome, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(home) = home_dir() {
+            self.navigate_to(home, cx);
+        }
+        cx.notify();
+    }
+}
+
+impl BasePanel for FilesPanel {
+    fn panel_name(&self) -> &'static str {
+        "files"
+    }
+}
+
+impl ComponentPanel for FilesPanel {
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().child("files")
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(docked_title_suffix(
+            cx.entity_id(),
+            &Settings::get(cx).theme,
+        ))
+    }
+}
+
+impl Render for FilesPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .key_context(context::FILES)
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .on_action(cx.listener(Self::select_previous))
+            .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::go_to_parent))
+            .on_action(cx.listener(Self::go_home))
+            .child(FilesPaneElement::new(
+                self.pane.clone(),
+                files_style(&Settings::get(cx).theme),
+            ))
+    }
+}

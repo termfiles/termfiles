@@ -1,0 +1,2041 @@
+use super::chrome::{
+    HOST_DRAG_SESSION, dock_area, docked_title_suffix, drop_indicator_visible,
+    floating_title_suffix,
+};
+use super::files::FilesPanel;
+use super::saving::Saving;
+use super::terminal::{TerminalPanel, grid_for, shell_label};
+use super::workspace::{
+    DropLanding, FloatingPanel, Workspace, active_panel_of, insert_panel, tab_groups,
+};
+use crate::actions::terminal::{Copy, SelectAll};
+use crate::actions::workspace::{ClosePanel, FloatPanel};
+use crate::settings::Theme;
+use gpui::{
+    App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, px, size,
+};
+use gpui_kit::base::Placement;
+use gpui_kit::component::dock::{
+    BasePanel, DockArea, DockLayout, DockPlacement, NodeId, PaneRef, Panel as ComponentPanel,
+    PanelEvent, PanelId, panel_handle,
+};
+use std::path::PathBuf;
+use termfiles_terminal::metrics::CellMetrics;
+
+/// Set the app up the way it starts: gpui-kit's globals (its chrome reads
+/// them while it lays itself out, and the draw panics without them) and
+/// the built-in keymap, so a simulated keystroke resolves as a real one.
+fn init_kit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        crate::keymap::install(cx);
+    });
+}
+
+/// A tab shows the program's own name, not the path it was found at.
+#[test]
+fn a_shell_is_labelled_by_its_program_name() {
+    assert_eq!(shell_label("/bin/bash"), "bash");
+    assert_eq!(shell_label("/run/current-system/sw/bin/fish"), "fish");
+    // A bare name has no directory to strip, and no name to fall back to.
+    assert_eq!(shell_label("bash"), "bash");
+    assert_eq!(shell_label("/"), "/");
+}
+
+/// A cell grid derived from an area is the floor of the area over the cell
+/// size, and never zero: the child is asked for at least one cell even in a
+/// pane narrower than one.
+#[test]
+fn the_grid_is_the_area_over_the_cell() {
+    let metrics = CellMetrics {
+        advance: px(8.0),
+        line_height: px(16.0),
+    };
+    let grid = grid_for(
+        &metrics,
+        gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(800.0), px(400.0)),
+        },
+    );
+    assert_eq!((grid.cols, grid.rows), (100, 25));
+}
+
+/// A partial cell is not a cell: the emulator would draw past the pane if the
+/// remainder were kept.
+#[test]
+fn a_partial_cell_is_dropped() {
+    let metrics = CellMetrics {
+        advance: px(8.0),
+        line_height: px(16.0),
+    };
+    let grid = grid_for(
+        &metrics,
+        gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(805.0), px(407.0)),
+        },
+    );
+    assert_eq!((grid.cols, grid.rows), (100, 25));
+}
+
+/// The pixel cell the PTY is told is whole pixels, so the child's own idea
+/// of the pane matches the one it is painted into.
+#[test]
+fn the_cell_size_is_whole_pixels() {
+    let metrics = CellMetrics {
+        advance: px(8.4),
+        line_height: px(15.6),
+    };
+    let grid = grid_for(&metrics, gpui::Bounds::default());
+    assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
+}
+
+/// The drop area appears for a floating drag only while Shift is held, and
+/// for a tab being rearranged regardless.
+///
+/// The area is painted by the dock, so the rule is stated here on the two
+/// facts a renderer is handed — the drag session and the modifiers — rather
+/// than on the indicator the dock builds.
+#[test]
+fn the_drop_area_is_gated_on_shift_for_a_host_drag() {
+    assert!(!drop_indicator_visible(HOST_DRAG_SESSION, false));
+    assert!(drop_indicator_visible(HOST_DRAG_SESSION, true));
+    // A tab's own drag is numbered from 1, and its area is never gated: the
+    // gesture never asked for a modifier.
+    assert!(drop_indicator_visible(1, false));
+    assert!(drop_indicator_visible(7, false));
+}
+
+/// The actions a title-bar button can carry, as the label a probe records.
+const CLOSE: &str = "close";
+const FLOAT: &str = "float";
+
+/// A view that stands in for the workspace: it draws one pane's title
+/// buttons and records which action arrived, and for which pane.
+///
+/// `label` is the id the buttons carry; it is the probe's own entity id, so
+/// a correct dispatch comes back with exactly that.
+struct Probe {
+    seen: std::rc::Rc<std::cell::Cell<Option<(&'static str, EntityId)>>>,
+    focus: FocusHandle,
+    docked: bool,
+    label: EntityId,
+}
+
+impl Render for Probe {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _ = cx;
+        let suffix: gpui::AnyElement = if self.docked {
+            docked_title_suffix(self.label, &Theme::default()).into_any_element()
+        } else {
+            floating_title_suffix(self.label, &Theme::default()).into_any_element()
+        };
+        let seen_close = self.seen.clone();
+        let seen_float = self.seen.clone();
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_action(
+                cx.listener(move |_probe, action: &ClosePanel, _window, _cx| {
+                    seen_close.set(Some((CLOSE, action.0)));
+                }),
+            )
+            .on_action(
+                cx.listener(move |_probe, action: &FloatPanel, _window, _cx| {
+                    seen_float.set(Some((FLOAT, action.0)));
+                }),
+            )
+            .child(suffix)
+    }
+}
+
+/// Click the named button on a docked or floating title bar, and assert the
+/// action that reaches the workspace.
+///
+/// The buttons dispatch through the *window*, not the context: `cx` reaches
+/// the active window with `WindowHandle::update`, which is refused while the
+/// click that would make the call is still being dispatched — the failure
+/// logs a bare `window not found` and nothing happens. A simulated click on
+/// the real button is what covers that, and the assertion on the id covers
+/// the action arriving for the right pane.
+fn clicking_a_title_button_dispatches(
+    cx: &mut TestAppContext,
+    selector: &'static str,
+    docked: bool,
+    expected: &'static str,
+) {
+    let seen = std::rc::Rc::new(std::cell::Cell::new(None));
+    // The `+` button is gpui-component chrome and reads that crate's
+    // globals while it lays itself out, so a test app has to install them
+    // the way the app does at startup or the draw panics.
+    init_kit(cx);
+    let (view, cx) = cx.add_window_view({
+        let seen = seen.clone();
+        move |window, cx| {
+            let focus = cx.focus_handle();
+            focus.focus(window, cx);
+            let label = cx.entity_id();
+            Probe {
+                seen,
+                focus,
+                docked,
+                label,
+            }
+        }
+    });
+    cx.run_until_parked();
+
+    let button = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("the pane drew its {selector} button"));
+    cx.simulate_mouse_down(button.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(button.center(), MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(
+        seen.get(),
+        Some((expected, view.entity_id())),
+        "{selector} must ask the workspace to {expected} the pane it was drawn on"
+    );
+}
+
+/// A docked pane's ⇱ asks to float it.
+#[gpui::test]
+fn clicking_float_asks_to_float_the_pane(cx: &mut TestAppContext) {
+    clicking_a_title_button_dispatches(cx, "title-button-⇱", true, FLOAT);
+}
+
+/// A docked pane's × asks to close it.
+#[gpui::test]
+fn clicking_close_asks_to_close_the_pane(cx: &mut TestAppContext) {
+    clicking_a_title_button_dispatches(cx, "title-button-×", true, CLOSE);
+}
+
+/// A floating pane has no dock button: it goes back by being dragged, so
+/// its title bar carries only the ×.
+#[gpui::test]
+fn a_floating_pane_offers_only_close(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (_view, cx) = cx.add_window_view(|window, cx| {
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let label = cx.entity_id();
+        Probe {
+            seen: std::rc::Rc::new(std::cell::Cell::new(None)),
+            focus,
+            docked: false,
+            label,
+        }
+    });
+    cx.run_until_parked();
+
+    assert!(
+        cx.debug_bounds("title-button-×").is_some(),
+        "a floating pane can still be closed"
+    );
+    assert!(
+        cx.debug_bounds("title-button-⇲").is_none(),
+        "and has no button to dock it back — that is the drag's job"
+    );
+}
+
+// ---- opening a tab must not switch a group the user did not touch ----
+
+/// A stand-in pane: enough of a panel for the dock to register, name and
+/// focus, with a display name so a test can tell them apart.
+struct Stub {
+    name: &'static str,
+    focus: FocusHandle,
+}
+
+impl Stub {
+    fn new(name: &'static str, cx: &mut Context<Self>) -> Self {
+        Self {
+            name,
+            focus: cx.focus_handle(),
+        }
+    }
+}
+
+impl EventEmitter<PanelEvent> for Stub {}
+
+impl Focusable for Stub {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for Stub {
+    fn panel_name(&self) -> &'static str {
+        self.name
+    }
+}
+
+impl ComponentPanel for Stub {}
+
+impl Render for Stub {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.name)
+    }
+}
+
+/// A window root that just shows a dock — the smallest `Render` view that
+/// can host one, so a test can drive the real `DockArea` in a real window.
+struct DockHost {
+    dock: Entity<DockArea>,
+}
+
+impl Render for DockHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.dock.clone()
+    }
+}
+
+/// Which tab each group in the center tree is displaying, left to right.
+///
+/// Read straight out of the layout, because that is what the bug moved and
+/// it is invisible in the group that was used — only the untouched group
+/// shows it.
+fn displayed_tabs(dock: &DockArea, cx: &App) -> Vec<Option<&'static str>> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    tree.root().walk(&mut |node| {
+        if let PaneRef::Tabs { panels, active_ix } = node.kind() {
+            let active = panels
+                .get(active_ix)
+                .and_then(|panel| dock.panel(*panel))
+                .and_then(|view| view.view().downcast::<Stub>().ok())
+                .map(|stub| stub.read(cx).name);
+            groups.push(active);
+        }
+    });
+    groups
+}
+
+/// How many tabs each group holds, in tree order.
+///
+/// The measure a drop is judged by: a merge grows one group's count, and a
+/// split adds a group. Counting is insensitive to the pane kinds the tests
+/// use, unlike naming a group's panel.
+fn group_sizes(dock: &DockArea) -> Vec<usize> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut counts = Vec::new();
+    tree.root().walk(&mut |node| {
+        if let PaneRef::Tabs { panels, .. } = node.kind() {
+            counts.push(panels.len());
+        }
+    });
+    counts
+}
+
+/// The tab group whose first panel is the stub named `name`.
+///
+/// A drop's destination is a node, and a test has to name the one it means
+/// to check — the group holding the pane that was dropped on.
+fn group_of_named(dock: &DockArea, name: &'static str, cx: &App) -> Option<NodeId> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    let mut found = None;
+    tree.root().walk(&mut |node| {
+        if found.is_none()
+            && let PaneRef::Tabs { panels, .. } = node.kind()
+            && let Some(stub) = panels
+                .first()
+                .and_then(|panel| dock.panel(*panel))
+                .and_then(|view| view.view().downcast::<Stub>().ok())
+            && stub.read(cx).name == name
+        {
+            found = Some(node.id());
+        }
+    });
+    found
+}
+
+/// Adding a tab to one group leaves every other group on the tab it showed.
+///
+/// The regression this guards is invisible in the group that was used, and
+/// it needs that group to be showing something other than its *last* tab.
+/// `add_panel_view` inserts into the first group with `activate: true`
+/// before the panel is moved to where it was asked for; the move takes the
+/// panel back out but leaves the index where the insert put it, and only
+/// then does normalization clamp it. With one tab the clamp lands on the
+/// same tab and nothing shows; with two, the group the user was not touching
+/// flips to its second tab.
+#[gpui::test]
+fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("tab-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+    cx.run_until_parked();
+
+    // Left group: two tabs, showing the first. Right group: one tab.
+    let (_first, _second, right) = cx.update(|window, cx| {
+        let first = cx.new(|cx| Stub::new("first", cx));
+        let second = cx.new(|cx| Stub::new("second", cx));
+        let right = cx.new(|cx| Stub::new("right", cx));
+        let layout = DockLayout::h_split()
+            .child(
+                DockLayout::tabs()
+                    .panel_view(panel_handle(first.clone()), cx)
+                    .panel_view(panel_handle(second.clone()), cx),
+                None,
+            )
+            .child(
+                DockLayout::tabs().panel_view(panel_handle(right.clone()), cx),
+                None,
+            );
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        (first, second, right)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+        vec![Some("first"), Some("right")],
+        "each group starts on its own first tab"
+    );
+
+    // Add a tab to the *right* group, then look at the left one again.
+    cx.update(|window, cx| {
+        let right_group = dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(PanelId::from(right.entity_id())))
+            .expect("the right pane's group");
+        let third = cx.new(|cx| Stub::new("third", cx));
+        dock.update(cx, |dock, cx| {
+            insert_panel(
+                dock,
+                panel_handle(third),
+                Some(DropLanding {
+                    node: right_group,
+                    placement: None,
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+        vec![Some("first"), Some("third")],
+        "the group the tab was added to shows it, and the other keeps its own"
+    );
+}
+
+// ---- dropping a floating pane back into the dock ----
+
+/// A landing with no edge merges the pane into that group as a tab.
+///
+/// This is the plain case of dropping onto a pane that is already docked,
+/// and it must land in *that* group: the dock reports the node, and a merge
+/// that ignored it would fall back to the last group instead.
+#[gpui::test]
+fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("drop-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+    cx.run_until_parked();
+
+    // Two groups, so "the group the drop named" is distinguishable from
+    // "the last one".
+    cx.update(|window, cx| {
+        let left = cx.new(|cx| Stub::new("left", cx));
+        let right = cx.new(|cx| Stub::new("right", cx));
+        let layout = DockLayout::h_split()
+            .child(
+                DockLayout::tabs().panel_view(panel_handle(left.clone()), cx),
+                None,
+            )
+            .child(
+                DockLayout::tabs().panel_view(panel_handle(right.clone()), cx),
+                None,
+            );
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+    });
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        let left_group = group_of_named(dock.read(cx), "left", cx).expect("the left pane's group");
+
+        let dropped = cx.new(|cx| Stub::new("dropped", cx));
+        dock.update(cx, |dock, cx| {
+            insert_panel(
+                dock,
+                panel_handle(dropped),
+                Some(DropLanding {
+                    node: left_group,
+                    placement: None,
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    // The left group now holds two tabs and shows the pane that was dropped
+    // into it; the right group is untouched and no third group appeared.
+    assert_eq!(
+        cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+        vec![Some("dropped"), Some("right")],
+        "the drop is displayed in the group it landed on, and the other keeps its own"
+    );
+    let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
+    assert_eq!(
+        tab_counts,
+        vec![2, 1],
+        "the pane joined the named group rather than opening a new one"
+    );
+}
+
+/// A landing on an edge splits a *new* group off in that direction.
+#[gpui::test]
+fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("drop-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        let only = cx.new(|cx| Stub::new("only", cx));
+        let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+    });
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        let node = tab_groups(dock.read(cx))
+            .first()
+            .copied()
+            .expect("the only group");
+
+        let dropped = cx.new(|cx| Stub::new("dropped", cx));
+        dock.update(cx, |dock, cx| {
+            insert_panel(
+                dock,
+                panel_handle(dropped),
+                Some(DropLanding {
+                    node,
+                    placement: Some(Placement::Right),
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
+    assert_eq!(
+        tab_counts,
+        vec![1, 1],
+        "an edge drop makes a second group rather than another tab"
+    );
+}
+
+/// An edge drop elsewhere leaves the first group on the tab it showed.
+///
+/// The same stray activation `add_panel_view` makes for a new tab applies
+/// to a split too, so a drop onto the right group's edge must not flip the
+/// left group to its second tab.
+#[gpui::test]
+fn an_edge_drop_elsewhere_leaves_the_first_group_displayed(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("edge-drop-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        let first = cx.new(|cx| Stub::new("first", cx));
+        let second = cx.new(|cx| Stub::new("second", cx));
+        let right = cx.new(|cx| Stub::new("right", cx));
+        let layout = DockLayout::h_split()
+            .child(
+                DockLayout::tabs()
+                    .panel_view(panel_handle(first), cx)
+                    .panel_view(panel_handle(second), cx),
+                None,
+            )
+            .child(DockLayout::tabs().panel_view(panel_handle(right), cx), None);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+    });
+    cx.run_until_parked();
+
+    cx.update(|window, cx| {
+        let node = group_of_named(dock.read(cx), "right", cx).expect("the right group");
+        let dropped = cx.new(|cx| Stub::new("dropped", cx));
+        dock.update(cx, |dock, cx| {
+            insert_panel(
+                dock,
+                panel_handle(dropped),
+                Some(DropLanding {
+                    node,
+                    placement: Some(Placement::Bottom),
+                }),
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| displayed_tabs(dock.read(cx), cx)),
+        vec![Some("first"), Some("right"), Some("dropped")],
+        "the untouched group keeps its tab, and the drop gets a group of its own"
+    );
+}
+
+// ---- a floating pane is closed by dropping it from the floating list ----
+
+/// Closing a floating pane drops it, and does not go looking for it in the dock.
+///
+/// The pane was removed from the dock when it floated, so a close that only
+/// consults `dock.panel(id)` finds nothing and silently does nothing — the ×
+/// on a floating pane did not work at all. A docked pane is kept alongside so
+/// that the window survives the close and there is something left to assert.
+#[gpui::test]
+fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("float-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+    let (workspace, floating) = cx.update(|window, cx| {
+        let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        let workspace = cx.new(|_cx| Workspace {
+            palette: None,
+            saving: Saving::default(),
+            dock: dock.clone(),
+            primary_files: docked.downgrade(),
+            floating: vec![FloatingPanel {
+                handle: panel_handle(floating.clone()),
+                origin: gpui::Point::new(px(0.0), px(0.0)),
+                grab: None,
+            }],
+        });
+        window.refresh();
+        (workspace, floating.entity_id())
+    });
+    cx.run_until_parked();
+
+    // Precondition: one pane afloat over a dock that still holds the other.
+    cx.update(|_window, cx| {
+        assert_eq!(workspace.read(cx).floating.len(), 1);
+        assert!(
+            !workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .is_empty(DockPlacement::Center, cx),
+            "the docked pane must still be there for the window to live on"
+        );
+    });
+
+    // Close it the way the × button does.
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.remove_panel(floating, window, cx)
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| workspace.read(cx).floating.len()),
+        0,
+        "the × on a floating pane drops it from the floating list"
+    );
+    assert!(
+        !cx.update(|_window, cx| workspace
+            .read(cx)
+            .dock
+            .read(cx)
+            .is_empty(DockPlacement::Center, cx)),
+        "and the docked pane it floated over is untouched"
+    );
+}
+
+/// Floating the last docked pane leaves the window up.
+///
+/// The dock's own layout event fires with the dock empty, and a lifecycle
+/// rule that looks at the dock alone closes the window right there — before
+/// the panel was even pushed onto the floating list, so it took a pane the
+/// user had just popped out down with it.
+#[gpui::test]
+fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("float-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+    let workspace = cx.update(|window, cx| {
+        let only = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        cx.new(|_cx| Workspace {
+            palette: None,
+            saving: Saving::default(),
+            dock: dock.clone(),
+            primary_files: only.downgrade(),
+            floating: Vec::new(),
+        })
+    });
+    cx.run_until_parked();
+
+    // Float the only pane that is docked: the dock empties.
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let only = workspace.primary_files.entity_id();
+            workspace.float_panel(only, window, cx)
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| workspace.read(cx).floating.len()),
+        1,
+        "the pane floated, so the window must still be alive to draw it"
+    );
+    assert!(
+        cx.update(|_window, cx| workspace
+            .read(cx)
+            .dock
+            .read(cx)
+            .is_empty(DockPlacement::Center, cx)),
+        "and the dock is now empty, which is the state that used to close the window"
+    );
+}
+
+// ---- docking a floating pane where the drop named ----
+
+/// The whole gesture, driven through the real pointer.
+///
+/// Every other drop test hands `dock_panel` a landing that was decided for
+/// it, which is exactly the part a real drag has to get right: the title
+/// bar's payload has to reach the dock, the dock has to resolve a drop
+/// target under the pointer, and the release has to carry it back. So this
+/// one simulates the pointer — down on the floating title bar, moves across
+/// the dock, up over a group — and asserts the pane ends up in the dock.
+/// If the wiring is wrong the pane is still floating at the end.
+///
+/// Shift is held from the press on, because docking asks for it; the
+/// sibling test below covers the release that does not.
+#[gpui::test]
+fn dragging_a_floating_title_bar_docks_the_pane(cx: &mut TestAppContext) {
+    let (workspace, cx) = floating_over_dock(cx);
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let title = cx
+        .debug_bounds("floating-title")
+        .expect("the floating pane drew its title bar");
+    assert!(
+        title.size.width > px(100.0),
+        "the title bar spans the floating pane, not a collapsed strip: {title:?}"
+    );
+
+    // Drop into the left group — the one the docked pane fills — at a point
+    // well away from its edges so the landing is a merge, not a split.
+    let target = gpui::Point::new(px(180.0), viewport.height * 0.5);
+    let grab = gpui::Point::new(title.origin.x + px(60.0), title.origin.y + px(14.0));
+
+    drag_and_release(cx, grab, target, Modifiers::shift());
+
+    assert!(
+        cx.update(|_window, cx| workspace.read(cx).floating.is_empty()),
+        "releasing the drag over the dock put the pane back into it"
+    );
+    let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+    assert_eq!(
+        tab_counts,
+        vec![2, 1],
+        "and it merged into the group it was dropped on"
+    );
+}
+
+/// The same gesture with no Shift: the pane moves and stays afloat.
+///
+/// Docking is the deliberate act, so a plain release over the dock must
+/// leave the pane where it was put. The dock still reports the drop — the
+/// modifier decides what the workspace does with that report — and since
+/// the drop area is only shown for a Shift-held drag, nothing promised the
+/// pane would land at all.
+#[gpui::test]
+fn releasing_a_floating_drag_without_shift_leaves_it_floating(cx: &mut TestAppContext) {
+    let (workspace, cx) = floating_over_dock(cx);
+
+    let viewport = cx.update(|window, _| window.viewport_size());
+    let title = cx
+        .debug_bounds("floating-title")
+        .expect("the floating pane drew its title bar");
+    let target = gpui::Point::new(px(180.0), viewport.height * 0.5);
+    let grab = gpui::Point::new(title.origin.x + px(60.0), title.origin.y + px(14.0));
+
+    drag_and_release(cx, grab, target, Modifiers::none());
+
+    assert_eq!(
+        cx.update(|_window, cx| workspace.read(cx).floating.len()),
+        1,
+        "a release with no Shift is a move, not a dock"
+    );
+    let tab_counts = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+    assert_eq!(
+        tab_counts,
+        vec![1, 1],
+        "and the dock is untouched: neither group gained a tab"
+    );
+}
+
+/// A workspace with two docked groups and a floating pane over them.
+///
+/// Both drop tests want the same screen — a group to aim at, and a pane
+/// that a drag can carry — so the fixture is shared and each test supplies
+/// only the gesture and its assertion.
+fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    init_kit(cx);
+
+    let (workspace, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("drag-dock-test", window, cx);
+        let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        dock.update(cx, |dock, cx| {
+            let layout = DockLayout::h_split()
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx),
+                    Some(px(360.0)),
+                )
+                .child(
+                    DockLayout::tabs().panel_view(panel_handle(other.clone()), cx),
+                    None,
+                );
+            dock.set_center(layout, window, cx);
+        });
+        Workspace {
+            palette: None,
+            saving: Saving::default(),
+            dock,
+            primary_files: docked.downgrade(),
+            floating: vec![FloatingPanel {
+                handle: panel_handle(floating.clone()),
+                origin: gpui::Point::new(px(64.0), px(64.0)),
+                grab: None,
+            }],
+        }
+    });
+    // The subscription is the app's, so the drag has to travel the app's
+    // wiring; without this the test would report a failure the app lacks.
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.watch_dock(window, cx));
+    });
+    cx.run_until_parked();
+    (workspace, cx)
+}
+
+/// Press on `from`, drag across to `to`, release there, all with the same
+/// modifiers.
+///
+/// The moves are stepped because the drag starts on the second one: the
+/// first only records that the pointer left the press. The modifiers ride
+/// on every event, including the release — that is the one the drop reads.
+fn drag_and_release(
+    cx: &mut VisualTestContext,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    modifiers: Modifiers,
+) {
+    cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    for step in 1..=6 {
+        let t = step as f32 / 6.0;
+        let at = gpui::Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), modifiers);
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+    cx.run_until_parked();
+}
+
+/// A drop docks the pane it named, and leaves the floating list.
+///
+/// This is the last hop of the gesture: the dock's `DragDrop` has already
+/// been turned into a [`DropLanding`] by the time it gets here, and what is
+/// left to get wrong is which pane leaves the floating list and where it
+/// lands. A simulated pointer cannot reach this — the dock's drop event
+/// comes from hovering hitboxes a synthetic drag never crosses — so the
+/// landing is handed to `dock_panel` directly, which is the call the event
+/// handler makes.
+#[gpui::test]
+fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let (host, cx) = cx.add_window_view(|window, cx| {
+        let dock = dock_area("dock-panel-test", window, cx);
+        DockHost { dock }
+    });
+    let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
+
+    let (docked, floating) = cx.update(|window, cx| {
+        let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
+        let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
+        (docked, floating)
+    });
+    cx.run_until_parked();
+
+    let node = cx.update(|_window, cx| {
+        tab_groups(dock.read(cx))
+            .first()
+            .copied()
+            .expect("the docked pane's group")
+    });
+
+    let workspace = cx.update(|window, cx| {
+        let workspace = cx.new(|_cx| Workspace {
+            palette: None,
+            saving: Saving::default(),
+            dock: dock.clone(),
+            primary_files: docked.downgrade(),
+            floating: vec![FloatingPanel {
+                handle: panel_handle(floating.clone()),
+                origin: gpui::Point::new(px(0.0), px(0.0)),
+                grab: None,
+            }],
+        });
+        window.refresh();
+        workspace
+    });
+    cx.run_until_parked();
+
+    // A landing that names a pane which is not afloat is ignored: it must
+    // not quietly dock whichever pane happens to be there.
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.dock_panel(
+                gpui::EntityId::default(),
+                DropLanding {
+                    node,
+                    placement: None,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_window, cx| workspace.read(cx).floating.len()),
+        1,
+        "a drop naming a pane that is not floating leaves it floating"
+    );
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.dock_panel(
+                floating.entity_id(),
+                DropLanding {
+                    node,
+                    placement: None,
+                },
+                window,
+                cx,
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    assert!(
+        cx.update(|_window, cx| workspace.read(cx).floating.is_empty()),
+        "the docked pane left the floating list"
+    );
+    assert_eq!(
+        cx.update(|_window, cx| {
+            let dock = dock.read(cx);
+            tab_groups(dock)
+                .into_iter()
+                .filter_map(|node| active_panel_of(dock, node))
+                .collect::<Vec<_>>()
+        }),
+        vec![PanelId::from(floating.entity_id())],
+        "and it is now the group's displayed tab, merged in beside the docked pane"
+    );
+    let tab_counts = cx.update(|_window, cx| group_sizes(dock.read(cx)));
+    assert_eq!(
+        tab_counts,
+        vec![2],
+        "it merged into the named group rather than opening a new one"
+    );
+}
+
+// ---- selecting a terminal's text and copying it ----
+
+/// A terminal panel in its own window, showing `text`.
+///
+/// The child is `cat`, which waits quietly; the text is fed straight into
+/// the emulator, since the read loop that would carry real output is not
+/// started under the test scheduler.
+fn terminal_showing<'a>(
+    cx: &'a mut TestAppContext,
+    text: &'static [u8],
+) -> (Entity<TerminalPanel>, &'a mut VisualTestContext) {
+    init_kit(cx);
+    let (panel, cx) = cx.add_window_view(|window, cx| {
+        TerminalPanel::new("/bin/sh", &["-c".into(), "cat".into()], None, window, cx)
+            .expect("spawn cat")
+    });
+    cx.update(|_window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.pane.update(cx, |terminal, _| terminal.feed(text));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    (panel, cx)
+}
+
+/// The window point a fraction of the way into a cell of the first row.
+fn cell_point(
+    panel: &Entity<TerminalPanel>,
+    col: f32,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    cx.update(|_window, cx| {
+        let panel = panel.read(cx);
+        let area = panel.area.get().expect("the grid was laid out");
+        gpui::Point::new(
+            area.origin.x + panel.metrics.advance * col,
+            area.origin.y + panel.metrics.line_height * 0.5,
+        )
+    })
+}
+
+/// The whole gesture through the real pointer: a drag across a word, then
+/// Ctrl+Shift+C's action, puts exactly that word on the clipboard.
+///
+/// This is what covers the seam the emulator's own tests cannot: turning a
+/// window position into the right cell, the handlers being on the panel,
+/// and the copy action reaching the focused terminal.
+#[gpui::test]
+fn dragging_over_a_terminal_and_copying_puts_the_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let to = cell_point(&panel, 10.9, cx);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("world".to_string()),
+    );
+}
+
+/// With nothing selected, a copy leaves the clipboard as it was rather than
+/// emptying it.
+#[gpui::test]
+fn copying_with_nothing_selected_keeps_the_clipboard(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    cx.update(|_window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+    });
+
+    // A plain click: focuses the terminal, selects nothing.
+    let at = cell_point(&panel, 2.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("kept".to_string()),
+    );
+}
+
+// ---- reporting the mouse to a child that asked for it ----
+
+/// Normal mouse tracking with SGR reports, the way vim or htop asks.
+const TRACK_MOUSE: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+
+/// Wait for `needle` on the panel's screen, pumping the child's output by
+/// hand: the read loop is not running under the test scheduler.
+///
+/// The child is `cat` in a canonical-mode tty, so whatever reached it is
+/// echoed back — an escape shows as `^[` — which is the evidence that a
+/// report was really written to the child.
+fn wait_for_screen(
+    panel: &Entity<TerminalPanel>,
+    needle: &str,
+    cx: &mut VisualTestContext,
+) -> Result<String, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let text = cx.update(|_window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.pane.update(cx, |terminal, _| {
+                    terminal.pump();
+                    let screen = terminal.screen();
+                    let screen = screen.lock().expect("screen lock");
+                    (0..screen.rows)
+                        .map(|row| {
+                            screen
+                                .row(row)
+                                .iter()
+                                .map(|cell| cell.text_or_space())
+                                .collect::<String>()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            })
+        });
+        if text.contains(needle) {
+            return Ok(text);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+fn selected_text(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_window, cx| panel.read(cx).pane.read(cx).selected_text())
+}
+
+/// With the child tracking the mouse, a click goes to it as a press and a
+/// release, and selects nothing.
+#[gpui::test]
+fn a_click_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    // Column 3, row 1, as 1-based cells; `M` is the press, `m` the release.
+    let screen = wait_for_screen(&panel, "^[[<0;3;1M^[[<0;3;1m", cx)
+        .unwrap_or_else(|screen| panic!("the click never reached the child:\n{screen}"));
+    assert!(!screen.is_empty());
+    assert_eq!(
+        selected_text(&panel, cx),
+        None,
+        "a reported click selects nothing"
+    );
+}
+
+/// The wheel goes to a tracking child as button 4/5 presses, instead of
+/// scrolling the scrollback.
+#[gpui::test]
+fn the_wheel_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 0.5, cx);
+
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+
+    wait_for_screen(&panel, "^[[<64;1;1M", cx)
+        .unwrap_or_else(|screen| panic!("the wheel never reached the child:\n{screen}"));
+}
+
+/// Shift keeps the mouse for the terminal: a Shift-drag selects text even
+/// while the child tracks the mouse, and nothing is reported.
+#[gpui::test]
+fn shift_selects_in_spite_of_a_tracking_child(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"\x1b[?1000h\x1b[?1006hhello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let to = cell_point(&panel, 10.9, cx);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::shift());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::shift());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::shift());
+    cx.run_until_parked();
+
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+    assert!(
+        wait_for_screen(&panel, "^[[<", cx).is_err(),
+        "a Shift gesture is not reported to the child"
+    );
+}
+
+// ---- the terminal's context menu ----
+
+fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| panel.read(cx).focus.is_focused(window))
+}
+
+/// A right click opens the menu, and its items act on this terminal.
+///
+/// The menu's items have no selector to click, so it is driven the way a
+/// keyboard user would: it takes the focus when it opens, Up wraps to its
+/// last item, Select All, and Enter runs it — which can only select the
+/// terminal's text if the menu dispatched to the terminal it was opened on.
+#[gpui::test]
+fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !terminal_has_focus(&panel, cx),
+        "the menu opened and took the keyboard"
+    );
+
+    cx.simulate_keystrokes("up enter");
+    cx.run_until_parked();
+
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
+    assert!(
+        terminal_has_focus(&panel, cx),
+        "the keyboard goes back to the terminal once the menu is done"
+    );
+}
+
+/// While the child tracks the mouse the right button is its, so a right
+/// click is reported and no menu opens.
+#[gpui::test]
+fn a_right_click_goes_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+
+    // Button 2 is the right one.
+    wait_for_screen(&panel, "^[[<2;3;1M^[[<2;3;1m", cx)
+        .unwrap_or_else(|screen| panic!("the right click never reached the child:\n{screen}"));
+    assert!(terminal_has_focus(&panel, cx), "and no menu took the focus");
+}
+
+/// Select All's binding selects the whole terminal, and the selection is
+/// what a copy then takes.
+#[gpui::test]
+fn select_all_then_copy_copies_everything(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"first\r\nsecond");
+    // Focus the terminal, as a click on it does.
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(SelectAll);
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("first\nsecond".to_string()),
+    );
+}
+
+mod keymap {
+    //! The keymap's contexts, through real keystrokes: a binding fires in
+    //! the pane whose context it names, and nowhere else.
+
+    use super::*;
+    use termfiles_files::{Entry, Kind};
+
+    fn entry(name: &str) -> Entry {
+        Entry {
+            name: name.to_string(),
+            path: PathBuf::from("/").join(name),
+            kind: Kind::File,
+            len: 0,
+            ok: true,
+        }
+    }
+
+    /// A file pane, focused, listing `names` under `/`.
+    fn files_showing<'a>(
+        cx: &'a mut TestAppContext,
+        names: &[&str],
+    ) -> (Entity<FilesPanel>, &'a mut VisualTestContext) {
+        init_kit(cx);
+        let entries: Vec<Entry> = names.iter().map(|name| entry(name)).collect();
+        let (panel, cx) = cx.add_window_view(|window, cx| {
+            let panel = FilesPanel::new(PathBuf::from("/"), cx);
+            panel.pane.update(cx, |files, _| {
+                files.set_listing(&PathBuf::from("/"), Ok(entries))
+            });
+            panel.focus.focus(window, cx);
+            panel
+        });
+        cx.run_until_parked();
+        (panel, cx)
+    }
+
+    fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_window, cx| {
+            panel
+                .read(cx)
+                .pane
+                .read(cx)
+                .selected_entry()
+                .map(|entry| entry.name.clone())
+        })
+    }
+
+    /// The file pane's keys are bindings now, in its own context.
+    #[gpui::test]
+    fn the_arrow_keys_move_the_file_selection(cx: &mut TestAppContext) {
+        let (panel, cx) = files_showing(cx, &["a", "b", "c"]);
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("a"));
+
+        cx.simulate_keystrokes("down down");
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("c"));
+        cx.simulate_keystrokes("up");
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("b"));
+    }
+
+    /// Ctrl+Shift+C is bound in the terminal's context, and copies there.
+    #[gpui::test]
+    fn the_copy_chord_copies_in_a_terminal(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"hello world");
+        let from = cell_point(&panel, 6.1, cx);
+        let to = cell_point(&panel, 10.9, cx);
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("ctrl-shift-c");
+        assert_eq!(
+            cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+            Some("world".to_string()),
+        );
+    }
+
+    /// A key the file pane binds still reaches the program in a terminal:
+    /// the binding lives in the `Files` context, which a terminal is not in.
+    /// Home in a terminal is the program's own key, `ESC [ H`.
+    #[gpui::test]
+    fn a_file_pane_binding_does_not_take_a_terminal_key(cx: &mut TestAppContext) {
+        let (panel, cx) = terminal_showing(cx, b"");
+        let at = cell_point(&panel, 0.5, cx);
+        // Focus the terminal, as a click on it does.
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        wait_for_screen(&panel, "^[[H", cx)
+            .unwrap_or_else(|screen| panic!("Home never reached the program:\n{screen}"));
+    }
+}
+
+mod settings {
+    //! The settings reach the panes they describe.
+
+    use super::*;
+    use crate::keymap::Binding;
+    use crate::settings::{Settings, TerminalSettings};
+    use std::borrow::Cow;
+
+    /// Install `settings` the way startup does, before anything reads
+    /// them: the keymap is built from them too.
+    fn install(cx: &mut TestAppContext, settings: Settings) {
+        cx.update(|cx| cx.set_global(settings));
+    }
+
+    #[gpui::test]
+    fn a_terminal_starts_with_the_theme_and_the_font(cx: &mut TestAppContext) {
+        install(
+            cx,
+            Settings {
+                terminal: TerminalSettings {
+                    font_family: "Configured Mono".into(),
+                    ..TerminalSettings::default()
+                },
+                theme: Theme {
+                    background: 0x112233,
+                    foreground: 0x445566,
+                    ..Theme::default()
+                },
+                ..Settings::default()
+            },
+        );
+        let (panel, cx) = terminal_showing(cx, b"");
+        let (background, foreground, font) = cx.update(|_window, cx| {
+            let panel = panel.read(cx);
+            let screen = panel.pane.read(cx).screen();
+            let screen = screen.lock().expect("screen lock");
+            (
+                screen.background.to_hex(),
+                screen.foreground.to_hex(),
+                panel.style.font_family.to_string(),
+            )
+        });
+        assert_eq!((background, foreground), (0x112233, 0x445566));
+        assert_eq!(font, "Configured Mono");
+    }
+
+    #[gpui::test]
+    fn the_configured_shell_wins_over_shell(cx: &mut TestAppContext) {
+        install(
+            cx,
+            Settings {
+                terminal: TerminalSettings {
+                    shell: Some("/configured/shell".into()),
+                    ..TerminalSettings::default()
+                },
+                ..Settings::default()
+            },
+        );
+        assert_eq!(
+            cx.update(|cx| super::super::terminal::default_shell(cx)),
+            "/configured/shell"
+        );
+    }
+
+    /// A `[[keymap]]` row is bound like a built-in one.
+    #[gpui::test]
+    fn a_user_keymap_row_is_bound(cx: &mut TestAppContext) {
+        install(
+            cx,
+            Settings {
+                keymap: vec![Binding {
+                    keys: Cow::Borrowed("ctrl-shift-x"),
+                    action: Cow::Borrowed("terminal::SelectAll"),
+                    context: Cow::Borrowed("Terminal"),
+                }],
+                ..Settings::default()
+            },
+        );
+        let (panel, cx) = terminal_showing(cx, b"hello");
+        let at = cell_point(&panel, 0.5, cx);
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+
+        cx.simulate_keystrokes("ctrl-shift-x");
+        assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello"));
+    }
+}
+
+mod layouts {
+    //! A workspace built from a layout: the panes it names, where they go,
+    //! and how big.
+
+    use super::*;
+    use crate::layout::Layout;
+    use gpui_kit::component::dock::PaneRef;
+
+    /// A workspace built from `text`, and the viewport it was built in.
+    fn workspace_from<'a>(
+        cx: &'a mut TestAppContext,
+        text: &str,
+    ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
+        init_kit(cx);
+        let layout = Layout::parse(text).unwrap_or_else(|err| panic!("{err}"));
+        let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
+        let (workspace, cx) = cx.add_window_view({
+            let viewport = viewport.clone();
+            move |window, cx| {
+                let size = window.viewport_size();
+                viewport.set((f32::from(size.width), f32::from(size.height)));
+                Workspace::new(&layout.root, window, cx)
+            }
+        });
+        cx.run_until_parked();
+        (workspace, viewport.get(), cx)
+    }
+
+    /// Every split's child sizes in the tree, in pre-order.
+    fn split_sizes(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<Vec<Option<f32>>> {
+        cx.update(|_window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let mut found = Vec::new();
+            if let Some(tree) = dock.layout(DockPlacement::Center) {
+                tree.root().walk(&mut |node| {
+                    if let PaneRef::Split { sizes, .. } = node.kind() {
+                        found.push(sizes.iter().map(|size| size.map(f32::from)).collect());
+                    }
+                });
+            }
+            found
+        })
+    }
+
+    /// A nested split's percentage is a share of its own part, not of
+    /// the window: 50% of the 75% the root left it.
+    ///
+    /// The dock folds a split nested in the same direction into its
+    /// parent, so the tree ends up as one split of three — which is why
+    /// the percentages are resolved into pixels before the dock sees
+    /// them: by then the nesting they were relative to is gone.
+    #[gpui::test]
+    fn a_nested_percentage_is_a_share_of_its_parent(cx: &mut TestAppContext) {
+        let (workspace, (width, _), cx) = workspace_from(
+            cx,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { size = "25%", tabs = [{ files = { dir = "/" } }] },
+              { split = "horizontal", children = [
+                  { size = "50%", tabs = [{ files = { dir = "/" } }] },
+                  { tabs = [{ files = { dir = "/" } }] },
+              ] },
+            ]
+            "#,
+        );
+        let sizes = split_sizes(&workspace, cx);
+        assert_eq!(sizes.len(), 1, "the nested split folded into the root");
+        let close = |got: Option<f32>, want: f32| got.is_some_and(|got| (got - want).abs() < 0.5);
+        let [first, second, third] = sizes[0][..] else {
+            panic!("three children: {sizes:?}");
+        };
+        assert!(close(first, width * 0.25), "{sizes:?} in {width}px");
+        assert!(close(second, width * 0.75 * 0.5), "{sizes:?} in {width}px");
+        assert_eq!(third, None, "an unsized child takes what is left");
+        assert_eq!(
+            cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx))),
+            vec![1, 1, 1],
+            "three tab groups, one pane each"
+        );
+    }
+
+    /// A tab group holds every tab it lists, in order, and a file pane
+    /// opens in the directory the layout gave it.
+    #[gpui::test]
+    fn a_tab_group_holds_its_tabs_in_the_given_directories(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(
+            cx,
+            r#"
+            version = 1
+            [root]
+            tabs = [{ files = { dir = "/tmp" } }, { files = { dir = "/" } }]
+            "#,
+        );
+        assert_eq!(
+            cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx))),
+            vec![2]
+        );
+        let dir = cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .primary_files
+                .upgrade()
+                .map(|files| files.read(cx).cwd(cx))
+        });
+        assert_eq!(dir, Some(PathBuf::from("/tmp")), "the first file pane");
+    }
+
+    /// With a terminal in the layout, the keyboard starts on it.
+    #[gpui::test]
+    fn the_keyboard_starts_on_the_first_terminal(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(
+            cx,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ terminal = { dir = "/", shell = "/bin/cat" } }] },
+            ]
+            "#,
+        );
+        let focused_on_terminal = cx.update(|window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let tree = dock.layout(DockPlacement::Center).expect("a center tree");
+            let mut terminal_focused = false;
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, .. } = node.kind() {
+                    for panel in panels {
+                        if let Some(view) = dock.panel(*panel)
+                            && let Ok(terminal) = view.view().downcast::<TerminalPanel>()
+                        {
+                            terminal_focused |= terminal.read(cx).focus.is_focused(window);
+                        }
+                    }
+                }
+            });
+            terminal_focused
+        });
+        assert!(focused_on_terminal);
+    }
+}
+
+mod palette {
+    //! The command palette, driven by its keys: what it offers where, and
+    //! that a command runs on the pane it was asked for from.
+
+    use super::*;
+    use crate::layout::{self, Layout};
+    use gpui_kit::component::dock::PaneRef;
+    use std::path::Path;
+
+    /// A workspace of a file pane beside a terminal showing `text`, and
+    /// the two panes.
+    ///
+    /// The terminal runs `cat`, which prints nothing unless given input: a
+    /// shell's prompt would arrive from the pty's reader thread at any
+    /// moment, which the test scheduler refuses as nondeterminism.
+    fn workspace_with_text<'a>(
+        cx: &'a mut TestAppContext,
+        text: &'static [u8],
+    ) -> (
+        Entity<Workspace>,
+        Entity<FilesPanel>,
+        Entity<TerminalPanel>,
+        &'a mut VisualTestContext,
+    ) {
+        init_kit(cx);
+        let layout = Layout::parse(
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ terminal = { dir = "/", shell = "/bin/cat" } }] },
+            ]
+            "#,
+        )
+        .unwrap();
+        let (workspace, cx) =
+            cx.add_window_view(move |window, cx| Workspace::new(&layout.root, window, cx));
+        cx.run_until_parked();
+        let (files, terminal) = cx.update(|_window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let tree = dock.layout(DockPlacement::Center).expect("a center tree");
+            let (mut files, mut terminal) = (None, None);
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, .. } = node.kind() {
+                    for panel in panels {
+                        let view = dock.panel(*panel).expect("a docked panel").view();
+                        if let Ok(found) = view.clone().downcast::<FilesPanel>() {
+                            files = Some(found);
+                        } else if let Ok(found) = view.downcast::<TerminalPanel>() {
+                            terminal = Some(found);
+                        }
+                    }
+                }
+            });
+            (files.expect("a file pane"), terminal.expect("a terminal"))
+        });
+        cx.update(|_window, cx| {
+            terminal.update(cx, |terminal, cx| {
+                terminal.pane.update(cx, |pane, _| pane.feed(text));
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        (workspace, files, terminal, cx)
+    }
+
+    fn offered(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .palette
+                .as_ref()
+                .map(|palette| palette.titles(cx))
+        })
+    }
+
+    /// From a terminal, the palette offers the terminal's commands and
+    /// the window's, and not a file pane's.
+    #[gpui::test]
+    fn the_palette_offers_what_works_where_the_keyboard_is(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        cx.simulate_keystrokes("ctrl-shift-p");
+        let titles = offered(&workspace, cx).expect("the palette opened");
+        assert!(
+            titles.iter().any(|title| title == "Terminal: Copy"),
+            "{titles:?}"
+        );
+        assert!(
+            titles
+                .iter()
+                .any(|title| title == "Workspace: New Terminal"),
+            "{titles:?}"
+        );
+        assert!(
+            !titles.iter().any(|title| title.starts_with("Files:")),
+            "a file pane's commands mean nothing in a terminal: {titles:?}"
+        );
+        assert!(
+            !titles.iter().any(|title| title.contains("Command Palette")),
+            "the palette does not list itself: {titles:?}"
+        );
+    }
+
+    /// From a file pane, it is the file pane's commands instead.
+    #[gpui::test]
+    fn from_a_file_pane_it_offers_the_file_panes_commands(cx: &mut TestAppContext) {
+        let (workspace, files, _terminal, cx) = workspace_with_text(cx, b"");
+        cx.update(|window, cx| files.read(cx).focus.clone().focus(window, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-shift-p");
+        let titles = offered(&workspace, cx).expect("the palette opened");
+        assert!(
+            titles.iter().any(|title| title == "Files: Open"),
+            "{titles:?}"
+        );
+        assert!(
+            !titles.iter().any(|title| title.starts_with("Terminal:")),
+            "{titles:?}"
+        );
+    }
+
+    /// A command chosen by typing and Enter runs on the terminal the
+    /// palette was opened from — not on the palette, which is where the
+    /// keyboard was when Enter was pressed.
+    #[gpui::test]
+    fn a_chosen_command_runs_on_the_pane_it_was_asked_from(cx: &mut TestAppContext) {
+        let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input("Select All");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        assert_eq!(
+            offered(&workspace, cx),
+            None,
+            "running a command closes the palette"
+        );
+        // Everything is selected, the text fed in among it.
+        let selected = cx.update(|_window, cx| terminal.read(cx).pane.read(cx).selected_text());
+        assert!(
+            selected
+                .as_deref()
+                .is_some_and(|text| text.contains("hello")),
+            "Select All ran on the terminal: {selected:?}"
+        );
+        assert!(
+            cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)),
+            "and the keyboard is back on the terminal"
+        );
+    }
+
+    /// Escape closes it and gives the keyboard back.
+    #[gpui::test]
+    fn escape_closes_the_palette(cx: &mut TestAppContext) {
+        let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"");
+        cx.simulate_keystrokes("ctrl-shift-p");
+        assert!(offered(&workspace, cx).is_some());
+        assert!(!cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)));
+
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert_eq!(offered(&workspace, cx), None);
+        assert!(cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)));
+    }
+
+    // ---- saving the layout ----
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("termfiles-save-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    /// Point the workspace's saving at `dir`, as though it started from
+    /// `source`.
+    fn save_into(
+        workspace: &Entity<Workspace>,
+        source: layout::Source,
+        dir: &Path,
+        cx: &mut VisualTestContext,
+    ) {
+        let dir = dir.to_owned();
+        cx.update(|_window, cx| {
+            workspace.update(cx, |workspace, _| {
+                workspace.saving.source = Some(source);
+                workspace.saving.layouts_dir = Some(dir);
+            })
+        });
+    }
+
+    fn run_command(title: &str, cx: &mut VisualTestContext) {
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.simulate_input(title);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    }
+
+    fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .saving
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.to_string())
+        })
+    }
+
+    /// "Save Layout As" asks for a name in the palette, and saves what is
+    /// on screen under it: the split, its share, each pane and where it is.
+    #[gpui::test]
+    fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        let dir = scratch_dir("save-as");
+        let source = layout::Source {
+            path: None,
+            text: "version = 1\napp-id = \"kept\"\n[root]\ntabs = [{ files = {} }]\n".into(),
+        };
+        save_into(&workspace, source, &dir, cx);
+
+        run_command("Save Layout As", cx);
+        assert!(
+            offered(&workspace, cx).is_some_and(|rows| rows.is_empty()),
+            "the palette now asks for a name, and nothing is typed yet"
+        );
+        cx.simulate_input("mine");
+        cx.run_until_parked();
+        assert_eq!(
+            offered(&workspace, cx),
+            Some(vec!["Save as “mine”".to_string()])
+        );
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+
+        assert_eq!(offered(&workspace, cx), None, "saving closes the palette");
+        let text = std::fs::read_to_string(dir.join("mine.toml")).expect("the layout was saved");
+        let saved = Layout::parse(&text).unwrap();
+        assert_eq!(
+            saved.app_id, "kept",
+            "the rest of the layout it started from is kept"
+        );
+        let layout::Node::Split { axis, children } = saved.root else {
+            panic!("a split, as on screen:\n{text}");
+        };
+        assert_eq!(axis, layout::Axis::Horizontal);
+        assert!(
+            matches!(children[0].0, Some(layout::Length::Percent(_))),
+            "the first pane's share is saved:\n{text}"
+        );
+        assert_eq!(children[1].0, None, "the last takes the rest");
+        assert_eq!(
+            children[0].1,
+            layout::Node::Tabs(vec![layout::Tab::Files { dir: "/".into() }])
+        );
+        assert_eq!(
+            children[1].1,
+            layout::Node::Tabs(vec![layout::Tab::Terminal {
+                dir: "/".into(),
+                shell: Some("/bin/cat".into()),
+            }])
+        );
+        assert!(
+            notice(&workspace, cx).is_some_and(|text| text.starts_with("Saved")),
+            "the save says so"
+        );
+    }
+
+    /// An existing layout is offered to replace, and the name typed
+    /// exactly comes first.
+    #[gpui::test]
+    fn save_layout_as_offers_the_layouts_there_are(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        let dir = scratch_dir("offers");
+        for name in ["terminal", "files", "term"] {
+            std::fs::write(dir.join(format!("{name}.toml")), "").unwrap();
+        }
+        let source = layout::Source {
+            path: None,
+            text: layout::BUILTIN.into(),
+        };
+        save_into(&workspace, source, &dir, cx);
+
+        run_command("Save Layout As", cx);
+        cx.simulate_input("term");
+        cx.run_until_parked();
+        assert_eq!(
+            offered(&workspace, cx),
+            Some(vec![
+                "Replace “term”".to_string(),
+                "Replace “terminal”".to_string()
+            ])
+        );
+    }
+
+    /// "Save Layout" writes over the file the window started from, and
+    /// keeps the rest of that file. (That a terminal is saved where its
+    /// shell has `cd`-ed to is the pty's `cwd`, tested in the terminal
+    /// crate: the shell here is a silent `cat`, which cannot move.)
+    #[gpui::test]
+    fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        let dir = scratch_dir("save");
+        let path = dir.join("mine.toml");
+        let text = "# mine\nversion = 1\n[root]\ntabs = [{ files = {} }]\n";
+        std::fs::write(&path, text).unwrap();
+        let source = layout::Source {
+            path: Some(path.clone()),
+            text: text.into(),
+        };
+        save_into(&workspace, source, &dir, cx);
+
+        run_command("Save Layout", cx);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.starts_with("# mine\n"),
+            "the file's own text is kept:\n{text}"
+        );
+        let saved = Layout::parse(&text).unwrap();
+        let layout::Node::Split { children, .. } = saved.root else {
+            panic!("a split:\n{text}");
+        };
+        assert_eq!(
+            children[1].1,
+            layout::Node::Tabs(vec![layout::Tab::Terminal {
+                dir: "/".into(),
+                shell: Some("/bin/cat".into()),
+            }]),
+            "the terminal is saved where it is"
+        );
+    }
+
+    // ---- termfiles msg ----
+
+    fn message(
+        workspace: &Entity<Workspace>,
+        words: &[&str],
+        cx: &mut VisualTestContext,
+    ) -> Result<String, String> {
+        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        let reply = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_message(&words, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        reply
+    }
+
+    fn files_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+        cx.update(|_window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let mut count = 0;
+            dock.layout(DockPlacement::Center)
+                .expect("a center tree")
+                .root()
+                .walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind() {
+                        count += panels
+                            .iter()
+                            .filter(|panel| {
+                                dock.panel(**panel).is_some_and(|view| {
+                                    view.view().downcast::<FilesPanel>().is_ok()
+                                })
+                            })
+                            .count();
+                    }
+                });
+            count
+        })
+    }
+
+    /// `action` runs an action as its key would, from where the keyboard is.
+    #[gpui::test]
+    fn a_message_runs_an_action(cx: &mut TestAppContext) {
+        let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
+        assert_eq!(files_count(&workspace, cx), 1);
+        assert_eq!(
+            message(&workspace, &["action", "workspace::NewFiles"], cx),
+            Ok(String::new())
+        );
+        assert_eq!(files_count(&workspace, cx), 2, "a file pane was opened");
+
+        // Back on the first terminal, a terminal's action acts on it.
+        cx.update(|window, cx| terminal.read(cx).focus.clone().focus(window, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            message(&workspace, &["action", "terminal::SelectAll"], cx),
+            Ok(String::new())
+        );
+        assert!(
+            cx.update(|_window, cx| terminal.read(cx).pane.read(cx).has_selection()),
+            "Select All ran on the terminal with the keyboard"
+        );
+    }
+
+    #[gpui::test]
+    fn a_message_that_cannot_run_is_refused(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        let error = |words: &[&str], cx: &mut VisualTestContext| {
+            message(&workspace, words, cx).expect_err("refused")
+        };
+        assert!(error(&["action", "workspace::Nope"], cx).contains("no action"));
+        assert!(
+            error(&["action", "files::Open"], cx).contains("nothing where the keyboard is"),
+            "a file pane's action, while a terminal has the keyboard"
+        );
+        assert!(
+            error(&["action", "workspace::ClosePanel"], cx).contains("no action"),
+            "an action that needs a pane named cannot be sent"
+        );
+        assert!(error(&["dance"], cx).contains("unknown message"));
+    }
+
+    /// `save-layout` saves, and says where.
+    #[gpui::test]
+    fn a_message_saves_the_layout(cx: &mut TestAppContext) {
+        let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+        let dir = scratch_dir("msg-save");
+        let source = layout::Source {
+            path: None,
+            text: layout::BUILTIN.into(),
+        };
+        save_into(&workspace, source, &dir, cx);
+        let reply = message(&workspace, &["save-layout", "from-msg"], cx).unwrap();
+        assert!(reply.contains("from-msg.toml"), "{reply}");
+        assert!(dir.join("from-msg.toml").is_file());
+        assert!(message(&workspace, &["save-layout", "../out"], cx).is_err());
+    }
+}

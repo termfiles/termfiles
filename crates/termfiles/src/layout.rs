@@ -376,7 +376,7 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
 }
 
 /// A tab's directory: `~` expanded, home when left out.
-fn dir(raw: Option<String>) -> PathBuf {
+fn tab_dir(raw: Option<String>) -> PathBuf {
     match raw {
         Some(dir) => expand_user_path(&dir),
         None => home_dir().unwrap_or_else(|| PathBuf::from("/")),
@@ -386,10 +386,10 @@ fn dir(raw: Option<String>) -> PathBuf {
 fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
     match (raw.files, raw.terminal) {
         (Some(files), None) => Ok(Tab::Files {
-            dir: dir(files.dir),
+            dir: tab_dir(files.dir),
         }),
         (None, Some(terminal)) => Ok(Tab::Terminal {
-            dir: dir(terminal.dir),
+            dir: tab_dir(terminal.dir),
             shell: terminal.shell,
         }),
         (None, None) => Err(format!(
@@ -404,7 +404,7 @@ fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
 // ---- finding layouts ----
 
 /// Where layouts live: `$XDG_CONFIG_HOME/termfiles/layouts`.
-pub fn dir_path() -> Option<PathBuf> {
+pub fn layouts_dir() -> Option<PathBuf> {
     settings::config_dir().map(|dir| dir.join("layouts"))
 }
 
@@ -503,7 +503,7 @@ pub struct Source {
 }
 
 /// The file a layout named `name` is saved to, in `dir`.
-pub fn named_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
+pub fn path_for_name(dir: &Path, name: &str) -> Result<PathBuf, String> {
     check_name(name)?;
     Ok(dir.join(format!("{name}.toml")))
 }
@@ -513,7 +513,7 @@ pub fn named_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
 ///
 /// The result is read back before it is handed out, so a save can never
 /// write a file that would refuse to start.
-pub fn with_root(base: &str, root: &Node) -> Result<String, String> {
+pub fn replace_root(base: &str, root: &Node) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = base
         .parse()
         .map_err(|err: toml_edit::TomlError| err.to_string())?;
@@ -612,13 +612,13 @@ fn axis_value(axis: Axis) -> &'static str {
 
 fn length_value(length: Length) -> String {
     match length {
-        Length::Pixels(pixels) => number(pixels),
-        Length::Percent(percent) => format!("\"{}%\"", number(percent)),
+        Length::Pixels(pixels) => format_number(pixels),
+        Length::Percent(percent) => format!("\"{}%\"", format_number(percent)),
     }
 }
 
 /// A number with no more than one decimal, and none when it is whole.
-fn number(value: f32) -> String {
+fn format_number(value: f32) -> String {
     let rounded = (value * 10.0).round() / 10.0;
     if rounded.fract() == 0.0 {
         format!("{}", rounded as i64)
@@ -967,7 +967,7 @@ mod tests {
 
     // ---- saving ----
 
-    use super::{named_path, with_root, write};
+    use super::{path_for_name, replace_root, write};
 
     fn nested_root() -> Node {
         let home = termfiles_files::home_dir().unwrap();
@@ -1007,14 +1007,14 @@ mod tests {
     /// What is saved reads back as the same arrangement.
     #[test]
     fn a_saved_root_reads_back_the_same() {
-        let text = with_root(BUILTIN, &nested_root()).unwrap();
+        let text = replace_root(BUILTIN, &nested_root()).unwrap();
         assert_eq!(parse(&text).root, nested_root(), "saved as:\n{text}");
         assert!(
             text.contains("dir = \"~/src\""),
             "a directory under home is spelled with `~`:\n{text}"
         );
         let single = Node::Tabs(vec![Tab::Files { dir: "/".into() }]);
-        assert_eq!(parse(&with_root(BUILTIN, &single).unwrap()).root, single);
+        assert_eq!(parse(&replace_root(BUILTIN, &single).unwrap()).root, single);
     }
 
     /// Only `[root]` is rewritten: the rest of the file, comments included,
@@ -1022,7 +1022,7 @@ mod tests {
     #[test]
     fn saving_keeps_the_rest_of_the_file() {
         let base = "# my dropdown\nversion = 1\napp-id = \"drop\" # its own app\n\n[root]\n# old arrangement\ntabs = [{ files = {} }]\n\n[window.layer-shell]\nlayer = \"overlay\"\n";
-        let text = with_root(base, &nested_root()).unwrap();
+        let text = replace_root(base, &nested_root()).unwrap();
         let layout = parse(&text);
         assert_eq!(layout.app_id, "drop");
         assert!(layout.layer_shell.is_some());
@@ -1035,8 +1035,8 @@ mod tests {
     #[test]
     fn a_layout_is_saved_by_name_and_replaced_whole() {
         let dir = scratch_dir("save");
-        assert!(named_path(&dir, "../escape").is_err());
-        let path = named_path(&dir.join("layouts"), "mine").unwrap();
+        assert!(path_for_name(&dir, "../escape").is_err());
+        let path = path_for_name(&dir.join("layouts"), "mine").unwrap();
         write(&path, "version = 1\n[root]\ntabs = [{ files = {} }]\n").unwrap();
         write(
             &path,
