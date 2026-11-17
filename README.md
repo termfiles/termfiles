@@ -341,3 +341,68 @@ message is one line of JSON, a list of strings (`["action",
   only you can open, and nothing checks beyond that.
 - **A socket left by a crash stays until the next `msg`**, which removes the
   ones nobody answers on.
+
+### Because of a library
+
+What a dependency imposes, or what termfiles works around in it, with the
+version it was found in. When one of these crates is updated, check its entry:
+the limit may be gone, and the workaround with it.
+
+**gpui-kit 0.7.1** (its dock lives in gpui-base 0.7.2)
+
+- **The dock does not keep proportions when a group goes.** A group that
+  loses its last pane leaves its slot to nobody, and the survivors are
+  rescaled to fill; a move that dissolves a split can leave the row's sizes
+  adding up to less than the window. termfiles measures the slots before
+  each close, float and drop and sets them right afterwards
+  (`crates/termfiles/src/panels/shares.rs`). Since the dock reports a tab
+  drop only once it has moved the pane, the measuring happens on the mouse
+  release (`Workspace::measure_before_drop`), and which neighbour a new group
+  was split off has to be guessed. If the dock handed a vacated slot to a
+  neighbour itself, all of that could go.
+- **Adding a panel always lands it in the first tab group**, and shows it
+  there. `insert_panel` (`panels/workspace.rs`) adds it and then moves it,
+  and puts back the tab the first group was showing. An insert that takes a
+  target would make that one call.
+- **Splits in the same direction merge** (see Layouts above): the dock
+  flattens them whenever it tidies its tree.
+- **A simulated pointer cannot drop onto the dock** in tests, because the
+  drop handlers only fire on hitboxes a synthetic drag never hovers. Tests
+  call the dock's move, or `Workspace::dock_panel`, directly; the real
+  release path (`measure_before_drop`) has no test.
+
+**gpui-component 0.7.2**
+
+- **A context menu opens on the right button's press**, before the element
+  it wraps sees the click, so it cannot be cancelled per click. That is why
+  a terminal tracking the mouse gets no menu at all (see Terminal above).
+
+**gpui-pre 0.3.8**
+
+- **A window cannot be hidden and shown again** (see Layouts above).
+- **The test scheduler rejects wake-ups from other threads.** A real shell's
+  output arrives on the pty's reader thread, so the workspace tests run a
+  silent `cat` instead; a shell's output is covered only by
+  `termfiles-terminal`'s own tests.
+
+**libghostty-vt 0.2.2**
+
+- **XTSHIFTESCAPE is not exposed**, so Shift+click never reaches the program
+  (see Terminal above).
+- **Its `RustPngDecoder` cannot be constructed** (no `new`, a private field),
+  so termfiles has its own PNG decoder for Kitty graphics
+  (`crates/termfiles-terminal/src/png.rs`).
+- **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
+  they arrived in**, not as RGBA, so `render_image`
+  (`crates/termfiles-terminal/src/view.rs`) converts each format itself.
+- **libghostty-vt-sys builds the Zig code from cargo's `DEBUG`**, not from
+  `opt-level`, and a debug build of it parses output some 700 times slower.
+  The workspace `Cargo.toml` turns debug info off for that crate so it builds
+  optimized, and `the_emulator_is_built_optimized` checks it.
+
+**portable-pty 0.9.0**
+
+- **`Child::kill` does not reap the child**: it sends SIGHUP, polls for up
+  to ~200 ms on the calling thread, sends SIGKILL, and never waits. A closed
+  pane's shell is reaped on a thread of its own instead (the `Drop` of
+  `Pty`, `crates/termfiles-terminal/src/pty.rs`).

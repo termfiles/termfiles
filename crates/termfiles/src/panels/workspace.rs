@@ -29,6 +29,7 @@ use crate::settings::Settings;
 use super::chrome::{dock_area, floating_title_suffix};
 use super::files::FilesPanel;
 use super::saving::Saving;
+use super::shares::Shares;
 use super::terminal::{TerminalExited, TerminalPanel, default_shell};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
@@ -94,6 +95,9 @@ pub struct Workspace {
     /// The command palette, while it is open.
     pub(super) palette: Option<Palette>,
     pub(super) saving: Saving,
+    /// The slots as drawn when a drag was released, until the dock has acted
+    /// on the drop. See [`Self::measure_before_drop`].
+    pub(super) before_drop: Option<Shares>,
 }
 
 impl Workspace {
@@ -132,6 +136,7 @@ impl Workspace {
                 .map(|files| files.downgrade())
                 .unwrap_or_else(WeakEntity::new_invalid),
             floating: Vec::new(),
+            before_drop: None,
         };
         workspace.watch_dock(window, cx);
         workspace
@@ -324,6 +329,25 @@ impl Workspace {
             .find(|floating| floating.id() == panel)
     }
 
+    /// Measure the slots as a drag is released, before the dock acts on it.
+    ///
+    /// A tab dragged within the dock is moved by the dock alone, which tells
+    /// the workspace only afterwards, with a layout event; that event is where
+    /// the slots are set right (see [`Shares`]). This runs in the
+    /// capture phase, ahead of the drop handlers. A release the dock ignores
+    /// sends no event, so the measurement is dropped at the next frame rather
+    /// than applied to some later, unrelated edit.
+    fn measure_before_drop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !cx.has_active_drag() {
+            return;
+        }
+        self.before_drop = Some(Shares::measure(self.dock.read(cx), cx));
+        let workspace = cx.weak_entity();
+        window.on_next_frame(move |_window, cx| {
+            let _ = workspace.update(cx, |workspace, _cx| workspace.before_drop = None);
+        });
+    }
+
     /// Close one panel, docked or floating.
     ///
     /// A floating panel is not in the dock at all; dropping it from the list is
@@ -417,6 +441,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(event, DockEvent::LayoutChanged)
+            && let Some(before) = self.before_drop.take()
+        {
+            self.dock
+                .update(cx, |dock, cx| before.restore(dock, window, cx));
+        }
         if let DockEvent::DragDrop { item, target } = event
             && let Some(drag) = item.value().downcast_ref::<FloatingDrag>()
             && window.modifiers().shift
@@ -436,6 +466,9 @@ impl Workspace {
 /// The dock removes by concrete entity type, so the view is cast to the two
 /// kinds this app docks. The dock tells the panel it was removed; whoever
 /// keeps the returned handle decides whether the panel lives on.
+///
+/// When the panel was the last one in its group, the group goes too, and its
+/// space goes to its neighbour (see [`Shares`]).
 fn remove_from_dock(
     dock: &mut DockArea,
     panel: EntityId,
@@ -443,6 +476,7 @@ fn remove_from_dock(
     cx: &mut Context<DockArea>,
 ) -> Option<Arc<dyn BasePanelView>> {
     let handle = dock.panel(PanelId::from(panel))?.clone();
+    let before = Shares::measure(dock, cx);
     let view = handle.view();
     if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
         dock.remove_panel(terminal, window, cx);
@@ -451,6 +485,7 @@ fn remove_from_dock(
     } else {
         return None;
     }
+    before.restore(dock, window, cx);
     Some(handle)
 }
 
@@ -669,6 +704,9 @@ impl Render for Workspace {
         div()
             .key_context(context::WORKSPACE)
             .size_full()
+            .capture_any_mouse_up(cx.listener(|workspace, _: &MouseUpEvent, window, cx| {
+                workspace.measure_before_drop(window, cx);
+            }))
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
                     workspace.toggle_palette(window, cx);

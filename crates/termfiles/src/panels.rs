@@ -24,10 +24,11 @@
 //!
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
 //! two panels, [`chrome`] the dock's look and the panels' title-bar controls,
-//! [`workspace`] the window holding them, and [`saving`] turning what is on
-//! screen back into a layout. Everything here is the window's business, so
-//! the parts share their internals freely (`pub(super)`), each importing from
-//! the part an item lives in.
+//! [`workspace`] the window holding them, [`shares`] keeping its proportions
+//! when a group goes, and [`saving`] turning what is on screen back into a
+//! layout. Everything here is the window's business, so the parts share
+//! their internals freely (`pub(super)`), each importing from the part an item
+//! lives in.
 //!
 //! [`TerminalPane`]: termfiles_terminal::pane::TerminalPane
 //! [`FilesPane`]: termfiles_files::FilesPane
@@ -38,6 +39,7 @@
 mod chrome;
 mod files;
 mod saving;
+mod shares;
 mod terminal;
 mod workspace;
 

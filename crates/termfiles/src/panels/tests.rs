@@ -4,6 +4,7 @@ use super::chrome::{
 };
 use super::files::FilesPanel;
 use super::saving::Saving;
+use super::shares::Shares;
 use super::terminal::{TerminalPanel, grid_for, shell_label};
 use super::workspace::{
     DropLanding, FloatingPanel, Workspace, active_panel_of, insert_panel, tab_groups,
@@ -18,8 +19,8 @@ use gpui::{
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    BasePanel, DockArea, DockLayout, DockPlacement, NodeId, PaneRef, Panel as ComponentPanel,
-    PanelEvent, PanelId, panel_handle,
+    BasePanel, DockArea, DockLayout, DockPlacement, InsertTarget, NodeId, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
 };
 use std::path::PathBuf;
 use termfiles_terminal::metrics::CellMetrics;
@@ -639,6 +640,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
                 origin: gpui::Point::new(px(0.0), px(0.0)),
                 grab: None,
             }],
+            before_drop: None,
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -706,6 +708,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             dock: dock.clone(),
             primary_files: only.downgrade(),
             floating: Vec::new(),
+            before_drop: None,
         })
     });
     cx.run_until_parked();
@@ -848,6 +851,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
                 origin: gpui::Point::new(px(64.0), px(64.0)),
                 grab: None,
             }],
+            before_drop: None,
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -928,6 +932,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
                 origin: gpui::Point::new(px(0.0), px(0.0)),
                 grab: None,
             }],
+            before_drop: None,
         });
         window.refresh();
         workspace
@@ -1601,6 +1606,303 @@ mod layouts {
             terminal_focused
         });
         assert!(focused_on_terminal);
+    }
+
+    /// The root split's slots as drawn, each as a share of the window's
+    /// width in percent.
+    fn drawn_shares(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<f32> {
+        cx.update(|window, cx| {
+            let width = f32::from(window.viewport_size().width);
+            match workspace.read(cx).dock.read(cx).dump(cx).center.info {
+                gpui_kit::component::dock::PanelInfo::Stack { sizes, .. } => sizes
+                    .iter()
+                    .map(|size| f32::from(*size) / width * 100.0)
+                    .collect(),
+                _ => Vec::new(),
+            }
+        })
+    }
+
+    /// The first panel of each tab group, left to right.
+    fn group_panels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<EntityId> {
+        cx.update(|_window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            tab_groups(dock)
+                .into_iter()
+                .filter_map(|group| active_panel_of(dock, group))
+                .filter_map(|panel| Some(dock.panel(panel)?.view().entity_id()))
+                .collect()
+        })
+    }
+
+    fn close(workspace: &Entity<Workspace>, panel: EntityId, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(panel, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn assert_shares(got: &[f32], want: &[f32]) {
+        assert!(
+            got.len() == want.len()
+                && got
+                    .iter()
+                    .zip(want)
+                    .all(|(got, want)| (got - want).abs() < 0.5),
+            "drawn at {got:?}%, wanted {want:?}%"
+        );
+    }
+
+    /// Three file panes at 10%, 30% and the rest.
+    const THREE: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { size = "10%", tabs = [{ files = { dir = "/" } }] },
+          { size = "30%", tabs = [{ files = { dir = "/" } }] },
+          { tabs = [{ files = { dir = "/" } }] },
+        ]
+    "#;
+
+    /// A closed group's space goes to the group just before it, and the
+    /// others stay as they were.
+    #[gpui::test]
+    fn a_closed_group_gives_its_space_to_the_one_before(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 30.0, 60.0]);
+        let panels = group_panels(&workspace, cx);
+        close(&workspace, panels[1], cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[40.0, 60.0]);
+    }
+
+    #[gpui::test]
+    fn a_closed_last_group_gives_its_space_to_the_one_before(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        close(&workspace, panels[2], cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 90.0]);
+    }
+
+    /// The first group has nothing before it, so the one after takes it.
+    #[gpui::test]
+    fn a_closed_first_group_gives_its_space_to_the_one_after(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        close(&workspace, panels[0], cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[40.0, 60.0]);
+    }
+
+    /// Opening a pane splits the last group; closing it puts the window
+    /// back as it was.
+    #[gpui::test]
+    fn closing_a_new_pane_undoes_opening_it(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let before = group_panels(&workspace, cx);
+        let words = ["action".to_string(), "workspace::NewFiles".to_string()];
+        let reply = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_message(&words, window, cx)
+            })
+        });
+        assert_eq!(reply, Ok(String::new()));
+        cx.run_until_parked();
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 30.0, 30.0, 30.0]);
+
+        let opened = group_panels(&workspace, cx)
+            .into_iter()
+            .find(|panel| !before.contains(panel))
+            .expect("a new group");
+        close(&workspace, opened, cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 30.0, 60.0]);
+    }
+
+    /// Move `panel` as a tab dropped on `target` does: the workspace
+    /// measures as the drag is released, then the dock moves the panel
+    /// itself and reports it with a layout event.
+    fn drop_on(
+        workspace: &Entity<Workspace>,
+        panel: EntityId,
+        target: impl FnOnce(&DockArea) -> InsertTarget,
+        cx: &mut VisualTestContext,
+    ) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.before_drop = Some(Shares::measure(workspace.dock.read(cx), cx));
+                let target = target(workspace.dock.read(cx));
+                workspace.dock.update(cx, |dock, cx| {
+                    dock.move_panel(PanelId::from(panel), target, window, cx)
+                });
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    fn split_target(group: usize, placement: Placement) -> impl FnOnce(&DockArea) -> InsertTarget {
+        move |dock| InsertTarget::Split {
+            node: tab_groups(dock)[group],
+            placement,
+            size: None,
+        }
+    }
+
+    /// A pane dragged into another group as a tab leaves no group behind,
+    /// and its space goes to the group before it, as closing it would.
+    #[gpui::test]
+    fn a_group_emptied_by_a_drag_gives_its_space_on(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        drop_on(
+            &workspace,
+            panels[0],
+            |dock| InsertTarget::Tabs {
+                node: tab_groups(dock)[2],
+                ix: None,
+                activate: true,
+            },
+            cx,
+        );
+        assert_shares(&drawn_shares(&workspace, cx), &[40.0, 60.0]);
+    }
+
+    /// Dragged to another group's edge, the pane's old space goes to its
+    /// neighbour, and the group it lands beside is split in two.
+    #[gpui::test]
+    fn a_pane_dragged_to_an_edge_splits_its_new_neighbour(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        drop_on(&workspace, panels[0], split_target(2, Placement::Right), cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[40.0, 30.0, 30.0]);
+    }
+
+    /// When the neighbour that inherits the space is the one split, it is
+    /// the inherited space that is split.
+    #[gpui::test]
+    fn a_pane_dragged_beside_its_heir_splits_what_it_left(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        drop_on(&workspace, panels[2], split_target(1, Placement::Left), cx);
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 45.0, 45.0]);
+    }
+
+    /// Dragged below a group, the pane shares that group's column, and the
+    /// row it left closes up as if it had been closed.
+    #[gpui::test]
+    fn a_pane_dragged_below_a_group_shares_its_column(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        drop_on(
+            &workspace,
+            panels[1],
+            split_target(0, Placement::Bottom),
+            cx,
+        );
+        assert_shares(&drawn_shares(&workspace, cx), &[40.0, 60.0]);
+    }
+
+    /// Dragging the last pane into the middle group as a tab and back out to
+    /// its right edge returns to the same sizes, however many times.
+    #[gpui::test]
+    fn a_pane_dragged_away_and_back_settles(cx: &mut TestAppContext) {
+        for layout in [
+            THREE,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ files = { dir = "/" } }] },
+            ]
+            "#,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { size = 360, tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ files = { dir = "/" } }] },
+            ]
+            "#,
+        ] {
+            let (workspace, _, cx) = workspace_from(cx, layout);
+            if group_panels(&workspace, cx).len() == 2 {
+                let words = ["action".to_string(), "workspace::NewFiles".to_string()];
+                cx.update(|window, cx| {
+                    workspace.update(cx, |workspace, cx| {
+                        workspace.handle_message(&words, window, cx)
+                    })
+                })
+                .expect("opened");
+                cx.run_until_parked();
+            }
+            let panels = group_panels(&workspace, cx);
+            let mut seen = vec![drawn_shares(&workspace, cx)];
+            for _ in 0..3 {
+                drop_on(
+                    &workspace,
+                    panels[2],
+                    |dock| InsertTarget::Tabs {
+                        node: tab_groups(dock)[1],
+                        ix: None,
+                        activate: true,
+                    },
+                    cx,
+                );
+                seen.push(drawn_shares(&workspace, cx));
+                drop_on(&workspace, panels[2], split_target(1, Placement::Right), cx);
+                seen.push(drawn_shares(&workspace, cx));
+            }
+            assert_shares(&seen[2], &seen[4]);
+            assert_shares(&seen[4], &seen[6]);
+        }
+    }
+
+    /// Dragged below the middle group and back to its right edge, the last
+    /// pane ends up where it started, however many times.
+    ///
+    /// Going back dissolves the column the pane had made, and the dock
+    /// leaves the row's sizes adding up to less than the window; the
+    /// workspace sets them from what was drawn before the drop.
+    #[gpui::test]
+    fn a_pane_dragged_below_and_back_settles(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, THREE);
+        let panels = group_panels(&workspace, cx);
+        for _ in 0..3 {
+            drop_on(
+                &workspace,
+                panels[2],
+                split_target(1, Placement::Bottom),
+                cx,
+            );
+            assert_shares(&drawn_shares(&workspace, cx), &[10.0, 90.0]);
+            drop_on(&workspace, panels[2], split_target(1, Placement::Right), cx);
+            assert_shares(&drawn_shares(&workspace, cx), &[10.0, 45.0, 45.0]);
+        }
+    }
+
+    /// Closing a tab leaves its group, and so every slot, where it is.
+    #[gpui::test]
+    fn closing_a_tab_leaves_the_sizes_alone(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(
+            cx,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { size = "10%", tabs = [{ files = { dir = "/" } }, { files = { dir = "/" } }] },
+              { tabs = [{ files = { dir = "/" } }] },
+            ]
+            "#,
+        );
+        let panels = group_panels(&workspace, cx);
+        close(&workspace, panels[0], cx);
+        assert_eq!(group_panels(&workspace, cx).len(), 2);
+        assert_shares(&drawn_shares(&workspace, cx), &[10.0, 90.0]);
     }
 }
 
