@@ -125,6 +125,12 @@ fn main() {
     // something else.
     let layout = layout::resolve(layout.as_deref(), layout::dir_path().as_deref())
         .unwrap_or_else(|err| fail(&err));
+    // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
+    // display, and its X11 backend opens an ordinary window for a layer
+    // surface instead of refusing, so the check is made here.
+    if layout.layer_shell.is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        fail("the layout asks for a layer-shell window, which needs a Wayland session");
+    }
     let config = config.map(|path| {
         // `~` for a path the shell did not expand, as when it was quoted.
         let path = termfiles_files::expand_user_path(&path.to_string_lossy());

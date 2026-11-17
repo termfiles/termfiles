@@ -171,6 +171,40 @@ app-id = "termfiles-terminal"
 tabs = [{ terminal = {} }]
 ```
 
+### Layer shell
+
+On Wayland, a layout can open its window as a layer-shell surface instead
+of an ordinary window: pinned to edges of the screen, on a layer above or
+below ordinary windows, the way a dock, a drop-down terminal or a wallpaper
+is. A drop-down terminal across the top of the screen:
+
+```toml
+version = 1
+app-id = "termfiles-dropdown"
+
+[window]
+width = "100%"
+height = "40%"
+
+[window.layer-shell]
+layer = "top"                      # "background", "bottom", "top" (default), "overlay"
+anchor = ["top", "left", "right"]  # the edges it is pinned to; none centers it
+keyboard = "on-demand"             # "none", "exclusive", "on-demand" (default)
+margin = [0, 0, 0, 0]              # pixels: top, right, bottom, left
+exclusive-zone = 0                 # pixels other windows keep clear of; -1 draws
+                                   # over others' zones; left out, none
+namespace = "termfiles-dropdown"   # what compositor rules match; default the app id
+
+[root]
+tabs = [{ terminal = {} }]
+```
+
+Every field is optional; an empty `[window.layer-shell]` is enough. The window
+has no title bar. Layer shell needs a compositor that supports
+`zwlr_layer_shell_v1` (Sway, Hyprland, niri and KDE Plasma do; GNOME does not).
+Without one, or outside a Wayland session, termfiles stops with an error
+rather than opening an ordinary window.
+
 ## Known limitations
 
 ### Configuration
@@ -227,3 +261,7 @@ tabs = [{ terminal = {} }]
   in another becomes one split with all their children, so dragging a
   divider afterwards treats them as siblings. The sizes still come out as
   the layout gave them.
+- **A layer-shell window cannot be shown and hidden yet.** A drop-down
+  terminal usually toggles on a key, which needs a running termfiles to be
+  told to from outside; there is no such command yet. Until there is, a
+  compositor key binding can start the layout and close it again.

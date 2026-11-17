@@ -58,6 +58,8 @@ pub struct Layout {
     pub app_id: String,
     pub width: Option<Length>,
     pub height: Option<Length>,
+    /// Open as a Wayland layer-shell surface instead of an ordinary window.
+    pub layer_shell: Option<LayerShell>,
     pub root: Node,
 }
 
@@ -121,11 +123,74 @@ struct RawLayout {
     root: RawNode,
 }
 
+/// `[window.layer-shell]`: the window as a Wayland layer-shell surface —
+/// pinned to edges of the screen, on a layer above or below ordinary
+/// windows, as a dock, a drop-down terminal or a wallpaper is.
+///
+/// Kept in this module's own terms rather than gpui's, like the rest of the
+/// format, and turned into gpui's options where the window is opened.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LayerShell {
+    #[serde(default)]
+    pub layer: ShellLayer,
+    /// The edges it is pinned to. Two opposite edges stretch it across the
+    /// screen; none centers it.
+    #[serde(default)]
+    pub anchor: Vec<Edge>,
+    #[serde(default)]
+    pub keyboard: Keyboard,
+    /// Space between it and the edges, in pixels: top, right, bottom, left.
+    #[serde(default)]
+    pub margin: [f32; 4],
+    /// How much of its edge other windows keep clear of, in pixels; `-1`
+    /// asks to be drawn over anything else's zone. Left out, nothing is
+    /// kept clear.
+    pub exclusive_zone: Option<f32>,
+    /// The name compositor rules match it by; left out, the app id.
+    pub namespace: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellLayer {
+    Background,
+    Bottom,
+    /// Above ordinary windows.
+    #[default]
+    Top,
+    /// Above everything, fullscreen windows included.
+    Overlay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// When the surface gets the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Keyboard {
+    /// Never.
+    None,
+    /// Always, while it is on top.
+    Exclusive,
+    /// When clicked, like an ordinary window.
+    #[default]
+    OnDemand,
+}
+
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawWindow {
     width: Option<RawLength>,
     height: Option<RawLength>,
+    layer_shell: Option<LayerShell>,
 }
 
 #[derive(Deserialize)]
@@ -181,7 +246,7 @@ impl Layout {
         if app_id.trim().is_empty() {
             return Err("`app-id` is empty".into());
         }
-        let (width, height) = match raw.window {
+        let (width, height, layer_shell) = match raw.window {
             Some(window) => (
                 window
                     .width
@@ -191,8 +256,9 @@ impl Layout {
                     .height
                     .map(|height| length(height, "window.height"))
                     .transpose()?,
+                window.layer_shell.map(check_layer_shell).transpose()?,
             ),
-            None => (None, None),
+            None => (None, None, None),
         };
         if raw.root.size.is_some() {
             return Err("`root.size`: the root has no split around it to take a size from".into());
@@ -201,9 +267,38 @@ impl Layout {
             app_id,
             width,
             height,
+            layer_shell,
             root: node(raw.root, "root")?,
         })
     }
+}
+
+/// The checks serde cannot make on `[window.layer-shell]`.
+fn check_layer_shell(shell: LayerShell) -> Result<LayerShell, String> {
+    const AT: &str = "window.layer-shell";
+    for (ix, edge) in shell.anchor.iter().enumerate() {
+        if shell.anchor[..ix].contains(edge) {
+            return Err(format!("`{AT}.anchor` names {edge:?} twice"));
+        }
+    }
+    if shell.margin.iter().any(|margin| !margin.is_finite()) {
+        return Err(format!("`{AT}.margin` has to be four numbers of pixels"));
+    }
+    if let Some(zone) = shell.exclusive_zone
+        && !(zone >= -1.0 && zone.is_finite())
+    {
+        return Err(format!(
+            "`{AT}.exclusive-zone` has to be pixels, or -1 to be drawn over others' zones; got {zone}"
+        ));
+    }
+    if shell
+        .namespace
+        .as_deref()
+        .is_some_and(|name| name.trim().is_empty())
+    {
+        return Err(format!("`{AT}.namespace` is empty"));
+    }
+    Ok(shell)
 }
 
 fn length(raw: RawLength, at: &str) -> Result<Length, String> {
@@ -615,5 +710,89 @@ mod tests {
             resolve(None, Some(&dir)).is_err(),
             "a broken default.toml is an error, not a silent fallback"
         );
+    }
+
+    // ---- [window.layer-shell] ----
+
+    const TERMINAL_ROOT: &str = "[root]\ntabs = [{ terminal = {} }]\n";
+
+    #[test]
+    fn a_layer_shell_window_is_read() {
+        use super::{Edge, Keyboard, LayerShell, ShellLayer};
+
+        let layout = parse(&format!(
+            r#"
+            version = 1
+            [window]
+            height = "40%"
+            [window.layer-shell]
+            layer = "overlay"
+            anchor = ["top", "left", "right"]
+            keyboard = "exclusive"
+            margin = [8, 0, 0, 0]
+            exclusive-zone = 32
+            namespace = "dropdown"
+            {TERMINAL_ROOT}"#
+        ));
+        assert_eq!(layout.height, Some(Length::Percent(40.0)));
+        assert_eq!(
+            layout.layer_shell,
+            Some(LayerShell {
+                layer: ShellLayer::Overlay,
+                anchor: vec![Edge::Top, Edge::Left, Edge::Right],
+                keyboard: Keyboard::Exclusive,
+                margin: [8.0, 0.0, 0.0, 0.0],
+                exclusive_zone: Some(32.0),
+                namespace: Some("dropdown".into()),
+            })
+        );
+    }
+
+    /// An empty `[window.layer-shell]` is a layer surface with every default.
+    #[test]
+    fn layer_shell_fields_have_defaults() {
+        use super::{Keyboard, LayerShell, ShellLayer};
+
+        let layout = parse(&format!(
+            "version = 1\n[window.layer-shell]\n{TERMINAL_ROOT}"
+        ));
+        assert_eq!(
+            layout.layer_shell,
+            Some(LayerShell {
+                layer: ShellLayer::Top,
+                anchor: Vec::new(),
+                keyboard: Keyboard::OnDemand,
+                margin: [0.0; 4],
+                exclusive_zone: None,
+                namespace: None,
+            })
+        );
+        assert_eq!(
+            parse(BUILTIN).layer_shell,
+            None,
+            "an ordinary window by default"
+        );
+    }
+
+    #[test]
+    fn layer_shell_mistakes_are_refused() {
+        let cases = [
+            ("layer = \"middle\"", "middle"),
+            ("anchor = [\"top\", \"top\"]", "twice"),
+            ("anchor = [\"up\"]", "up"),
+            ("keyboard = \"sometimes\"", "sometimes"),
+            ("margin = [1, 2, 3]", "margin"),
+            ("exclusive-zone = -2", "exclusive-zone"),
+            ("namespace = \" \"", "namespace"),
+            ("anchors = [\"top\"]", "anchors"),
+        ];
+        for (line, needle) in cases {
+            let text = format!("version = 1\n[window.layer-shell]\n{line}\n{TERMINAL_ROOT}");
+            let message = error(&text);
+            assert!(
+                message.contains(needle),
+                "for {line:?}, expected the error to mention {needle:?}, got: {message}"
+            );
+        }
     }
 }

@@ -14,14 +14,17 @@
 
 use std::path::PathBuf;
 
+use gpui::layer_shell::{
+    Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
+};
 use gpui::{
     App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, QuitMode, SharedString,
-    TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    TitlebarOptions, WindowBounds, WindowKind, WindowOptions, px, size,
 };
 
 use crate::actions::workspace::{NewFiles, NewTerminal};
 use crate::keymap;
-use crate::layout::Layout;
+use crate::layout::{Edge, Keyboard, LayerShell, Layout, ShellLayer};
 use crate::panels::Workspace;
 use crate::settings::Settings;
 
@@ -87,22 +90,118 @@ pub fn open(layout: Layout, config: Option<PathBuf>, cx: &mut App) {
         .map_or(DEFAULT_WINDOW.1, |height| height.resolve(screen.1));
     let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
 
-    cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            // Small, so a layout of one pane can make a small window.
-            window_min_size: Some(size(px(320.0), px(200.0))),
-            titlebar: Some(TitlebarOptions {
-                title: Some(SharedString::from("termfiles")),
-                ..Default::default()
-            }),
-            // What desktops group windows and pick icons by: a layout can
-            // name its own, to stand as an app of its own.
-            app_id: Some(layout.app_id.clone()),
+    let mut options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        // Small, so a layout of one pane can make a small window.
+        window_min_size: Some(size(px(320.0), px(200.0))),
+        titlebar: Some(TitlebarOptions {
+            title: Some(SharedString::from("termfiles")),
             ..Default::default()
-        },
-        move |window, cx| cx.new(|cx| Workspace::new(&layout.root, window, cx)),
-    )
-    .expect("failed to open window");
+        }),
+        // What desktops group windows and pick icons by: a layout can name
+        // its own, to stand as an app of its own.
+        app_id: Some(layout.app_id.clone()),
+        ..Default::default()
+    };
+    if let Some(shell) = &layout.layer_shell {
+        // A layer surface has no title bar to draw, and the compositor, not a
+        // minimum size, decides how small it gets.
+        options.titlebar = None;
+        options.window_min_size = None;
+        options.kind = WindowKind::LayerShell(layer_shell_options(shell, &layout.app_id));
+    }
+
+    let opened = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| Workspace::new(&layout.root, window, cx))
+    });
+    if let Err(err) = opened {
+        // The layout asked for this window; starting without it would be
+        // starting something else.
+        if err.downcast_ref::<LayerShellNotSupportedError>().is_some() {
+            eprintln!(
+                "termfiles: the layout asks for a layer-shell window, and this compositor \
+                 does not support layer shell (zwlr_layer_shell_v1)"
+            );
+        } else {
+            eprintln!("termfiles: cannot open the window: {err:#}");
+        }
+        std::process::exit(1);
+    }
     cx.activate(true);
+}
+
+/// gpui's layer-shell options, from the layout's.
+fn layer_shell_options(shell: &LayerShell, app_id: &str) -> LayerShellOptions {
+    LayerShellOptions {
+        namespace: shell
+            .namespace
+            .clone()
+            .unwrap_or_else(|| app_id.to_string()),
+        layer: match shell.layer {
+            ShellLayer::Background => gpui::layer_shell::Layer::Background,
+            ShellLayer::Bottom => gpui::layer_shell::Layer::Bottom,
+            ShellLayer::Top => gpui::layer_shell::Layer::Top,
+            ShellLayer::Overlay => gpui::layer_shell::Layer::Overlay,
+        },
+        anchor: shell
+            .anchor
+            .iter()
+            .map(|edge| match edge {
+                Edge::Top => Anchor::TOP,
+                Edge::Bottom => Anchor::BOTTOM,
+                Edge::Left => Anchor::LEFT,
+                Edge::Right => Anchor::RIGHT,
+            })
+            .fold(Anchor::empty(), |all, edge| all | edge),
+        exclusive_zone: shell.exclusive_zone.map(px),
+        exclusive_edge: None,
+        margin: {
+            let [top, right, bottom, left] = shell.margin;
+            Some((px(top), px(right), px(bottom), px(left)))
+        },
+        keyboard_interactivity: match shell.keyboard {
+            Keyboard::None => KeyboardInteractivity::None,
+            Keyboard::Exclusive => KeyboardInteractivity::Exclusive,
+            Keyboard::OnDemand => KeyboardInteractivity::OnDemand,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::layer_shell_options;
+    use crate::layout::{Edge, Keyboard, LayerShell, ShellLayer};
+    use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
+    use gpui::px;
+
+    #[test]
+    fn a_layout_layer_shell_becomes_gpuis() {
+        let shell = LayerShell {
+            layer: ShellLayer::Overlay,
+            anchor: vec![Edge::Top, Edge::Left, Edge::Right],
+            keyboard: Keyboard::Exclusive,
+            margin: [8.0, 1.0, 2.0, 3.0],
+            exclusive_zone: Some(32.0),
+            namespace: None,
+        };
+        let options = layer_shell_options(&shell, "termfiles-dropdown");
+        assert_eq!(
+            options.namespace, "termfiles-dropdown",
+            "the app id stands in"
+        );
+        assert_eq!(options.layer, Layer::Overlay);
+        assert_eq!(options.anchor, Anchor::TOP | Anchor::LEFT | Anchor::RIGHT);
+        assert_eq!(
+            options.keyboard_interactivity,
+            KeyboardInteractivity::Exclusive
+        );
+        assert_eq!(options.margin, Some((px(8.0), px(1.0), px(2.0), px(3.0))));
+        assert_eq!(options.exclusive_zone, Some(px(32.0)));
+
+        let named = LayerShell {
+            namespace: Some("mine".into()),
+            ..shell
+        };
+        assert_eq!(layer_shell_options(&named, "termfiles").namespace, "mine");
+    }
 }
