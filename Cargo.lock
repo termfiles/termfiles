@@ -7019,11 +7019,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "env_logger",
+ "flume 0.11.1",
  "gpui-kit",
  "gpui-pre",
  "gpui-pre-platform",
  "log",
  "serde",
+ "serde_json",
  "termfiles-files",
  "termfiles-terminal",
  "toml 0.8.23",

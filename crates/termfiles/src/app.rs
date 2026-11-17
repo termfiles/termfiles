@@ -19,10 +19,11 @@ use gpui::layer_shell::{
 };
 use gpui::{
     App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, QuitMode, SharedString,
-    TitlebarOptions, WindowBounds, WindowKind, WindowOptions, px, size,
+    TitlebarOptions, WindowBounds, WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
 use crate::actions::workspace::{NewFiles, NewTerminal};
+use crate::ipc;
 use crate::keymap;
 use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
 use crate::panels::Workspace;
@@ -112,23 +113,84 @@ pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut Ap
         options.kind = WindowKind::LayerShell(layer_shell_options(shell, &layout.app_id));
     }
 
+    let info = ipc::Info {
+        pid: std::process::id(),
+        layout: layout_name(&source),
+        app_id: layout.app_id.clone(),
+    };
     let opened = cx.open_window(options, move |window, cx| {
         cx.new(|cx| Workspace::new(&layout.root, window, cx).saving_to(source, layout::dir_path()))
     });
-    if let Err(err) = opened {
-        // The layout asked for this window; starting without it would be
-        // starting something else.
-        if err.downcast_ref::<LayerShellNotSupportedError>().is_some() {
-            eprintln!(
-                "termfiles: the layout asks for a layer-shell window, and this compositor \
-                 does not support layer shell (zwlr_layer_shell_v1)"
-            );
-        } else {
-            eprintln!("termfiles: cannot open the window: {err:#}");
+    let window = match opened {
+        Ok(window) => window,
+        Err(err) => {
+            // The layout asked for this window; starting without it would be
+            // starting something else.
+            if err.downcast_ref::<LayerShellNotSupportedError>().is_some() {
+                eprintln!(
+                    "termfiles: the layout asks for a layer-shell window, and this compositor \
+                     does not support layer shell (zwlr_layer_shell_v1)"
+                );
+            } else {
+                eprintln!("termfiles: cannot open the window: {err:#}");
+            }
+            std::process::exit(1);
         }
-        std::process::exit(1);
-    }
+    };
+    listen_for_messages(window, info, cx);
     cx.activate(true);
+}
+
+/// The name `termfiles msg --to` finds this window's layout by: its file's
+/// name without `.toml`, or `default` for the built-in layout.
+fn layout_name(source: &Source) -> String {
+    source
+        .path
+        .as_deref()
+        .and_then(|path| path.file_stem())
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "default".into())
+}
+
+/// Answer `termfiles msg` for this window, for as long as the app runs.
+///
+/// Without a socket the window still opens: being reachable from outside is
+/// an extra, and it is said why in the log.
+fn listen_for_messages(window: WindowHandle<Workspace>, info: ipc::Info, cx: &mut App) {
+    let Some(dir) = ipc::socket_dir() else {
+        log::warn!("XDG_RUNTIME_DIR is not set, so `termfiles msg` cannot reach this window");
+        return;
+    };
+    let (server, requests) = match ipc::listen(&dir, info) {
+        Ok(listening) => listening,
+        Err(err) => {
+            log::warn!(
+                "cannot listen for `termfiles msg` in {}: {err}",
+                dir.display()
+            );
+            return;
+        }
+    };
+    // Quitting ends the process without dropping the task below, so the
+    // socket is taken away here; a crash leaves it for `msg` to clean up.
+    let socket = server.path().to_owned();
+    cx.on_app_quit(move |_| {
+        let _ = std::fs::remove_file(&socket);
+        async {}
+    })
+    .detach();
+    cx.spawn(async move |cx| {
+        let _server = server;
+        while let Ok(request) = requests.recv_async().await {
+            let reply = window
+                .update(cx, |workspace, window, cx| {
+                    workspace.handle_message(&request.args, window, cx)
+                })
+                .unwrap_or_else(|_| Err("the window is gone".into()));
+            request.answer(reply);
+        }
+    })
+    .detach();
 }
 
 /// gpui's layer-shell options, from the layout's.

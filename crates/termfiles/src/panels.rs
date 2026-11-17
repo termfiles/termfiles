@@ -1644,7 +1644,7 @@ impl Workspace {
         if let Some(palette) = self.palette.take()
             && let Some(Chosen::LayoutName(name)) = palette.confirm(row, window, cx)
         {
-            self.save_layout_as(&name, cx);
+            let _ = self.save_layout_as(&name, cx);
         }
         cx.notify();
     }
@@ -1666,7 +1666,10 @@ impl Workspace {
     }
 
     /// "Save Layout": over the layout this window started from.
-    fn save_layout(&mut self, cx: &mut Context<Self>) {
+    ///
+    /// Every save shows how it went, and hands that back too, for a
+    /// `termfiles msg` that asked for it.
+    fn save_layout(&mut self, cx: &mut Context<Self>) -> Result<String, String> {
         let path = self
             .saving
             .source
@@ -1694,7 +1697,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn save_layout_as(&mut self, name: &str, cx: &mut Context<Self>) {
+    fn save_layout_as(&mut self, name: &str, cx: &mut Context<Self>) -> Result<String, String> {
         let path = self
             .saving
             .dir
@@ -1713,7 +1716,7 @@ impl Workspace {
     /// otherwise the layout the window started from.
     ///
     /// After a save, "Save Layout" writes to the same file.
-    fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn save_to(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<String, String> {
         let result = (|| {
             let root = self
                 .current_root(cx)
@@ -1734,19 +1737,24 @@ impl Workspace {
         })();
         match result {
             Ok(text) => {
-                self.notify(Ok(format!("Saved the layout to {}", path.display())), cx);
+                let saved = format!("Saved the layout to {}", path.display());
                 self.saving.source = Some(layout::Source {
                     path: Some(path),
                     text,
                 });
+                self.notify(Ok(saved), cx)
             }
             Err(err) => self.notify(Err(format!("Could not save the layout: {err}")), cx),
         }
     }
 
-    /// Show how a save went, for a few seconds.
-    fn notify(&mut self, outcome: Result<String, String>, cx: &mut Context<Self>) {
-        let (text, error) = match outcome {
+    /// Show how a save went, for a few seconds, and hand it back.
+    fn notify(
+        &mut self,
+        outcome: Result<String, String>,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let (text, error) = match outcome.clone() {
             Ok(text) => (text, false),
             Err(text) => {
                 log::warn!("{text}");
@@ -1768,6 +1776,49 @@ impl Workspace {
             _dismiss: dismiss,
         });
         cx.notify();
+        outcome
+    }
+
+    /// Answer a `termfiles msg` message (see [`crate::ipc`]).
+    ///
+    /// `action` runs an action as a key bound to it would: from wherever the
+    /// keyboard is, so a pane's action acts on the pane that has it. It is
+    /// refused, rather than sent off to do nothing, when nothing there
+    /// handles it.
+    pub fn handle_message(
+        &mut self,
+        message: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let words: Vec<&str> = message.iter().map(String::as_str).collect();
+        match words.as_slice() {
+            ["action", name] => {
+                let action = cx
+                    .build_action(name, None)
+                    .map_err(|_| format!("there is no action {name:?} that a message can run"))?;
+                let available = match window.focused(cx) {
+                    Some(focused) => window.is_action_available_in(action.as_ref(), &focused),
+                    None => name.starts_with("workspace::"),
+                };
+                if !available {
+                    return Err(format!("nothing where the keyboard is handles {name} now"));
+                }
+                window.dispatch_action(action, cx);
+                Ok(String::new())
+            }
+            ["save-layout"] => self.save_layout(cx),
+            ["save-layout", name] => self.save_layout_as(name, cx),
+            ["close"] => {
+                window.remove_window();
+                Ok(String::new())
+            }
+            _ => Err(format!(
+                "unknown message {:?}; the messages are `action <name>`, \
+                 `save-layout [name]`, `close` and `info`",
+                message.join(" ")
+            )),
+        }
     }
 
     fn render_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {
@@ -1858,7 +1909,7 @@ impl Render for Workspace {
                 workspace.open_terminal(None, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &SaveLayout, _window, cx| {
-                workspace.save_layout(cx);
+                let _ = workspace.save_layout(cx);
             }))
             .on_action(cx.listener(|workspace, _: &SaveLayoutAs, window, cx| {
                 workspace.ask_layout_name(window, cx);
@@ -3610,6 +3661,10 @@ mod tests {
 
         /// A workspace of a file pane beside a terminal showing `text`, and
         /// the two panes.
+        ///
+        /// The terminal runs `cat`, which prints nothing unless given input: a
+        /// shell's prompt would arrive from the pty's reader thread at any
+        /// moment, which the test scheduler refuses as nondeterminism.
         fn workspace_with_text<'a>(
             cx: &'a mut TestAppContext,
             text: &'static [u8],
@@ -3627,7 +3682,7 @@ mod tests {
                 split = "horizontal"
                 children = [
                   { tabs = [{ files = { dir = "/" } }] },
-                  { tabs = [{ terminal = { dir = "/", shell = "/bin/sh" } }] },
+                  { tabs = [{ terminal = { dir = "/", shell = "/bin/cat" } }] },
                 ]
                 "#,
             )
@@ -3738,8 +3793,7 @@ mod tests {
                 None,
                 "running a command closes the palette"
             );
-            // Everything is selected: the shell's own prompt as well as the
-            // text fed in, since the shell is real and has drawn it.
+            // Everything is selected, the text fed in among it.
             let selected =
                 cx.update(|_window, cx| terminal.read(cx).terminal.read(cx).selected_text());
             assert!(
@@ -3865,7 +3919,7 @@ mod tests {
                 children[1].1,
                 layout::Node::Tabs(vec![layout::Tab::Terminal {
                     dir: "/".into(),
-                    shell: Some("/bin/sh".into()),
+                    shell: Some("/bin/cat".into()),
                 }])
             );
             assert!(
@@ -3901,11 +3955,13 @@ mod tests {
             );
         }
 
-        /// "Save Layout" writes over the file the window started from,
-        /// following the shell's `cd`, and keeps the rest of that file.
+        /// "Save Layout" writes over the file the window started from, and
+        /// keeps the rest of that file. (That a terminal is saved where its
+        /// shell has `cd`-ed to is the pty's `cwd`, tested in the terminal
+        /// crate: the shell here is a silent `cat`, which cannot move.)
         #[gpui::test]
         fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
-            let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"");
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
             let dir = scratch_dir("save");
             let path = dir.join("mine.toml");
             let text = "# mine\nversion = 1\n[root]\ntabs = [{ files = {} }]\n";
@@ -3915,28 +3971,6 @@ mod tests {
                 text: text.into(),
             };
             save_into(&workspace, source, &dir, cx);
-
-            // The read loop is stopped first: the shell's reply would wake it
-            // from the reader thread, which the test scheduler refuses. The
-            // output waits in the channel instead.
-            cx.update(|_window, cx| {
-                terminal.update(cx, |terminal, cx| {
-                    terminal.pump = None;
-                    terminal.terminal.update(cx, |pane, _| {
-                        pane.type_text(&format!("cd {}\r", dir.display()))
-                    })
-                })
-            });
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-            while cx.update(|_window, cx| terminal.read(cx).terminal.read(cx).cwd())
-                != Some(dir.clone())
-            {
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "the shell never moved"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(20));
-            }
 
             run_command("Save Layout", cx);
             let text = std::fs::read_to_string(&path).unwrap();
@@ -3951,11 +3985,109 @@ mod tests {
             assert_eq!(
                 children[1].1,
                 layout::Node::Tabs(vec![layout::Tab::Terminal {
-                    dir: dir.clone(),
-                    shell: Some("/bin/sh".into()),
+                    dir: "/".into(),
+                    shell: Some("/bin/cat".into()),
                 }]),
-                "the terminal is saved where its shell is now"
+                "the terminal is saved where it is"
             );
+        }
+
+        // ---- termfiles msg ----
+
+        fn message(
+            workspace: &Entity<Workspace>,
+            words: &[&str],
+            cx: &mut VisualTestContext,
+        ) -> Result<String, String> {
+            let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+            let reply = cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.handle_message(&words, window, cx)
+                })
+            });
+            cx.run_until_parked();
+            reply
+        }
+
+        fn files_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+            cx.update(|_window, cx| {
+                let dock = workspace.read(cx).dock.read(cx);
+                let mut count = 0;
+                dock.layout(DockPlacement::Center)
+                    .expect("a center tree")
+                    .root()
+                    .walk(&mut |node| {
+                        if let PaneRef::Tabs { panels, .. } = node.kind() {
+                            count += panels
+                                .iter()
+                                .filter(|panel| {
+                                    dock.panel(**panel).is_some_and(|view| {
+                                        view.view().downcast::<FilesPanel>().is_ok()
+                                    })
+                                })
+                                .count();
+                        }
+                    });
+                count
+            })
+        }
+
+        /// `action` runs an action as its key would, from where the keyboard is.
+        #[gpui::test]
+        fn a_message_runs_an_action(cx: &mut TestAppContext) {
+            let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
+            assert_eq!(files_count(&workspace, cx), 1);
+            assert_eq!(
+                message(&workspace, &["action", "workspace::NewFiles"], cx),
+                Ok(String::new())
+            );
+            assert_eq!(files_count(&workspace, cx), 2, "a file pane was opened");
+
+            // Back on the first terminal, a terminal's action acts on it.
+            cx.update(|window, cx| terminal.read(cx).focus.clone().focus(window, cx));
+            cx.run_until_parked();
+            assert_eq!(
+                message(&workspace, &["action", "terminal::SelectAll"], cx),
+                Ok(String::new())
+            );
+            assert!(
+                cx.update(|_window, cx| terminal.read(cx).terminal.read(cx).has_selection()),
+                "Select All ran on the terminal with the keyboard"
+            );
+        }
+
+        #[gpui::test]
+        fn a_message_that_cannot_run_is_refused(cx: &mut TestAppContext) {
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+            let error = |words: &[&str], cx: &mut VisualTestContext| {
+                message(&workspace, words, cx).expect_err("refused")
+            };
+            assert!(error(&["action", "workspace::Nope"], cx).contains("no action"));
+            assert!(
+                error(&["action", "files::Open"], cx).contains("nothing where the keyboard is"),
+                "a file pane's action, while a terminal has the keyboard"
+            );
+            assert!(
+                error(&["action", "workspace::ClosePanel"], cx).contains("no action"),
+                "an action that needs a pane named cannot be sent"
+            );
+            assert!(error(&["dance"], cx).contains("unknown message"));
+        }
+
+        /// `save-layout` saves, and says where.
+        #[gpui::test]
+        fn a_message_saves_the_layout(cx: &mut TestAppContext) {
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+            let dir = scratch_dir("msg-save");
+            let source = layout::Source {
+                path: None,
+                text: layout::BUILTIN.into(),
+            };
+            save_into(&workspace, source, &dir, cx);
+            let reply = message(&workspace, &["save-layout", "from-msg"], cx).unwrap();
+            assert!(reply.contains("from-msg.toml"), "{reply}");
+            assert!(dir.join("from-msg.toml").is_file());
+            assert!(message(&workspace, &["save-layout", "../out"], cx).is_err());
         }
     }
 }

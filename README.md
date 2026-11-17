@@ -227,6 +227,36 @@ has no title bar. Layer shell needs a compositor that supports
 Without one, or outside a Wayland session, termfiles stops with an error
 rather than opening an ordinary window.
 
+## Messages
+
+A running termfiles can be told what to do from outside, by a script or a
+compositor key binding:
+
+```sh
+termfiles msg action workspace::NewTerminal  # run an action, as its key would
+termfiles msg save-layout                    # Save Layout
+termfiles msg save-layout dropdown           # Save Layout As, without asking
+termfiles msg close                          # close the window
+termfiles msg info                           # its pid, layout and app id
+termfiles msg list                           # every termfiles running
+```
+
+With one termfiles running, that is the one a message goes to. With more,
+say which with `--to` (`-t`): a layout's name (`--to dropdown`), or a pid
+when several run the same layout. A window started from the built-in
+layout is `default`.
+
+`action` takes the names in [Configuration](#configuration)'s table and
+runs the action where the keyboard is, so a terminal's action acts on the
+terminal that has it. An action that nothing there handles is refused
+instead of doing nothing. `msg` prints what the window replied and exits 0
+when it worked, 1 when it did not.
+
+Each termfiles listens on `$XDG_RUNTIME_DIR/termfiles/<pid>.sock`. A
+message is one line of JSON, a list of strings (`["action",
+"workspace::NewTerminal"]`), and the reply is one line too:
+`{"ok":true,"output":""}`.
+
 ## Known limitations
 
 ### Configuration
@@ -295,7 +325,21 @@ rather than opening an ordinary window.
   in another becomes one split with all their children, so dragging a
   divider afterwards treats them as siblings. The sizes still come out as
   the layout gave them.
-- **A layer-shell window cannot be shown and hidden yet.** A drop-down
-  terminal usually toggles on a key, which needs a running termfiles to be
-  told to from outside; there is no such command yet. Until there is, a
-  compositor key binding can start the layout and close it again.
+- **A window cannot be hidden and shown again**, so a drop-down terminal
+  cannot toggle on a key while keeping its shells. `termfiles msg` could
+  carry the request, but gpui-pre 0.3.8 has no way to do it: hiding the app
+  is not implemented on Linux, and minimizing applies only to ordinary
+  windows, not layer-shell surfaces. Until it does, a compositor key can
+  start the layout and `termfiles msg --to <layout> close` can close it,
+  shells and all.
+
+### Messages (`termfiles msg`)
+
+- **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
+  nothing can reach it, and `msg` says so.
+- **`action` runs only actions a key could.** The title-bar actions that
+  name a pane (`workspace::ClosePanel` and the like) cannot be sent.
+- **Any process of yours can send to it.** The sockets are in a directory
+  only you can open, and nothing checks beyond that.
+- **A socket left by a crash stays until the next `msg`**, which removes the
+  ones nobody answers on.

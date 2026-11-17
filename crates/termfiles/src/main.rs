@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod actions;
 mod app;
+mod ipc;
 mod keymap;
 mod layout;
 mod palette;
@@ -17,6 +18,8 @@ mod settings;
 const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>]
        termfiles layout list
+       termfiles msg [--to <layout>|<pid>] <message>...
+       termfiles msg list
 
   -l, --layout <name>  start with <config>/termfiles/layouts/<name>.toml
   -l, --layout <path>  start with the layout file at <path> (anything with a /)
@@ -25,6 +28,13 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
   -h, --help           print this
 
   layout list          print the names of the layouts there are
+  msg <message>...     send a message to the running termfiles, or with
+                       -t/--to to the one running that layout or pid:
+                         action <name>       run an action, as a key would
+                         save-layout [name]  save the layout (as <name>)
+                         close               close the window
+                         info                its pid, layout and app id
+  msg list             print the termfiles running: pid, layout, app id
 
 With no --layout, default.toml is used if there is one, and a file pane
 beside a terminal otherwise.";
@@ -41,13 +51,71 @@ enum Command {
     },
     /// `layout list`
     ListLayouts,
+    /// `msg [--to <target>] <message>...`
+    Msg {
+        /// A layout name or a pid; `None` for the only one running.
+        to: Option<String>,
+        message: Vec<String>,
+    },
+    /// `msg list`
+    ListInstances,
     Help,
+}
+
+/// `msg`'s own arguments: `--to` first, then the message. Everything after
+/// the first word that is not `--to` is the message, as it is, so a message
+/// can carry words that look like options.
+fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut to = None;
+    let mut message = Vec::new();
+    while let Some(arg) = args.next() {
+        if let Some(target) = arg.strip_prefix("--to=") {
+            to = Some(target.to_string());
+        } else if arg == "--to" || arg == "-t" {
+            to = Some(args.next().ok_or("--to needs a layout name or a pid")?);
+        } else if arg == "-h" || arg == "--help" {
+            return Ok(Command::Help);
+        } else {
+            message.push(arg);
+            message.extend(args.by_ref());
+        }
+    }
+    match message.first().map(String::as_str) {
+        None => Err("`msg` needs a message, like `msg action workspace::NewTerminal`".into()),
+        Some("list") if message.len() == 1 && to.is_none() => Ok(Command::ListInstances),
+        Some("list") => Err("`msg list` takes nothing else".into()),
+        Some(_) => Ok(Command::Msg { to, message }),
+    }
+}
+
+/// `termfiles msg`: send, print the reply, and exit 0 for a message that
+/// worked and 1 for one that did not.
+fn send_message(to: Option<&str>, message: &[String]) {
+    let dir = ipc::socket_dir().unwrap_or_else(|| fail("XDG_RUNTIME_DIR is not set"));
+    let instances = ipc::instances(&dir);
+    let instance = ipc::pick(&instances, to).unwrap_or_else(|err| fail(&err));
+    match ipc::send(&instance.socket, message) {
+        Ok(Ok(output)) => {
+            if !output.is_empty() {
+                println!("{output}");
+            }
+        }
+        Ok(Err(err)) => fail(&err),
+        Err(err) => fail(&format!(
+            "could not reach termfiles {}: {err}",
+            instance.info.pid
+        )),
+    }
 }
 
 /// Read the command line: a subcommand (`<noun> <verb>`, so each noun has
 /// room for more verbs), or the options to open a window with.
 fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
     let mut args = args.peekable();
+    if args.peek().is_some_and(|first| first == "msg") {
+        args.next();
+        return parse_msg(args);
+    }
     if args.peek().is_some_and(|first| !first.starts_with('-')) {
         let noun = args.next().unwrap_or_default();
         let verb = args.next();
@@ -111,6 +179,18 @@ fn main() {
             match names {
                 Ok(names) => names.iter().for_each(|name| println!("{name}")),
                 Err(err) => fail(&err),
+            }
+            return;
+        }
+        Ok(Command::Msg { to, message }) => {
+            send_message(to.as_deref(), &message);
+            return;
+        }
+        Ok(Command::ListInstances) => {
+            let dir = ipc::socket_dir().unwrap_or_else(|| fail("XDG_RUNTIME_DIR is not set"));
+            for instance in ipc::instances(&dir) {
+                let info = instance.info;
+                println!("{}\t{}\t{}", info.pid, info.layout, info.app_id);
             }
             return;
         }
@@ -210,6 +290,41 @@ mod tests {
     fn a_subcommand_is_read() {
         assert_eq!(parse(&["layout", "list"]), Ok(Command::ListLayouts));
         assert_eq!(parse(&["layout", "list", "--help"]), Ok(Command::Help));
+    }
+
+    #[test]
+    fn a_message_is_read() {
+        let msg = |to: Option<&str>, words: &[&str]| {
+            Ok(Command::Msg {
+                to: to.map(str::to_owned),
+                message: words.iter().map(|word| word.to_string()).collect(),
+            })
+        };
+        assert_eq!(
+            parse(&["msg", "action", "workspace::NewTerminal"]),
+            msg(None, &["action", "workspace::NewTerminal"])
+        );
+        assert_eq!(
+            parse(&["msg", "--to", "dropdown", "close"]),
+            msg(Some("dropdown"), &["close"])
+        );
+        assert_eq!(
+            parse(&["msg", "-t", "42", "close"]),
+            msg(Some("42"), &["close"])
+        );
+        assert_eq!(
+            parse(&["msg", "--to=dropdown", "close"]),
+            msg(Some("dropdown"), &["close"])
+        );
+        assert_eq!(
+            parse(&["msg", "save-layout", "--to"]),
+            msg(None, &["save-layout", "--to"]),
+            "after the first word, everything is the message"
+        );
+        assert_eq!(parse(&["msg", "list"]), Ok(Command::ListInstances));
+        assert!(parse(&["msg"]).is_err());
+        assert!(parse(&["msg", "--to"]).is_err());
+        assert!(parse(&["msg", "--to", "x", "list"]).is_err());
     }
 
     #[test]
