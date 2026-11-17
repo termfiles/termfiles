@@ -292,8 +292,6 @@ message is one line of JSON, a list of strings (`["action",
   noticing: a Nix dev shell exports a lowercase `shell` variable, and a shell
   whose environment is case-insensitive (nushell) loads it as `SHELL` when
   direnv applies the dev shell.
-- **An exited child is not reaped.** A shell that ignores SIGHUP can linger
-  as a zombie after its pane closes.
 - The cursor does not blink.
 
 ### File pane

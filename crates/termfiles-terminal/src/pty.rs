@@ -40,7 +40,8 @@ impl Default for Size {
 /// A running shell (or any other program) attached to a pseudo-terminal.
 pub struct Pty {
     master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    /// `None` once it has been handed off to be reaped, on drop.
+    child: Option<Box<dyn Child + Send + Sync>>,
     writer: Box<dyn Write + Send>,
     /// Cloned into the reader thread, which drops its copy at EOF. The receiver
     /// therefore disconnects exactly when the child's output ends.
@@ -81,7 +82,7 @@ impl Pty {
 
         Ok(Self {
             master: pair.master,
-            child,
+            child: Some(child),
             writer,
             output,
         })
@@ -107,7 +108,14 @@ impl Pty {
 
     /// Whether the child is still alive.
     pub fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        self.child
+            .as_mut()
+            .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+    }
+
+    /// The child's process id, while it has one.
+    pub fn process_id(&self) -> Option<u32> {
+        self.child.as_ref()?.process_id()
     }
 
     /// The child's working directory now, as the kernel has it.
@@ -115,25 +123,40 @@ impl Pty {
     /// Read from `/proc`, so it follows every `cd` without the child having to
     /// report it, but only on Linux, and only while the child is alive.
     pub fn cwd(&self) -> Option<PathBuf> {
-        let pid = self.child.process_id()?;
+        let pid = self.process_id()?;
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
-    }
-
-    /// Signal the child to exit. Does not wait for it.
-    pub fn kill(&mut self) {
-        let _ = self.child.kill();
     }
 }
 
 impl Drop for Pty {
+    /// End the child and reap it, without making the caller wait.
+    ///
+    /// portable-pty's `kill` sends SIGHUP, polls for up to ~200 ms, then sends
+    /// SIGKILL — but never waits after that, so a child that ignored SIGHUP
+    /// was left a zombie, and the polling held up whoever dropped the pane
+    /// (the UI thread). Both happen on a thread of their own instead: it
+    /// signals, then `wait`s, which is what reaps the child. A child that has
+    /// already exited is reaped at once.
+    ///
+    /// The master handle is dropped after this returns; closing it is what
+    /// makes the reader's blocking `read` return, and it also hangs up the
+    /// terminal for whatever else is still running on it.
     fn drop(&mut self) {
-        // Kill first so the child's descendants stop writing, then drop the
-        // master handle: closing it is what makes the reader's blocking `read`
-        // return, at which point the thread exits on its own.
-        //
-        // TODO: reap the child instead of relying on the process exiting; a
-        // shell that ignores SIGHUP would otherwise linger as a zombie.
-        self.kill();
+        let Some(mut child) = self.child.take() else {
+            return;
+        };
+        let spawned = thread::Builder::new()
+            .name("termfiles-pty-reaper".into())
+            .spawn(move || {
+                let _ = child.kill();
+                let _ = child.wait();
+            });
+        if let Err(err) = spawned {
+            // The thread's closure, and the child in it, are gone with the
+            // error; dropping a `std::process::Child` does not end it, so
+            // all that is left to say is that it was not reaped.
+            log::warn!("could not start a thread to reap the pty's child: {err}");
+        }
     }
 }
 
@@ -187,5 +210,59 @@ mod tests {
         drop(rx);
         // Must return rather than spin: the sender has nobody to deliver to.
         read_loop(&mut b"x".to_vec().as_slice(), tx);
+    }
+
+    /// Dropping a pty ends its child and reaps it — no zombie left behind —
+    /// without making the dropper wait, even for a child that ignores
+    /// SIGHUP and has to be killed.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dropping_a_pty_reaps_its_child_without_waiting() {
+        use super::{Pty, Size};
+        use std::time::{Duration, Instant};
+
+        for script in [
+            "echo ready; exec sleep 30",
+            // Ignored signals stay ignored across `exec`, so `sleep` too
+            // shrugs off the hang-up and needs the SIGKILL.
+            "trap '' HUP; echo ready; exec sleep 30",
+        ] {
+            let pty = Pty::spawn(
+                "/bin/sh",
+                &["-c".into(), script.into()],
+                None,
+                Size::default(),
+            )
+            .expect("spawn");
+            let output = pty.output();
+            let mut seen = Vec::new();
+            while !String::from_utf8_lossy(&seen).contains("ready") {
+                let chunk = output
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap_or_else(|_| panic!("{script:?} never started"));
+                seen.extend(chunk);
+            }
+            let pid = pty.process_id().expect("a pid");
+
+            let started = Instant::now();
+            drop(pty);
+            assert!(
+                started.elapsed() < Duration::from_millis(100),
+                "dropping waited {:?} for {script:?}",
+                started.elapsed()
+            );
+
+            // Gone from /proc only once reaped: a zombie keeps its entry.
+            let proc = format!("/proc/{pid}");
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while std::path::Path::new(&proc).exists() {
+                let state = std::fs::read_to_string(format!("{proc}/stat")).unwrap_or_default();
+                assert!(
+                    Instant::now() < deadline,
+                    "{script:?}'s child was not reaped: {state}"
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
     }
 }
