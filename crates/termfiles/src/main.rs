@@ -4,6 +4,8 @@
 //! self-contained crate ([`termfiles_files`], [`termfiles_terminal`]) that the
 //! dock arranges. This crate owns the window, the dock, and the keys.
 
+use std::path::PathBuf;
+
 mod actions;
 mod app;
 mod keymap;
@@ -12,12 +14,16 @@ mod panels;
 mod settings;
 
 const USAGE: &str = "\
-usage: termfiles [--layout <name>]
-       termfiles --list-layouts
+usage: termfiles [--layout <name>|<path>] [--config <path>]
+       termfiles layout list
 
-  -l, --layout <name>  start with the layout in <config>/termfiles/layouts/<name>.toml
-      --list-layouts   print the names of the layouts there are
+  -l, --layout <name>  start with <config>/termfiles/layouts/<name>.toml
+  -l, --layout <path>  start with the layout file at <path> (anything with a /)
+  -c, --config <path>  read settings from <path> instead of
+                       <config>/termfiles/config.toml
   -h, --help           print this
+
+  layout list          print the names of the layouts there are
 
 With no --layout, default.toml is used if there is one, and a file pane
 beside a terminal otherwise.";
@@ -25,35 +31,68 @@ beside a terminal otherwise.";
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
-    Run { layout: Option<String> },
+    /// Open the window: no subcommand.
+    Run {
+        /// A layout's name, or a path to a layout file.
+        layout: Option<String>,
+        /// A config file to read instead of the usual one.
+        config: Option<PathBuf>,
+    },
+    /// `layout list`
     ListLayouts,
     Help,
 }
 
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Command, String> {
+/// Read the command line: a subcommand (`<noun> <verb>`, so each noun has
+/// room for more verbs), or the options to open a window with.
+fn parse_args(args: impl Iterator<Item = String>) -> Result<Command, String> {
+    let mut args = args.peekable();
+    if args.peek().is_some_and(|first| !first.starts_with('-')) {
+        let noun = args.next().unwrap_or_default();
+        let verb = args.next();
+        let command = match (noun.as_str(), verb.as_deref()) {
+            ("layout", Some("list")) => Command::ListLayouts,
+            ("layout", Some(verb)) => return Err(format!("`layout` has no subcommand {verb:?}")),
+            ("layout", None) => return Err("`layout` needs a subcommand: list".into()),
+            (noun, _) => return Err(format!("unknown subcommand {noun:?}")),
+        };
+        return match args.next() {
+            Some(arg) if arg == "-h" || arg == "--help" => Ok(Command::Help),
+            Some(arg) => Err(format!(
+                "`{noun} {}` takes no {arg:?}",
+                verb.unwrap_or_default()
+            )),
+            None => Ok(command),
+        };
+    }
+
     let mut layout = None;
-    let mut list = false;
+    let mut config = None;
     while let Some(arg) = args.next() {
-        match arg.as_str() {
+        // `--name=value` and `--name value` alike.
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let mut value = |what: &str| {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs {what}"))
+        };
+        match flag {
             "-h" | "--help" => return Ok(Command::Help),
-            "--list-layouts" => list = true,
-            "-l" | "--layout" => {
-                let name = args
-                    .next()
-                    .ok_or_else(|| format!("{arg} needs a layout name"))?;
-                layout = Some(name);
+            "-l" | "--layout" => layout = Some(value("a layout name or path")?),
+            "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
+            _ if !arg.starts_with('-') => {
+                return Err(format!(
+                    "{arg:?} is not an option; a subcommand comes first, before any option"
+                ));
             }
-            _ => match arg.strip_prefix("--layout=") {
-                Some(name) => layout = Some(name.to_string()),
-                None => return Err(format!("unknown argument {arg:?}")),
-            },
+            _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
-    match (list, layout) {
-        (true, Some(_)) => Err("--list-layouts takes no --layout".into()),
-        (true, None) => Ok(Command::ListLayouts),
-        (false, layout) => Ok(Command::Run { layout }),
-    }
+    Ok(Command::Run { layout, config })
 }
 
 fn main() {
@@ -74,16 +113,26 @@ fn main() {
             }
             return;
         }
-        Ok(Command::Run { layout }) => layout,
+        Ok(Command::Run { layout, config }) => (layout, config),
         Err(err) => {
             eprintln!("termfiles: {err}\n\n{USAGE}");
             std::process::exit(2);
         }
     };
-    // Decided before the window opens: a layout that was asked for by name
-    // and cannot be used ends the run, rather than starting something else.
+    let (layout, config) = layout;
+    // Decided before the window opens: a layout or a config file that was
+    // asked for and cannot be used ends the run, rather than starting with
+    // something else.
     let layout = layout::resolve(layout.as_deref(), layout::dir_path().as_deref())
         .unwrap_or_else(|err| fail(&err));
+    let config = config.map(|path| {
+        // `~` for a path the shell did not expand, as when it was quoted.
+        let path = termfiles_files::expand_user_path(&path.to_string_lossy());
+        if !path.is_file() {
+            fail(&format!("there is no config file at {}", path.display()));
+        }
+        path
+    });
 
     // `gpui_platform::application()` (the `gpui-pre-platform` crate) is what
     // builds the Linux platform and picks Wayland/X11; gpui-pre's `Application`
@@ -97,7 +146,7 @@ fn main() {
     // bundled set carries the whole Lucide catalog gpui-kit names.
     gpui_platform::application()
         .with_assets(gpui_kit::assets::Assets::new(""))
-        .run(move |cx| app::open(layout, cx));
+        .run(move |cx| app::open(layout, config, cx));
 }
 
 fn fail(err: &str) -> ! {
@@ -113,23 +162,71 @@ mod tests {
         parse_args(args.iter().map(|arg| arg.to_string()))
     }
 
+    fn run(layout: Option<&str>, config: Option<&str>) -> Result<Command, String> {
+        Ok(Command::Run {
+            layout: layout.map(str::to_owned),
+            config: config.map(std::path::PathBuf::from),
+        })
+    }
+
     #[test]
     fn the_command_line_is_read() {
-        assert_eq!(parse(&[]), Ok(Command::Run { layout: None }));
-        let named = Ok(Command::Run {
-            layout: Some("terminal".into()),
-        });
+        assert_eq!(parse(&[]), run(None, None));
+        let named = run(Some("terminal"), None);
         assert_eq!(parse(&["--layout", "terminal"]), named);
         assert_eq!(parse(&["-l", "terminal"]), named);
         assert_eq!(parse(&["--layout=terminal"]), named);
-        assert_eq!(parse(&["--list-layouts"]), Ok(Command::ListLayouts));
+        assert_eq!(
+            parse(&["-l", "./mine.toml"]),
+            run(Some("./mine.toml"), None)
+        );
+        assert_eq!(
+            parse(&["--config", "/etc/tf.toml"]),
+            run(None, Some("/etc/tf.toml"))
+        );
+        assert_eq!(
+            parse(&["-c", "/etc/tf.toml"]),
+            run(None, Some("/etc/tf.toml"))
+        );
+        assert_eq!(
+            parse(&["--config=/etc/tf.toml"]),
+            run(None, Some("/etc/tf.toml"))
+        );
+        assert_eq!(
+            parse(&["-c", "a.toml", "-l", "terminal"]),
+            run(Some("terminal"), Some("a.toml"))
+        );
         assert_eq!(parse(&["-h"]), Ok(Command::Help));
+    }
+
+    #[test]
+    fn a_subcommand_is_read() {
+        assert_eq!(parse(&["layout", "list"]), Ok(Command::ListLayouts));
+        assert_eq!(parse(&["layout", "list", "--help"]), Ok(Command::Help));
     }
 
     #[test]
     fn a_bad_command_line_is_refused() {
         assert!(parse(&["--layout"]).is_err(), "a name is required");
+        assert!(parse(&["--config"]).is_err(), "a path is required");
         assert!(parse(&["--colour"]).is_err());
-        assert!(parse(&["--list-layouts", "-l", "x"]).is_err());
+        assert!(parse(&["--colour=red"]).is_err());
+        assert!(
+            parse(&["--list-layouts"]).is_err(),
+            "the option it replaced"
+        );
+    }
+
+    #[test]
+    fn a_bad_subcommand_is_refused() {
+        let error = |args: &[&str]| parse(args).expect_err("refused");
+        assert!(error(&["layouts"]).contains("unknown subcommand"));
+        assert!(error(&["layout"]).contains("needs a subcommand"));
+        assert!(error(&["layout", "delete"]).contains("no subcommand"));
+        assert!(error(&["layout", "list", "-l", "x"]).contains("takes no"));
+        assert!(
+            error(&["-l", "x", "layout", "list"]).contains("subcommand comes first"),
+            "a subcommand after an option"
+        );
     }
 }

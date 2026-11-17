@@ -57,6 +57,10 @@ missing file means the defaults. A mistake costs only the setting it is in: an
 unknown key, a value of the wrong type, or a color that does not parse is
 logged and that one setting keeps its default.
 
+`termfiles --config <path>` (`-c`) reads that file instead. A file named this
+way has to exist, or termfiles stops with an error. Mistakes inside it are
+handled the same way as in the usual file.
+
 ```toml
 [terminal]
 shell = "/run/current-system/sw/bin/fish"  # default: $SHELL, then /bin/sh
@@ -112,11 +116,15 @@ A layout is which panes a window starts with and how they are arranged. Each
 one is a file in `$XDG_CONFIG_HOME/termfiles/layouts/`, named by its file name:
 
 ```sh
-termfiles --layout terminal   # layouts/terminal.toml; also -l terminal
-termfiles --list-layouts      # the names there are
-termfiles                     # layouts/default.toml if there is one,
-                              # a file pane beside a terminal otherwise
+termfiles --layout terminal     # layouts/terminal.toml; also -l terminal
+termfiles --layout ./mine.toml  # a layout file anywhere: anything with a /
+termfiles layout list           # the names there are
+termfiles                       # layouts/default.toml if there is one,
+                                # a file pane beside a terminal otherwise
 ```
+
+A layout's name cannot contain a `/`, so an argument with one is always a
+path, and an argument without one is always a name.
 
 A layout of only a terminal, or only a file pane, makes termfiles work as a
 terminal or as a file manager on its own; give it its own `app-id` and the

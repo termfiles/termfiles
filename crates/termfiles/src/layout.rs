@@ -332,11 +332,21 @@ fn read(path: &Path) -> Result<Layout, String> {
 
 /// The layout to start with.
 ///
-/// A named one has to exist and be valid. With no name, `default.toml` is
-/// used if there is one (and has to be valid too: it is still the user's),
-/// and the built-in layout otherwise.
+/// `name` is a layout's name, or a path to a layout file when it has a `/`
+/// in it (`./mine.toml`, `~/layouts/x.toml`) — a name cannot, so the two
+/// never meet. Either one has to exist and be valid. With neither,
+/// `default.toml` is used if there is one (and has to be valid too: it is
+/// still the user's), and the built-in layout otherwise.
 pub fn resolve(name: Option<&str>, dir: Option<&Path>) -> Result<Layout, String> {
     match name {
+        Some(path) if path.contains('/') => {
+            // `~` for a path the shell did not expand, as when it was quoted.
+            let path = expand_user_path(path);
+            if !path.is_file() {
+                return Err(format!("there is no layout file at {}", path.display()));
+            }
+            read(&path)
+        }
         Some(name) => {
             check_name(name)?;
             let dir = dir.ok_or("no config directory: set XDG_CONFIG_HOME or HOME")?;
@@ -554,9 +564,35 @@ mod tests {
                 .contains("no layout named")
         );
         assert!(
-            resolve(Some("../etc"), Some(&dir))
+            resolve(Some(".hidden"), Some(&dir))
                 .unwrap_err()
                 .contains("not a layout name")
+        );
+    }
+
+    /// Anything with a `/` in it is a path to a layout file, wherever it is,
+    /// rather than a name looked up in the layouts directory.
+    #[test]
+    fn a_path_is_read_as_a_layout_file() {
+        let dir = scratch_dir("path");
+        let elsewhere = scratch_dir("path-elsewhere");
+        std::fs::write(
+            elsewhere.join("mine.toml"),
+            "version = 1\napp-id = \"from-path\"\n[root]\ntabs = [{ files = {} }]",
+        )
+        .unwrap();
+        let path = elsewhere.join("mine.toml");
+        assert_eq!(
+            resolve(Some(path.to_str().unwrap()), Some(&dir))
+                .unwrap()
+                .app_id,
+            "from-path"
+        );
+        let missing = elsewhere.join("nope.toml");
+        assert!(
+            resolve(Some(missing.to_str().unwrap()), Some(&dir))
+                .unwrap_err()
+                .contains("no layout file at")
         );
     }
 

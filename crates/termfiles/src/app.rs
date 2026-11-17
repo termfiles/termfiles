@@ -12,6 +12,8 @@
 //! re-enters the window and is refused (`update` returns `Err`, silently
 //! doing nothing).
 
+use std::path::PathBuf;
+
 use gpui::{
     App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, QuitMode, SharedString,
     TitlebarOptions, WindowBounds, WindowOptions, px, size,
@@ -26,15 +28,17 @@ use crate::settings::Settings;
 /// The window's size when a layout does not give one.
 const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
-/// Open the window, arranged as `layout` says.
-pub fn open(layout: Layout, cx: &mut App) {
+/// Open the window, arranged as `layout` says, with the settings in `config`
+/// (`--config`) or else the usual config file.
+pub fn open(layout: Layout, config: Option<PathBuf>, cx: &mut App) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panes.
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
     // Settings first: the keymap and every pane read them.
-    let (settings, problems) = Settings::path()
+    let (settings, problems) = config
+        .or_else(Settings::path)
         .map(|path| Settings::load(&path))
         .unwrap_or_default();
     for problem in problems {
