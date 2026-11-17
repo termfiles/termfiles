@@ -151,3 +151,21 @@ fn the_default_colors_can_be_set() {
         (fg, bg, cursor)
     );
 }
+
+/// The emulator is built optimized even in a debug build.
+///
+/// libghostty-vt-sys picks Zig's optimize mode from cargo's `DEBUG`, not from
+/// `opt-level`, and a `Debug` build parses output some 700 times slower:
+/// enough that a screenful of `ls -l` takes most of a second. The workspace
+/// `Cargo.toml` turns debug info off for that crate so it builds
+/// `ReleaseFast`; this fails if that setting is ever lost.
+#[test]
+fn the_emulator_is_built_optimized() {
+    use libghostty_vt::build_info::{OptimizeMode, optimize_mode};
+
+    assert_ne!(
+        optimize_mode().expect("libghostty reports its build mode"),
+        OptimizeMode::Debug,
+        "libghostty-vt was built in Zig's Debug mode; see [profile.dev.package.libghostty-vt-sys]"
+    );
+}

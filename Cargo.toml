@@ -32,3 +32,12 @@ log = "0.4"
 [profile.dev.package."*"]
 opt-level = 2
 
+# The emulator is Zig, built by libghostty-vt-sys's build script, which picks
+# Zig's optimize mode from cargo's `DEBUG` rather than from `opt-level`: with
+# debug info on it builds `Debug`, and parsing the child's output gets ~700x
+# slower (a screenful of `ls -l` took ~0.7 s instead of ~1 ms). Turning debug
+# info off for that one crate is what makes it build `ReleaseFast`; only the
+# Zig code's own debug info and safety checks are given up.
+[profile.dev.package.libghostty-vt-sys]
+debug = false
+
