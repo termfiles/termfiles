@@ -19,11 +19,15 @@ use gpui::{
 
 use crate::actions::workspace::{NewFiles, NewTerminal};
 use crate::keymap;
+use crate::layout::Layout;
 use crate::panels::Workspace;
 use crate::settings::Settings;
 
-/// Open the window and put a workspace in it.
-pub fn open(cx: &mut App) {
+/// The window's size when a layout does not give one.
+const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
+
+/// Open the window, arranged as `layout` says.
+pub fn open(layout: Layout, cx: &mut App) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panes.
     gpui_kit::init(cx);
@@ -64,19 +68,36 @@ pub fn open(cx: &mut App) {
     // from that window going away, not from the platform's own count.
     cx.set_quit_mode(QuitMode::LastWindowClosed);
 
-    let bounds = Bounds::centered(None, size(px(1200.0), px(760.0)), cx);
+    // A percentage is of the screen the window opens on; with no screen to
+    // measure, of the default size.
+    let screen = cx
+        .primary_display()
+        .map(|display| display.bounds().size)
+        .map(|screen| (f32::from(screen.width), f32::from(screen.height)))
+        .unwrap_or(DEFAULT_WINDOW);
+    let width = layout
+        .width
+        .map_or(DEFAULT_WINDOW.0, |width| width.resolve(screen.0));
+    let height = layout
+        .height
+        .map_or(DEFAULT_WINDOW.1, |height| height.resolve(screen.1));
+    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+
     cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(600.0), px(360.0))),
+            // Small, so a layout of one pane can make a small window.
+            window_min_size: Some(size(px(320.0), px(200.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(SharedString::from("termfiles")),
                 ..Default::default()
             }),
-            app_id: Some("termfiles".into()),
+            // What desktops group windows and pick icons by: a layout can
+            // name its own, to stand as an app of its own.
+            app_id: Some(layout.app_id.clone()),
             ..Default::default()
         },
-        |window, cx| cx.new(|cx| Workspace::new(window, cx)),
+        move |window, cx| cx.new(|cx| Workspace::new(&layout.root, window, cx)),
     )
     .expect("failed to open window");
     cx.activate(true);

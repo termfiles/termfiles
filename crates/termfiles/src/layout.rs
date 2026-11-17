@@ -1,0 +1,583 @@
+//! Named layouts: which panes a window starts with, and how they are arranged.
+//!
+//! A layout is a TOML file in `$XDG_CONFIG_HOME/termfiles/layouts/`, chosen
+//! by name at startup (`termfiles --layout <name>`):
+//!
+//! ```toml
+//! version = 1
+//! app-id = "termfiles-terminal"            # default "termfiles"
+//! window = { width = "70%", height = 760 }  # pixels, or a share of the screen
+//!
+//! [root]
+//! split = "horizontal"                      # side by side; "vertical" stacks
+//! children = [
+//!   { size = "30%", tabs = [{ files = { dir = "~" } }] },
+//!   { tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash" } }] },
+//! ]
+//! ```
+//!
+//! A node is either a split (`split` and `children`) or a tab group (`tabs`).
+//! A split's child may have a `size`: pixels, or a percentage of that split.
+//! Children without one share what is left.
+//!
+//! The format is termfiles' own, not the dock's serialized state: it is meant
+//! to be written by hand, and it must keep reading the same when the dock's
+//! internals change. Unlike the config file, a layout is checked strictly —
+//! it was asked for by name, so starting with something else would be a
+//! surprise — and any mistake is an error naming where it is.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use termfiles_files::{expand_user_path, home_dir};
+
+use crate::settings;
+
+/// The one format version this build reads.
+const VERSION: u32 = 1;
+
+/// The layout used when none is named and there is no `default.toml`: a file
+/// pane beside a terminal. Kept in the file format itself, so it goes through
+/// the same reader as a user's and cannot drift from it.
+pub const BUILTIN: &str = r#"
+version = 1
+
+[root]
+split = "horizontal"
+children = [
+  { size = 360, tabs = [{ files = {} }] },
+  { tabs = [{ terminal = {} }] },
+]
+"#;
+
+/// A layout, checked and ready to build.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    /// The window's application id, which desktops group windows and pick
+    /// icons by.
+    pub app_id: String,
+    pub width: Option<Length>,
+    pub height: Option<Length>,
+    pub root: Node,
+}
+
+/// A size: pixels, or a percentage of what contains it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    Pixels(f32),
+    Percent(f32),
+}
+
+impl Length {
+    /// This length in pixels, as a share of `whole` for a percentage.
+    pub fn resolve(self, whole: f32) -> f32 {
+        match self {
+            Self::Pixels(pixels) => pixels,
+            Self::Percent(percent) => whole * percent / 100.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    /// Children side by side.
+    Horizontal,
+    /// Children stacked.
+    Vertical,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Split {
+        axis: Axis,
+        /// Each child with the size it asked for, if any.
+        children: Vec<(Option<Length>, Node)>,
+    },
+    Tabs(Vec<Tab>),
+}
+
+/// One pane, as a tab.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tab {
+    Files {
+        dir: PathBuf,
+    },
+    Terminal {
+        dir: PathBuf,
+        /// `None` is the configured or default shell.
+        shell: Option<String>,
+    },
+}
+
+// ---- the file, as written ----
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawLayout {
+    version: u32,
+    app_id: Option<String>,
+    window: Option<RawWindow>,
+    root: RawNode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWindow {
+    width: Option<RawLength>,
+    height: Option<RawLength>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawLength {
+    Number(f64),
+    Text(String),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawNode {
+    size: Option<RawLength>,
+    split: Option<Axis>,
+    children: Option<Vec<RawNode>>,
+    tabs: Option<Vec<RawTab>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTab {
+    files: Option<RawFiles>,
+    terminal: Option<RawTerminal>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFiles {
+    dir: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTerminal {
+    dir: Option<String>,
+    shell: Option<String>,
+}
+
+// ---- reading and checking ----
+
+impl Layout {
+    /// Read a layout file's text. The error names the first mistake, and
+    /// where it is.
+    pub fn parse(text: &str) -> Result<Layout, String> {
+        let raw: RawLayout = toml::from_str(text).map_err(|err| err.to_string())?;
+        if raw.version != VERSION {
+            return Err(format!(
+                "version {} is not one this termfiles reads (it reads version {VERSION})",
+                raw.version
+            ));
+        }
+        let app_id = raw.app_id.unwrap_or_else(|| "termfiles".into());
+        if app_id.trim().is_empty() {
+            return Err("`app-id` is empty".into());
+        }
+        let (width, height) = match raw.window {
+            Some(window) => (
+                window
+                    .width
+                    .map(|width| length(width, "window.width"))
+                    .transpose()?,
+                window
+                    .height
+                    .map(|height| length(height, "window.height"))
+                    .transpose()?,
+            ),
+            None => (None, None),
+        };
+        if raw.root.size.is_some() {
+            return Err("`root.size`: the root has no split around it to take a size from".into());
+        }
+        Ok(Layout {
+            app_id,
+            width,
+            height,
+            root: node(raw.root, "root")?,
+        })
+    }
+}
+
+fn length(raw: RawLength, at: &str) -> Result<Length, String> {
+    let parsed = match &raw {
+        RawLength::Number(pixels) => (*pixels > 0.0).then_some(Length::Pixels(*pixels as f32)),
+        RawLength::Text(text) => text
+            .trim()
+            .strip_suffix('%')
+            .and_then(|number| number.trim().parse::<f32>().ok())
+            .filter(|percent| *percent > 0.0 && *percent <= 100.0)
+            .map(Length::Percent),
+    };
+    parsed.ok_or_else(|| {
+        let got = match raw {
+            RawLength::Number(pixels) => pixels.to_string(),
+            RawLength::Text(text) => format!("{text:?}"),
+        };
+        format!("`{at}`: expected pixels above zero (`360`) or a percentage up to 100 (`\"40%\"`), got {got}")
+    })
+}
+
+fn node(raw: RawNode, at: &str) -> Result<Node, String> {
+    match (raw.split, raw.children, raw.tabs) {
+        (Some(axis), Some(children), None) => {
+            if children.is_empty() {
+                return Err(format!("`{at}.children` is empty"));
+            }
+            let mut percent = 0.0;
+            let mut built = Vec::with_capacity(children.len());
+            for (ix, mut child) in children.into_iter().enumerate() {
+                let child_at = format!("{at}.children[{ix}]");
+                // Taken off before the child is checked, so the child's own
+                // check does not see it.
+                let size = child
+                    .size
+                    .take()
+                    .map(|size| length(size, &format!("{child_at}.size")))
+                    .transpose()?;
+                if let Some(Length::Percent(share)) = size {
+                    percent += share;
+                }
+                built.push((size, node(child, &child_at)?));
+            }
+            if percent > 100.0 + f32::EPSILON {
+                return Err(format!(
+                    "`{at}.children`: the percentages add up to {percent}%, more than the whole split"
+                ));
+            }
+            Ok(Node::Split {
+                axis,
+                children: built,
+            })
+        }
+        (None, None, Some(tabs)) => {
+            if tabs.is_empty() {
+                return Err(format!("`{at}.tabs` is empty"));
+            }
+            tabs.into_iter()
+                .enumerate()
+                .map(|(ix, raw)| tab(raw, &format!("{at}.tabs[{ix}]")))
+                .collect::<Result<_, _>>()
+                .map(Node::Tabs)
+        }
+        (None, None, None) => Err(format!(
+            "`{at}` is empty: give it `tabs`, or `split` and `children`"
+        )),
+        (_, _, Some(_)) => Err(format!(
+            "`{at}` has both `tabs` and a split: a node is one or the other"
+        )),
+        (Some(_), None, None) => Err(format!("`{at}` has `split` but no `children`")),
+        (None, Some(_), None) => Err(format!(
+            "`{at}` has `children` but no `split` to say which way they go"
+        )),
+    }
+}
+
+/// A tab's directory: `~` expanded, home when left out.
+fn dir(raw: Option<String>) -> PathBuf {
+    match raw {
+        Some(dir) => expand_user_path(&dir),
+        None => home_dir().unwrap_or_else(|| PathBuf::from("/")),
+    }
+}
+
+fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
+    match (raw.files, raw.terminal) {
+        (Some(files), None) => Ok(Tab::Files {
+            dir: dir(files.dir),
+        }),
+        (None, Some(terminal)) => Ok(Tab::Terminal {
+            dir: dir(terminal.dir),
+            shell: terminal.shell,
+        }),
+        (None, None) => Err(format!(
+            "`{at}` is empty: a tab is `files = {{ ... }}` or `terminal = {{ ... }}`"
+        )),
+        (Some(_), Some(_)) => Err(format!(
+            "`{at}` has both `files` and `terminal`: a tab is one pane"
+        )),
+    }
+}
+
+// ---- finding layouts ----
+
+/// Where layouts live: `$XDG_CONFIG_HOME/termfiles/layouts`.
+pub fn dir_path() -> Option<PathBuf> {
+    settings::config_dir().map(|dir| dir.join("layouts"))
+}
+
+/// A layout's name must be a plain file name, not a path.
+fn check_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) {
+        Err(format!(
+            "{name:?} is not a layout name: it has to be a plain name, like `terminal`"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn read(path: &Path) -> Result<Layout, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    Layout::parse(&text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// The layout to start with.
+///
+/// A named one has to exist and be valid. With no name, `default.toml` is
+/// used if there is one (and has to be valid too: it is still the user's),
+/// and the built-in layout otherwise.
+pub fn resolve(name: Option<&str>, dir: Option<&Path>) -> Result<Layout, String> {
+    match name {
+        Some(name) => {
+            check_name(name)?;
+            let dir = dir.ok_or("no config directory: set XDG_CONFIG_HOME or HOME")?;
+            let path = dir.join(format!("{name}.toml"));
+            if !path.is_file() {
+                return Err(format!(
+                    "there is no layout named {name:?} (looked for {})",
+                    path.display()
+                ));
+            }
+            read(&path)
+        }
+        None => match dir.map(|dir| dir.join("default.toml")) {
+            Some(path) if path.is_file() => read(&path),
+            _ => Ok(Layout::parse(BUILTIN).expect("the built-in layout is valid")),
+        },
+    }
+}
+
+/// The names of the layouts there are, sorted.
+pub fn list(dir: &Path) -> Result<Vec<String>, String> {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(err) => return Err(format!("cannot read {}: {err}", dir.display())),
+    };
+    let mut names: Vec<String> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "toml") && path.is_file())
+        .filter_map(|path| Some(path.file_stem()?.to_str()?.to_owned()))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Axis, BUILTIN, Layout, Length, Node, Tab, list, resolve};
+    use std::path::PathBuf;
+
+    fn parse(text: &str) -> Layout {
+        Layout::parse(text).unwrap_or_else(|err| panic!("{err}"))
+    }
+
+    fn error(text: &str) -> String {
+        Layout::parse(text).expect_err("this layout should be refused")
+    }
+
+    #[test]
+    fn the_builtin_layout_is_a_file_pane_beside_a_terminal() {
+        let layout = parse(BUILTIN);
+        assert_eq!(layout.app_id, "termfiles");
+        let Node::Split { axis, children } = layout.root else {
+            panic!("a split at the root");
+        };
+        assert_eq!(axis, Axis::Horizontal);
+        assert_eq!(children.len(), 2);
+        assert_eq!(children[0].0, Some(Length::Pixels(360.0)));
+        assert!(
+            matches!(&children[0].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab::Files { .. }]))
+        );
+        assert!(
+            matches!(&children[1].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab::Terminal { .. }]))
+        );
+    }
+
+    #[test]
+    fn every_part_is_read() {
+        let layout = parse(
+            r#"
+            version = 1
+            app-id = "termfiles-terminal"
+            window = { width = "70%", height = 760 }
+
+            [root]
+            split = "vertical"
+            children = [
+              { size = "25%", tabs = [{ files = { dir = "/tmp" } }] },
+              { tabs = [
+                  { terminal = { dir = "/srv", shell = "/bin/bash" } },
+                  { terminal = {} },
+              ] },
+            ]
+            "#,
+        );
+        assert_eq!(layout.app_id, "termfiles-terminal");
+        assert_eq!(layout.width, Some(Length::Percent(70.0)));
+        assert_eq!(layout.height, Some(Length::Pixels(760.0)));
+        let Node::Split { axis, children } = layout.root else {
+            panic!("a split at the root");
+        };
+        assert_eq!(axis, Axis::Vertical);
+        assert_eq!(children[0].0, Some(Length::Percent(25.0)));
+        assert_eq!(children[1].0, None);
+        assert_eq!(
+            children[1].1,
+            Node::Tabs(vec![
+                Tab::Terminal {
+                    dir: PathBuf::from("/srv"),
+                    shell: Some("/bin/bash".into()),
+                },
+                Tab::Terminal {
+                    dir: termfiles_files::home_dir().unwrap(),
+                    shell: None,
+                },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_single_pane_layout_needs_no_split() {
+        let layout = parse("version = 1\n[root]\ntabs = [{ terminal = {} }]");
+        assert!(matches!(layout.root, Node::Tabs(tabs) if tabs.len() == 1));
+    }
+
+    #[test]
+    fn a_percentage_is_a_share_of_its_whole() {
+        assert_eq!(Length::Percent(25.0).resolve(800.0), 200.0);
+        assert_eq!(Length::Pixels(120.0).resolve(800.0), 120.0);
+    }
+
+    /// Each mistake is refused, and the message says where it is.
+    #[test]
+    fn mistakes_are_refused_with_where_they_are() {
+        let cases = [
+            (
+                "version = 2\n[root]\ntabs = [{ terminal = {} }]",
+                "version 2",
+            ),
+            (
+                "version = 1\n[root]\ntabs = [{ terminal = {} }]\ncolour = 1",
+                "colour",
+            ),
+            ("version = 1\n[root]\ntabs = []", "root.tabs"),
+            (
+                "version = 1\n[root]\nsize = 10\ntabs = [{ terminal = {} }]",
+                "root.size",
+            ),
+            ("version = 1\n[root]\ntabs = [{}]", "root.tabs[0]"),
+            (
+                "version = 1\n[root]\ntabs = [{ files = {}, terminal = {} }]",
+                "root.tabs[0]",
+            ),
+            (
+                "version = 1\n[root]\ntabs = [{ files = { path = \"/\" } }]",
+                "path",
+            ),
+            (
+                "version = 1\n[root]\nsplit = \"horizontal\"\ntabs = [{ terminal = {} }]",
+                "both",
+            ),
+            (
+                "version = 1\n[root]\nsplit = \"horizontal\"",
+                "no `children`",
+            ),
+            (
+                "version = 1\n[root]\nsplit = \"sideways\"\nchildren = []",
+                "sideways",
+            ),
+            (
+                "version = 1\n[root]\nsplit = \"horizontal\"\nchildren = [{ size = \"60%\", tabs = [{ terminal = {} }] }, { size = \"50%\", tabs = [{ files = {} }] }]",
+                "110%",
+            ),
+            (
+                "version = 1\n[root]\nsplit = \"horizontal\"\nchildren = [{ size = \"wide\", tabs = [{ terminal = {} }] }]",
+                "root.children[0].size",
+            ),
+            (
+                "version = 1\nwindow = { width = -5 }\n[root]\ntabs = [{ terminal = {} }]",
+                "window.width",
+            ),
+            (
+                "version = 1\napp-id = \"\"\n[root]\ntabs = [{ terminal = {} }]",
+                "app-id",
+            ),
+        ];
+        for (text, needle) in cases {
+            let message = error(text);
+            assert!(
+                message.contains(needle),
+                "for {text:?}, expected the error to mention {needle:?}, got: {message}"
+            );
+        }
+    }
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "termfiles-layout-test-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_named_layout_is_read_from_the_directory() {
+        let dir = scratch_dir("named");
+        std::fs::write(
+            dir.join("terminal.toml"),
+            "version = 1\napp-id = \"tt\"\n[root]\ntabs = [{ terminal = {} }]",
+        )
+        .unwrap();
+        assert_eq!(resolve(Some("terminal"), Some(&dir)).unwrap().app_id, "tt");
+        assert_eq!(list(&dir).unwrap(), vec!["terminal".to_string()]);
+    }
+
+    #[test]
+    fn a_missing_or_unusable_name_is_an_error() {
+        let dir = scratch_dir("missing");
+        assert!(
+            resolve(Some("nope"), Some(&dir))
+                .unwrap_err()
+                .contains("no layout named")
+        );
+        assert!(
+            resolve(Some("../etc"), Some(&dir))
+                .unwrap_err()
+                .contains("not a layout name")
+        );
+    }
+
+    #[test]
+    fn with_no_name_default_toml_wins_over_the_builtin() {
+        let dir = scratch_dir("default");
+        assert_eq!(
+            resolve(None, Some(&dir)).unwrap(),
+            Layout::parse(BUILTIN).unwrap(),
+            "no default.toml: the built-in layout"
+        );
+        std::fs::write(
+            dir.join("default.toml"),
+            "version = 1\napp-id = \"mine\"\n[root]\ntabs = [{ files = {} }]",
+        )
+        .unwrap();
+        assert_eq!(resolve(None, Some(&dir)).unwrap().app_id, "mine");
+        std::fs::write(dir.join("default.toml"), "version = 1\n[root]\ntabs = []").unwrap();
+        assert!(
+            resolve(None, Some(&dir)).is_err(),
+            "a broken default.toml is an error, not a silent fallback"
+        );
+    }
+}

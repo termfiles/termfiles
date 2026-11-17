@@ -106,6 +106,63 @@ The values shown are the defaults. The actions a keymap row can name:
 while that kind of pane has the keyboard. In a terminal, a key with no binding
 goes to the program.
 
+## Layouts
+
+A layout is which panes a window starts with and how they are arranged. Each
+one is a file in `$XDG_CONFIG_HOME/termfiles/layouts/`, named by its file name:
+
+```sh
+termfiles --layout terminal   # layouts/terminal.toml; also -l terminal
+termfiles --list-layouts      # the names there are
+termfiles                     # layouts/default.toml if there is one,
+                              # a file pane beside a terminal otherwise
+```
+
+A layout of only a terminal, or only a file pane, makes termfiles work as a
+terminal or as a file manager on its own; give it its own `app-id` and the
+desktop treats it as an app of its own.
+
+```toml
+version = 1                                  # the format version; required
+app-id = "termfiles"                         # the window's app id; default "termfiles"
+window = { width = "70%", height = 760 }     # pixels, or a share of the screen;
+                                             # default 1200 × 760
+
+[root]
+split = "horizontal"                         # side by side; "vertical" stacks
+children = [
+  { size = "30%", tabs = [{ files = { dir = "~" } }] },
+  { split = "vertical", children = [
+      { tabs = [{ terminal = { dir = "~" } }] },
+      { size = 200, tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash" } }] },
+  ] },
+]
+```
+
+- A node is a split (`split` and `children`) or a tab group (`tabs`). Splits
+  nest.
+- A split's child can have a `size`: pixels, or a percentage of that split.
+  The percentages are shares of the split they are in, so in a nested split
+  they are shares of its part, not of the window. Children without a size
+  share what is left.
+- A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
+  shell = ... }`. Every field is optional. `dir` defaults to the home
+  directory, and `shell` to the configured one.
+
+A layout is checked strictly: an unknown key, a node or tab that is two
+things at once, percentages adding up to more than 100%, or an unknown
+version stops termfiles with an error that says where the mistake is. So
+does naming a layout that does not exist.
+
+A single-pane layout needs no split:
+
+```toml
+version = 1
+app-id = "termfiles-terminal"
+[root]
+tabs = [{ terminal = {} }]
+```
+
 ## Known limitations
 
 ### Configuration
@@ -134,7 +191,8 @@ goes to the program.
   follow the pointer outside it (the release is still caught). Selecting does
   not scroll when the pointer reaches the top or bottom.
 - **`$SHELL` has to be an interactive shell.** A new terminal runs `$SHELL`
-  (falling back to `/bin/sh`). If it points at a bash built without readline,
+  (falling back to `/bin/sh`) unless the config file or the layout names a
+  shell. If it points at a bash built without readline,
   such as the one a Nix dev shell names, the prompt's `\[ \]` markers
   (starship's, for one) are printed as text. This can happen without
   noticing: a Nix dev shell exports a lowercase `shell` variable, and a shell
@@ -142,14 +200,22 @@ goes to the program.
   direnv applies the dev shell.
 - **An exited child is not reaped.** A shell that ignores SIGHUP can linger
   as a zombie after its pane closes.
-- The cursor does not blink, and the colors are built in rather than read from
-  a configuration.
+- The cursor does not blink.
 
 ### File pane
 
 - Opening a file (rather than a directory) is not implemented yet.
 - The listing does not refresh when the directory changes on disk.
 
-### Layout
+### Layouts
 
-- The layout is not saved between runs.
+- **A layout is written by hand for now.** There is no command yet to save
+  the window's current arrangement as a layout.
+- **Floating panes cannot be part of a layout**, and a window's position is
+  not set (only its size).
+- **A layout starts fresh panes.** A terminal starts a new shell in the
+  layout's directory, with no scrollback.
+- **Splits in the same direction merge.** A horizontal split nested directly
+  in another becomes one split with all their children, so dragging a
+  divider afterwards treats them as siblings. The sizes still come out as
+  the layout gave them.

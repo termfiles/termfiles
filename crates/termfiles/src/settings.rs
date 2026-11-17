@@ -146,21 +146,26 @@ impl Default for Theme {
 /// The defaults, for a context that has no settings installed (a test).
 static DEFAULT: LazyLock<Settings> = LazyLock::new(Settings::default);
 
+/// termfiles' config directory: `$XDG_CONFIG_HOME/termfiles`, with
+/// `~/.config` when that is unset (or not absolute, which the XDG spec says
+/// to ignore). The config file and the layouts both live here.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join("termfiles"))
+}
+
 impl Settings {
     /// The settings in effect.
     pub fn get(cx: &App) -> &Settings {
         cx.try_global::<Settings>().unwrap_or(&DEFAULT)
     }
 
-    /// Where the config file lives: `$XDG_CONFIG_HOME/termfiles/config.toml`,
-    /// with `~/.config` when that is unset (or not absolute, which the XDG
-    /// spec says to ignore).
+    /// Where the config file lives: `config.toml` in [`config_dir`].
     pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-        Some(base.join("termfiles").join("config.toml"))
+        config_dir().map(|dir| dir.join("config.toml"))
     }
 
     /// Read the config file, reporting every problem with it. A missing file

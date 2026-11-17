@@ -12,10 +12,11 @@ gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"
-# The config file. Read into a `toml::Table` and taken apart item by item,
-# so `serde` is only used for each item's own value.
+# The config file and the layouts. The config file is read into a
+# `toml::Table` and taken apart item by item; a layout, which is checked
+# strictly, is read straight into its own types with serde's derive.
 toml = "0.8"
-serde = "1"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 # The resize tests drive the real view through a real window (a mouse-down on

@@ -57,6 +57,7 @@ use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
 };
+use crate::layout;
 use crate::settings::{Settings, TerminalSettings, Theme};
 
 /// How much output one frame may consume from a busy shell.
@@ -1041,6 +1042,13 @@ impl Render for FilesPanel {
     }
 }
 
+/// The panes a layout built that the workspace keeps hold of.
+#[derive(Default)]
+struct Built {
+    first_files: Option<Entity<FilesPanel>>,
+    first_terminal: Option<Entity<TerminalPanel>>,
+}
+
 /// The window's contents: a dock with the file pane and one or more terminals,
 /// and any panes that have been popped out to float over it.
 pub struct Workspace {
@@ -1054,37 +1062,114 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let cwd = home_dir().unwrap_or_else(|| PathBuf::from("/"));
-        let files = cx.new(|cx| FilesPanel::new(cwd.clone(), cx));
-        files.update(cx, |files, cx| files.reload(cx));
-        let terminal = Self::spawn_terminal(&cwd, window, cx);
+    /// A workspace arranged as `layout` says.
+    pub fn new(layout: &layout::Node, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut built = Built::default();
+        let viewport = window.viewport_size();
+        let extent = (f32::from(viewport.width), f32::from(viewport.height));
+        let tree = Self::build(layout, extent, &mut built, window, cx);
 
         let dock = dock_area("termfiles", window, cx);
-        dock.update(cx, |dock, cx| {
-            // `panel_view` + `panel_handle`, not `panel`: the dock needs the
-            // skin's own presentation handle to draw a panel's title.
-            let layout = DockLayout::h_split()
-                .child(
-                    DockLayout::tabs().panel_view(panel_handle(files.clone()), cx),
-                    Some(px(360.0)),
-                )
-                .child(
-                    DockLayout::tabs().panel_view(panel_handle(terminal.clone()), cx),
-                    None,
-                );
-            dock.set_center(layout, window, cx);
-        });
-        // The keyboard starts on the terminal.
-        terminal.read(cx).focus.clone().focus(window, cx);
+        dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
+
+        // The keyboard starts on the first terminal, or else the first file
+        // pane, in reading order.
+        let focus = built
+            .first_terminal
+            .as_ref()
+            .map(|terminal| terminal.read(cx).focus.clone())
+            .or_else(|| {
+                built
+                    .first_files
+                    .as_ref()
+                    .map(|files| files.read(cx).focus.clone())
+            });
+        if let Some(focus) = focus {
+            focus.focus(window, cx);
+        }
 
         let workspace = Self {
             dock,
-            files: files.downgrade(),
+            files: built
+                .first_files
+                .map(|files| files.downgrade())
+                .unwrap_or_else(WeakEntity::new_invalid),
             floating: Vec::new(),
         };
         workspace.watch_dock(window, cx);
         workspace
+    }
+
+    /// Build one layout node, and every pane in it, as the dock's own tree.
+    ///
+    /// `extent` is the node's width and height in pixels, which a split's
+    /// percentages are shares of. Children without a size share what the
+    /// sized ones leave, so a nested split's percentages are of its own
+    /// share, not the window's.
+    fn build(
+        node: &layout::Node,
+        extent: (f32, f32),
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DockLayout {
+        match node {
+            layout::Node::Tabs(tabs) => {
+                let mut group = DockLayout::tabs();
+                for tab in tabs {
+                    // `panel_view` + `panel_handle`, not `panel`: the dock
+                    // needs the skin's own presentation handle to draw a
+                    // panel's title.
+                    let handle = match tab {
+                        layout::Tab::Files { dir } => {
+                            let files = cx.new(|cx| FilesPanel::new(dir.clone(), cx));
+                            files.update(cx, |files, cx| files.reload(cx));
+                            built.first_files.get_or_insert_with(|| files.clone());
+                            panel_handle(files)
+                        }
+                        layout::Tab::Terminal { dir, shell } => {
+                            let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
+                            built.first_terminal.get_or_insert_with(|| terminal.clone());
+                            panel_handle(terminal)
+                        }
+                    };
+                    group = group.panel_view(handle, cx);
+                }
+                group
+            }
+            layout::Node::Split { axis, children } => {
+                let (along, across) = match axis {
+                    layout::Axis::Horizontal => (extent.0, extent.1),
+                    layout::Axis::Vertical => (extent.1, extent.0),
+                };
+                let sizes: Vec<Option<f32>> = children
+                    .iter()
+                    .map(|(size, _)| size.map(|size| size.resolve(along)))
+                    .collect();
+                let taken: f32 = sizes.iter().flatten().sum();
+                let free = sizes.iter().filter(|size| size.is_none()).count();
+                let share = if free == 0 {
+                    0.0
+                } else {
+                    (along - taken).max(0.0) / free as f32
+                };
+
+                let mut split = match axis {
+                    layout::Axis::Horizontal => DockLayout::h_split(),
+                    layout::Axis::Vertical => DockLayout::v_split(),
+                };
+                for ((_, child), size) in children.iter().zip(sizes) {
+                    let length = size.unwrap_or(share);
+                    let child_extent = match axis {
+                        layout::Axis::Horizontal => (length, across),
+                        layout::Axis::Vertical => (across, length),
+                    };
+                    let child = Self::build(child, child_extent, built, window, cx);
+                    split = split.child(child, size.map(px));
+                }
+                split
+            }
+        }
     }
 
     /// Subscribe to the dock's one event type: layout changes and host-owned
@@ -1112,10 +1197,13 @@ impl Workspace {
     /// closed wherever it sits, docked or floating.
     fn spawn_terminal(
         cwd: &Path,
+        shell: Option<&str>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<TerminalPanel> {
-        let shell = default_shell(cx);
+        let shell = shell
+            .map(str::to_owned)
+            .unwrap_or_else(|| default_shell(cx));
         let panel = cx.new(|cx| {
             TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
                 log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
@@ -1142,7 +1230,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let terminal = Self::spawn_terminal(&self.cwd(cx), window, cx);
+        let terminal = Self::spawn_terminal(&self.cwd(cx), None, window, cx);
         self.open_in_dock(panel_handle(terminal), beside, window, cx);
     }
 
@@ -2988,6 +3076,156 @@ mod tests {
 
             cx.simulate_keystrokes("ctrl-shift-x");
             assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello"));
+        }
+    }
+
+    mod layouts {
+        //! A workspace built from a layout: the panes it names, where they go,
+        //! and how big.
+
+        use super::*;
+        use crate::layout::Layout;
+        use gpui_kit::component::dock::PaneRef;
+
+        /// A workspace built from `text`, and the viewport it was built in.
+        fn workspace_from<'a>(
+            cx: &'a mut TestAppContext,
+            text: &str,
+        ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
+            init_kit(cx);
+            let layout = Layout::parse(text).unwrap_or_else(|err| panic!("{err}"));
+            let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
+            let (workspace, cx) = cx.add_window_view({
+                let viewport = viewport.clone();
+                move |window, cx| {
+                    let size = window.viewport_size();
+                    viewport.set((f32::from(size.width), f32::from(size.height)));
+                    Workspace::new(&layout.root, window, cx)
+                }
+            });
+            cx.run_until_parked();
+            (workspace, viewport.get(), cx)
+        }
+
+        /// Every split's child sizes in the tree, in pre-order.
+        fn split_sizes(
+            workspace: &Entity<Workspace>,
+            cx: &mut VisualTestContext,
+        ) -> Vec<Vec<Option<f32>>> {
+            cx.update(|_window, cx| {
+                let dock = workspace.read(cx).dock.read(cx);
+                let mut found = Vec::new();
+                if let Some(tree) = dock.layout(DockPlacement::Center) {
+                    tree.root().walk(&mut |node| {
+                        if let PaneRef::Split { sizes, .. } = node.kind() {
+                            found.push(sizes.iter().map(|size| size.map(f32::from)).collect());
+                        }
+                    });
+                }
+                found
+            })
+        }
+
+        /// A nested split's percentage is a share of its own part, not of
+        /// the window: 50% of the 75% the root left it.
+        ///
+        /// The dock folds a split nested in the same direction into its
+        /// parent, so the tree ends up as one split of three — which is why
+        /// the percentages are resolved into pixels before the dock sees
+        /// them: by then the nesting they were relative to is gone.
+        #[gpui::test]
+        fn a_nested_percentage_is_a_share_of_its_parent(cx: &mut TestAppContext) {
+            let (workspace, (width, _), cx) = workspace_from(
+                cx,
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  { size = "25%", tabs = [{ files = { dir = "/" } }] },
+                  { split = "horizontal", children = [
+                      { size = "50%", tabs = [{ files = { dir = "/" } }] },
+                      { tabs = [{ files = { dir = "/" } }] },
+                  ] },
+                ]
+                "#,
+            );
+            let sizes = split_sizes(&workspace, cx);
+            assert_eq!(sizes.len(), 1, "the nested split folded into the root");
+            let close =
+                |got: Option<f32>, want: f32| got.is_some_and(|got| (got - want).abs() < 0.5);
+            let [first, second, third] = sizes[0][..] else {
+                panic!("three children: {sizes:?}");
+            };
+            assert!(close(first, width * 0.25), "{sizes:?} in {width}px");
+            assert!(close(second, width * 0.75 * 0.5), "{sizes:?} in {width}px");
+            assert_eq!(third, None, "an unsized child takes what is left");
+            assert_eq!(
+                cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx))),
+                vec![1, 1, 1],
+                "three tab groups, one pane each"
+            );
+        }
+
+        /// A tab group holds every tab it lists, in order, and a file pane
+        /// opens in the directory the layout gave it.
+        #[gpui::test]
+        fn a_tab_group_holds_its_tabs_in_the_given_directories(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(
+                cx,
+                r#"
+                version = 1
+                [root]
+                tabs = [{ files = { dir = "/tmp" } }, { files = { dir = "/" } }]
+                "#,
+            );
+            assert_eq!(
+                cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx))),
+                vec![2]
+            );
+            let dir = cx.update(|_window, cx| {
+                workspace
+                    .read(cx)
+                    .files
+                    .upgrade()
+                    .map(|files| files.read(cx).cwd(cx))
+            });
+            assert_eq!(dir, Some(PathBuf::from("/tmp")), "the first file pane");
+        }
+
+        /// With a terminal in the layout, the keyboard starts on it.
+        #[gpui::test]
+        fn the_keyboard_starts_on_the_first_terminal(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(
+                cx,
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  { tabs = [{ files = { dir = "/" } }] },
+                  { tabs = [{ terminal = { dir = "/", shell = "/bin/sh" } }] },
+                ]
+                "#,
+            );
+            let focused_on_terminal = cx.update(|window, cx| {
+                let dock = workspace.read(cx).dock.read(cx);
+                let tree = dock.layout(DockPlacement::Center).expect("a center tree");
+                let mut terminal_focused = false;
+                tree.root().walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind() {
+                        for panel in panels {
+                            if let Some(view) = dock.panel(*panel)
+                                && let Ok(terminal) = view.view().downcast::<TerminalPanel>()
+                            {
+                                terminal_focused |= terminal.read(cx).focus.is_focused(window);
+                            }
+                        }
+                    }
+                });
+                terminal_focused
+            });
+            assert!(focused_on_terminal);
         }
     }
 }
