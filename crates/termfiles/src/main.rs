@@ -10,6 +10,7 @@ mod actions;
 mod app;
 mod keymap;
 mod layout;
+mod palette;
 mod panels;
 mod settings;
 

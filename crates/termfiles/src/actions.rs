@@ -11,7 +11,15 @@
 pub mod workspace {
     use gpui::{Action, EntityId, actions};
 
-    actions!(workspace, [NewTerminal, NewFiles]);
+    actions!(
+        workspace,
+        [
+            NewTerminal,
+            NewFiles,
+            /// List the commands that work where the keyboard is, and run one.
+            OpenCommandPalette,
+        ]
+    );
 
     // The title-bar buttons name the pane they were pressed on. That is
     // nothing a key can say, so these are not built from a keymap (`no_json`).
@@ -71,3 +79,34 @@ pub mod context {
     pub const TERMINAL: &str = "Terminal";
     pub const FILES: &str = "Files";
 }
+
+/// An action as the command palette shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Command {
+    /// The action's full name, as a keymap spells it.
+    pub action: &'static str,
+    /// What the palette lists and searches: where it acts, then what it does.
+    pub title: &'static str,
+}
+
+const fn command(action: &'static str, title: &'static str) -> Command {
+    Command { action, title }
+}
+
+/// Every action a user can ask for by name, in the order the palette lists
+/// them. An action a keymap can bind belongs here too — a test holds the two
+/// together — so whatever has a key also has a name in the palette, and
+/// whatever is added later is not forgotten in it. The palette shows only the
+/// ones that work where the keyboard is.
+pub const COMMANDS: &[Command] = &[
+    command("workspace::NewTerminal", "Workspace: New Terminal"),
+    command("workspace::NewFiles", "Workspace: New File Pane"),
+    command("terminal::Copy", "Terminal: Copy"),
+    command("terminal::Paste", "Terminal: Paste"),
+    command("terminal::SelectAll", "Terminal: Select All"),
+    command("files::SelectPrevious", "Files: Select Previous"),
+    command("files::SelectNext", "Files: Select Next"),
+    command("files::Open", "Files: Open"),
+    command("files::GoToParent", "Files: Go to Parent Directory"),
+    command("files::GoHome", "Files: Go to Home Directory"),
+];

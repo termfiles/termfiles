@@ -26,6 +26,7 @@ cargo run
 
 | Input | Does |
 |---|---|
+| Ctrl+Shift+P | Open the command palette: every command that works in the focused pane, with its key |
 | Ctrl+Shift+T | Open a terminal |
 | Ctrl+Shift+F | Open a file pane |
 | Ctrl+Shift+C | Copy the terminal's selection |
@@ -102,7 +103,7 @@ The values shown are the defaults. The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
 
@@ -248,6 +249,12 @@ rather than opening an ordinary window.
 
 - Opening a file (rather than a directory) is not implemented yet.
 - The listing does not refresh when the directory changes on disk.
+
+### Command palette
+
+- **The search matches what you type as it is written**, ignoring case: a
+  part of a command's name finds it (`select` finds "Terminal: Select All"),
+  but letters out of order do not (`sla` does not).
 
 ### Layouts
 

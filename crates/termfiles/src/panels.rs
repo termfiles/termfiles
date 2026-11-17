@@ -55,9 +55,10 @@ use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
 use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
-    ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
+    ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab, OpenCommandPalette,
 };
 use crate::layout;
+use crate::palette::Palette;
 use crate::settings::{Settings, TerminalSettings, Theme};
 
 /// How much output one frame may consume from a busy shell.
@@ -1059,6 +1060,8 @@ pub struct Workspace {
     files: WeakEntity<FilesPanel>,
     /// Panes lifted out of the dock, drawn over it. This list owns them.
     floating: Vec<FloatingPane>,
+    /// The command palette, while it is open.
+    palette: Option<Palette>,
 }
 
 impl Workspace {
@@ -1089,6 +1092,7 @@ impl Workspace {
         }
 
         let workspace = Self {
+            palette: None,
             dock,
             files: built
                 .first_files
@@ -1489,6 +1493,74 @@ fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
     }
 }
 
+impl Workspace {
+    /// Open the command palette over whatever has the keyboard; the same key
+    /// again closes it.
+    fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+        } else {
+            self.palette = Some(Palette::open(window, cx));
+            cx.notify();
+        }
+    }
+
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.take() {
+            palette.restore_focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(palette) = self.palette.take() {
+            palette.run(row, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// The open palette, over everything else, and a backdrop whose click
+    /// closes it.
+    fn render_palette(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let palette = self.palette.as_ref()?;
+        let this = cx.entity().downgrade();
+        let confirm = {
+            let this = this.clone();
+            move |row, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |workspace, cx| workspace.run_palette(row, window, cx));
+            }
+        };
+        let cancel = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |workspace, cx| workspace.close_palette(window, cx));
+        };
+        let palette = palette.render(&Settings::get(cx).theme, confirm, cancel);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(64.0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|workspace, _: &MouseDownEvent, window, cx| {
+                        workspace.close_palette(window, cx);
+                    }),
+                )
+                // A click inside the palette is the palette's, not the
+                // backdrop's.
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(palette),
+                ),
+        )
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Built eagerly: the panes borrow `cx` while they are made.
@@ -1497,9 +1569,15 @@ impl Render for Workspace {
             .iter()
             .map(|pane| floating_pane(pane, cx))
             .collect();
+        let palette = self.render_palette(cx);
         div()
             .key_context(context::WORKSPACE)
             .size_full()
+            .on_action(
+                cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
+                    workspace.toggle_palette(window, cx);
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
                 workspace.open_terminal(None, window, cx);
             }))
@@ -1525,7 +1603,8 @@ impl Render for Workspace {
                     .relative()
                     .size_full()
                     .child(self.dock.clone())
-                    .children(floating),
+                    .children(floating)
+                    .children(palette),
             )
     }
 }
@@ -2258,6 +2337,7 @@ mod tests {
             let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             let workspace = cx.new(|_cx| Workspace {
+                palette: None,
                 dock: dock.clone(),
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -2327,6 +2407,7 @@ mod tests {
             let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
             dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
             cx.new(|_cx| Workspace {
+                palette: None,
                 dock: dock.clone(),
                 files: only.downgrade(),
                 floating: Vec::new(),
@@ -2463,6 +2544,7 @@ mod tests {
                 dock.set_center(layout, window, cx);
             });
             Workspace {
+                palette: None,
                 dock,
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -2543,6 +2625,7 @@ mod tests {
 
         let workspace = cx.update(|window, cx| {
             let workspace = cx.new(|_cx| Workspace {
+                palette: None,
                 dock: dock.clone(),
                 files: docked.downgrade(),
                 floating: vec![FloatingPane {
@@ -3226,6 +3309,164 @@ mod tests {
                 terminal_focused
             });
             assert!(focused_on_terminal);
+        }
+    }
+
+    mod palette {
+        //! The command palette, driven by its keys: what it offers where, and
+        //! that a command runs on the pane it was asked for from.
+
+        use super::*;
+        use crate::layout::Layout;
+        use gpui_kit::component::dock::PaneRef;
+
+        /// A workspace of a file pane beside a terminal showing `text`, and
+        /// the two panes.
+        fn workspace_with_text<'a>(
+            cx: &'a mut TestAppContext,
+            text: &'static [u8],
+        ) -> (
+            Entity<Workspace>,
+            Entity<FilesPanel>,
+            Entity<TerminalPanel>,
+            &'a mut VisualTestContext,
+        ) {
+            init_kit(cx);
+            let layout = Layout::parse(
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  { tabs = [{ files = { dir = "/" } }] },
+                  { tabs = [{ terminal = { dir = "/", shell = "/bin/sh" } }] },
+                ]
+                "#,
+            )
+            .unwrap();
+            let (workspace, cx) =
+                cx.add_window_view(move |window, cx| Workspace::new(&layout.root, window, cx));
+            cx.run_until_parked();
+            let (files, terminal) = cx.update(|_window, cx| {
+                let dock = workspace.read(cx).dock.read(cx);
+                let tree = dock.layout(DockPlacement::Center).expect("a center tree");
+                let (mut files, mut terminal) = (None, None);
+                tree.root().walk(&mut |node| {
+                    if let PaneRef::Tabs { panels, .. } = node.kind() {
+                        for panel in panels {
+                            let view = dock.panel(*panel).expect("a docked panel").view();
+                            if let Ok(found) = view.clone().downcast::<FilesPanel>() {
+                                files = Some(found);
+                            } else if let Ok(found) = view.downcast::<TerminalPanel>() {
+                                terminal = Some(found);
+                            }
+                        }
+                    }
+                });
+                (files.expect("a file pane"), terminal.expect("a terminal"))
+            });
+            cx.update(|_window, cx| {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.terminal.update(cx, |pane, _| pane.feed(text));
+                    cx.notify();
+                })
+            });
+            cx.run_until_parked();
+            (workspace, files, terminal, cx)
+        }
+
+        fn offered(
+            workspace: &Entity<Workspace>,
+            cx: &mut VisualTestContext,
+        ) -> Option<Vec<&'static str>> {
+            cx.update(|_window, cx| {
+                workspace
+                    .read(cx)
+                    .palette
+                    .as_ref()
+                    .map(|palette| palette.titles())
+            })
+        }
+
+        /// From a terminal, the palette offers the terminal's commands and
+        /// the window's, and not a file pane's.
+        #[gpui::test]
+        fn the_palette_offers_what_works_where_the_keyboard_is(cx: &mut TestAppContext) {
+            let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
+            cx.simulate_keystrokes("ctrl-shift-p");
+            let titles = offered(&workspace, cx).expect("the palette opened");
+            assert!(titles.contains(&"Terminal: Copy"), "{titles:?}");
+            assert!(titles.contains(&"Workspace: New Terminal"), "{titles:?}");
+            assert!(
+                !titles.iter().any(|title| title.starts_with("Files:")),
+                "a file pane's commands mean nothing in a terminal: {titles:?}"
+            );
+            assert!(
+                !titles.iter().any(|title| title.contains("Command Palette")),
+                "the palette does not list itself: {titles:?}"
+            );
+        }
+
+        /// From a file pane, it is the file pane's commands instead.
+        #[gpui::test]
+        fn from_a_file_pane_it_offers_the_file_panes_commands(cx: &mut TestAppContext) {
+            let (workspace, files, _terminal, cx) = workspace_with_text(cx, b"");
+            cx.update(|window, cx| files.read(cx).focus.clone().focus(window, cx));
+            cx.run_until_parked();
+            cx.simulate_keystrokes("ctrl-shift-p");
+            let titles = offered(&workspace, cx).expect("the palette opened");
+            assert!(titles.contains(&"Files: Open"), "{titles:?}");
+            assert!(
+                !titles.iter().any(|title| title.starts_with("Terminal:")),
+                "{titles:?}"
+            );
+        }
+
+        /// A command chosen by typing and Enter runs on the terminal the
+        /// palette was opened from — not on the palette, which is where the
+        /// keyboard was when Enter was pressed.
+        #[gpui::test]
+        fn a_chosen_command_runs_on_the_pane_it_was_asked_from(cx: &mut TestAppContext) {
+            let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
+            cx.simulate_keystrokes("ctrl-shift-p");
+            cx.simulate_input("Select All");
+            cx.run_until_parked();
+            cx.simulate_keystrokes("enter");
+            cx.run_until_parked();
+
+            assert_eq!(
+                offered(&workspace, cx),
+                None,
+                "running a command closes the palette"
+            );
+            // Everything is selected: the shell's own prompt as well as the
+            // text fed in, since the shell is real and has drawn it.
+            let selected =
+                cx.update(|_window, cx| terminal.read(cx).terminal.read(cx).selected_text());
+            assert!(
+                selected
+                    .as_deref()
+                    .is_some_and(|text| text.contains("hello")),
+                "Select All ran on the terminal: {selected:?}"
+            );
+            assert!(
+                cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)),
+                "and the keyboard is back on the terminal"
+            );
+        }
+
+        /// Escape closes it and gives the keyboard back.
+        #[gpui::test]
+        fn escape_closes_the_palette(cx: &mut TestAppContext) {
+            let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"");
+            cx.simulate_keystrokes("ctrl-shift-p");
+            assert!(offered(&workspace, cx).is_some());
+            assert!(!cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)));
+
+            cx.simulate_keystrokes("escape");
+            cx.run_until_parked();
+            assert_eq!(offered(&workspace, cx), None);
+            assert!(cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)));
         }
     }
 }

@@ -40,6 +40,11 @@ pub const DEFAULT: &[Binding] = &[
     // Anywhere in the window.
     bind("ctrl-shift-t", "workspace::NewTerminal", context::WORKSPACE),
     bind("ctrl-shift-f", "workspace::NewFiles", context::WORKSPACE),
+    bind(
+        "ctrl-shift-p",
+        "workspace::OpenCommandPalette",
+        context::WORKSPACE,
+    ),
     // In a terminal, every unbound key goes to the program, and plain
     // Ctrl+C, Ctrl+V and Ctrl+A are keystrokes of its own there (interrupt,
     // readline's quoted insert, start of line) — so the terminal's own
@@ -148,6 +153,41 @@ mod tests {
                 "`{}` is bound twice in {}",
                 row.keys,
                 row.context
+            );
+        }
+    }
+
+    /// Whatever the keymap binds has a name in the command palette, except
+    /// opening the palette itself; and every name there is a real action.
+    /// This is what keeps a new action from being left out of the palette.
+    #[gpui::test]
+    fn every_bound_action_is_a_command(cx: &mut TestAppContext) {
+        use crate::actions::COMMANDS;
+
+        for row in DEFAULT {
+            if row.action == "workspace::OpenCommandPalette" {
+                continue;
+            }
+            assert!(
+                COMMANDS.iter().any(|command| command.action == row.action),
+                "`{}` is bound but has no entry in actions::COMMANDS",
+                row.action
+            );
+        }
+        for command in COMMANDS {
+            assert!(
+                cx.update(|cx| cx.build_action(command.action, None))
+                    .is_ok(),
+                "`{}` in actions::COMMANDS is not an action",
+                command.action
+            );
+        }
+        let mut seen = HashSet::new();
+        for command in COMMANDS {
+            assert!(
+                seen.insert(command.action),
+                "`{}` is listed twice",
+                command.action
             );
         }
     }
