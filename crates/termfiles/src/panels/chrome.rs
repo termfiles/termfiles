@@ -9,7 +9,7 @@ use gpui::{
     Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Div, Entity, EntityId, IntoElement,
     SharedString, Stateful, Window, div, px, rgb,
 };
-use gpui_kit::base::ResizeHandleContext;
+use gpui_kit::base::{ElementExt as _, ResizeHandleContext};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaRenderer, DockContext, DockSkin, DropIndicator, NodeId,
@@ -23,6 +23,8 @@ use gpui_kit::component::{IconName, Sizable as _};
 // dock and the floating list.
 use crate::actions::workspace::{ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab};
 use crate::settings::Theme;
+
+use super::wide_drop::DropZones;
 
 /// The drag session a dock reports for a drag it does not own — what a
 /// floating panel's title bar drags. The dock numbers its own tab drags from 1.
@@ -41,6 +43,7 @@ pub(super) fn drop_indicator_visible(drag_session: u64, shift: bool) -> bool {
 /// The drop area is painted inside the dock, so wrapping the renderer is the
 /// only place the rule can go. Every other hook is passed straight through.
 struct ShiftGatedSkin {
+    zones: DropZones,
     inner: Rc<DockSkin>,
 }
 
@@ -56,7 +59,10 @@ impl DockAreaRenderer for ShiftGatedSkin {
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        self.inner.split_frame(node, axis, window, cx)
+        let zones = self.zones.clone();
+        self.inner
+            .split_frame(node, axis, window, cx)
+            .on_prepaint(move |bounds, _, _| zones.record(node, bounds))
     }
 
     fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
@@ -93,6 +99,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
 
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(ShiftGatedTabs {
+            zones: self.zones.clone(),
             inner: self.inner.tab_group_renderer(),
         })
     }
@@ -100,12 +107,16 @@ impl DockAreaRenderer for ShiftGatedSkin {
 
 /// One group's appearance, with the drop area the one hook that differs.
 struct ShiftGatedTabs {
+    zones: DropZones,
     inner: Rc<dyn TabGroupRenderer>,
 }
 
 impl TabGroupRenderer for ShiftGatedTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        self.inner.frame(group, window, cx)
+        let (zones, node) = (self.zones.clone(), group.node());
+        self.inner
+            .frame(group, window, cx)
+            .on_prepaint(move |bounds, _, _| zones.record(node, bounds))
     }
 
     fn content_frame(
@@ -144,7 +155,9 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        if !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift) {
+        if self.zones.wide_shown()
+            || !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift)
+        {
             return None;
         }
         self.inner.render_drop_indicator(indicator, window, cx)
@@ -160,18 +173,22 @@ impl TabGroupRenderer for ShiftGatedTabs {
     }
 }
 
-/// Build the app's dock: the component skin, with its drop area gated on Shift.
+/// Build the app's dock: the component skin, with its drop area gated on Shift,
+/// noting where its nodes are drawn in `zones` (see [`DropZones`]).
 ///
 /// `DockSkin::dock_area` builds the area around its own renderer, leaving no
 /// seam to wrap, so the area is built here instead.
 pub(super) fn dock_area(
     id: impl Into<SharedString>,
+    zones: &DropZones,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockArea> {
     cx.new(|cx| {
         let inner = DockSkin::new(cx);
-        DockArea::new(id, Some(1), window, cx).with_renderer(Rc::new(ShiftGatedSkin { inner }))
+        let zones = zones.clone();
+        DockArea::new(id, Some(1), window, cx)
+            .with_renderer(Rc::new(ShiftGatedSkin { inner, zones }))
     })
 }
 

@@ -24,9 +24,10 @@
 //!
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
 //! two panels, [`chrome`] the dock's look and the panels' title-bar controls,
-//! [`workspace`] the window holding them, [`link`] a terminal and a file pane
-//! following each other, [`shares`] keeping the window's proportions when a
-//! group goes, and [`saving`] turning what is on screen back into a layout.
+//! [`workspace`] the window holding them, [`link`] panes following each
+//! other, [`shares`] keeping the window's proportions when a group goes,
+//! [`wide_drop`] dropping a pane beside a whole stack, and [`saving`] turning
+//! what is on screen back into a layout.
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -43,6 +44,7 @@ mod link;
 mod saving;
 mod shares;
 mod terminal;
+mod wide_drop;
 mod workspace;
 
 #[cfg(test)]

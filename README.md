@@ -35,6 +35,7 @@ cargo run
 | `+` on a pane's title bar | Open a terminal or file pane as a tab beside it |
 | ⇱ / × on a title bar | Float the pane / close it |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
+| Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole stack the group is in |
 
 In a terminal:
 
@@ -439,10 +440,15 @@ the limit may be gone, and the workaround with it.
   target would make that one call.
 - **Splits in the same direction merge** (see Layouts above): the dock
   flattens them whenever it tidies its tree.
-- **A simulated pointer cannot drop onto the dock** in tests, because the
-  drop handlers only fire on hitboxes a synthetic drag never hovers. Tests
-  call the dock's move, or `Workspace::dock_panel`, directly; the real
-  release path (`measure_before_drop`) has no test.
+- **A drop splits only the group it lands on.** Dropped at the right edge of
+  the top group of a stack, a pane goes beside that group alone, and the
+  dock offers no way to choose a wider target. termfiles shows its own zone
+  near a group's outer edge and takes the release itself, ahead of the
+  group, moving the pane beside the whole stack
+  (`crates/termfiles/src/panels/wide_drop.rs`). It also learns where the
+  dock drew each node by hooking the renderer's frames, since the dock keeps
+  that to itself. A drop target the host could choose, or zones for the
+  enclosing splits, would make all of it unnecessary.
 
 **gpui-component 0.7.2**
 

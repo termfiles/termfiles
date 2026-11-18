@@ -6,13 +6,15 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, AppContext, Context, DragMoveEvent, Empty, Entity, EntityId, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window, div, px, rgb,
+    AnyView, App, AppContext, Bounds, Context, DragMoveEvent, Empty, Entity, EntityId, IntoElement,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window, canvas, div,
+    fill, px, rgb,
 };
 use gpui_kit::base::Placement;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{
-    AnyDrag, BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, InsertTarget, NodeId,
-    PaneRef, PanelId, panel_handle,
+    AnyDrag, BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DragPanel,
+    InsertTarget, NodeId, PaneRef, PanelId, panel_handle,
 };
 
 use termfiles_files::home_dir;
@@ -34,6 +36,7 @@ use super::link::{Member, join};
 use super::saving::Saving;
 use super::shares::Shares;
 use super::terminal::{TerminalExited, TerminalMoved, TerminalPanel, default_shell};
+use super::wide_drop::{DropZones, WideDrop, wide_drop};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
 ///
@@ -101,6 +104,20 @@ pub struct Workspace {
     /// The slots as drawn when a drag was released, until the dock has acted
     /// on the drop. See [`Self::measure_before_drop`].
     pub(super) before_drop: Option<Shares>,
+    /// Where the dock's nodes are drawn, which the dock's renderer notes.
+    pub(super) drop_zones: DropZones,
+    /// The wide drop shown for the drag under way, if the pointer is in one's
+    /// band. See [`super::wide_drop`].
+    pub(super) wide_drop: Option<(WideDrop, Dragged)>,
+}
+
+/// What a drag carries, as far as a wide drop is concerned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Dragged {
+    /// A docked panel's tab.
+    Docked(PanelId),
+    /// A floating panel's title bar, with Shift held to dock it.
+    Floating(EntityId),
 }
 
 impl Workspace {
@@ -111,7 +128,8 @@ impl Workspace {
         let extent = (f32::from(viewport.width), f32::from(viewport.height));
         let tree = Self::build(layout, extent, &mut first, window, cx);
 
-        let dock = dock_area("termfiles", window, cx);
+        let drop_zones = DropZones::default();
+        let dock = dock_area("termfiles", &drop_zones, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
 
         // The keyboard starts on the first terminal, or else the first file
@@ -140,6 +158,8 @@ impl Workspace {
                 .unwrap_or_else(WeakEntity::new_invalid),
             floating: Vec::new(),
             before_drop: None,
+            drop_zones,
+            wide_drop: None,
         };
         workspace.watch_dock(window, cx);
         workspace
@@ -476,6 +496,57 @@ impl Workspace {
         window.on_next_frame(move |_window, cx| {
             let _ = workspace.update(cx, |workspace, _cx| workspace.before_drop = None);
         });
+    }
+
+    /// A drag moved to `at`: show the wide drop there, if there is one, or
+    /// stop showing one. `dragged` is `None` for a drag that cannot dock.
+    pub(super) fn track_wide_drop(
+        &mut self,
+        at: gpui::Point<Pixels>,
+        dragged: Option<Dragged>,
+        cx: &mut Context<Self>,
+    ) {
+        let wide = dragged.and_then(|dragged| {
+            let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+            let zones = &self.drop_zones;
+            let wide = wide_drop(tree.root(), |node| zones.bounds(node), at)?;
+            Some((wide, dragged))
+        });
+        if wide != self.wide_drop {
+            self.drop_zones.set_wide_shown(wide.is_some());
+            self.wide_drop = wide;
+            cx.notify();
+        }
+    }
+
+    /// The drag was released over a wide drop: put the panel there, in
+    /// place of whatever the group under the pointer would have done.
+    /// Whether there was one to take.
+    fn drop_wide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.drop_zones.set_wide_shown(false);
+        let Some((wide, dragged)) = self.wide_drop.take() else {
+            return false;
+        };
+        cx.notify();
+        match dragged {
+            Dragged::Docked(panel) => {
+                let target = InsertTarget::Split {
+                    node: wide.node,
+                    placement: wide.placement,
+                    size: None,
+                };
+                self.dock
+                    .update(cx, |dock, cx| dock.move_panel(panel, target, window, cx));
+            }
+            Dragged::Floating(panel) => {
+                let landing = DropLanding {
+                    node: wide.node,
+                    placement: Some(wide.placement),
+                };
+                self.dock_panel(panel, landing, window, cx);
+            }
+        }
+        true
     }
 
     /// Close one panel, docked or floating.
@@ -858,7 +929,44 @@ impl Render for Workspace {
             .size_full()
             .capture_any_mouse_up(cx.listener(|workspace, _: &MouseUpEvent, window, cx| {
                 workspace.measure_before_drop(window, cx);
+                // Docking a floating panel asks for Shift at the release too.
+                let floating_unshifted =
+                    matches!(workspace.wide_drop, Some((_, Dragged::Floating(_))))
+                        && !window.modifiers().shift;
+                if floating_unshifted {
+                    workspace.track_wide_drop(Default::default(), None, cx);
+                }
+                // Taken here, ahead of the group under the pointer, which
+                // would otherwise split itself.
+                if workspace.drop_wide(window, cx) {
+                    cx.stop_propagation();
+                }
             }))
+            .on_drag_move(cx.listener(
+                |workspace, event: &DragMoveEvent<DragPanel>, _window, cx| {
+                    let panel = event.drag(cx).panel();
+                    workspace.track_wide_drop(
+                        event.event.position,
+                        Some(Dragged::Docked(panel)),
+                        cx,
+                    );
+                },
+            ))
+            .on_drag_move(
+                cx.listener(|workspace, event: &DragMoveEvent<AnyDrag>, window, cx| {
+                    let panel = event
+                        .drag(cx)
+                        .value()
+                        .downcast_ref::<FloatingDrag>()
+                        .map(|drag| drag.panel)
+                        .filter(|_| window.modifiers().shift);
+                    workspace.track_wide_drop(
+                        event.event.position,
+                        panel.map(Dragged::Floating),
+                        cx,
+                    );
+                }),
+            )
             .on_action(
                 cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
                     workspace.toggle_palette(window, cx);
@@ -905,11 +1013,28 @@ impl Render for Workspace {
                     .relative()
                     .size_full()
                     .child(self.dock.clone())
+                    .children(
+                        self.wide_drop
+                            .map(|(wide, _)| wide_drop_zone(wide.zone, cx)),
+                    )
                     .children(floating)
                     .children(palette)
                     .children(notice),
             )
     }
+}
+
+/// Where a wide drop would put the pane, drawn over the dock as the dock
+/// draws its own drop zone. `zone` is in window coordinates, so it is painted
+/// rather than laid out.
+fn wide_drop_zone(zone: Bounds<Pixels>, cx: &App) -> impl IntoElement + use<> {
+    let color = cx.theme().tokens.drop_target;
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| window.paint_quad(fill(zone, color)),
+    )
+    .absolute()
+    .size_full()
 }
 
 /// One floating panel: a frame at the stored origin, layered over the dock so

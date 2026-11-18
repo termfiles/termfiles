@@ -6,6 +6,7 @@ use super::files::FilesPanel;
 use super::saving::Saving;
 use super::shares::Shares;
 use super::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
+use super::wide_drop::DropZones;
 use super::workspace::{
     DropLanding, FloatingPanel, Workspace, active_panel_of, insert_panel, tab_groups,
 };
@@ -373,7 +374,7 @@ fn group_of_named(dock: &DockArea, name: &'static str, cx: &App) -> Option<NodeI
 fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("tab-test", window, cx);
+        let dock = dock_area("tab-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -446,7 +447,7 @@ fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppCont
 fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drop-test", window, cx);
+        let dock = dock_area("drop-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -509,7 +510,7 @@ fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
 fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drop-test", window, cx);
+        let dock = dock_area("drop-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -561,7 +562,7 @@ fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
 fn an_edge_drop_elsewhere_leaves_the_first_group_displayed(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("edge-drop-test", window, cx);
+        let dock = dock_area("edge-drop-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -620,7 +621,7 @@ fn an_edge_drop_elsewhere_leaves_the_first_group_displayed(cx: &mut TestAppConte
 fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("float-test", window, cx);
+        let dock = dock_area("float-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -641,6 +642,8 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
                 grab: None,
             }],
             before_drop: None,
+            drop_zones: DropZones::default(),
+            wide_drop: None,
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -693,7 +696,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
 fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("float-test", window, cx);
+        let dock = dock_area("float-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -709,6 +712,8 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             primary_files: only.downgrade(),
             floating: Vec::new(),
             before_drop: None,
+            drop_zones: DropZones::default(),
+            wide_drop: None,
         })
     });
     cx.run_until_parked();
@@ -825,7 +830,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
     init_kit(cx);
 
     let (workspace, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drag-dock-test", window, cx);
+        let dock = dock_area("drag-dock-test", &DropZones::default(), window, cx);
         let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
@@ -852,6 +857,8 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
                 grab: None,
             }],
             before_drop: None,
+            drop_zones: DropZones::default(),
+            wide_drop: None,
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -900,7 +907,7 @@ fn drag_and_release(
 fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("dock-panel-test", window, cx);
+        let dock = dock_area("dock-panel-test", &DropZones::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -933,6 +940,8 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
                 grab: None,
             }],
             before_drop: None,
+            drop_zones: DropZones::default(),
+            wide_drop: None,
         });
         window.refresh();
         workspace
@@ -1994,6 +2003,216 @@ mod layouts {
         close(&workspace, panels[0], cx);
         assert_eq!(group_panels(&workspace, cx).len(), 2);
         assert_shares(&drawn_shares(&workspace, cx), &[10.0, 90.0]);
+    }
+
+    mod wide_drops {
+        //! A tab dragged by the real pointer onto a group in a stack: near
+        //! the group's outer edge it lands beside the whole stack, further
+        //! in beside the group alone.
+
+        use super::*;
+        use gpui::{Axis, Bounds, Pixels, Point};
+        use gpui_kit::component::dock::PaneNode;
+
+        /// A file pane left of a stack of two.
+        const STACK: &str = r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/" } }] },
+              { split = "vertical", children = [
+                  { tabs = [{ files = { dir = "/" } }] },
+                  { tabs = [{ files = { dir = "/" } }] },
+              ] },
+            ]
+        "#;
+
+        /// The dock's tree, written out with each group as the name of its
+        /// panel: `H(a, V(b, c))`.
+        fn shape(
+            workspace: &Entity<Workspace>,
+            names: &[(EntityId, &str)],
+            cx: &mut VisualTestContext,
+        ) -> String {
+            fn write(node: &PaneNode, dock: &DockArea, names: &[(EntityId, &str)]) -> String {
+                match node.kind() {
+                    PaneRef::Tabs { panels, .. } => panels
+                        .iter()
+                        .map(|panel| {
+                            let view = dock.panel(*panel).map(|handle| handle.view().entity_id());
+                            names
+                                .iter()
+                                .find(|(id, _)| Some(*id) == view)
+                                .map_or("?", |(_, name)| name)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("+"),
+                    PaneRef::Split { axis, children, .. } => format!(
+                        "{}({})",
+                        if axis == Axis::Horizontal { "H" } else { "V" },
+                        children
+                            .iter()
+                            .map(|child| write(child, dock, names))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                }
+            }
+            cx.update(|_window, cx| {
+                let dock = workspace.read(cx).dock.read(cx);
+                let tree = dock.layout(DockPlacement::Center).expect("a center");
+                write(tree.root(), dock, names)
+            })
+        }
+
+        /// Where each group was drawn, in reading order.
+        fn group_bounds(
+            workspace: &Entity<Workspace>,
+            cx: &mut VisualTestContext,
+        ) -> Vec<Bounds<Pixels>> {
+            cx.update(|_window, cx| {
+                let workspace = workspace.read(cx);
+                tab_groups(workspace.dock.read(cx))
+                    .into_iter()
+                    .map(|node| workspace.drop_zones.bounds(node).expect("drawn"))
+                    .collect()
+            })
+        }
+
+        /// A point on the tab of `group`, near the left of its title bar,
+        /// level with the title-bar controls of whichever group's × was
+        /// found.
+        fn first_tab(
+            group: Bounds<Pixels>,
+            groups: &[Bounds<Pixels>],
+            cx: &mut VisualTestContext,
+        ) -> Point<Pixels> {
+            let close = cx.debug_bounds("title-button-×").expect("a tab drawn");
+            let own = groups
+                .iter()
+                .find(|bounds| bounds.contains(&close.center()))
+                .expect("the × is in a group");
+            group.origin + Point::new(px(24.0), close.center().y - own.top())
+        }
+
+        /// Drag group `from`'s tab to `to` within the stack's top group.
+        fn drag_to(
+            workspace: &Entity<Workspace>,
+            to: impl FnOnce(Bounds<Pixels>) -> Point<Pixels>,
+            cx: &mut VisualTestContext,
+        ) {
+            let groups = group_bounds(workspace, cx);
+            let grab = first_tab(groups[0], &groups, cx);
+            drag_and_release(cx, grab, to(groups[1]), Modifiers::none());
+        }
+
+        fn names(
+            workspace: &Entity<Workspace>,
+            cx: &mut VisualTestContext,
+        ) -> Vec<(EntityId, &'static str)> {
+            group_panels(workspace, cx)
+                .into_iter()
+                .zip(["a", "b", "c"])
+                .collect()
+        }
+
+        #[gpui::test]
+        fn at_the_outer_edge_a_pane_lands_beside_the_stack(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(cx, STACK);
+            let names = names(&workspace, cx);
+            assert_eq!(shape(&workspace, &names, cx), "H(a, V(b, c))");
+
+            drag_to(
+                &workspace,
+                |top| Point::new(top.right() - px(4.0), top.center().y),
+                cx,
+            );
+            assert_eq!(shape(&workspace, &names, cx), "H(V(b, c), a)");
+            assert_eq!(
+                cx.update(|_window, cx| workspace.read(cx).wide_drop),
+                None,
+                "nothing left shown"
+            );
+        }
+
+        #[gpui::test]
+        fn further_in_a_pane_lands_beside_the_group(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(cx, STACK);
+            let names = names(&workspace, cx);
+            drag_to(
+                &workspace,
+                |top| Point::new(top.right() - top.size.width * 0.25, top.center().y),
+                cx,
+            );
+            assert_eq!(shape(&workspace, &names, cx), "H(V(H(b, a), c))");
+        }
+
+        /// A floating pane docked with Shift lands beside the stack too.
+        #[gpui::test]
+        fn a_floating_pane_docks_beside_the_stack(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(cx, STACK);
+            let names = names(&workspace, cx);
+            cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.float_panel(names[0].0, window, cx)
+                })
+            });
+            cx.run_until_parked();
+            assert_eq!(shape(&workspace, &names, cx), "H(V(b, c))");
+
+            let grab = cx
+                .debug_bounds("floating-title")
+                .expect("a floating title")
+                .center();
+            let top = group_bounds(&workspace, cx)[0];
+            let to = Point::new(top.right() - px(4.0), top.center().y);
+            drag_and_release(cx, grab, to, Modifiers::shift());
+            assert_eq!(shape(&workspace, &names, cx), "H(V(b, c), a)");
+        }
+
+        /// While the pointer is in the band, the wide zone is shown and the
+        /// group's own is not; away from it, the other way round.
+        #[gpui::test]
+        fn the_wide_zone_shows_only_in_the_band(cx: &mut TestAppContext) {
+            let (workspace, _, cx) = workspace_from(cx, STACK);
+            let groups = group_bounds(&workspace, cx);
+            let grab = first_tab(groups[0], &groups, cx);
+            let top = groups[1];
+            let stack = top.union(&groups[2]);
+
+            cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
+            let move_to = |at: Point<Pixels>, cx: &mut VisualTestContext| {
+                cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::none());
+                cx.run_until_parked();
+            };
+            move_to(grab + Point::new(px(8.0), px(8.0)), cx);
+            move_to(Point::new(top.right() - px(4.0), top.center().y), cx);
+            let shown = cx.update(|_window, cx| {
+                let workspace = workspace.read(cx);
+                (
+                    workspace.wide_drop.map(|(wide, _)| wide.zone),
+                    workspace.drop_zones.wide_shown(),
+                )
+            });
+            let half = Bounds::new(
+                Point::new(stack.center().x, stack.top()),
+                gpui::size(stack.size.width / 2.0, stack.size.height),
+            );
+            assert_eq!(shown, (Some(half), true), "the right half of the stack");
+
+            move_to(top.center(), cx);
+            let shown = cx.update(|_window, cx| {
+                let workspace = workspace.read(cx);
+                (
+                    workspace.wide_drop.is_some(),
+                    workspace.drop_zones.wide_shown(),
+                )
+            });
+            assert_eq!(shown, (false, false));
+            cx.simulate_mouse_up(top.center(), MouseButton::Left, Modifiers::none());
+            cx.run_until_parked();
+        }
     }
 }
 
