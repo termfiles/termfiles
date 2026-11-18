@@ -1,7 +1,7 @@
 //! The PTY child process.
 //!
 //! This type deliberately has no knowledge of VT state: it moves bytes between
-//! the child and a channel that [`crate::terminal::Vt`] is fed from. The reading
+//! the child and a channel that [`crate::vt::Vt`] is fed from. The reading
 //! end runs on its own OS thread so a chatty child can never block the UI, and
 //! hands bytes over through `flume`, whose async receiver lets the UI pump await
 //! instead of polling.

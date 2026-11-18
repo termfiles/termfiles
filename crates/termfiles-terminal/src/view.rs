@@ -138,8 +138,8 @@ pub struct TerminalElement {
     input: Option<InputTarget>,
 }
 
-/// What [`handle_ime`] needs: the pane entity and the focus handle whose
-/// focusing turns text input on.
+/// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
+/// entity and the focus handle whose focusing turns text input on.
 #[derive(Clone)]
 pub struct InputTarget {
     pub pane: gpui::Entity<crate::pane::TerminalPane>,

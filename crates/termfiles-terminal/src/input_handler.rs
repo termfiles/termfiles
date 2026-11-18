@@ -2,9 +2,9 @@
 //!
 //! A terminal is not a text field, so the IME cannot edit a document: committed
 //! text has to become bytes for the child. gpui routes IME through an
-//! [`InputHandler`], and this is the terminal's: it reports no document (there
-//! is none — the child owns the line) and forwards commits to the pane as if
-//! they had been typed.
+//! [`InputHandler`](gpui::InputHandler), and this is the terminal's: it reports
+//! no document (there is none — the child owns the line) and forwards commits
+//! to the pane as if they had been typed.
 //!
 //! The pre-edit (composing) text is deliberately not drawn. Painting it would
 //! mean overwriting the child's own line and undoing that on commit; the IME's
