@@ -12,6 +12,7 @@
 //! Nothing here knows about the application: a `TerminalPane` is driven by
 //! [`TerminalPane::pump`] once per frame and read through [`TerminalPane::screen`].
 
+use std::ffi::OsStr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -63,6 +64,17 @@ pub struct TerminalPane {
 impl TerminalPane {
     /// Open a terminal sized per `size` and start `program` with `args`.
     pub fn new(program: &str, args: &[String], cwd: Option<&Path>, size: Size) -> Result<Self> {
+        Self::with_env(program, args, cwd, &[], size)
+    }
+
+    /// [`Self::new`], with `env` added to the program's environment.
+    pub fn with_env(
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+        env: &[(&str, &OsStr)],
+        size: Size,
+    ) -> Result<Self> {
         let mut vt = Vt::new(size.cols, size.rows)?;
         // Cell pixel dimensions have to reach the emulator before any image
         // arrives: the Kitty graphics protocol sizes a placement in cells from
@@ -70,8 +82,8 @@ impl TerminalPane {
         // image is placed nowhere. The app also resizes on layout, but a pane
         // built at a fixed size (tests included) never gets that call.
         vt.resize(size.cols, size.rows, size.cell_width, size.cell_height);
-        let pty =
-            Pty::spawn(program, args, cwd, size).with_context(|| format!("spawn {program}"))?;
+        let pty = Pty::spawn(program, args, cwd, env, size)
+            .with_context(|| format!("spawn {program}"))?;
 
         // Terminal replies (device attributes, status reports, cursor position)
         // have to reach the child or a program that queries the terminal waits
@@ -121,6 +133,13 @@ impl TerminalPane {
     /// in the foreground does not change it.
     pub fn cwd(&self) -> Option<PathBuf> {
         self.pty.as_ref()?.cwd()
+    }
+
+    /// Whether the program this pane started is reading keys itself, rather
+    /// than a program it is running: for a shell, whether its line editor is
+    /// waiting at the prompt. See [`Pty::child_at_prompt`].
+    pub fn at_prompt(&self) -> bool {
+        self.pty.as_ref().is_some_and(Pty::child_at_prompt)
     }
 
     pub fn title(&self) -> Option<&str> {

@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, Context, DragMoveEvent, Empty, Entity, EntityId, IntoElement, MouseButton,
-    MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window, div, px, rgb,
+    AnyView, App, AppContext, Context, DragMoveEvent, Empty, Entity, EntityId, IntoElement,
+    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
@@ -20,17 +20,20 @@ use termfiles_files::home_dir;
 use crate::actions::context;
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab, OpenCommandPalette,
-    SaveLayout, SaveLayoutAs,
+    OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs,
 };
 use crate::layout;
+use crate::shells::Start;
 use crate::palette::{Chosen, Palette};
 use crate::settings::Settings;
 
 use super::chrome::{dock_area, floating_title_suffix};
+use super::files::FilesMoved;
 use super::files::FilesPanel;
+use super::link::{Link, link};
 use super::saving::Saving;
 use super::shares::Shares;
-use super::terminal::{TerminalExited, TerminalPanel, default_shell};
+use super::terminal::{TerminalExited, TerminalMoved, TerminalPanel, default_shell};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
 ///
@@ -164,8 +167,7 @@ impl Workspace {
                     // panel's title.
                     let handle = match tab {
                         layout::Tab::Files { dir } => {
-                            let files = cx.new(|cx| FilesPanel::new(dir.clone(), cx));
-                            files.update(cx, |files, cx| files.reload(cx));
+                            let files = Self::spawn_files(dir.clone(), window, cx);
                             first.files.get_or_insert_with(|| files.clone());
                             panel_handle(files)
                         }
@@ -245,11 +247,14 @@ impl Workspace {
     ) -> Entity<TerminalPanel> {
         let layout_shell = shell.map(str::to_owned);
         let shell = layout_shell.clone().unwrap_or_else(|| default_shell(cx));
+        // A shell termfiles has a script for is started so that it runs it;
+        // see `crate::shells`.
+        let start = crate::shells::start_for(&shell);
         let panel = cx.new(|cx| {
-            let mut panel =
-                TerminalPanel::new(&shell, &[], Some(cwd), window, cx).unwrap_or_else(|err| {
+            let mut panel = TerminalPanel::new(&shell, &start, Some(cwd), window, cx)
+                .unwrap_or_else(|err| {
                     log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
-                    TerminalPanel::new("/bin/sh", &[], Some(cwd), window, cx)
+                    TerminalPanel::new("/bin/sh", &Start::default(), Some(cwd), window, cx)
                         .expect("a shell must exist")
                 });
             panel.layout_shell = layout_shell;
@@ -264,6 +269,8 @@ impl Workspace {
             },
         )
         .detach();
+        cx.subscribe_in(&panel, window, Self::on_terminal_moved)
+            .detach();
         panel
     }
 
@@ -285,10 +292,132 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let cwd = self.new_panel_dir(cx);
-        let files = cx.new(|cx| FilesPanel::new(cwd, cx));
-        files.update(cx, |files, cx| files.reload(cx));
+        let files = Self::spawn_files(self.new_panel_dir(cx), window, cx);
         self.open_in_dock(panel_handle(files), beside, window, cx);
+    }
+
+    /// Build a file pane showing `dir`, and start reading it. Every file pane
+    /// is subscribed here, so a linked one's moves reach its terminal.
+    fn spawn_files(
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FilesPanel> {
+        let files = cx.new(|cx| FilesPanel::new(dir, cx));
+        files.update(cx, |files, cx| files.reload(cx));
+        cx.subscribe_in(&files, window, Self::on_files_moved)
+            .detach();
+        files
+    }
+
+    /// A linked terminal's shell moved: its file pane follows.
+    fn on_terminal_moved(
+        &mut self,
+        terminal: &Entity<TerminalPanel>,
+        TerminalMoved(dir): &TerminalMoved,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(files) = terminal.read(cx).link.as_ref().and_then(Link::other) {
+            files.update(cx, |files, cx| files.navigate_to(dir.clone(), cx));
+        }
+    }
+
+    /// A linked file pane moved: its terminal's shell is asked to follow.
+    ///
+    /// The two handlers pass a move back to where it came from, and stop
+    /// there: each side ignores a move to where it already is.
+    fn on_files_moved(
+        &mut self,
+        files: &Entity<FilesPanel>,
+        FilesMoved(dir): &FilesMoved,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(terminal) = files.read(cx).link.as_ref().and_then(Link::other) {
+            terminal.update(cx, |terminal, cx| terminal.request_cd(dir, cx));
+        }
+    }
+
+    /// Open a file pane linked with `terminal`, in its shell's directory,
+    /// beside it.
+    fn open_linked_files(
+        &mut self,
+        terminal: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(terminal) = self
+            .panel_view(terminal, cx)
+            .and_then(|view| view.downcast::<TerminalPanel>().ok())
+        else {
+            return;
+        };
+        let dir = {
+            let panel = terminal.read(cx);
+            panel
+                .pane
+                .read(cx)
+                .cwd()
+                .or_else(|| panel.start_dir.clone())
+        }
+        .unwrap_or_else(|| self.new_panel_dir(cx));
+        let files = Self::spawn_files(dir, window, cx);
+        link(&terminal, &files, cx);
+        self.open_beside(panel_handle(files), terminal.entity_id(), window, cx);
+    }
+
+    /// Open a terminal linked with `files`, in its directory, beside it.
+    fn open_linked_terminal(
+        &mut self,
+        files: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(files) = self
+            .panel_view(files, cx)
+            .and_then(|view| view.downcast::<FilesPanel>().ok())
+        else {
+            return;
+        };
+        let dir = files.read(cx).cwd(cx);
+        let terminal = Self::spawn_terminal(&dir, None, window, cx);
+        link(&terminal, &files, cx);
+        self.open_beside(panel_handle(terminal), files.entity_id(), window, cx);
+    }
+
+    /// The view of a panel, docked or floating.
+    fn panel_view(&self, panel: EntityId, cx: &App) -> Option<AnyView> {
+        if let Some(handle) = self.dock.read(cx).panel(PanelId::from(panel)) {
+            return Some(handle.view());
+        }
+        self.floating
+            .iter()
+            .find(|floating| floating.id() == panel)
+            .map(|floating| floating.handle.view())
+    }
+
+    /// Put a new panel in a group of its own right of `beside`'s, or of the
+    /// last group when `beside` is not docked.
+    fn open_beside(
+        &mut self,
+        handle: Arc<dyn BasePanelView>,
+        beside: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = self
+            .dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(PanelId::from(beside)))
+            .map(|node| DropLanding {
+                node,
+                placement: Some(Placement::Right),
+            });
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, handle, landing, window, cx);
+        });
     }
 
     /// Put a new panel in the dock. A `beside` the dock no longer holds (it was
@@ -641,12 +770,34 @@ impl Workspace {
                 window.remove_window();
                 Ok(String::new())
             }
+            // From a terminal's shell, running `shell/termfiles.nu`; see
+            // `link::ShellCd`.
+            ["shell-ready", terminal] => {
+                let terminal = self.terminal_named(terminal, cx)?;
+                terminal.update(cx, |terminal, _| terminal.shell_ready());
+                Ok(String::new())
+            }
+            ["take-cd", terminal] => {
+                let terminal = self.terminal_named(terminal, cx)?;
+                let dir = terminal.update(cx, |terminal, _| terminal.take_cd());
+                Ok(dir.map(|dir| dir.display().to_string()).unwrap_or_default())
+            }
             _ => Err(format!(
                 "unknown message {:?}; the messages are `action <name>`, \
                  `save-layout [name]`, `close` and `info`",
                 message.join(" ")
             )),
         }
+    }
+
+    /// The terminal a shell names itself by: its id, from
+    /// `TERMFILES_TERMINAL`.
+    fn terminal_named(&self, id: &str, cx: &App) -> Result<Entity<TerminalPanel>, String> {
+        id.parse::<u64>()
+            .ok()
+            .and_then(|id| self.panel_view(EntityId::from(id), cx))
+            .and_then(|view| view.downcast::<TerminalPanel>().ok())
+            .ok_or_else(|| format!("there is no terminal {id}"))
     }
 
     /// The open palette, over everything else, and a backdrop whose click
@@ -738,6 +889,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
                 workspace.float_panel(action.0, window, cx);
             }))
+            .on_action(
+                cx.listener(|workspace, action: &OpenLinkedFiles, window, cx| {
+                    workspace.open_linked_files(action.0, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, action: &OpenLinkedTerminal, window, cx| {
+                    workspace.open_linked_terminal(action.0, window, cx);
+                }),
+            )
             .child(
                 div()
                     .relative()

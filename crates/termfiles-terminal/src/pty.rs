@@ -6,6 +6,7 @@
 //! hands bytes over through `flume`, whose async receiver lets the UI pump await
 //! instead of polling.
 
+use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -49,8 +50,15 @@ pub struct Pty {
 }
 
 impl Pty {
-    /// Spawn `program` with `args` in `cwd`, sized per `size`.
-    pub fn spawn(program: &str, args: &[String], cwd: Option<&Path>, size: Size) -> Result<Self> {
+    /// Spawn `program` with `args` in `cwd`, sized per `size`, with `env` added
+    /// to its environment.
+    pub fn spawn(
+        program: &str,
+        args: &[String],
+        cwd: Option<&Path>,
+        env: &[(&str, &OsStr)],
+        size: Size,
+    ) -> Result<Self> {
         let pair = native_pty_system()
             .openpty(pty_size(size))
             .context("open pseudo-terminal")?;
@@ -60,6 +68,9 @@ impl Pty {
         cmd.env("TERM", "xterm-256color");
         cmd.env("COLORTERM", "truecolor");
         cmd.env("TERM_PROGRAM", "termfiles");
+        for (name, value) in env {
+            cmd.env(name, value);
+        }
         if let Some(cwd) = cwd {
             cmd.cwd(cwd);
         }
@@ -125,6 +136,35 @@ impl Pty {
     pub fn cwd(&self) -> Option<PathBuf> {
         let pid = self.process_id()?;
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
+    }
+
+    /// Whether the child itself is reading keys from the terminal: for a
+    /// shell, whether its line editor is waiting at the prompt.
+    ///
+    /// Two things tell. A shell with job control puts each command it runs in
+    /// a process group of its own and hands that group the terminal, taking it
+    /// back when the command ends, so the terminal's foreground group has to
+    /// be the child's. And a line editor reads keys one at a time, so the
+    /// terminal is out of canonical (line-by-line) mode; a shell still starting
+    /// up, or between commands, has it in canonical mode, where the kernel
+    /// would echo a key sent then as text.
+    #[cfg(unix)]
+    pub fn child_at_prompt(&self) -> bool {
+        let Some(pid) = self.process_id() else {
+            return false;
+        };
+        let in_foreground = self
+            .master
+            .process_group_leader()
+            .is_some_and(|leader| u32::try_from(leader) == Ok(pid));
+        let Some(fd) = self.master.as_raw_fd() else {
+            return false;
+        };
+        // SAFETY: `fd` is the master's own descriptor, open for as long as
+        // `self`, and `termios` is plain data tcgetattr fills in.
+        let mut termios: libc::termios = unsafe { std::mem::zeroed() };
+        let read = unsafe { libc::tcgetattr(fd, &mut termios) } == 0;
+        in_foreground && read && termios.c_lflag & libc::ICANON == 0
     }
 }
 
@@ -231,6 +271,7 @@ mod tests {
                 "/bin/sh",
                 &["-c".into(), script.into()],
                 None,
+                &[],
                 Size::default(),
             )
             .expect("spawn");

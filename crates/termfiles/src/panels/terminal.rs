@@ -25,9 +25,13 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
+use crate::actions::workspace::OpenLinkedFiles;
 use crate::settings::{Settings, TerminalSettings};
+use crate::shells::Start;
 
 use super::chrome::docked_title_suffix;
+use super::files::FilesPanel;
+use super::link::{Link, ShellCd, link_marker};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -39,15 +43,20 @@ const MAX_CHUNKS_PER_FRAME: usize = 64;
 /// How often a selection held past the top or bottom scrolls the view.
 const EDGE_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
-/// The program a new terminal runs: `[terminal] shell`, then `$SHELL`, then
-/// a bare `/bin/sh`.
+/// How often a waiting directory change checks whether the shell is back at
+/// its prompt.
+const PROMPT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
+/// `$SHELL` says — nushell runs a script that lets a linked file pane move it (see
+/// [`crate::shells`]). A terminal whose shell will not start falls back to
+/// `/bin/sh`.
 pub(super) fn default_shell(cx: &App) -> String {
     Settings::get(cx)
         .terminal
         .shell
         .clone()
-        .or_else(|| std::env::var("SHELL").ok())
-        .unwrap_or_else(|| "/bin/sh".into())
+        .unwrap_or_else(|| "nu".into())
 }
 
 /// A theme color for the terminal crate, which keeps its own color type.
@@ -133,6 +142,13 @@ pub struct TerminalPanel {
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
+    /// Asking the shell to change directory, for a linked file pane.
+    shell_cd: ShellCd,
+    /// The file pane this terminal is linked with, if any.
+    pub(super) link: Option<Link<FilesPanel>>,
+    /// The shell's directory when it was last looked at, while linked, so a
+    /// move is reported once.
+    last_cwd: Option<PathBuf>,
 }
 
 /// Where the mouse button that is down was sent.
@@ -181,6 +197,12 @@ pub struct TerminalExited;
 
 impl EventEmitter<TerminalExited> for TerminalPanel {}
 
+/// Raised when a linked terminal's shell has changed directory, with where
+/// it is now.
+pub struct TerminalMoved(pub PathBuf);
+
+impl EventEmitter<TerminalMoved> for TerminalPanel {}
+
 impl Focusable for TerminalPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -191,7 +213,7 @@ impl TerminalPanel {
     /// Build a panel around a freshly started shell.
     pub fn new(
         program: &str,
-        args: &[String],
+        start: &Start,
         cwd: Option<&Path>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -203,7 +225,13 @@ impl TerminalPanel {
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
-        let mut pane = TerminalPane::new(program, args, cwd, pty_size)?;
+        let link_env = ShellCd::env(cx.entity_id());
+        let env: Vec<_> = link_env
+            .iter()
+            .chain(&start.env)
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .collect();
+        let mut pane = TerminalPane::with_env(program, &start.args, cwd, &env, pty_size)?;
         pane.set_default_colors(
             rgb8(theme.foreground),
             rgb8(theme.background),
@@ -223,6 +251,9 @@ impl TerminalPanel {
             grab: None,
             drag_at: None,
             edge_scroll: None,
+            shell_cd: ShellCd::default(),
+            link: None,
+            last_cwd: None,
         })
     }
 
@@ -499,6 +530,79 @@ impl TerminalPanel {
 
     /// The label for this panel's tab: the shell's own title, or the program's
     /// name when it has set none (or an empty one — a mangled `PS1` can).
+    /// Report the shell's move to a new directory, if it is linked and has
+    /// moved since this last looked. Runs after each chunk of output: a `cd`
+    /// is followed by a prompt, which is output.
+    fn notice_move(&mut self, cx: &mut Context<Self>) {
+        if self.link.as_ref().and_then(Link::other).is_none() {
+            return;
+        }
+        let Some(cwd) = self.pane.read(cx).cwd() else {
+            return;
+        };
+        if self.last_cwd.as_ref() != Some(&cwd) {
+            self.last_cwd = Some(cwd.clone());
+            cx.emit(TerminalMoved(cwd));
+        }
+    }
+
+    /// Ask the shell to change to `dir`, unless it is there already or does
+    /// not run the script: as soon as it is at its prompt, which is at once
+    /// unless a program is running. See [`ShellCd`].
+    pub(super) fn request_cd(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        let here = self.pane.read(cx).cwd();
+        if here.as_deref() == Some(dir) {
+            return;
+        }
+        if !self.shell_cd.takes_part {
+            return;
+        }
+        self.shell_cd.pending = Some(dir.to_path_buf());
+        self.shell_cd.waiter = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let done = this.update(cx, |panel, cx| panel.offer_cd(cx));
+                if !matches!(done, Ok(false)) {
+                    break;
+                }
+                cx.background_executor().timer(PROMPT_POLL_INTERVAL).await;
+            }
+        }));
+    }
+
+    /// Send the shell the key that has it ask for its directory, once its
+    /// line editor is reading keys; whether there is nothing left to wait
+    /// for. Polled, since nothing says when a program has ended.
+    fn offer_cd(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.shell_cd.pending.is_none() {
+            return true;
+        }
+        if !self.pane.read(cx).at_prompt() {
+            return false;
+        }
+        self.pane
+            .update(cx, |pane, _| pane.type_text(crate::shells::CD_KEY));
+        true
+    }
+
+    /// The shell has said it runs the script, so moves can be asked of it.
+    pub(super) fn shell_ready(&mut self) {
+        self.shell_cd.takes_part = true;
+    }
+
+    /// The shell asks where to go: the waiting move, if there is one.
+    pub(super) fn take_cd(&mut self) -> Option<PathBuf> {
+        self.shell_cd.waiter = None;
+        self.shell_cd.pending.take()
+    }
+
+    /// The tab's title: [`Self::label`], with the link's marker when linked.
+    fn title_text(&self, cx: &App) -> String {
+        match link_marker(self.link.as_ref()) {
+            Some(marker) => format!("{} {marker}", self.label(cx)),
+            None => self.label(cx),
+        }
+    }
+
     pub(super) fn label(&self, cx: &App) -> String {
         self.pane
             .read(cx)
@@ -528,6 +632,7 @@ impl TerminalPanel {
                         terminal.feed(&chunk);
                         terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
                     });
+                    panel.notice_move(cx);
                     cx.notify();
                     panel.pane.read(cx).is_running()
                 });
@@ -603,7 +708,7 @@ impl BasePanel for TerminalPanel {
 
 impl ComponentPanel for TerminalPanel {
     fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().child(self.label(cx))
+        div().child(self.title_text(cx))
     }
 
     fn title_suffix(
@@ -685,6 +790,8 @@ impl Render for TerminalPanel {
             return panel.into_any_element();
         }
         let has_selection = self.pane.read(cx).has_selection();
+        let linked = self.link.as_ref().and_then(Link::other).is_some();
+        let this = cx.entity_id();
         let focus = self.focus.clone();
         panel
             .context_menu(move |menu, _window, _cx| {
@@ -695,6 +802,12 @@ impl Render for TerminalPanel {
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll))
+                    .separator()
+                    .menu_with_disabled(
+                        "Open Linked File Pane",
+                        Box::new(OpenLinkedFiles(this)),
+                        linked,
+                    )
             })
             .into_any_element()
     }

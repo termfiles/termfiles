@@ -8,14 +8,18 @@ use gpui::{
     Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+use gpui_kit::component::menu::ContextMenuExt as _;
 
 use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing};
 
 use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
+use crate::actions::workspace::OpenLinkedTerminal;
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
+use super::link::{Link, link_marker};
+use super::terminal::TerminalPanel;
 
 /// The file pane's colors, from the theme.
 fn files_style(theme: &Theme) -> FilesStyle {
@@ -34,9 +38,16 @@ fn files_style(theme: &Theme) -> FilesStyle {
 pub struct FilesPanel {
     pub(super) pane: Entity<FilesPane>,
     pub(super) focus: FocusHandle,
+    /// The terminal this file pane is linked with, if any.
+    pub(super) link: Option<Link<TerminalPanel>>,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
+
+/// Raised when a file pane moves to another directory, with where it is now.
+pub struct FilesMoved(pub PathBuf);
+
+impl EventEmitter<FilesMoved> for FilesPanel {}
 
 impl Focusable for FilesPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
@@ -49,6 +60,7 @@ impl FilesPanel {
         Self {
             pane: cx.new(|_| FilesPane::new(cwd)),
             focus: cx.focus_handle(),
+            link: None,
         }
     }
 
@@ -81,10 +93,16 @@ impl FilesPanel {
         .detach();
     }
 
-    /// Move to a directory and repopulate the list.
-    fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.cwd = dir);
+    /// Move to a directory and repopulate the list. A move to where it is
+    /// already does nothing, so a link passing a move back and forth stops.
+    pub(super) fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
+        if self.cwd(cx) == dir {
+            return;
+        }
+        self.pane.update(cx, |files, _| files.cwd = dir.clone());
         self.reload(cx);
+        cx.emit(FilesMoved(dir));
+        cx.notify();
     }
 
     /// Act on the selected row, the way Enter does.
@@ -147,7 +165,11 @@ impl BasePanel for FilesPanel {
 
 impl ComponentPanel for FilesPanel {
     fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div().child("files")
+        let title = match link_marker(self.link.as_ref()) {
+            Some(marker) => format!("files {marker}"),
+            None => "files".to_string(),
+        };
+        div().child(title)
     }
 
     fn title_suffix(
@@ -164,7 +186,11 @@ impl ComponentPanel for FilesPanel {
 
 impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let linked = self.link.as_ref().and_then(Link::other).is_some();
+        let this = cx.entity_id();
+        let focus = self.focus.clone();
         div()
+            .id(("files-pane", cx.entity_id()))
             .key_context(context::FILES)
             .track_focus(&self.focus)
             .flex()
@@ -180,5 +206,12 @@ impl Render for FilesPanel {
                 self.pane.clone(),
                 files_style(&Settings::get(cx).theme),
             ))
+            .context_menu(move |menu, _window, _cx| {
+                menu.action_context(focus.clone()).menu_with_disabled(
+                    "Open Linked Terminal",
+                    Box::new(OpenLinkedTerminal(this)),
+                    linked,
+                )
+            })
     }
 }

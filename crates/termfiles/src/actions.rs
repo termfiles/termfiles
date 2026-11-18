@@ -25,8 +25,9 @@ pub mod workspace {
         ]
     );
 
-    // The title-bar buttons name the panel they were pressed on. That is
-    // nothing a key can say, so these are not built from a keymap (`no_json`).
+    // The title-bar buttons and right-click menus name the panel they were
+    // used on. That is nothing a key can say, so these are not built from a
+    // keymap (`no_json`).
 
     /// Close one panel.
     #[derive(Clone, PartialEq, Action)]
@@ -47,6 +48,16 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct NewFilesTab(pub EntityId);
+
+    /// Open a file pane linked with the terminal that asked, beside it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct OpenLinkedFiles(pub EntityId);
+
+    /// Open a terminal linked with the file pane that asked, beside it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct OpenLinkedTerminal(pub EntityId);
 }
 
 /// Actions on the focused terminal, bound in the `Terminal` context.

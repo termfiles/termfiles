@@ -41,14 +41,16 @@ In a terminal:
 - Drag selects text; a double click selects a word, a triple click a line.
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
-- Right click opens a menu with Copy, Paste and Select All.
+- Right click opens a menu with Copy, Paste and Select All, and Open Linked
+  File Pane (see [Linked panes](#linked-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway.
 
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
-the parent, Home goes to the home directory.
+the parent, Home goes to the home directory. Right click opens a menu with Open
+Linked Terminal.
 
 ## Configuration
 
@@ -64,7 +66,7 @@ handled the same way as in the usual file.
 
 ```toml
 [terminal]
-shell = "/run/current-system/sw/bin/fish"  # default: $SHELL, then /bin/sh
+shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
 font-size = 14                             # pixels; default: 13
 line-height = 1.4                          # times the font's own; default: 1.4
@@ -227,6 +229,50 @@ has no title bar. Layer shell needs a compositor that supports
 Without one, or outside a Wayland session, termfiles stops with an error
 rather than opening an ordinary window.
 
+## Linked panes
+
+A terminal and a file pane can be linked, so each follows the other's
+directory: `cd` in the shell and the file pane shows where it went; open a
+directory in the file pane and the shell changes to it.
+
+To link, right-click a terminal and choose **Open Linked File Pane**, or a
+file pane and choose **Open Linked Terminal**. The new pane opens beside it,
+in the same directory, and both titles show the link's number (`⇄1`). A pane
+has one link at a time; the link ends when either pane closes.
+
+Both ways work with no setup. The file pane follows the shell by reading its
+directory. The shell following the file pane needs the shell's help, since
+only a shell can change its own directory: nushell, bash, zsh and fish each
+have a script in [`shell/`](shell), and termfiles starts them so that it runs,
+with your own config left as it is:
+
+| Shell | Started with | Runs |
+|---|---|---|
+| nushell (`nu`) | `--config <file>` | your `config.nu`, then the script |
+| bash | `--rcfile <file>` | your `~/.bashrc`, then the script |
+| zsh | `ZDOTDIR=<dir>`, put back to yours before your files run | your `.zshenv` and `.zshrc`, then the script |
+| fish | `--init-command 'source <script>'` | your config, then the script |
+
+The script runs last, so what your config does at startup cannot undo its key
+binding.
+
+termfiles writes those files under `$XDG_RUNTIME_DIR/termfiles/shells/` when
+it first starts each shell. A terminal runs nushell unless `[terminal] shell`
+or the layout names another, whatever `$SHELL` says. The shell then moves at
+once while it is at its prompt — whatever is typed on the line stays — and,
+while a program runs, as soon as the prompt is back. Any other shell still
+gets a linked file pane that follows it, but does not follow the file pane.
+
+
+The script is a small protocol any shell could implement, over
+[`termfiles msg`](#messages). termfiles starts the shell with `TERMFILES_BIN`
+(its executable), `TERMFILES_TO` (its pid) and `TERMFILES_TERMINAL` (the
+terminal's id). The shell sends `shell-ready <terminal>` once, to say it takes
+part. When the file pane moves, termfiles keeps the directory and, as soon as
+the shell's line editor is reading keys, sends F17; the shell binds F17 to
+`take-cd <terminal>`, which replies with the directory, and changes there. A
+move is never written to disk.
+
 ## Messages
 
 A running termfiles can be told what to do from outside, by a script or a
@@ -240,6 +286,9 @@ termfiles msg close                          # close the window
 termfiles msg info                           # its pid, layout and app id
 termfiles msg list                           # every termfiles running
 ```
+
+A terminal's shell also sends `shell-ready` and `take-cd`, for
+[Linked panes](#linked-panes); they are not meant to be sent by hand.
 
 With one termfiles running, that is the one a message goes to. With more,
 say which with `--to` (`-t`): a layout's name (`--to dropdown`), or a pid
@@ -280,14 +329,6 @@ message is one line of JSON, a list of strings (`["action",
   goes to the program then, and the menu is not offered at all — Shift does
   not bring it back, since the menu opens before the terminal sees the
   click. Use the key bindings instead.
-- **`$SHELL` has to be an interactive shell.** A new terminal runs `$SHELL`
-  (falling back to `/bin/sh`) unless the config file or the layout names a
-  shell. If it points at a bash built without readline,
-  such as the one a Nix dev shell names, the prompt's `\[ \]` markers
-  (starship's, for one) are printed as text. This can happen without
-  noticing: a Nix dev shell exports a lowercase `shell` variable, and a shell
-  whose environment is case-insensitive (nushell) loads it as `SHELL` when
-  direnv applies the dev shell.
 - The cursor does not blink.
 
 ### File pane
@@ -326,6 +367,32 @@ message is one line of JSON, a list of strings (`["action",
   windows, not layer-shell surfaces. Until it does, a compositor key can
   start the layout and `termfiles msg --to <layout> close` can close it,
   shells and all.
+
+### Linked panes
+
+- **Links are not saved in layouts**, and a layout cannot ask for one.
+- **Only nushell, bash, zsh and fish follow a file pane.** Another shell would
+  need a script like those in `shell/` implementing the protocol in
+  [Linked panes](#linked-panes).
+- **bash's prompt shows the old directory** after a move, until the next
+  prompt: bash does not redraw it after a bound command. The shell has moved.
+- **A zsh prompt built in `precmd`** (`vcs_info`, powerlevel10k) shows the
+  old details after a move, until the next prompt: the prompt is redrawn, but
+  `precmd` runs only before a new one. A prompt using `%~` shows the move.
+- **A bash without readline does not follow**, such as the one a Nix dev shell
+  puts first on `PATH` (so `shell = "bash"` under `nix develop` finds it):
+  name the system's bash by its path instead.
+- **Without nushell installed** a terminal starts `/bin/sh` instead, unless
+  `[terminal] shell` names another.
+- **The file pane follows only the shell itself**, read from `/proc` (so on
+  Linux only): a program running in it that changes directory (an editor, an
+  `ssh` session) does not move it.
+- **It needs `XDG_RUNTIME_DIR`** for the shell to follow, since the shell
+  asks through `termfiles msg`.
+- **F17 is taken** in a terminal whose shell runs the script: it makes the
+  shell ask for a waiting move.
+- **A shell that runs the script but has another key bound to F17**, or no
+  line editor, never asks; the move waits until the next one replaces it.
 
 ### Messages (`termfiles msg`)
 

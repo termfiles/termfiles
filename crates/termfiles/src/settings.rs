@@ -55,7 +55,7 @@ impl Global for Settings {}
 /// `[terminal]`
 #[derive(Clone, Debug, PartialEq)]
 pub struct TerminalSettings {
-    /// The program a new terminal runs. `None` is `$SHELL`, then `/bin/sh`.
+    /// The program a new terminal runs. `None` is nushell (`nu`), not `$SHELL`.
     pub shell: Option<String>,
     pub font_family: String,
     /// In pixels.

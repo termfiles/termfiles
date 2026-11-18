@@ -186,3 +186,27 @@ fn the_cwd_follows_the_shell() {
     wait_for(&mut pane, "moved", Duration::from_secs(10)).expect("output");
     assert_eq!(pane.cwd(), Some(std::path::PathBuf::from("/")));
 }
+
+/// An interactive shell has the terminal at its prompt, and hands it to a
+/// command it runs: `at_prompt` tells the two apart.
+#[cfg(target_os = "linux")]
+#[test]
+fn at_prompt_is_false_while_a_command_runs() {
+    let mut pane =
+        TerminalPane::new("/bin/sh", &["-i".into()], None, Size::default()).expect("spawn shell");
+    pane.type_text("PS1='READY> '\r");
+    wait_for(&mut pane, "READY> ", Duration::from_secs(10)).expect("a prompt");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !pane.at_prompt() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(pane.at_prompt(), "idle at its prompt");
+
+    pane.type_text("echo running; sleep 5\r");
+    wait_for(&mut pane, "running", Duration::from_secs(10)).expect("the command started");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pane.at_prompt() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!pane.at_prompt(), "the command has the terminal");
+}

@@ -14,6 +14,7 @@ mod layout;
 mod palette;
 mod panels;
 mod settings;
+mod shells;
 
 const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>]
