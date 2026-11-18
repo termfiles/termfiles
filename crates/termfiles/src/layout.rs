@@ -20,6 +20,7 @@
 //! A split's child may have a `size`: pixels, or a percentage of that split.
 //! Children without one share what is left. A pane may have a `link`: the
 //! panes with the same name are linked, following each other's directory.
+//! A pane may have a `name`, and `attached-to` names the panes it closes with.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -100,29 +101,65 @@ pub enum Node {
     Tabs(Vec<Tab>),
 }
 
-/// One pane, as a tab.
+/// One pane, as a tab: what it is, and how it goes with other panes.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Tab {
+pub struct Tab {
+    pub pane: Pane,
+    /// The link this pane is in: the panes with the same name follow each
+    /// other's directory. A name is only a label within one layout.
+    pub link: Option<String>,
+    /// A name for `attached_to` to refer to this pane by.
+    pub name: Option<String>,
+    /// The names of the panes this one closes with: when any of them
+    /// closes, so does this.
+    pub attached_to: Vec<String>,
+}
+
+/// What a tab shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pane {
     Files {
         dir: PathBuf,
-        /// The link this pane is in: panes with the same name follow each
-        /// other's directory. See [`Tab::link`].
-        link: Option<String>,
     },
     Terminal {
         dir: PathBuf,
         /// `None` is the configured or default shell.
         shell: Option<String>,
-        link: Option<String>,
     },
 }
 
+/// Tabs on their own, for tests to build layouts with.
+#[cfg(test)]
 impl Tab {
-    /// The name of the link this pane is in, if any. A name is only a label
-    /// within one layout: every pane given it is linked, and with no other.
-    pub fn link(&self) -> Option<&str> {
-        match self {
-            Self::Files { link, .. } | Self::Terminal { link, .. } => link.as_deref(),
+    /// A file pane in `dir`, on its own.
+    pub fn files(dir: impl Into<PathBuf>) -> Self {
+        Self::alone(Pane::Files { dir: dir.into() })
+    }
+
+    /// A terminal in `dir`, running `shell` or the default, on its own.
+    pub fn terminal(dir: impl Into<PathBuf>, shell: Option<&str>) -> Self {
+        Self::alone(Pane::Terminal {
+            dir: dir.into(),
+            shell: shell.map(str::to_owned),
+        })
+    }
+
+    fn alone(pane: Pane) -> Self {
+        Self {
+            pane,
+            link: None,
+            name: None,
+            attached_to: Vec::new(),
+        }
+    }
+}
+
+impl Tab {
+    /// The key the pane is written under: `files` or `terminal`.
+    fn kind(&self) -> &'static str {
+        match self.pane {
+            Pane::Files { .. } => "files",
+            Pane::Terminal { .. } => "terminal",
         }
     }
 }
@@ -227,23 +264,24 @@ struct RawNode {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTab {
-    files: Option<RawFiles>,
-    terminal: Option<RawTerminal>,
+    files: Option<RawPane>,
+    terminal: Option<RawPane>,
 }
 
+/// A pane's fields, as written.
+///
+/// One struct for both kinds, with `shell` refused on a file pane when it is
+/// checked: serde's `flatten`, which would share the common fields between
+/// two structs, cannot be combined with refusing unknown keys.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawFiles {
-    link: Option<String>,
-    dir: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawTerminal {
-    link: Option<String>,
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawPane {
     dir: Option<String>,
     shell: Option<String>,
+    link: Option<String>,
+    name: Option<String>,
+    #[serde(default)]
+    attached_to: Vec<String>,
 }
 
 // ---- reading and checking ----
@@ -281,7 +319,7 @@ impl Layout {
             return Err("`root.size`: the root has no split around it to take a size from".into());
         }
         let root = node(raw.root, "root")?;
-        check_links(&root)?;
+        check_tabs(&root)?;
         Ok(Layout {
             app_id,
             width,
@@ -292,20 +330,16 @@ impl Layout {
     }
 }
 
-/// Every link name has to be on two panes or more: one alone links nothing,
-/// and is most likely a misspelling of another.
-fn check_links(root: &Node) -> Result<(), String> {
-    fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a str, String)>) {
+/// The checks that need the whole layout: every link name is on two panes
+/// or more (one alone links nothing, and is most likely a misspelling of
+/// another), no two panes have the same `name`, and every `attached-to`
+/// names another pane.
+fn check_tabs(root: &Node) -> Result<(), String> {
+    fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a Tab, String)>) {
         match node {
             Node::Tabs(tabs) => {
                 for (ix, tab) in tabs.iter().enumerate() {
-                    if let Some(name) = tab.link() {
-                        let kind = match tab {
-                            Tab::Files { .. } => "files",
-                            Tab::Terminal { .. } => "terminal",
-                        };
-                        found.push((name, format!("{at}.tabs[{ix}].{kind}.link")));
-                    }
+                    found.push((tab, format!("{at}.tabs[{ix}].{}", tab.kind())));
                 }
             }
             Node::Split { children, .. } => {
@@ -315,13 +349,45 @@ fn check_links(root: &Node) -> Result<(), String> {
             }
         }
     }
-    let mut found = Vec::new();
-    collect(root, "root", &mut found);
-    for (name, at) in &found {
-        if found.iter().filter(|(other, _)| other == name).count() == 1 {
+    let mut tabs = Vec::new();
+    collect(root, "root", &mut tabs);
+    for (tab, at) in &tabs {
+        if let Some(link) = &tab.link
+            && tabs
+                .iter()
+                .filter(|(other, _)| other.link.as_ref() == Some(link))
+                .count()
+                == 1
+        {
             return Err(format!(
-                "`{at}`: no other pane has the link {name:?}; a link joins two panes or more"
+                "`{at}.link`: no other pane has the link {link:?}; a link joins two panes or more"
             ));
+        }
+    }
+    for (ix, (tab, at)) in tabs.iter().enumerate() {
+        if let Some(name) = &tab.name
+            && tabs[..ix]
+                .iter()
+                .any(|(other, _)| other.name.as_ref() == Some(name))
+        {
+            return Err(format!(
+                "`{at}.name`: another pane is named {name:?} already"
+            ));
+        }
+    }
+    for (tab, at) in &tabs {
+        for (ix, to) in tab.attached_to.iter().enumerate() {
+            if tab.name.as_ref() == Some(to) {
+                return Err(format!(
+                    "`{at}.attached-to[{ix}]`: {to:?} is this pane; a pane is attached to others"
+                ));
+            }
+            if !tabs
+                .iter()
+                .any(|(other, _)| other.name.as_ref() == Some(to))
+            {
+                return Err(format!("`{at}.attached-to[{ix}]`: no pane is named {to:?}"));
+            }
         }
     }
     Ok(())
@@ -437,32 +503,56 @@ fn tab_dir(raw: Option<String>) -> PathBuf {
     }
 }
 
-/// A tab's link name, which has to say something.
-fn link_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
+/// A name a tab gives (`link`, `name`, an `attached-to` entry), which has to
+/// say something.
+fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
     match raw {
-        Some(name) if name.trim().is_empty() => Err(format!("`{at}.link` is empty")),
+        Some(name) if name.trim().is_empty() => Err(format!("`{at}` is empty")),
         name => Ok(name),
     }
 }
 
 fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
-    match (raw.files, raw.terminal) {
-        (Some(files), None) => Ok(Tab::Files {
-            dir: tab_dir(files.dir),
-            link: link_name(files.link, &format!("{at}.files"))?,
-        }),
-        (None, Some(terminal)) => Ok(Tab::Terminal {
-            dir: tab_dir(terminal.dir),
-            shell: terminal.shell,
-            link: link_name(terminal.link, &format!("{at}.terminal"))?,
-        }),
-        (None, None) => Err(format!(
-            "`{at}` is empty: a tab is `files = {{ ... }}` or `terminal = {{ ... }}`"
-        )),
-        (Some(_), Some(_)) => Err(format!(
-            "`{at}` has both `files` and `terminal`: a tab is one pane"
-        )),
-    }
+    let (kind, raw) = match (raw.files, raw.terminal) {
+        (Some(files), None) => ("files", files),
+        (None, Some(terminal)) => ("terminal", terminal),
+        (None, None) => {
+            return Err(format!(
+                "`{at}` is empty: a tab is `files = {{ ... }}` or `terminal = {{ ... }}`"
+            ));
+        }
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "`{at}` has both `files` and `terminal`: a tab is one pane"
+            ));
+        }
+    };
+    let at = format!("{at}.{kind}");
+    let dir = tab_dir(raw.dir);
+    let pane = match kind {
+        "files" if raw.shell.is_some() => {
+            return Err(format!("`{at}.shell`: a file pane runs no shell"));
+        }
+        "files" => Pane::Files { dir },
+        _ => Pane::Terminal {
+            dir,
+            shell: raw.shell,
+        },
+    };
+    let attached_to = raw
+        .attached_to
+        .into_iter()
+        .enumerate()
+        .map(|(ix, name)| {
+            tab_name(Some(name), &format!("{at}.attached-to[{ix}]")).map(Option::unwrap_or_default)
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Tab {
+        pane,
+        link: tab_name(raw.link, &format!("{at}.link"))?,
+        name: tab_name(raw.name, &format!("{at}.name"))?,
+        attached_to,
+    })
 }
 
 // ---- finding layouts ----
@@ -654,18 +744,29 @@ fn tabs_value(tabs: &[Tab]) -> String {
     let tabs: Vec<String> = tabs
         .iter()
         .map(|tab| {
-            let (kind, dir, shell) = match tab {
-                Tab::Files { dir, .. } => ("files", dir, None),
-                Tab::Terminal { dir, shell, .. } => ("terminal", dir, shell.as_deref()),
+            let (dir, shell) = match &tab.pane {
+                Pane::Files { dir } => (dir, None),
+                Pane::Terminal { dir, shell } => (dir, shell.as_deref()),
             };
             let mut fields = vec![format!("dir = {}", dir_value(dir))];
             if let Some(shell) = shell {
                 fields.push(format!("shell = {}", string_value(shell)));
             }
-            if let Some(link) = tab.link() {
+            if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));
             }
-            format!("{{ {kind} = {{ {} }} }}", fields.join(", "))
+            if let Some(name) = &tab.name {
+                fields.push(format!("name = {}", string_value(name)));
+            }
+            if !tab.attached_to.is_empty() {
+                let names: Vec<String> = tab
+                    .attached_to
+                    .iter()
+                    .map(|name| string_value(name))
+                    .collect();
+                fields.push(format!("attached-to = [{}]", names.join(", ")));
+            }
+            format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
         })
         .collect();
     format!("[{}]", tabs.join(", "))
@@ -713,7 +814,7 @@ fn string_value(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, BUILTIN, Layout, Length, Node, Tab, list, resolve};
+    use super::{Axis, BUILTIN, Layout, Length, Node, Pane, Tab, list, resolve};
     use std::path::PathBuf;
 
     fn parse(text: &str) -> Layout {
@@ -735,10 +836,10 @@ mod tests {
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].0, Some(Length::Pixels(360.0)));
         assert!(
-            matches!(&children[0].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab::Files { .. }]))
+            matches!(&children[0].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab { pane: Pane::Files { .. }, .. }]))
         );
         assert!(
-            matches!(&children[1].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab::Terminal { .. }]))
+            matches!(&children[1].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab { pane: Pane::Terminal { .. }, .. }]))
         );
     }
 
@@ -773,16 +874,8 @@ mod tests {
         assert_eq!(
             children[1].1,
             Node::Tabs(vec![
-                Tab::Terminal {
-                    dir: PathBuf::from("/srv"),
-                    shell: Some("/bin/bash".into()),
-                    link: None,
-                },
-                Tab::Terminal {
-                    dir: termfiles_files::home_dir().unwrap(),
-                    shell: None,
-                    link: None,
-                },
+                Tab::terminal(PathBuf::from("/srv"), Some("/bin/bash")),
+                Tab::terminal(termfiles_files::home_dir().unwrap(), None),
             ])
         );
     }
@@ -1046,10 +1139,7 @@ mod tests {
             children: vec![
                 (
                     Some(Length::Percent(30.5)),
-                    Node::Tabs(vec![Tab::Files {
-                        dir: home.clone(),
-                        link: None,
-                    }]),
+                    Node::Tabs(vec![Tab::files(home.clone())]),
                 ),
                 (
                     None,
@@ -1059,25 +1149,11 @@ mod tests {
                             (
                                 Some(Length::Pixels(240.0)),
                                 Node::Tabs(vec![
-                                    Tab::Terminal {
-                                        dir: home.join("src"),
-                                        shell: Some("/bin/bash".into()),
-                                        link: None,
-                                    },
-                                    Tab::Terminal {
-                                        dir: PathBuf::from("/tmp/a \"quoted\" dir"),
-                                        shell: None,
-                                        link: None,
-                                    },
+                                    Tab::terminal(home.join("src"), Some("/bin/bash")),
+                                    Tab::terminal(PathBuf::from("/tmp/a \"quoted\" dir"), None),
                                 ]),
                             ),
-                            (
-                                None,
-                                Node::Tabs(vec![Tab::Files {
-                                    dir: "/".into(),
-                                    link: None,
-                                }]),
-                            ),
+                            (None, Node::Tabs(vec![Tab::files("/")])),
                         ],
                     },
                 ),
@@ -1094,21 +1170,17 @@ mod tests {
             text.contains("dir = \"~/src\""),
             "a directory under home is spelled with `~`:\n{text}"
         );
-        let single = Node::Tabs(vec![Tab::Files {
-            dir: "/".into(),
-            link: None,
-        }]);
+        let single = Node::Tabs(vec![Tab::files("/")]);
         assert_eq!(parse(&replace_root(BUILTIN, &single).unwrap()).root, single);
 
         let linked = Node::Tabs(vec![
-            Tab::Files {
-                dir: "/".into(),
+            Tab {
                 link: Some("1".into()),
+                ..Tab::files("/")
             },
-            Tab::Terminal {
-                dir: "/".into(),
-                shell: None,
+            Tab {
                 link: Some("1".into()),
+                ..Tab::terminal("/", None)
             },
         ]);
         let text = replace_root(BUILTIN, &linked).unwrap();
@@ -1141,7 +1213,7 @@ mod tests {
         let links: Vec<_> = children
             .iter()
             .map(|(_, node)| match node {
-                Node::Tabs(tabs) => tabs[0].link().map(str::to_owned),
+                Node::Tabs(tabs) => tabs[0].link.clone(),
                 Node::Split { .. } => None,
             })
             .collect();
@@ -1157,6 +1229,78 @@ mod tests {
             err.contains("`root.children[0].tabs[0].files.link` is empty"),
             "{err}"
         );
+    }
+
+    /// `attached-to` names a pane by its `name`: one that is there, not the
+    /// pane itself, and no two panes share a name. A file pane has no shell.
+    #[test]
+    fn attachments_name_other_panes() {
+        let layout = |a: &str, b: &str| {
+            format!(
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  {{ tabs = [{{ files = {{ {a} }} }}] }},
+                  {{ tabs = [{{ terminal = {{ {b} }} }}] }},
+                ]
+                "#
+            )
+        };
+        let read = Layout::parse(&layout(r#"attached-to = ["t"]"#, r#"name = "t""#)).unwrap();
+        let Node::Split { children, .. } = read.root else {
+            panic!("a split");
+        };
+        let tabs: Vec<_> = children
+            .iter()
+            .filter_map(|(_, node)| match node {
+                Node::Tabs(tabs) => Some((tabs[0].name.clone(), tabs[0].attached_to.clone())),
+                Node::Split { .. } => None,
+            })
+            .collect();
+        assert_eq!(
+            tabs,
+            [
+                (None, vec!["t".to_string()]),
+                (Some("t".to_string()), vec![])
+            ]
+        );
+
+        let refused = |a: &str, b: &str, wanted: &str| {
+            let err = Layout::parse(&layout(a, b)).expect_err("refused");
+            assert!(err.contains(wanted), "{err}");
+        };
+        refused(
+            r#"attached-to = ["x"]"#,
+            r#"name = "t""#,
+            "`root.children[0].tabs[0].files.attached-to[0]`: no pane is named \"x\"",
+        );
+        refused(
+            r#"name = "t""#,
+            r#"name = "t""#,
+            "`root.children[1].tabs[0].terminal.name`: another pane is named \"t\"",
+        );
+        refused(r#"name = "f", attached-to = ["f"]"#, "", "is this pane");
+        refused(
+            r#"attached-to = [""]"#,
+            "",
+            "`root.children[0].tabs[0].files.attached-to[0]` is empty",
+        );
+        refused(r#"shell = "/bin/sh""#, "", "a file pane runs no shell");
+
+        let root = Node::Tabs(vec![
+            Tab {
+                attached_to: vec!["1".into()],
+                ..Tab::files("/")
+            },
+            Tab {
+                name: Some("1".into()),
+                ..Tab::terminal("/", None)
+            },
+        ]);
+        let text = super::replace_root(BUILTIN, &root).unwrap();
+        assert_eq!(parse(&text).root, root, "saved as:\n{text}");
     }
 
     /// Only `[root]` is rewritten: the rest of the file, comments included,

@@ -25,9 +25,10 @@
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
 //! two panels, [`chrome`] the dock's look and the panels' title-bar controls,
 //! [`workspace`] the window holding them, [`link`] panes following each
-//! other, [`shares`] keeping the window's proportions when a group goes,
-//! [`wide_drop`] dropping a pane beside a whole stack, and [`saving`] turning
-//! what is on screen back into a layout.
+//! other, [`attach`] panes closing with others, [`shares`] keeping the
+//! window's proportions when a group goes, [`wide_drop`] dropping a pane
+//! beside a whole stack, and [`saving`] turning what is on screen back into
+//! a layout.
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -38,6 +39,7 @@
 //! [`FilesPanel`]: files::FilesPanel
 //! [`Panel`]: gpui_kit::component::dock::Panel
 
+mod attach;
 mod chrome;
 mod files;
 mod link;

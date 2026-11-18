@@ -21,14 +21,15 @@ use termfiles_files::home_dir;
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab, OpenCommandPalette,
-    OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs,
+    AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
+    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs,
 };
 use crate::layout;
 use crate::palette::{Chosen, Palette};
 use crate::settings::Settings;
 use crate::shells::Start;
 
+use super::attach::Attachments;
 use super::chrome::{dock_area, floating_title_suffix};
 use super::files::FilesMoved;
 use super::files::FilesPanel;
@@ -88,6 +89,10 @@ struct Built {
     files: Option<Entity<FilesPanel>>,
     terminal: Option<Entity<TerminalPanel>>,
     links: Vec<(String, Member)>,
+    /// Each named pane, and each pane's `attached-to`, by name: put
+    /// together once every pane is built, since a pane can name one after it.
+    names: Vec<(String, EntityId)>,
+    attached: Vec<(EntityId, String)>,
 }
 
 /// The window's contents: a dock with the file pane and one or more terminals,
@@ -111,6 +116,11 @@ pub struct Workspace {
     /// The wide drop shown for the drag under way, if the pointer is in one's
     /// band. See [`super::wide_drop`].
     pub(super) wide_drop: Option<(WideDrop, Dragged)>,
+    /// Which pane closes with which. See [`super::attach`].
+    pub(super) attachments: Attachments,
+    /// The pane whose attachments the palette is choosing, and the panes it
+    /// offers, in its order.
+    pub(super) attach_pick: Option<(EntityId, Vec<EntityId>)>,
 }
 
 /// What a drag carries, as far as a wide drop is concerned.
@@ -163,6 +173,8 @@ impl Workspace {
             before_drop: None,
             drop_zones,
             wide_drop: None,
+            attachments: attachments_by_name(&built.names, &built.attached),
+            attach_pick: None,
         };
         workspace.watch_dock(window, cx);
         workspace
@@ -188,20 +200,27 @@ impl Workspace {
                     // `panel_view` + `panel_handle`, not `panel`: the dock
                     // needs the skin's own presentation handle to draw a
                     // panel's title.
-                    let (handle, member) = match tab {
-                        layout::Tab::Files { dir, .. } => {
+                    let (handle, member) = match &tab.pane {
+                        layout::Pane::Files { dir } => {
                             let files = Self::spawn_files(dir.clone(), window, cx);
                             built.files.get_or_insert_with(|| files.clone());
                             (panel_handle(files.clone()), Member::from(&files))
                         }
-                        layout::Tab::Terminal { dir, shell, .. } => {
+                        layout::Pane::Terminal { dir, shell } => {
                             let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
                             built.terminal.get_or_insert_with(|| terminal.clone());
                             (panel_handle(terminal.clone()), Member::from(&terminal))
                         }
                     };
-                    if let Some(name) = tab.link() {
-                        built.links.push((name.to_string(), member));
+                    let id = handle.view().entity_id();
+                    if let Some(name) = &tab.link {
+                        built.links.push((name.clone(), member));
+                    }
+                    if let Some(name) = &tab.name {
+                        built.names.push((name.clone(), id));
+                    }
+                    for to in &tab.attached_to {
+                        built.attached.push((id, to.clone()));
                     }
                     group = group.panel_view(handle, cx);
                 }
@@ -297,6 +316,7 @@ impl Workspace {
         .detach();
         cx.subscribe_in(&panel, window, Self::on_terminal_moved)
             .detach();
+        Self::watch_close(&panel, window, cx);
         panel
     }
 
@@ -333,7 +353,66 @@ impl Workspace {
         files.update(cx, |files, cx| files.reload(cx));
         cx.subscribe_in(&files, window, Self::on_files_moved)
             .detach();
+        Self::watch_close(&files, window, cx);
         files
+    }
+
+    /// Close what is attached to `panel` once it has closed, however that
+    /// came about: it is heard as the panel's entity going, which every way
+    /// of closing ends in.
+    fn watch_close<T: 'static>(panel: &Entity<T>, window: &Window, cx: &mut Context<Self>) {
+        let id = panel.entity_id();
+        cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
+            for pane in workspace.attachments.closed(id) {
+                workspace.remove_panel(pane, window, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// Every pane in the window, docked (each tab of each group, in reading
+    /// order) and then floating.
+    fn all_panes(&self, cx: &App) -> Vec<AnyView> {
+        let dock = self.dock.read(cx);
+        let mut panes = Vec::new();
+        if let Some(tree) = dock.layout(DockPlacement::Center) {
+            tree.root().walk(&mut |node| {
+                if let PaneRef::Tabs { panels, .. } = node.kind() {
+                    panes.extend(
+                        panels
+                            .iter()
+                            .filter_map(|panel| Some(dock.panel(*panel)?.view())),
+                    );
+                }
+            });
+        }
+        panes.extend(self.floating.iter().map(|floating| floating.handle.view()));
+        panes
+    }
+
+    /// Offer the other panes for `pane` to attach to, each marked when it
+    /// is attached already; choosing one attaches or detaches it.
+    fn ask_attach_to(&mut self, pane: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let others: Vec<AnyView> = self
+            .all_panes(cx)
+            .into_iter()
+            .filter(|view| view.entity_id() != pane)
+            .collect();
+        let choices = others
+            .iter()
+            .map(|view| {
+                let mark = if self.attachments.is_attached(pane, view.entity_id()) {
+                    "✓"
+                } else {
+                    "  "
+                };
+                format!("{mark} {}", pane_description(view, cx))
+            })
+            .collect();
+        let palette = Palette::pick("Close with which pane?", choices, window, cx);
+        self.palette = Some(palette);
+        self.attach_pick = Some((pane, others.iter().map(AnyView::entity_id).collect()));
+        cx.notify();
     }
 
     /// A linked terminal's shell moved by itself: the rest of its group
@@ -668,6 +747,55 @@ impl Workspace {
     }
 }
 
+/// A pane as the attach list names it: its kind, its title for a terminal,
+/// and where it is.
+fn pane_description(view: &AnyView, cx: &App) -> String {
+    let (kind, dir) = match view.clone().downcast::<TerminalPanel>() {
+        Ok(terminal) => {
+            let terminal = terminal.read(cx);
+            let dir = terminal
+                .pane
+                .read(cx)
+                .cwd()
+                .or_else(|| terminal.start_dir.clone());
+            (format!("Terminal “{}”", terminal.label(cx)), dir)
+        }
+        Err(view) => match view.downcast::<FilesPanel>() {
+            Ok(files) => ("File pane".to_string(), Some(files.read(cx).cwd(cx))),
+            Err(_) => ("Pane".to_string(), None),
+        },
+    };
+    match dir {
+        Some(dir) => format!("{kind} in {}", home_relative(&dir)),
+        None => kind,
+    }
+}
+
+/// `dir`, with the home directory spelled `~`.
+fn home_relative(dir: &Path) -> String {
+    match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
+    }
+}
+
+/// The attachments a layout asked for: each pane's `attached-to` names, as
+/// the panes given those names. The layout has made sure each name is one
+/// pane's.
+fn attachments_by_name(
+    names: &[(String, EntityId)],
+    attached: &[(EntityId, String)],
+) -> Attachments {
+    let mut attachments = Attachments::default();
+    for (pane, to) in attached {
+        if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
+            attachments.attach(*pane, *to);
+        }
+    }
+    attachments
+}
+
 /// Link the panes a layout gave the same link name, each name a group of its
 /// own. The layout has made sure no name is on one pane alone.
 fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
@@ -810,17 +938,30 @@ impl Workspace {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.attach_pick = None;
         if let Some(palette) = self.palette.take() {
             palette.restore_focus(window, cx);
         }
         cx.notify();
     }
 
-    fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(palette) = self.palette.take()
-            && let Some(Chosen::LayoutName(name)) = palette.confirm(row, window, cx)
-        {
-            let _ = self.save_layout_as(&name, cx);
+    pub(super) fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let pick = self.attach_pick.take();
+        let Some(palette) = self.palette.take() else {
+            return;
+        };
+        match palette.confirm(row, window, cx) {
+            Some(Chosen::LayoutName(name)) => {
+                let _ = self.save_layout_as(&name, cx);
+            }
+            Some(Chosen::Picked(ix)) => {
+                if let Some((pane, others)) = pick
+                    && let Some(to) = others.get(ix)
+                {
+                    self.attachments.toggle(pane, *to);
+                }
+            }
+            Some(Chosen::Ran) | None => {}
         }
         cx.notify();
     }
@@ -1027,6 +1168,9 @@ impl Render for Workspace {
                     workspace.open_linked_terminal(action.0, window, cx);
                 }),
             )
+            .on_action(cx.listener(|workspace, action: &AttachTo, window, cx| {
+                workspace.ask_attach_to(action.0, window, cx);
+            }))
             .child(
                 div()
                     .relative()

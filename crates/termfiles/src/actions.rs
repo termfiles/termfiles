@@ -58,6 +58,12 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedTerminal(pub EntityId);
+
+    /// Choose the panes the pane that asked closes with: it is attached to
+    /// each, and closes when any of them does.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct AttachTo(pub EntityId);
 }
 
 /// Actions on the focused terminal, bound in the `Terminal` context.

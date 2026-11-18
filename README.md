@@ -42,8 +42,9 @@ In a terminal:
 - Drag selects text; a double click selects a word, a triple click a line.
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
-- Right click opens a menu with Copy, Paste and Select All, and Open Linked
-  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)).
+- Right click opens a menu with Copy, Paste and Select All, Open Linked
+  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)), and
+  Attach To… (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
@@ -51,7 +52,7 @@ In a terminal:
 
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
-Linked Terminal and Open Linked File Pane.
+Linked Terminal, Open Linked File Pane and Attach To….
 
 ## Configuration
 
@@ -157,18 +158,24 @@ children = [
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
   share what is left.
-- A tab is one pane: `files = { dir = ..., link = ... }` or `terminal = {
-  dir = ..., shell = ..., link = ... }`. Every field is optional. `dir`
-  defaults to the home directory, and `shell` to the configured one.
+- A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
+  shell = ... }`, each also taking `link`, `name` and `attached-to`. Every
+  field is optional. `dir` defaults to the home directory, and `shell` to
+  the configured one.
 - `link` names a [link](#linked-panes): the panes given the same name are
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
   `dir`, and they follow each other from the first move on.
+- `name` gives a pane a name for `attached-to`, which lists the names of the
+  panes it [closes with](#attached-panes):
+  `files = { attached-to = ["shell"] }` closes when the pane with
+  `name = "shell"` does.
 
 A layout is checked strictly: an unknown key, a node or tab that is two
 things at once, percentages adding up to more than 100%, a `link` name on
-one pane alone, or an unknown version stops termfiles with an error that
-says where the mistake is. So does naming a layout that does not exist.
+one pane alone, two panes with one `name`, an `attached-to` naming no other
+pane, or an unknown version stops termfiles with an error that says where
+the mistake is. So does naming a layout that does not exist.
 
 A single-pane layout needs no split:
 
@@ -197,7 +204,9 @@ file pane's directory, and the directory its shell is in now for a terminal.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
 Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
-link whose other panes are floating is left out, since they are.
+link whose other panes are floating is left out, since they are. A pane
+that others are attached to gets a `name`, numbered the same way, and each
+pane its `attached-to`; an attachment to a floating pane is left out.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
@@ -287,6 +296,24 @@ part. When a pane linked with it moves, termfiles keeps the directory and, as
 soon as the shell's line editor is reading keys, sends F17; the shell binds
 F17 to `take-cd <terminal>`, which replies with the directory, and changes
 there. A move is never written to disk.
+
+## Attached panes
+
+A pane can be attached to others, so it closes when any of them does: a
+small file pane kept beside a terminal goes when the terminal does.
+Right-click the pane and choose **Attach To…**: the other panes are listed,
+the ones it is attached to already marked ✓, and choosing one attaches it,
+or detaches it if it was.
+
+An attachment goes one way. A file pane attached to a terminal closes with
+it, and closing the file pane leaves the terminal. Attach the two to each
+other and they close together; attach three in a ring (a to b, b to c, c to
+a) and closing any one closes all three, since each close sets off the next.
+A pane closes with what it is attached to however that closes: its ×, its
+shell exiting, or as part of another attachment.
+
+A layout keeps attachments with `name` and `attached-to` (see
+[Layouts](#layouts)).
 
 ## Messages
 
@@ -410,6 +437,18 @@ message is one line of JSON, a list of strings (`["action",
   shell ask for a waiting move.
 - **A shell that runs the script but has another key bound to F17**, or no
   line editor, never asks; the move waits until the next one replaces it.
+
+### Attached panes
+
+- **What is attached to what is hard to see.** Nothing on screen shows an
+  attachment; only Attach To… does, one pane at a time. In a layout file
+  they are spread over the panes' `name` and `attached-to`, so the more
+  there are, the harder they are to follow.
+- **Every attachment is made one by one.** Panes that should all close
+  together need a ring through all of them, or every pair attached both
+  ways; there is no "these close together" in one step.
+- **Attach To… tells panes apart only by kind, title and directory**, so
+  two terminals with the same title in the same directory look alike there.
 
 ### Messages (`termfiles msg`)
 

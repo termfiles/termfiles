@@ -25,7 +25,7 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
-use crate::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
+use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal};
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::Start;
 
@@ -813,6 +813,8 @@ impl Render for TerminalPanel {
                     .separator()
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
+                    .separator()
+                    .menu("Attach To…", Box::new(AttachTo(this)))
             })
             .into_any_element()
     }

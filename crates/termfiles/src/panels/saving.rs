@@ -16,6 +16,7 @@ use crate::layout;
 use crate::palette::Palette;
 use crate::settings::Settings;
 
+use super::attach::Attachments;
 use super::files::FilesPanel;
 use super::link::Link;
 use super::terminal::TerminalPanel;
@@ -45,67 +46,95 @@ pub(super) struct Notice {
 const NOTICE_SECONDS: u64 = 4;
 
 /// A pane's link, while it has another member to follow, by its number:
-/// [`name_links`] turns these into the names a layout keeps.
+/// [`name_tabs`] turns these into the names a layout keeps.
 fn link_id(link: Option<&Link>, me: EntityId) -> Option<String> {
     let link = link?;
     link.is_live(me).then(|| link.id.to_string())
 }
 
-/// Name the links in `root` 1, 2, ... in reading order, so a save does not
-/// depend on how many links this run has made, and drop any that is on one
-/// pane alone there: its others are floating, which a layout leaves out.
-fn name_links(root: &mut layout::Node) {
-    fn tabs(node: &mut layout::Node, each: &mut impl FnMut(&mut Option<String>)) {
-        match node {
-            layout::Node::Tabs(tabs) => {
-                for tab in tabs {
-                    match tab {
-                        layout::Tab::Files { link, .. } | layout::Tab::Terminal { link, .. } => {
-                            each(link)
-                        }
-                    }
-                }
-            }
-            layout::Node::Split { children, .. } => {
-                for (_, child) in children {
-                    tabs(child, each);
-                }
+/// Every tab in `node`, in reading order.
+fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
+    match node {
+        layout::Node::Tabs(tabs) => tabs.iter_mut().for_each(&mut *each),
+        layout::Node::Split { children, .. } => {
+            for (_, child) in children {
+                each_tab(child, each);
             }
         }
     }
-    let mut seen: Vec<String> = Vec::new();
-    let mut count: Vec<usize> = Vec::new();
-    tabs(root, &mut |link| {
-        if let Some(id) = link {
-            match seen.iter().position(|each| each == id) {
-                Some(ix) => count[ix] += 1,
-                None => {
-                    seen.push(id.clone());
-                    count.push(1);
-                }
+}
+
+/// Give the tabs in `root` the names a layout keeps, in place of the ids
+/// [`layout_tab`] put there.
+///
+/// Links are named 1, 2, ... in reading order, so a save does not depend on
+/// how many this run has made, and one left on a single pane is dropped:
+/// its others are floating, which a layout leaves out. The same goes for
+/// attachments: a pane is named only if another is attached to it, the names
+/// numbered the same way, and an attachment to a floating pane is dropped.
+fn name_tabs(root: &mut layout::Node) {
+    // In reading order: each link id with how many panes have it, and each
+    // pane's id.
+    let mut links: Vec<(String, usize)> = Vec::new();
+    let mut panes: Vec<String> = Vec::new();
+    each_tab(root, &mut |tab| {
+        if let Some(id) = &tab.link {
+            match links.iter_mut().find(|(each, _)| each == id) {
+                Some((_, count)) => *count += 1,
+                None => links.push((id.clone(), 1)),
+            }
+        }
+        panes.extend(tab.name.clone());
+    });
+    let mut targets: Vec<String> = Vec::new();
+    each_tab(root, &mut |tab| {
+        tab.attached_to.retain(|to| panes.contains(to));
+        for to in &tab.attached_to {
+            if !targets.contains(to) {
+                targets.push(to.clone());
             }
         }
     });
-    let mut names: Vec<(String, String)> = Vec::new();
-    for (id, count) in seen.into_iter().zip(count) {
-        if count > 1 {
-            let name = (names.len() + 1).to_string();
-            names.push((id, name));
-        }
-    }
-    tabs(root, &mut |link| {
-        *link = link
-            .take()
-            .and_then(|id| names.iter().find(|(each, _)| *each == id))
-            .map(|(_, name)| name.clone());
+    // Numbered by where the targets sit, not by who named them first.
+    let targets: Vec<&String> = panes.iter().filter(|pane| targets.contains(pane)).collect();
+    let numbered = |ids: Vec<&String>| -> Vec<(String, String)> {
+        ids.into_iter()
+            .enumerate()
+            .map(|(ix, id)| (id.clone(), (ix + 1).to_string()))
+            .collect()
+    };
+    let link_names = numbered(
+        links
+            .iter()
+            .filter(|(_, count)| *count > 1)
+            .map(|(id, _)| id)
+            .collect(),
+    );
+    let pane_names = numbered(targets);
+    let rename = |names: &[(String, String)], id: &str| {
+        names
+            .iter()
+            .find(|(each, _)| each == id)
+            .map(|(_, name)| name.clone())
+    };
+    each_tab(root, &mut |tab| {
+        tab.link = tab.link.take().and_then(|id| rename(&link_names, &id));
+        tab.name = tab.name.take().and_then(|id| rename(&pane_names, &id));
+        tab.attached_to = tab
+            .attached_to
+            .iter()
+            .filter_map(|id| rename(&pane_names, id))
+            .collect();
     });
 }
 
-/// A layout tab for a docked panel, if it is one of this app's panels.
-fn layout_tab(view: AnyView, cx: &App) -> Option<layout::Tab> {
-    match view.downcast::<TerminalPanel>() {
+/// A layout tab for a docked panel, if it is one of this app's panels. Its
+/// link, its name and what it is attached to are given as ids, which
+/// [`name_tabs`] turns into names once the whole layout is known.
+fn layout_tab(view: AnyView, attachments: &Attachments, cx: &App) -> Option<layout::Tab> {
+    let id = view.entity_id();
+    let (pane, link) = match view.downcast::<TerminalPanel>() {
         Ok(terminal) => {
-            let terminal_id = terminal.entity_id();
             let terminal = terminal.read(cx);
             let dir = terminal
                 .pane
@@ -113,23 +142,28 @@ fn layout_tab(view: AnyView, cx: &App) -> Option<layout::Tab> {
                 .cwd()
                 .or_else(|| terminal.start_dir.clone())
                 .or_else(home_dir)?;
-            let link = link_id(terminal.link.as_ref(), terminal_id);
-            Some(layout::Tab::Terminal {
+            let pane = layout::Pane::Terminal {
                 dir,
                 shell: terminal.layout_shell.clone(),
-                link,
-            })
+            };
+            (pane, link_id(terminal.link.as_ref(), id))
         }
         Err(view) => {
             let files = view.downcast::<FilesPanel>().ok()?;
-            let id = files.entity_id();
             let files = files.read(cx);
-            Some(layout::Tab::Files {
-                dir: files.cwd(cx),
-                link: link_id(files.link.as_ref(), id),
-            })
+            let pane = layout::Pane::Files { dir: files.cwd(cx) };
+            (pane, link_id(files.link.as_ref(), id))
         }
-    }
+    };
+    Some(layout::Tab {
+        pane,
+        link,
+        name: Some(id.as_u64().to_string()),
+        attached_to: attachments
+            .attached_to(id)
+            .map(|to| to.as_u64().to_string())
+            .collect(),
+    })
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -144,13 +178,14 @@ fn layout_node(
     dock: &DockArea,
     node: &PaneNode,
     state: &PanelState,
+    attachments: &Attachments,
     cx: &App,
 ) -> Option<layout::Node> {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => {
             let tabs: Vec<_> = panels
                 .iter()
-                .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), cx))
+                .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), attachments, cx))
                 .collect();
             (!tabs.is_empty()).then_some(layout::Node::Tabs(tabs))
         }
@@ -166,7 +201,7 @@ fn layout_node(
                 let Some(child) = state
                     .children
                     .get(ix)
-                    .and_then(|state| layout_node(dock, child, state, cx))
+                    .and_then(|state| layout_node(dock, child, state, attachments, cx))
                 else {
                     continue;
                 };
@@ -214,8 +249,14 @@ impl Workspace {
     pub(super) fn layout_root(&self, cx: &App) -> Option<layout::Node> {
         let dock = self.dock.read(cx);
         let tree = dock.layout(DockPlacement::Center)?;
-        let mut root = layout_node(dock, tree.root(), &dock.dump(cx).center, cx)?;
-        name_links(&mut root);
+        let mut root = layout_node(
+            dock,
+            tree.root(),
+            &dock.dump(cx).center,
+            &self.attachments,
+            cx,
+        )?;
+        name_tabs(&mut root);
         Some(root)
     }
 

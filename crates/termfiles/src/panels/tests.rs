@@ -644,6 +644,8 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             before_drop: None,
             drop_zones: DropZones::default(),
             wide_drop: None,
+            attachments: Default::default(),
+            attach_pick: None,
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -714,6 +716,8 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             before_drop: None,
             drop_zones: DropZones::default(),
             wide_drop: None,
+            attachments: Default::default(),
+            attach_pick: None,
         })
     });
     cx.run_until_parked();
@@ -859,6 +863,8 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             before_drop: None,
             drop_zones: DropZones::default(),
             wide_drop: None,
+            attachments: Default::default(),
+            attach_pick: None,
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -942,6 +948,8 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             before_drop: None,
             drop_zones: DropZones::default(),
             wide_drop: None,
+            attachments: Default::default(),
+            attach_pick: None,
         });
         window.refresh();
         workspace
@@ -1308,7 +1316,7 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item (Open Linked File Pane), and two more Ups reach Select All, and
+/// last item (Attach To…), and three more Ups reach Select All, and
 /// Enter runs it — which can only select the
 /// terminal's text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
@@ -1324,7 +1332,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
         "the menu opened and took the keyboard"
     );
 
-    cx.simulate_keystrokes("up up up enter");
+    cx.simulate_keystrokes("up up up up enter");
     cx.run_until_parked();
 
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
@@ -2474,18 +2482,11 @@ mod palette {
         assert_eq!(children[1].0, None, "the last takes the rest");
         assert_eq!(
             children[0].1,
-            layout::Node::Tabs(vec![layout::Tab::Files {
-                dir: "/".into(),
-                link: None
-            }])
+            layout::Node::Tabs(vec![layout::Tab::files("/")])
         );
         assert_eq!(
             children[1].1,
-            layout::Node::Tabs(vec![layout::Tab::Terminal {
-                dir: "/".into(),
-                shell: Some("/bin/cat".into()),
-                link: None,
-            }])
+            layout::Node::Tabs(vec![layout::Tab::terminal("/", Some("/bin/cat"))])
         );
         assert!(
             notice(&workspace, cx).is_some_and(|text| text.starts_with("Saved")),
@@ -2549,11 +2550,7 @@ mod palette {
         };
         assert_eq!(
             children[1].1,
-            layout::Node::Tabs(vec![layout::Tab::Terminal {
-                dir: "/".into(),
-                shell: Some("/bin/cat".into()),
-                link: None,
-            }]),
+            layout::Node::Tabs(vec![layout::Tab::terminal("/", Some("/bin/cat"))]),
             "the terminal is saved where it is"
         );
     }
@@ -2992,9 +2989,7 @@ mod links {
     ) -> Vec<Option<String>> {
         fn collect(node: &layout::Node, found: &mut Vec<Option<String>>) {
             match node {
-                layout::Node::Tabs(tabs) => {
-                    found.extend(tabs.iter().map(|tab| tab.link().map(str::to_owned)))
-                }
+                layout::Node::Tabs(tabs) => found.extend(tabs.iter().map(|tab| tab.link.clone())),
                 layout::Node::Split { children, .. } => {
                     for (_, child) in children {
                         collect(child, found);
@@ -3099,5 +3094,181 @@ mod links {
             message(&workspace, &say(&["take-cd", "999999"]), cx)
                 .is_err_and(|err| err.contains("no terminal"))
         );
+    }
+}
+
+mod attachments {
+    //! Panes attached to others: what closes with what, choosing them, and
+    //! keeping them in a layout.
+
+    use super::layouts::{group_panels, workspace_from};
+    use super::*;
+    use crate::actions::workspace::AttachTo;
+    use crate::layout;
+
+    /// A file pane attached to the terminal beside it, and an unattached
+    /// file pane.
+    const HELPER: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/", attached-to = ["term"] } }] },
+          { tabs = [{ terminal = { dir = "/", shell = "/bin/cat", name = "term" } }] },
+          { tabs = [{ files = { dir = "/" } }] },
+        ]
+    "#;
+
+    /// Three terminals in a ring: each closes with the next.
+    const RING: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { shell = "/bin/cat", name = "a", attached-to = ["b"] } }] },
+          { tabs = [{ terminal = { shell = "/bin/cat", name = "b", attached-to = ["c"] } }] },
+          { tabs = [{ terminal = { shell = "/bin/cat", name = "c", attached-to = ["a"] } }] },
+          { tabs = [{ files = { dir = "/" } }] },
+        ]
+    "#;
+
+    fn close(workspace: &Entity<Workspace>, panel: EntityId, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(panel, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    }
+
+    /// Closing the terminal takes the file pane attached to it, and only
+    /// that one; closing the file pane leaves the terminal.
+    #[gpui::test]
+    fn an_attached_pane_closes_with_its_pane_and_not_the_other_way(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, HELPER);
+        let [_helper, terminal, other] = group_panels(&workspace, cx)[..] else {
+            panic!("three panes");
+        };
+        close(&workspace, terminal, cx);
+        assert_eq!(group_panels(&workspace, cx), [other], "the helper went too");
+
+        let (workspace, _, cx) = workspace_from(cx, HELPER);
+        let [helper_again, terminal_again, _] = group_panels(&workspace, cx)[..] else {
+            panic!("three panes");
+        };
+        close(&workspace, helper_again, cx);
+        assert!(
+            group_panels(&workspace, cx).contains(&terminal_again),
+            "the terminal stays"
+        );
+    }
+
+    /// In a ring, closing any one closes them all, and nothing else.
+    #[gpui::test]
+    fn a_ring_closes_together(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, RING);
+        let panes = group_panels(&workspace, cx);
+        close(&workspace, panes[1], cx);
+        assert_eq!(group_panels(&workspace, cx), [panes[3]]);
+    }
+
+    /// Attach To… lists the other panes, marking the ones attached already;
+    /// choosing one attaches it, and choosing it again detaches it.
+    #[gpui::test]
+    fn attach_to_toggles_the_chosen_pane(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, HELPER);
+        let [helper, terminal, other] = group_panels(&workspace, cx)[..] else {
+            panic!("three panes");
+        };
+        let offered = |cx: &mut VisualTestContext| {
+            cx.update(|_window, cx| {
+                workspace
+                    .read(cx)
+                    .palette
+                    .as_ref()
+                    .map(|palette| palette.titles(cx))
+            })
+        };
+        let attached = |to: EntityId, cx: &mut VisualTestContext| {
+            cx.update(|_window, cx| workspace.read(cx).attachments.is_attached(helper, to))
+        };
+
+        cx.dispatch_action(AttachTo(helper));
+        cx.run_until_parked();
+        let titles = offered(cx).expect("the palette is open");
+        assert_eq!(titles.len(), 2, "the others: {titles:?}");
+        assert!(titles[0].starts_with("✓ Terminal"), "{titles:?}");
+        assert!(titles[1].starts_with("   File pane in /"), "{titles:?}");
+
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run_palette(1, window, cx))
+        });
+        assert!(attached(other, cx), "attached to the other file pane");
+        assert!(attached(terminal, cx), "and still to the terminal");
+
+        cx.dispatch_action(AttachTo(helper));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run_palette(0, window, cx))
+        });
+        assert!(!attached(terminal, cx), "chosen again, detached");
+    }
+
+    /// The attachments, as a save writes them: each pane's name and what
+    /// it is attached to, pane by pane in reading order.
+    fn saved(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<(Option<String>, Vec<String>)> {
+        let root = cx
+            .update(|_window, cx| workspace.read(cx).layout_root(cx))
+            .expect("a root");
+        let mut found = Vec::new();
+        let mut walk = vec![&root];
+        while let Some(node) = walk.pop() {
+            match node {
+                layout::Node::Tabs(tabs) => found.extend(
+                    tabs.iter()
+                        .map(|tab| (tab.name.clone(), tab.attached_to.clone())),
+                ),
+                layout::Node::Split { children, .. } => {
+                    walk.extend(children.iter().rev().map(|(_, child)| child))
+                }
+            }
+        }
+        found
+    }
+
+    /// A save names only the panes attached to, numbered in reading order,
+    /// and reads back as the same attachments.
+    #[gpui::test]
+    fn a_save_keeps_the_attachments(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, RING);
+        let name = |n: &str| Some(n.to_string());
+        let list = |n: &str| vec![n.to_string()];
+        assert_eq!(
+            saved(&workspace, cx),
+            [
+                (name("1"), list("2")),
+                (name("2"), list("3")),
+                (name("3"), list("1")),
+                (None, vec![]),
+            ]
+        );
+    }
+
+    /// An attachment to a floating pane is left out of a save, since the
+    /// floating pane is, and so is the floating pane's name.
+    #[gpui::test]
+    fn an_attachment_to_a_floating_pane_is_not_saved(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, HELPER);
+        let panes = group_panels(&workspace, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.float_panel(panes[1], window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(saved(&workspace, cx), [(None, vec![]), (None, vec![])]);
     }
 }

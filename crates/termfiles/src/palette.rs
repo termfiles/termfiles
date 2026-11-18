@@ -1,6 +1,6 @@
 //! The command palette: every command that works where the keyboard is, by
 //! name, with the key it is bound to — and the same box asking for a name,
-//! when a command needs one.
+//! or for one of a list, when a command needs one.
 //!
 //! The palette is gpui-component's `Command`, but its items do not carry
 //! their actions. That component dispatches a chosen action from where the
@@ -40,6 +40,11 @@ enum Mode {
     Commands(Vec<Entry>),
     /// A layout name to save under, typed or picked from these.
     LayoutName { existing: Vec<String> },
+    /// One of these, by its place in the list.
+    Pick {
+        prompt: &'static str,
+        choices: Vec<String>,
+    },
 }
 
 struct Entry {
@@ -55,6 +60,8 @@ pub enum Chosen {
     Ran,
     /// A layout name; nothing is saved yet.
     LayoutName(String),
+    /// The choice at this place in the list a pick was opened with.
+    Picked(usize),
 }
 
 impl Palette {
@@ -97,6 +104,18 @@ impl Palette {
         let mut palette = Self::with_mode(Mode::LayoutName { existing }, target, window, cx);
         palette._query = Some(cx.observe(&palette.state, move |_, cx| on_query(cx)));
         palette
+    }
+
+    /// Open asking for one of `choices`, under `prompt`; the one confirmed
+    /// comes back as [`Chosen::Picked`] with its place in the list.
+    pub fn pick(
+        prompt: &'static str,
+        choices: Vec<String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let target = window.focused(cx);
+        Self::with_mode(Mode::Pick { prompt, choices }, target, window, cx)
     }
 
     fn with_mode(
@@ -146,6 +165,13 @@ impl Palette {
                 self.restore_focus(window, cx);
                 Chosen::LayoutName(name)
             }
+            Mode::Pick { choices, .. } => {
+                if row >= choices.len() {
+                    return None;
+                }
+                self.restore_focus(window, cx);
+                Chosen::Picked(row)
+            }
         };
         Some(chosen)
     }
@@ -158,6 +184,14 @@ impl Palette {
                 .map(|entry| Row {
                     title: entry.title.to_string(),
                     key: entry.key.clone(),
+                    name: None,
+                })
+                .collect(),
+            Mode::Pick { choices, .. } => choices
+                .iter()
+                .map(|choice| Row {
+                    title: choice.clone(),
+                    key: None,
                     name: None,
                 })
                 .collect(),
@@ -228,6 +262,7 @@ impl Palette {
             Mode::Commands(_) => ("Run a command", true),
             // The rows are made from the query already.
             Mode::LayoutName { .. } => ("Name the layout to save", false),
+            Mode::Pick { prompt, .. } => (prompt, true),
         };
         let command = Command::new(&self.state)
             .items(items)
