@@ -3,7 +3,9 @@
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{AnyView, App, Axis, Context, IntoElement, SharedString, Task, Window, div, px, rgb};
+use gpui::{
+    AnyView, App, Axis, Context, EntityId, IntoElement, SharedString, Task, Window, div, px, rgb,
+};
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, PaneNode, PaneRef, PanelInfo, PanelState,
 };
@@ -15,6 +17,7 @@ use crate::palette::Palette;
 use crate::settings::Settings;
 
 use super::files::FilesPanel;
+use super::link::Link;
 use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
@@ -41,10 +44,68 @@ pub(super) struct Notice {
 /// How long a save's outcome stays on screen.
 const NOTICE_SECONDS: u64 = 4;
 
+/// A pane's link, while it has another member to follow, by its number:
+/// [`name_links`] turns these into the names a layout keeps.
+fn link_id(link: Option<&Link>, me: EntityId) -> Option<String> {
+    let link = link?;
+    link.is_live(me).then(|| link.id.to_string())
+}
+
+/// Name the links in `root` 1, 2, ... in reading order, so a save does not
+/// depend on how many links this run has made, and drop any that is on one
+/// pane alone there: its others are floating, which a layout leaves out.
+fn name_links(root: &mut layout::Node) {
+    fn tabs(node: &mut layout::Node, each: &mut impl FnMut(&mut Option<String>)) {
+        match node {
+            layout::Node::Tabs(tabs) => {
+                for tab in tabs {
+                    match tab {
+                        layout::Tab::Files { link, .. } | layout::Tab::Terminal { link, .. } => {
+                            each(link)
+                        }
+                    }
+                }
+            }
+            layout::Node::Split { children, .. } => {
+                for (_, child) in children {
+                    tabs(child, each);
+                }
+            }
+        }
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut count: Vec<usize> = Vec::new();
+    tabs(root, &mut |link| {
+        if let Some(id) = link {
+            match seen.iter().position(|each| each == id) {
+                Some(ix) => count[ix] += 1,
+                None => {
+                    seen.push(id.clone());
+                    count.push(1);
+                }
+            }
+        }
+    });
+    let mut names: Vec<(String, String)> = Vec::new();
+    for (id, count) in seen.into_iter().zip(count) {
+        if count > 1 {
+            let name = (names.len() + 1).to_string();
+            names.push((id, name));
+        }
+    }
+    tabs(root, &mut |link| {
+        *link = link
+            .take()
+            .and_then(|id| names.iter().find(|(each, _)| *each == id))
+            .map(|(_, name)| name.clone());
+    });
+}
+
 /// A layout tab for a docked panel, if it is one of this app's panels.
 fn layout_tab(view: AnyView, cx: &App) -> Option<layout::Tab> {
     match view.downcast::<TerminalPanel>() {
         Ok(terminal) => {
+            let terminal_id = terminal.entity_id();
             let terminal = terminal.read(cx);
             let dir = terminal
                 .pane
@@ -52,15 +113,20 @@ fn layout_tab(view: AnyView, cx: &App) -> Option<layout::Tab> {
                 .cwd()
                 .or_else(|| terminal.start_dir.clone())
                 .or_else(home_dir)?;
+            let link = link_id(terminal.link.as_ref(), terminal_id);
             Some(layout::Tab::Terminal {
                 dir,
                 shell: terminal.layout_shell.clone(),
+                link,
             })
         }
         Err(view) => {
             let files = view.downcast::<FilesPanel>().ok()?;
+            let id = files.entity_id();
+            let files = files.read(cx);
             Some(layout::Tab::Files {
-                dir: files.read(cx).cwd(cx),
+                dir: files.cwd(cx),
+                link: link_id(files.link.as_ref(), id),
             })
         }
     }
@@ -143,12 +209,14 @@ impl Workspace {
         self
     }
 
-    /// The arrangement in the dock now, as a layout's root. Floating panels are
-    /// not part of it: a layout has no place for them.
-    fn layout_root(&self, cx: &App) -> Option<layout::Node> {
+    /// The arrangement in the dock now, as a layout's root, with its links.
+    /// Floating panels are not part of it: a layout has no place for them.
+    pub(super) fn layout_root(&self, cx: &App) -> Option<layout::Node> {
         let dock = self.dock.read(cx);
         let tree = dock.layout(DockPlacement::Center)?;
-        layout_node(dock, tree.root(), &dock.dump(cx).center, cx)
+        let mut root = layout_node(dock, tree.root(), &dock.dump(cx).center, cx)?;
+        name_links(&mut root);
+        Some(root)
     }
 
     /// "Save Layout": over the layout this window started from.

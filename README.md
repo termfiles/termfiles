@@ -143,9 +143,9 @@ window = { width = "70%", height = 760 }     # pixels, or a share of the screen;
 [root]
 split = "horizontal"                         # side by side; "vertical" stacks
 children = [
-  { size = "30%", tabs = [{ files = { dir = "~" } }] },
+  { size = "30%", tabs = [{ files = { dir = "~", link = "home" } }] },
   { split = "vertical", children = [
-      { tabs = [{ terminal = { dir = "~" } }] },
+      { tabs = [{ terminal = { dir = "~", link = "home" } }] },
       { size = 200, tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash" } }] },
   ] },
 ]
@@ -157,14 +157,18 @@ children = [
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
   share what is left.
-- A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
-  shell = ... }`. Every field is optional. `dir` defaults to the home
-  directory, and `shell` to the configured one.
+- A tab is one pane: `files = { dir = ..., link = ... }` or `terminal = {
+  dir = ..., shell = ..., link = ... }`. Every field is optional. `dir`
+  defaults to the home directory, and `shell` to the configured one.
+- `link` names a [link](#linked-panes): the panes given the same name are
+  linked, however many and of whichever kind, and each name is a link of its
+  own. The name is only a label within the file. Each pane starts in its own
+  `dir`, and they follow each other from the first move on.
 
 A layout is checked strictly: an unknown key, a node or tab that is two
-things at once, percentages adding up to more than 100%, or an unknown
-version stops termfiles with an error that says where the mistake is. So
-does naming a layout that does not exist.
+things at once, percentages adding up to more than 100%, a `link` name on
+one pane alone, or an unknown version stops termfiles with an error that
+says where the mistake is. So does naming a layout that does not exist.
 
 A single-pane layout needs no split:
 
@@ -192,6 +196,8 @@ fits another window size), the tabs in each group, and where each pane is: a
 file pane's directory, and the directory its shell is in now for a terminal.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
+Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
+link whose other panes are floating is left out, since they are.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
@@ -243,7 +249,8 @@ Terminal** or **Open Linked File Pane**. The new pane opens beside it, in the
 same directory, and joins its link, so opening from a linked pane adds to the
 group rather than starting another. Every member's title shows the link's
 number (`⇄1`). A pane is in one link at a time, and leaves it by closing; a
-pane left alone stops showing the number.
+pane left alone stops showing the number. Links are saved with the layout,
+and a layout can make them itself with `link` (see [Layouts](#layouts)).
 
 Only a move a pane makes itself is passed on. A pane that moved because the
 link told it to does not pass that on again, so a move reaches each member
@@ -378,7 +385,6 @@ message is one line of JSON, a list of strings (`["action",
 
 ### Linked panes
 
-- **Links are not saved in layouts**, and a layout cannot ask for one.
 - **Panes already open cannot be linked**: a link grows only by opening a
   pane from one of its members. Nor can a pane leave its link except by
   closing.

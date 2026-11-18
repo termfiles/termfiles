@@ -11,14 +11,15 @@
 //! [root]
 //! split = "horizontal"                      # side by side; "vertical" stacks
 //! children = [
-//!   { size = "30%", tabs = [{ files = { dir = "~" } }] },
-//!   { tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash" } }] },
+//!   { size = "30%", tabs = [{ files = { dir = "~/src", link = "src" } }] },
+//!   { tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash", link = "src" } }] },
 //! ]
 //! ```
 //!
 //! A node is either a split (`split` and `children`) or a tab group (`tabs`).
 //! A split's child may have a `size`: pixels, or a percentage of that split.
-//! Children without one share what is left.
+//! Children without one share what is left. A pane may have a `link`: the
+//! panes with the same name are linked, following each other's directory.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -104,12 +105,26 @@ pub enum Node {
 pub enum Tab {
     Files {
         dir: PathBuf,
+        /// The link this pane is in: panes with the same name follow each
+        /// other's directory. See [`Tab::link`].
+        link: Option<String>,
     },
     Terminal {
         dir: PathBuf,
         /// `None` is the configured or default shell.
         shell: Option<String>,
+        link: Option<String>,
     },
+}
+
+impl Tab {
+    /// The name of the link this pane is in, if any. A name is only a label
+    /// within one layout: every pane given it is linked, and with no other.
+    pub fn link(&self) -> Option<&str> {
+        match self {
+            Self::Files { link, .. } | Self::Terminal { link, .. } => link.as_deref(),
+        }
+    }
 }
 
 // ---- the file, as written ----
@@ -219,12 +234,14 @@ struct RawTab {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFiles {
+    link: Option<String>,
     dir: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawTerminal {
+    link: Option<String>,
     dir: Option<String>,
     shell: Option<String>,
 }
@@ -263,14 +280,51 @@ impl Layout {
         if raw.root.size.is_some() {
             return Err("`root.size`: the root has no split around it to take a size from".into());
         }
+        let root = node(raw.root, "root")?;
+        check_links(&root)?;
         Ok(Layout {
             app_id,
             width,
             height,
             layer_shell,
-            root: node(raw.root, "root")?,
+            root,
         })
     }
+}
+
+/// Every link name has to be on two panes or more: one alone links nothing,
+/// and is most likely a misspelling of another.
+fn check_links(root: &Node) -> Result<(), String> {
+    fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a str, String)>) {
+        match node {
+            Node::Tabs(tabs) => {
+                for (ix, tab) in tabs.iter().enumerate() {
+                    if let Some(name) = tab.link() {
+                        let kind = match tab {
+                            Tab::Files { .. } => "files",
+                            Tab::Terminal { .. } => "terminal",
+                        };
+                        found.push((name, format!("{at}.tabs[{ix}].{kind}.link")));
+                    }
+                }
+            }
+            Node::Split { children, .. } => {
+                for (ix, (_, child)) in children.iter().enumerate() {
+                    collect(child, &format!("{at}.children[{ix}]"), found);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    collect(root, "root", &mut found);
+    for (name, at) in &found {
+        if found.iter().filter(|(other, _)| other == name).count() == 1 {
+            return Err(format!(
+                "`{at}`: no other pane has the link {name:?}; a link joins two panes or more"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The checks serde cannot make on `[window.layer-shell]`.
@@ -383,14 +437,24 @@ fn tab_dir(raw: Option<String>) -> PathBuf {
     }
 }
 
+/// A tab's link name, which has to say something.
+fn link_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
+    match raw {
+        Some(name) if name.trim().is_empty() => Err(format!("`{at}.link` is empty")),
+        name => Ok(name),
+    }
+}
+
 fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
     match (raw.files, raw.terminal) {
         (Some(files), None) => Ok(Tab::Files {
             dir: tab_dir(files.dir),
+            link: link_name(files.link, &format!("{at}.files"))?,
         }),
         (None, Some(terminal)) => Ok(Tab::Terminal {
             dir: tab_dir(terminal.dir),
             shell: terminal.shell,
+            link: link_name(terminal.link, &format!("{at}.terminal"))?,
         }),
         (None, None) => Err(format!(
             "`{at}` is empty: a tab is `files = {{ ... }}` or `terminal = {{ ... }}`"
@@ -589,15 +653,19 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
 fn tabs_value(tabs: &[Tab]) -> String {
     let tabs: Vec<String> = tabs
         .iter()
-        .map(|tab| match tab {
-            Tab::Files { dir } => format!("{{ files = {{ dir = {} }} }}", dir_value(dir)),
-            Tab::Terminal { dir, shell } => {
-                let mut fields = vec![format!("dir = {}", dir_value(dir))];
-                if let Some(shell) = shell {
-                    fields.push(format!("shell = {}", string_value(shell)));
-                }
-                format!("{{ terminal = {{ {} }} }}", fields.join(", "))
+        .map(|tab| {
+            let (kind, dir, shell) = match tab {
+                Tab::Files { dir, .. } => ("files", dir, None),
+                Tab::Terminal { dir, shell, .. } => ("terminal", dir, shell.as_deref()),
+            };
+            let mut fields = vec![format!("dir = {}", dir_value(dir))];
+            if let Some(shell) = shell {
+                fields.push(format!("shell = {}", string_value(shell)));
             }
+            if let Some(link) = tab.link() {
+                fields.push(format!("link = {}", string_value(link)));
+            }
+            format!("{{ {kind} = {{ {} }} }}", fields.join(", "))
         })
         .collect();
     format!("[{}]", tabs.join(", "))
@@ -708,10 +776,12 @@ mod tests {
                 Tab::Terminal {
                     dir: PathBuf::from("/srv"),
                     shell: Some("/bin/bash".into()),
+                    link: None,
                 },
                 Tab::Terminal {
                     dir: termfiles_files::home_dir().unwrap(),
                     shell: None,
+                    link: None,
                 },
             ])
         );
@@ -976,7 +1046,10 @@ mod tests {
             children: vec![
                 (
                     Some(Length::Percent(30.5)),
-                    Node::Tabs(vec![Tab::Files { dir: home.clone() }]),
+                    Node::Tabs(vec![Tab::Files {
+                        dir: home.clone(),
+                        link: None,
+                    }]),
                 ),
                 (
                     None,
@@ -989,14 +1062,22 @@ mod tests {
                                     Tab::Terminal {
                                         dir: home.join("src"),
                                         shell: Some("/bin/bash".into()),
+                                        link: None,
                                     },
                                     Tab::Terminal {
                                         dir: PathBuf::from("/tmp/a \"quoted\" dir"),
                                         shell: None,
+                                        link: None,
                                     },
                                 ]),
                             ),
-                            (None, Node::Tabs(vec![Tab::Files { dir: "/".into() }])),
+                            (
+                                None,
+                                Node::Tabs(vec![Tab::Files {
+                                    dir: "/".into(),
+                                    link: None,
+                                }]),
+                            ),
                         ],
                     },
                 ),
@@ -1013,8 +1094,69 @@ mod tests {
             text.contains("dir = \"~/src\""),
             "a directory under home is spelled with `~`:\n{text}"
         );
-        let single = Node::Tabs(vec![Tab::Files { dir: "/".into() }]);
+        let single = Node::Tabs(vec![Tab::Files {
+            dir: "/".into(),
+            link: None,
+        }]);
         assert_eq!(parse(&replace_root(BUILTIN, &single).unwrap()).root, single);
+
+        let linked = Node::Tabs(vec![
+            Tab::Files {
+                dir: "/".into(),
+                link: Some("1".into()),
+            },
+            Tab::Terminal {
+                dir: "/".into(),
+                shell: None,
+                link: Some("1".into()),
+            },
+        ]);
+        let text = replace_root(BUILTIN, &linked).unwrap();
+        assert_eq!(parse(&text).root, linked, "saved as:\n{text}");
+    }
+
+    /// A link name is read on either kind of pane, and has to be on two or
+    /// more; the error says where the lone one is.
+    #[test]
+    fn a_link_joins_two_panes_or_more() {
+        let layout = |a: &str, b: &str| {
+            format!(
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  {{ tabs = [{{ files = {{ {a} }} }}] }},
+                  {{ tabs = [{{ terminal = {{ {b} }} }}] }},
+                ]
+                "#
+            )
+        };
+        let Node::Split { children, .. } = Layout::parse(&layout(r#"link = "x""#, r#"link = "x""#))
+            .unwrap()
+            .root
+        else {
+            panic!("a split");
+        };
+        let links: Vec<_> = children
+            .iter()
+            .map(|(_, node)| match node {
+                Node::Tabs(tabs) => tabs[0].link().map(str::to_owned),
+                Node::Split { .. } => None,
+            })
+            .collect();
+        assert_eq!(links, [Some("x".to_string()), Some("x".to_string())]);
+
+        let err = Layout::parse(&layout(r#"link = "x""#, r#"link = "y""#)).unwrap_err();
+        assert!(
+            err.contains("`root.children[0].tabs[0].files.link`") && err.contains("\"x\""),
+            "{err}"
+        );
+        let err = Layout::parse(&layout(r#"link = " ""#, "")).unwrap_err();
+        assert!(
+            err.contains("`root.children[0].tabs[0].files.link` is empty"),
+            "{err}"
+        );
     }
 
     /// Only `[root]` is rewritten: the rest of the file, comments included,

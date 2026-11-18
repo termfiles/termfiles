@@ -1566,7 +1566,7 @@ mod layouts {
     use gpui_kit::component::dock::PaneRef;
 
     /// A workspace built from `text`, and the viewport it was built in.
-    fn workspace_from<'a>(
+    pub(super) fn workspace_from<'a>(
         cx: &'a mut TestAppContext,
         text: &str,
     ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
@@ -2474,13 +2474,17 @@ mod palette {
         assert_eq!(children[1].0, None, "the last takes the rest");
         assert_eq!(
             children[0].1,
-            layout::Node::Tabs(vec![layout::Tab::Files { dir: "/".into() }])
+            layout::Node::Tabs(vec![layout::Tab::Files {
+                dir: "/".into(),
+                link: None
+            }])
         );
         assert_eq!(
             children[1].1,
             layout::Node::Tabs(vec![layout::Tab::Terminal {
                 dir: "/".into(),
                 shell: Some("/bin/cat".into()),
+                link: None,
             }])
         );
         assert!(
@@ -2548,6 +2552,7 @@ mod palette {
             layout::Node::Tabs(vec![layout::Tab::Terminal {
                 dir: "/".into(),
                 shell: Some("/bin/cat".into()),
+                link: None,
             }]),
             "the terminal is saved where it is"
         );
@@ -2653,13 +2658,14 @@ mod palette {
 }
 
 mod links {
-    //! Panes linked from one's right-click menu, terminals and file panes in
-    //! any mix: what opens, and how each follows the others.
+    //! Panes linked from one's right-click menu or by a layout, terminals and
+    //! file panes in any mix: what opens, and how each follows the others.
 
     use super::super::files::FilesMoved;
     use super::layouts::group_panels;
     use super::*;
     use crate::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
+    use crate::layout;
     use crate::settings::{Settings, TerminalSettings};
     use gpui::EntityId;
     use std::cell::Cell;
@@ -2940,6 +2946,110 @@ mod links {
         });
         cx.run_until_parked();
         reply
+    }
+
+    /// Two links and an unlinked pane, side by side: `x` a file pane and a
+    /// terminal, `y` two file panes.
+    const LINKED: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/", link = "x" } }] },
+          { tabs = [{ terminal = { dir = "/", shell = "/bin/cat", link = "x" } }] },
+          { tabs = [{ files = { dir = "/", link = "y" } }] },
+          { tabs = [{ files = { dir = "/", link = "y" } }] },
+          { tabs = [{ files = { dir = "/" } }] },
+        ]
+    "#;
+
+    /// The number of the link the panel `panel` is in, while it has someone
+    /// to follow.
+    fn link_of(
+        workspace: &Entity<Workspace>,
+        panel: EntityId,
+        cx: &mut VisualTestContext,
+    ) -> Option<u32> {
+        cx.update(|_window, cx| {
+            let view = workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .panel(PanelId::from(panel))?
+                .view();
+            let link = match view.downcast::<TerminalPanel>() {
+                Ok(terminal) => terminal.read(cx).link.clone(),
+                Err(view) => view.downcast::<FilesPanel>().ok()?.read(cx).link.clone(),
+            }?;
+            link.is_live(panel).then_some(link.id)
+        })
+    }
+
+    /// The link names a save would write, pane by pane in reading order.
+    fn saved_links(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> Vec<Option<String>> {
+        fn collect(node: &layout::Node, found: &mut Vec<Option<String>>) {
+            match node {
+                layout::Node::Tabs(tabs) => {
+                    found.extend(tabs.iter().map(|tab| tab.link().map(str::to_owned)))
+                }
+                layout::Node::Split { children, .. } => {
+                    for (_, child) in children {
+                        collect(child, found);
+                    }
+                }
+            }
+        }
+        let root = cx
+            .update(|_window, cx| workspace.read(cx).layout_root(cx))
+            .expect("a root");
+        let mut found = Vec::new();
+        collect(&root, &mut found);
+        found
+    }
+
+    /// The panes a layout gives one name are linked, each name a group of
+    /// its own; a save writes them back, named 1 and 2 in reading order.
+    #[gpui::test]
+    fn a_layout_links_panes_and_a_save_keeps_the_links(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = super::layouts::workspace_from(cx, LINKED);
+        let panels = group_panels(&workspace, cx);
+        let links: Vec<_> = panels
+            .iter()
+            .map(|panel| link_of(&workspace, *panel, cx))
+            .collect();
+        assert!(links[0].is_some());
+        assert_eq!(links[1], links[0], "x: the file pane and the terminal");
+        assert!(links[2].is_some());
+        assert_eq!(links[3], links[2], "y: the two file panes");
+        assert_ne!(links[2], links[0], "two links, not one");
+        assert_eq!(links[4], None);
+
+        let one = Some("1".to_string());
+        let two = Some("2".to_string());
+        assert_eq!(
+            saved_links(&workspace, cx),
+            [one.clone(), one, two.clone(), two, None]
+        );
+    }
+
+    /// A pane whose link has nobody else left in the dock is saved without
+    /// it: the others float, which a layout leaves out.
+    #[gpui::test]
+    fn a_link_with_its_others_afloat_is_not_saved(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = super::layouts::workspace_from(cx, LINKED);
+        let panels = group_panels(&workspace, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.float_panel(panels[3], window, cx)
+            })
+        });
+        cx.run_until_parked();
+
+        let one = Some("1".to_string());
+        assert_eq!(saved_links(&workspace, cx), [one.clone(), one, None, None]);
     }
 
     /// A linked file pane's move waits in the terminal for its shell to take,

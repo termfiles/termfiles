@@ -79,13 +79,15 @@ struct FloatingDrag {
     panel: EntityId,
 }
 
-/// The first panel of each kind a layout built, in reading order: the
-/// keyboard starts on one of them, and new panels start in the file pane's
-/// directory.
+/// What building a layout collects on the way: the first panel of each
+/// kind, in reading order (the keyboard starts on one of them, and new
+/// panels start in the file pane's directory), and the panes the layout
+/// links, by link name, to be joined once all are built.
 #[derive(Default)]
-struct FirstPanels {
+struct Built {
     files: Option<Entity<FilesPanel>>,
     terminal: Option<Entity<TerminalPanel>>,
+    links: Vec<(String, Member)>,
 }
 
 /// The window's contents: a dock with the file pane and one or more terminals,
@@ -123,10 +125,11 @@ pub(super) enum Dragged {
 impl Workspace {
     /// A workspace arranged as `layout` says.
     pub fn new(layout: &layout::Node, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut first = FirstPanels::default();
+        let mut built = Built::default();
         let viewport = window.viewport_size();
         let extent = (f32::from(viewport.width), f32::from(viewport.height));
-        let tree = Self::build(layout, extent, &mut first, window, cx);
+        let tree = Self::build(layout, extent, &mut built, window, cx);
+        link_by_name(std::mem::take(&mut built.links), cx);
 
         let drop_zones = DropZones::default();
         let dock = dock_area("termfiles", &drop_zones, window, cx);
@@ -134,12 +137,12 @@ impl Workspace {
 
         // The keyboard starts on the first terminal, or else the first file
         // pane, in reading order.
-        let focus = first
+        let focus = built
             .terminal
             .as_ref()
             .map(|terminal| terminal.read(cx).focus.clone())
             .or_else(|| {
-                first
+                built
                     .files
                     .as_ref()
                     .map(|files| files.read(cx).focus.clone())
@@ -152,7 +155,7 @@ impl Workspace {
             palette: None,
             saving: Saving::default(),
             dock,
-            primary_files: first
+            primary_files: built
                 .files
                 .map(|files| files.downgrade())
                 .unwrap_or_else(WeakEntity::new_invalid),
@@ -174,7 +177,7 @@ impl Workspace {
     fn build(
         node: &layout::Node,
         extent: (f32, f32),
-        first: &mut FirstPanels,
+        built: &mut Built,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> DockLayout {
@@ -185,18 +188,21 @@ impl Workspace {
                     // `panel_view` + `panel_handle`, not `panel`: the dock
                     // needs the skin's own presentation handle to draw a
                     // panel's title.
-                    let handle = match tab {
-                        layout::Tab::Files { dir } => {
+                    let (handle, member) = match tab {
+                        layout::Tab::Files { dir, .. } => {
                             let files = Self::spawn_files(dir.clone(), window, cx);
-                            first.files.get_or_insert_with(|| files.clone());
-                            panel_handle(files)
+                            built.files.get_or_insert_with(|| files.clone());
+                            (panel_handle(files.clone()), Member::from(&files))
                         }
-                        layout::Tab::Terminal { dir, shell } => {
+                        layout::Tab::Terminal { dir, shell, .. } => {
                             let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
-                            first.terminal.get_or_insert_with(|| terminal.clone());
-                            panel_handle(terminal)
+                            built.terminal.get_or_insert_with(|| terminal.clone());
+                            (panel_handle(terminal.clone()), Member::from(&terminal))
                         }
                     };
+                    if let Some(name) = tab.link() {
+                        built.links.push((name.to_string(), member));
+                    }
                     group = group.panel_view(handle, cx);
                 }
                 group
@@ -228,7 +234,7 @@ impl Workspace {
                         layout::Axis::Horizontal => (length, across),
                         layout::Axis::Vertical => (across, length),
                     };
-                    let child = Self::build(child, child_extent, first, window, cx);
+                    let child = Self::build(child, child_extent, built, window, cx);
                     split = split.child(child, size.map(px));
                 }
                 split
@@ -659,6 +665,19 @@ impl Workspace {
             self.dock_panel(drag.panel, landing, window, cx);
         }
         self.close_window_if_empty(window, cx);
+    }
+}
+
+/// Link the panes a layout gave the same link name, each name a group of its
+/// own. The layout has made sure no name is on one pane alone.
+fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
+    while let Some((name, first)) = named.first().cloned() {
+        let (group, rest): (Vec<_>, Vec<_>) =
+            named.into_iter().partition(|(each, _)| *each == name);
+        named = rest;
+        for (_, member) in group.into_iter().skip(1) {
+            join(first.clone(), member, cx);
+        }
     }
 }
 
