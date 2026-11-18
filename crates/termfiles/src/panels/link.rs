@@ -1,8 +1,15 @@
-//! Linking a terminal and a file pane, so each follows the other's directory.
+//! Linking panes, so each follows the others' directory.
 //!
-//! A link is made by opening one pane from the other (its right-click menu),
-//! and lasts until either closes. Each panel of a pair holds a [`Link`] to the
-//! other; the workspace, which hears both panels' moves, passes each move on.
+//! A link is a group of any number of panes, terminals and file panes alike.
+//! It is made by opening a pane from another (its right-click menu), which
+//! puts the new pane in the other's group, and a pane leaves it by closing.
+//! Each member holds the same [`Link`]; the workspace, which hears every
+//! pane's moves, hands a move to [`Link::pass_on`].
+//!
+//! Only a move a pane makes itself is passed on. A pane moved by its link
+//! does not report it, so a move reaches each member once and nothing echoes
+//! back: a terminal following a stale move, say, would otherwise pull the
+//! group back to where it was.
 //!
 //! A file pane is told where to go directly. A shell cannot be: its directory
 //! is its own, and only it can change it. So the shell is asked, through
@@ -10,8 +17,10 @@
 //! protocol. Nothing is written to disk: a request waits in the terminal's
 //! panel, and goes with it.
 
+use std::cell::RefCell;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::{App, Entity, EntityId, Task, WeakEntity};
@@ -19,44 +28,152 @@ use gpui::{App, Entity, EntityId, Task, WeakEntity};
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
 
-/// One end of a link: the panel at the other end, and the number both ends
-/// show in their titles, so a pair can be told from another pair.
-pub(super) struct Link<T> {
-    pub(super) id: u32,
-    pub(super) with: WeakEntity<T>,
+/// A pane that can be linked.
+#[derive(Clone)]
+pub(super) enum Member {
+    Terminal(WeakEntity<TerminalPanel>),
+    Files(WeakEntity<FilesPanel>),
 }
 
-impl<T: 'static> Link<T> {
-    /// The panel at the other end, while it is open.
-    pub(super) fn other(&self) -> Option<Entity<T>> {
-        self.with.upgrade()
+impl Member {
+    fn id(&self) -> EntityId {
+        match self {
+            Self::Terminal(terminal) => terminal.entity_id(),
+            Self::Files(files) => files.entity_id(),
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        match self {
+            Self::Terminal(terminal) => terminal.upgrade().is_some(),
+            Self::Files(files) => files.upgrade().is_some(),
+        }
+    }
+
+    /// The member's link, if it is open and has one.
+    fn link(&self, cx: &App) -> Option<Link> {
+        match self {
+            Self::Terminal(terminal) => terminal.upgrade()?.read(cx).link.clone(),
+            Self::Files(files) => files.upgrade()?.read(cx).link.clone(),
+        }
+    }
+
+    /// Give the member `link`, and redraw it, since its title shows it.
+    fn set_link(&self, link: Link, cx: &mut App) {
+        match self {
+            Self::Terminal(terminal) => {
+                let _ = terminal.update(cx, |terminal, cx| {
+                    terminal.link = Some(link);
+                    cx.notify();
+                });
+            }
+            Self::Files(files) => {
+                let _ = files.update(cx, |files, cx| {
+                    files.link = Some(link);
+                    cx.notify();
+                });
+            }
+        }
+    }
+
+    /// Move the member to `dir`, as following its link.
+    fn follow(&self, dir: &Path, cx: &mut App) {
+        match self {
+            Self::Terminal(terminal) => {
+                let _ = terminal.update(cx, |terminal, cx| terminal.request_cd(dir, cx));
+            }
+            Self::Files(files) => {
+                let _ = files.update(cx, |files, cx| files.follow(dir, cx));
+            }
+        }
+    }
+
+    fn notify(&self, cx: &mut App) {
+        match self {
+            Self::Terminal(terminal) => {
+                let _ = terminal.update(cx, |_, cx| cx.notify());
+            }
+            Self::Files(files) => {
+                let _ = files.update(cx, |_, cx| cx.notify());
+            }
+        }
     }
 }
 
-/// The title marker for a panel's link, if it has a live one: `⇄1`.
-pub(super) fn link_marker<T: 'static>(link: Option<&Link<T>>) -> Option<String> {
-    let link = link?;
-    link.other().map(|_| format!("⇄{}", link.id))
+impl From<&Entity<TerminalPanel>> for Member {
+    fn from(terminal: &Entity<TerminalPanel>) -> Self {
+        Self::Terminal(terminal.downgrade())
+    }
 }
 
-/// Link `terminal` and `files`, replacing any link either had.
-pub(super) fn link(terminal: &Entity<TerminalPanel>, files: &Entity<FilesPanel>, cx: &mut App) {
-    static NEXT: AtomicU32 = AtomicU32::new(1);
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    terminal.update(cx, |terminal, cx| {
-        terminal.link = Some(Link {
-            id,
-            with: files.downgrade(),
-        });
-        cx.notify();
+impl From<&Entity<FilesPanel>> for Member {
+    fn from(files: &Entity<FilesPanel>) -> Self {
+        Self::Files(files.downgrade())
+    }
+}
+
+/// A group of linked panes, shared by its members: the number their titles
+/// show, so one group can be told from another, and who is in it. A member
+/// that has closed is dropped the next time the group is looked at.
+#[derive(Clone)]
+pub(super) struct Link {
+    pub(super) id: u32,
+    members: Rc<RefCell<Vec<Member>>>,
+}
+
+impl Link {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        Self {
+            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            members: Rc::default(),
+        }
+    }
+
+    /// The open members other than `me`.
+    fn others(&self, me: EntityId) -> Vec<Member> {
+        let mut members = self.members.borrow_mut();
+        members.retain(Member::is_open);
+        members
+            .iter()
+            .filter(|member| member.id() != me)
+            .cloned()
+            .collect()
+    }
+
+    /// Whether `me` has another open member to follow.
+    pub(super) fn is_live(&self, me: EntityId) -> bool {
+        !self.others(me).is_empty()
+    }
+
+    /// The title marker for `me`, while the group has another open member:
+    /// `⇄1`.
+    pub(super) fn marker(&self, me: EntityId) -> Option<String> {
+        self.is_live(me).then(|| format!("⇄{}", self.id))
+    }
+
+    /// `from` moved to `dir` itself: every other member follows.
+    pub(super) fn pass_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
+        for member in self.others(from) {
+            member.follow(dir, cx);
+        }
+    }
+}
+
+/// Put `joining` in `with`'s group, starting one if `with` has none.
+pub(super) fn join(with: Member, joining: Member, cx: &mut App) {
+    let link = with.link(cx).unwrap_or_else(|| {
+        let link = Link::new();
+        link.members.borrow_mut().push(with.clone());
+        with.set_link(link.clone(), cx);
+        link
     });
-    files.update(cx, |files, cx| {
-        files.link = Some(Link {
-            id,
-            with: terminal.downgrade(),
-        });
-        cx.notify();
-    });
+    link.members.borrow_mut().push(joining.clone());
+    joining.set_link(link.clone(), cx);
+    // The others' titles gain the marker if they had nobody to follow.
+    for member in link.others(joining.id()) {
+        member.notify(cx);
+    }
 }
 
 /// A terminal's side of asking its shell to change directory.
@@ -82,6 +199,9 @@ pub(super) struct ShellCd {
     /// Sends the key once the shell is at its prompt; replaced by each move,
     /// and dropped when the shell takes the directory.
     pub(super) waiter: Option<Task<()>>,
+    /// Where the shell last went when asked, until the terminal sees it
+    /// there: that move followed the link, so it is not passed on.
+    pub(super) taken: Option<PathBuf>,
 }
 
 impl ShellCd {

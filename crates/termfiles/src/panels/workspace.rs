@@ -23,14 +23,14 @@ use crate::actions::workspace::{
     OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs,
 };
 use crate::layout;
-use crate::shells::Start;
 use crate::palette::{Chosen, Palette};
 use crate::settings::Settings;
+use crate::shells::Start;
 
 use super::chrome::{dock_area, floating_title_suffix};
 use super::files::FilesMoved;
 use super::files::FilesPanel;
-use super::link::{Link, link};
+use super::link::{Member, join};
 use super::saving::Saving;
 use super::shares::Shares;
 use super::terminal::{TerminalExited, TerminalMoved, TerminalPanel, default_shell};
@@ -297,7 +297,7 @@ impl Workspace {
     }
 
     /// Build a file pane showing `dir`, and start reading it. Every file pane
-    /// is subscribed here, so a linked one's moves reach its terminal.
+    /// is subscribed here, so a linked one's moves reach its group.
     fn spawn_files(
         dir: PathBuf,
         window: &mut Window,
@@ -310,7 +310,8 @@ impl Workspace {
         files
     }
 
-    /// A linked terminal's shell moved: its file pane follows.
+    /// A linked terminal's shell moved by itself: the rest of its group
+    /// follows.
     fn on_terminal_moved(
         &mut self,
         terminal: &Entity<TerminalPanel>,
@@ -318,15 +319,12 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(files) = terminal.read(cx).link.as_ref().and_then(Link::other) {
-            files.update(cx, |files, cx| files.navigate_to(dir.clone(), cx));
+        if let Some(link) = terminal.read(cx).link.clone() {
+            link.pass_on(terminal.entity_id(), dir, cx);
         }
     }
 
-    /// A linked file pane moved: its terminal's shell is asked to follow.
-    ///
-    /// The two handlers pass a move back to where it came from, and stop
-    /// there: each side ignores a move to where it already is.
+    /// A linked file pane moved by itself: the rest of its group follows.
     fn on_files_moved(
         &mut self,
         files: &Entity<FilesPanel>,
@@ -334,56 +332,59 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(terminal) = files.read(cx).link.as_ref().and_then(Link::other) {
-            terminal.update(cx, |terminal, cx| terminal.request_cd(dir, cx));
+        if let Some(link) = files.read(cx).link.clone() {
+            link.pass_on(files.entity_id(), dir, cx);
         }
     }
 
-    /// Open a file pane linked with `terminal`, in its shell's directory,
-    /// beside it.
-    fn open_linked_files(
-        &mut self,
-        terminal: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(terminal) = self
-            .panel_view(terminal, cx)
-            .and_then(|view| view.downcast::<TerminalPanel>().ok())
-        else {
+    /// The pane `panel` is, as a link member, and the directory it is in.
+    fn link_source(&self, panel: EntityId, cx: &App) -> Option<(Member, PathBuf)> {
+        let view = self.panel_view(panel, cx)?;
+        match view.downcast::<TerminalPanel>() {
+            Ok(terminal) => {
+                let dir = {
+                    let panel = terminal.read(cx);
+                    panel
+                        .pane
+                        .read(cx)
+                        .cwd()
+                        .or_else(|| panel.start_dir.clone())
+                }
+                .unwrap_or_else(|| self.new_panel_dir(cx));
+                Some((Member::from(&terminal), dir))
+            }
+            Err(view) => {
+                let files = view.downcast::<FilesPanel>().ok()?;
+                let dir = files.read(cx).cwd(cx);
+                Some((Member::from(&files), dir))
+            }
+        }
+    }
+
+    /// Open a file pane in `source`'s link group, in its directory, beside
+    /// it.
+    fn open_linked_files(&mut self, source: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((with, dir)) = self.link_source(source, cx) else {
             return;
         };
-        let dir = {
-            let panel = terminal.read(cx);
-            panel
-                .pane
-                .read(cx)
-                .cwd()
-                .or_else(|| panel.start_dir.clone())
-        }
-        .unwrap_or_else(|| self.new_panel_dir(cx));
         let files = Self::spawn_files(dir, window, cx);
-        link(&terminal, &files, cx);
-        self.open_beside(panel_handle(files), terminal.entity_id(), window, cx);
+        join(with, Member::from(&files), cx);
+        self.open_beside(panel_handle(files), source, window, cx);
     }
 
-    /// Open a terminal linked with `files`, in its directory, beside it.
+    /// Open a terminal in `source`'s link group, in its directory, beside it.
     fn open_linked_terminal(
         &mut self,
-        files: EntityId,
+        source: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(files) = self
-            .panel_view(files, cx)
-            .and_then(|view| view.downcast::<FilesPanel>().ok())
-        else {
+        let Some((with, dir)) = self.link_source(source, cx) else {
             return;
         };
-        let dir = files.read(cx).cwd(cx);
         let terminal = Self::spawn_terminal(&dir, None, window, cx);
-        link(&terminal, &files, cx);
-        self.open_beside(panel_handle(terminal), files.entity_id(), window, cx);
+        join(with, Member::from(&terminal), cx);
+        self.open_beside(panel_handle(terminal), source, window, cx);
     }
 
     /// The view of a panel, docked or floating.

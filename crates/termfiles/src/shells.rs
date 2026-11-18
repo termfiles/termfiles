@@ -1,4 +1,4 @@
-//! Starting a shell with termfiles' script, so a linked file pane can move it.
+//! Starting a shell with termfiles' script, so its linked panes can move it.
 //!
 //! nushell, bash, zsh and fish each have a script in `shell/`, built into the
 //! binary, implementing the protocol in `panels::link::ShellCd`. A terminal
@@ -94,7 +94,10 @@ impl Shell {
                 "termfiles.bash",
                 include_str!("../../../shell/termfiles.bash"),
             ),
-            Self::Zsh => ("termfiles.zsh", include_str!("../../../shell/termfiles.zsh")),
+            Self::Zsh => (
+                "termfiles.zsh",
+                include_str!("../../../shell/termfiles.zsh"),
+            ),
             Self::Fish => (
                 "termfiles.fish",
                 include_str!("../../../shell/termfiles.fish"),

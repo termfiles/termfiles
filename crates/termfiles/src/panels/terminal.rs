@@ -25,13 +25,12 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
-use crate::actions::workspace::OpenLinkedFiles;
+use crate::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::Start;
 
 use super::chrome::docked_title_suffix;
-use super::files::FilesPanel;
-use super::link::{Link, ShellCd, link_marker};
+use super::link::{Link, ShellCd};
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -48,7 +47,7 @@ const EDGE_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_mill
 const PROMPT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
-/// `$SHELL` says — nushell runs a script that lets a linked file pane move it (see
+/// `$SHELL` says — nushell runs a script that lets its linked panes move it (see
 /// [`crate::shells`]). A terminal whose shell will not start falls back to
 /// `/bin/sh`.
 pub(super) fn default_shell(cx: &App) -> String {
@@ -142,10 +141,10 @@ pub struct TerminalPanel {
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
-    /// Asking the shell to change directory, for a linked file pane.
+    /// Asking the shell to change directory, for a linked pane.
     shell_cd: ShellCd,
-    /// The file pane this terminal is linked with, if any.
-    pub(super) link: Option<Link<FilesPanel>>,
+    /// The panes this one is linked with, if any.
+    pub(super) link: Option<Link>,
     /// The shell's directory when it was last looked at, while linked, so a
     /// move is reported once.
     last_cwd: Option<PathBuf>,
@@ -528,22 +527,27 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// The label for this panel's tab: the shell's own title, or the program's
-    /// name when it has set none (or an empty one — a mangled `PS1` can).
     /// Report the shell's move to a new directory, if it is linked and has
     /// moved since this last looked. Runs after each chunk of output: a `cd`
-    /// is followed by a prompt, which is output.
+    /// is followed by a prompt, which is output. A move the link asked for is
+    /// not reported: the rest of the group is there already, or going.
     fn notice_move(&mut self, cx: &mut Context<Self>) {
-        if self.link.as_ref().and_then(Link::other).is_none() {
+        let me = cx.entity_id();
+        if !self.link.as_ref().is_some_and(|link| link.is_live(me)) {
             return;
         }
         let Some(cwd) = self.pane.read(cx).cwd() else {
             return;
         };
-        if self.last_cwd.as_ref() != Some(&cwd) {
-            self.last_cwd = Some(cwd.clone());
-            cx.emit(TerminalMoved(cwd));
+        if self.last_cwd.as_ref() == Some(&cwd) {
+            return;
         }
+        self.last_cwd = Some(cwd.clone());
+        if self.shell_cd.taken.as_ref() == Some(&cwd) {
+            self.shell_cd.taken = None;
+            return;
+        }
+        cx.emit(TerminalMoved(cwd));
     }
 
     /// Ask the shell to change to `dir`, unless it is there already or does
@@ -592,17 +596,22 @@ impl TerminalPanel {
     /// The shell asks where to go: the waiting move, if there is one.
     pub(super) fn take_cd(&mut self) -> Option<PathBuf> {
         self.shell_cd.waiter = None;
-        self.shell_cd.pending.take()
+        let dir = self.shell_cd.pending.take();
+        self.shell_cd.taken.clone_from(&dir);
+        dir
     }
 
     /// The tab's title: [`Self::label`], with the link's marker when linked.
-    fn title_text(&self, cx: &App) -> String {
-        match link_marker(self.link.as_ref()) {
+    fn title_text(&self, cx: &Context<Self>) -> String {
+        let me = cx.entity_id();
+        match self.link.as_ref().and_then(|link| link.marker(me)) {
             Some(marker) => format!("{} {marker}", self.label(cx)),
             None => self.label(cx),
         }
     }
 
+    /// The label for this panel's tab: the shell's own title, or the program's
+    /// name when it has set none (or an empty one — a mangled `PS1` can).
     pub(super) fn label(&self, cx: &App) -> String {
         self.pane
             .read(cx)
@@ -790,7 +799,6 @@ impl Render for TerminalPanel {
             return panel.into_any_element();
         }
         let has_selection = self.pane.read(cx).has_selection();
-        let linked = self.link.as_ref().and_then(Link::other).is_some();
         let this = cx.entity_id();
         let focus = self.focus.clone();
         panel
@@ -803,11 +811,8 @@ impl Render for TerminalPanel {
                     .separator()
                     .menu("Select All", Box::new(SelectAll))
                     .separator()
-                    .menu_with_disabled(
-                        "Open Linked File Pane",
-                        Box::new(OpenLinkedFiles(this)),
-                        linked,
-                    )
+                    .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
+                    .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
             })
             .into_any_element()
     }

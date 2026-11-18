@@ -1016,8 +1016,7 @@ fn terminal_showing<'a>(
             args: vec!["-c".into(), "cat".into()],
             env: Vec::new(),
         };
-        TerminalPanel::new("/bin/sh", &start, None, window, cx)
-            .expect("spawn cat")
+        TerminalPanel::new("/bin/sh", &start, None, window, cx).expect("spawn cat")
     });
     cx.update(|_window, cx| {
         panel.update(cx, |panel, cx| {
@@ -1300,7 +1299,7 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item (Open Linked File Pane) and Up again reaches Select All, and
+/// last item (Open Linked File Pane), and two more Ups reach Select All, and
 /// Enter runs it — which can only select the
 /// terminal's text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
@@ -1316,7 +1315,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
         "the menu opened and took the keyboard"
     );
 
-    cx.simulate_keystrokes("up up enter");
+    cx.simulate_keystrokes("up up up enter");
     cx.run_until_parked();
 
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
@@ -2435,14 +2434,18 @@ mod palette {
 }
 
 mod links {
-    //! A terminal and a file pane, linked from one's right-click menu: what
-    //! opens, and how each follows the other.
+    //! Panes linked from one's right-click menu, terminals and file panes in
+    //! any mix: what opens, and how each follows the others.
 
+    use super::super::files::FilesMoved;
     use super::layouts::group_panels;
     use super::*;
     use crate::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
     use crate::settings::{Settings, TerminalSettings};
+    use gpui::EntityId;
+    use std::cell::Cell;
     use std::path::Path;
+    use std::rc::Rc;
 
     /// The palette's workspace (a file pane at `/`, then a terminal running
     /// a silent `cat`), with `cat` as the configured shell too, so a linked
@@ -2500,15 +2503,15 @@ mod links {
         cx.update(|_window, cx| files.read(cx).cwd(cx))
     }
 
-    /// Open a file pane linked with `terminal`, as its menu item does, and
+    /// Open a file pane linked with `source`, as its menu item does, and
     /// hand back the new pane.
     fn open_linked_files(
         workspace: &Entity<Workspace>,
-        terminal: &Entity<TerminalPanel>,
+        source: EntityId,
         cx: &mut VisualTestContext,
     ) -> Entity<FilesPanel> {
         let before = files_panels(workspace, cx);
-        cx.dispatch_action(OpenLinkedFiles(terminal.entity_id()));
+        cx.dispatch_action(OpenLinkedFiles(source));
         cx.run_until_parked();
         files_panels(workspace, cx)
             .into_iter()
@@ -2516,12 +2519,44 @@ mod links {
             .expect("a new file pane")
     }
 
+    /// Open a terminal linked with `source`, as its menu item does, and hand
+    /// back the new terminal.
+    fn open_linked_terminal(
+        workspace: &Entity<Workspace>,
+        source: EntityId,
+        cx: &mut VisualTestContext,
+    ) -> Entity<TerminalPanel> {
+        let before = terminal_panels(workspace, cx);
+        cx.dispatch_action(OpenLinkedTerminal(source));
+        cx.run_until_parked();
+        terminal_panels(workspace, cx)
+            .into_iter()
+            .find(|terminal| !before.contains(terminal))
+            .expect("a new terminal")
+    }
+
+    /// The number of `terminal`'s link, while it has someone to follow.
+    fn terminal_link(terminal: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> Option<u32> {
+        cx.update(|_window, cx| {
+            let link = terminal.read(cx).link.as_ref()?;
+            link.is_live(terminal.entity_id()).then_some(link.id)
+        })
+    }
+
+    /// The number of `files`' link, while it has someone to follow.
+    fn files_link(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<u32> {
+        cx.update(|_window, cx| {
+            let link = files.read(cx).link.as_ref()?;
+            link.is_live(files.entity_id()).then_some(link.id)
+        })
+    }
+
     /// From a terminal's menu: a file pane opens beside it, in the shell's
     /// directory, and both show the same link number.
     #[gpui::test]
     fn a_terminal_opens_a_linked_file_pane(cx: &mut TestAppContext) {
         let (workspace, _files, terminal, cx) = workspace(cx);
-        let linked = open_linked_files(&workspace, &terminal, cx);
+        let linked = open_linked_files(&workspace, terminal.entity_id(), cx);
 
         assert_eq!(group_panels(&workspace, cx).len(), 3, "a group of its own");
         assert_eq!(
@@ -2530,21 +2565,16 @@ mod links {
             "right of the terminal's group"
         );
         assert_eq!(cwd(&linked, cx), PathBuf::from("/"), "where the shell is");
-        let (terminal_link, files_link) = cx.update(|_window, cx| {
-            (
-                terminal.read(cx).link.as_ref().map(|link| link.id),
-                linked.read(cx).link.as_ref().map(|link| link.id),
-            )
-        });
-        assert!(terminal_link.is_some());
-        assert_eq!(terminal_link, files_link, "the same link at both ends");
+        let link = terminal_link(&terminal, cx);
+        assert!(link.is_some());
+        assert_eq!(link, files_link(&linked, cx), "the same link at both ends");
     }
 
     /// The shell's moves reach its linked file pane, and only that one.
     #[gpui::test]
     fn a_linked_file_pane_follows_the_shell(cx: &mut TestAppContext) {
         let (workspace, files, terminal, cx) = workspace(cx);
-        let linked = open_linked_files(&workspace, &terminal, cx);
+        let linked = open_linked_files(&workspace, terminal.entity_id(), cx);
 
         cx.update(|_window, cx| {
             terminal.update(cx, |_, cx| cx.emit(TerminalMoved(PathBuf::from("/tmp"))))
@@ -2563,37 +2593,106 @@ mod links {
     #[gpui::test]
     fn a_file_pane_opens_a_linked_terminal(cx: &mut TestAppContext) {
         let (workspace, files, _terminal, cx) = workspace(cx);
-        let before = terminal_panels(&workspace, cx);
         cx.update(|window, cx| files.read(cx).focus.clone().focus(window, cx));
-        cx.dispatch_action(OpenLinkedTerminal(files.entity_id()));
-        cx.run_until_parked();
+        let linked = open_linked_terminal(&workspace, files.entity_id(), cx);
 
-        let linked = terminal_panels(&workspace, cx)
-            .into_iter()
-            .find(|terminal| !before.contains(terminal))
-            .expect("a new terminal");
         assert_eq!(
             group_panels(&workspace, cx)[1],
             linked.entity_id(),
             "right of the file pane's group"
         );
-        let (start, other) = cx.update(|_window, cx| {
-            let linked = linked.read(cx);
-            (
-                linked.start_dir.clone(),
-                linked.link.as_ref().and_then(|link| link.other()),
-            )
-        });
+        let start = cx.update(|_window, cx| linked.read(cx).start_dir.clone());
         assert_eq!(start.as_deref(), Some(Path::new("/")));
-        assert_eq!(other, Some(files));
+        assert!(files_link(&files, cx).is_some());
+        assert_eq!(terminal_link(&linked, cx), files_link(&files, cx));
     }
 
-    /// Closing either end ends the link: the other stops showing it, and
-    /// can be linked again.
+    /// Panes of one kind link too, and a pane opened from a linked one joins
+    /// its group: here two file panes and a terminal. A move by any reaches
+    /// all the others, and a pane outside the group stays.
     #[gpui::test]
-    fn closing_one_end_ends_the_link(cx: &mut TestAppContext) {
+    fn a_link_holds_any_number_of_panes(cx: &mut TestAppContext) {
+        let (workspace, files, terminal, cx) = workspace(cx);
+        let second = open_linked_files(&workspace, files.entity_id(), cx);
+        let third = open_linked_terminal(&workspace, second.entity_id(), cx);
+        let link = files_link(&files, cx);
+        assert!(link.is_some());
+        assert_eq!(files_link(&second, cx), link);
+        assert_eq!(terminal_link(&third, cx), link, "one group, not two");
+        assert_eq!(terminal_link(&terminal, cx), None);
+
+        let id = third.entity_id().as_u64().to_string();
+        assert_eq!(
+            message(&workspace, &["shell-ready".into(), id.clone()], cx),
+            Ok(String::new())
+        );
+        cx.update(|_window, cx| {
+            files.update(cx, |files, cx| files.navigate_to(PathBuf::from("/tmp"), cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(cwd(&second, cx), PathBuf::from("/tmp"));
+        assert_eq!(
+            message(&workspace, &["take-cd".into(), id], cx),
+            Ok("/tmp".to_string()),
+            "the terminal's shell is asked too"
+        );
+
+        cx.update(|_window, cx| {
+            third.update(cx, |_, cx| cx.emit(TerminalMoved(PathBuf::from("/usr"))))
+        });
+        cx.run_until_parked();
+        assert_eq!(cwd(&files, cx), PathBuf::from("/usr"));
+        assert_eq!(cwd(&second, cx), PathBuf::from("/usr"));
+    }
+
+    /// Two terminals link: one's move is asked of the other's shell.
+    #[gpui::test]
+    fn two_terminals_link(cx: &mut TestAppContext) {
         let (workspace, _files, terminal, cx) = workspace(cx);
-        let linked = open_linked_files(&workspace, &terminal, cx);
+        let linked = open_linked_terminal(&workspace, terminal.entity_id(), cx);
+        assert!(terminal_link(&terminal, cx).is_some());
+        assert_eq!(terminal_link(&linked, cx), terminal_link(&terminal, cx));
+
+        let id = linked.entity_id().as_u64().to_string();
+        message(&workspace, &["shell-ready".into(), id.clone()], cx).unwrap();
+        cx.update(|_window, cx| {
+            terminal.update(cx, |_, cx| cx.emit(TerminalMoved(PathBuf::from("/tmp"))))
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            message(&workspace, &["take-cd".into(), id], cx),
+            Ok("/tmp".to_string())
+        );
+    }
+
+    /// A pane moved by its link does not pass the move on, so it is not sent
+    /// back to where it came from, nor twice to the rest.
+    #[gpui::test]
+    fn a_followed_move_is_not_passed_on(cx: &mut TestAppContext) {
+        let (workspace, files, _terminal, cx) = workspace(cx);
+        let second = open_linked_files(&workspace, files.entity_id(), cx);
+        let reported = Rc::new(Cell::new(0));
+        cx.update(|_window, cx| {
+            let reported = reported.clone();
+            cx.subscribe(&second, move |_, _: &FilesMoved, _| {
+                reported.set(reported.get() + 1)
+            })
+            .detach();
+        });
+        cx.update(|_window, cx| {
+            files.update(cx, |files, cx| files.navigate_to(PathBuf::from("/tmp"), cx))
+        });
+        cx.run_until_parked();
+        assert_eq!(cwd(&second, cx), PathBuf::from("/tmp"));
+        assert_eq!(reported.get(), 0);
+    }
+
+    /// Closing a pane takes it out of its group. The last one left stops
+    /// showing the link, and can start another.
+    #[gpui::test]
+    fn closing_a_pane_leaves_its_link(cx: &mut TestAppContext) {
+        let (workspace, _files, terminal, cx) = workspace(cx);
+        let linked = open_linked_files(&workspace, terminal.entity_id(), cx);
         let id = linked.entity_id();
         drop(linked);
         cx.update(|window, cx| {
@@ -2601,16 +2700,13 @@ mod links {
         });
         cx.run_until_parked();
 
-        let linked = cx.update(|_window, cx| {
-            terminal
-                .read(cx)
-                .link
-                .as_ref()
-                .and_then(|link| link.other())
-                .is_some()
-        });
-        assert!(!linked, "the file pane is gone, and the link with it");
-        open_linked_files(&workspace, &terminal, cx);
+        assert_eq!(
+            terminal_link(&terminal, cx),
+            None,
+            "the file pane is gone, and the link with it"
+        );
+        open_linked_files(&workspace, terminal.entity_id(), cx);
+        assert!(terminal_link(&terminal, cx).is_some());
     }
 
     fn message(
@@ -2632,7 +2728,7 @@ mod links {
     #[gpui::test]
     fn a_shell_takes_the_file_panes_move(cx: &mut TestAppContext) {
         let (workspace, _files, terminal, cx) = workspace(cx);
-        let linked = open_linked_files(&workspace, &terminal, cx);
+        let linked = open_linked_files(&workspace, terminal.entity_id(), cx);
         let id = terminal.entity_id().as_u64().to_string();
         let say = |words: &[&str]| {
             words

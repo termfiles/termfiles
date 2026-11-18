@@ -42,7 +42,7 @@ In a terminal:
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
 - Right click opens a menu with Copy, Paste and Select All, and Open Linked
-  File Pane (see [Linked panes](#linked-panes)).
+  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
@@ -50,7 +50,7 @@ In a terminal:
 
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
-Linked Terminal.
+Linked Terminal and Open Linked File Pane.
 
 ## Configuration
 
@@ -231,20 +231,27 @@ rather than opening an ordinary window.
 
 ## Linked panes
 
-A terminal and a file pane can be linked, so each follows the other's
-directory: `cd` in the shell and the file pane shows where it went; open a
-directory in the file pane and the shell changes to it.
+Panes can be linked, so each follows the others' directory: `cd` in a shell
+and the linked file panes show where it went, and the linked shells change to
+it; open a directory in a file pane and the rest follow it. A link holds any
+number of panes, of either kind: two terminals, two file panes, or a terminal
+with several file panes.
 
-To link, right-click a terminal and choose **Open Linked File Pane**, or a
-file pane and choose **Open Linked Terminal**. The new pane opens beside it,
-in the same directory, and both titles show the link's number (`⇄1`). A pane
-has one link at a time; the link ends when either pane closes.
+To link, right-click a terminal or a file pane and choose **Open Linked
+Terminal** or **Open Linked File Pane**. The new pane opens beside it, in the
+same directory, and joins its link, so opening from a linked pane adds to the
+group rather than starting another. Every member's title shows the link's
+number (`⇄1`). A pane is in one link at a time, and leaves it by closing; a
+pane left alone stops showing the number.
 
-Both ways work with no setup. The file pane follows the shell by reading its
-directory. The shell following the file pane needs the shell's help, since
-only a shell can change its own directory: nushell, bash, zsh and fish each
-have a script in [`shell/`](shell), and termfiles starts them so that it runs,
-with your own config left as it is:
+Only a move a pane makes itself is passed on. A pane that moved because the
+link told it to does not pass that on again, so a move reaches each member
+once and nothing bounces back.
+
+A file pane follows by being told where to go. A shell following needs the
+shell's help, since only a shell can change its own directory: nushell, bash,
+zsh and fish each have a script in [`shell/`](shell), and termfiles starts
+them so that it runs, with your own config left as it is:
 
 | Shell | Started with | Runs |
 |---|---|---|
@@ -261,17 +268,17 @@ it first starts each shell. A terminal runs nushell unless `[terminal] shell`
 or the layout names another, whatever `$SHELL` says. The shell then moves at
 once while it is at its prompt — whatever is typed on the line stays — and,
 while a program runs, as soon as the prompt is back. Any other shell still
-gets a linked file pane that follows it, but does not follow the file pane.
+is followed by the panes linked with it, but does not follow them.
 
 
 The script is a small protocol any shell could implement, over
 [`termfiles msg`](#messages). termfiles starts the shell with `TERMFILES_BIN`
 (its executable), `TERMFILES_TO` (its pid) and `TERMFILES_TERMINAL` (the
 terminal's id). The shell sends `shell-ready <terminal>` once, to say it takes
-part. When the file pane moves, termfiles keeps the directory and, as soon as
-the shell's line editor is reading keys, sends F17; the shell binds F17 to
-`take-cd <terminal>`, which replies with the directory, and changes there. A
-move is never written to disk.
+part. When a pane linked with it moves, termfiles keeps the directory and, as
+soon as the shell's line editor is reading keys, sends F17; the shell binds
+F17 to `take-cd <terminal>`, which replies with the directory, and changes
+there. A move is never written to disk.
 
 ## Messages
 
@@ -371,7 +378,10 @@ message is one line of JSON, a list of strings (`["action",
 ### Linked panes
 
 - **Links are not saved in layouts**, and a layout cannot ask for one.
-- **Only nushell, bash, zsh and fish follow a file pane.** Another shell would
+- **Panes already open cannot be linked**: a link grows only by opening a
+  pane from one of its members. Nor can a pane leave its link except by
+  closing.
+- **Only nushell, bash, zsh and fish follow their link.** Another shell would
   need a script like those in `shell/` implementing the protocol in
   [Linked panes](#linked-panes).
 - **bash's prompt shows the old directory** after a move, until the next
@@ -384,9 +394,9 @@ message is one line of JSON, a list of strings (`["action",
   name the system's bash by its path instead.
 - **Without nushell installed** a terminal starts `/bin/sh` instead, unless
   `[terminal] shell` names another.
-- **The file pane follows only the shell itself**, read from `/proc` (so on
-  Linux only): a program running in it that changes directory (an editor, an
-  `ssh` session) does not move it.
+- **A terminal passes on only its shell's own moves**, read from `/proc`
+  (so on Linux only): a program running in it that changes directory (an
+  editor, an `ssh` session) does not move the rest.
 - **It needs `XDG_RUNTIME_DIR`** for the shell to follow, since the shell
   asks through `termfiles msg`.
 - **F17 is taken** in a terminal whose shell runs the script: it makes the

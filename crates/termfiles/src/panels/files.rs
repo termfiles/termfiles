@@ -1,6 +1,6 @@
 //! A directory listing as a dock panel.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
 use gpui::{
@@ -14,12 +14,11 @@ use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_li
 
 use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
-use crate::actions::workspace::OpenLinkedTerminal;
+use crate::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
-use super::link::{Link, link_marker};
-use super::terminal::TerminalPanel;
+use super::link::Link;
 
 /// The file pane's colors, from the theme.
 fn files_style(theme: &Theme) -> FilesStyle {
@@ -38,8 +37,8 @@ fn files_style(theme: &Theme) -> FilesStyle {
 pub struct FilesPanel {
     pub(super) pane: Entity<FilesPane>,
     pub(super) focus: FocusHandle,
-    /// The terminal this file pane is linked with, if any.
-    pub(super) link: Option<Link<TerminalPanel>>,
+    /// The panes this one is linked with, if any.
+    pub(super) link: Option<Link>,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -93,16 +92,30 @@ impl FilesPanel {
         .detach();
     }
 
-    /// Move to a directory and repopulate the list. A move to where it is
-    /// already does nothing, so a link passing a move back and forth stops.
+    /// Move to a directory and repopulate the list, and tell the panes linked
+    /// with this one. A move to where it is already does nothing.
     pub(super) fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
-        if self.cwd(cx) == dir {
-            return;
+        if self.move_to(&dir, cx) {
+            cx.emit(FilesMoved(dir));
         }
-        self.pane.update(cx, |files, _| files.cwd = dir.clone());
+    }
+
+    /// Move to `dir` because a linked pane went there: the same as
+    /// [`Self::navigate_to`], but not passed on, since the link already is.
+    pub(super) fn follow(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        self.move_to(dir, cx);
+    }
+
+    /// Show `dir`; whether that was a move.
+    fn move_to(&mut self, dir: &Path, cx: &mut Context<Self>) -> bool {
+        if self.cwd(cx) == dir {
+            return false;
+        }
+        self.pane
+            .update(cx, |files, _| files.cwd = dir.to_path_buf());
         self.reload(cx);
-        cx.emit(FilesMoved(dir));
         cx.notify();
+        true
     }
 
     /// Act on the selected row, the way Enter does.
@@ -164,8 +177,9 @@ impl BasePanel for FilesPanel {
 }
 
 impl ComponentPanel for FilesPanel {
-    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let title = match link_marker(self.link.as_ref()) {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity_id();
+        let title = match self.link.as_ref().and_then(|link| link.marker(me)) {
             Some(marker) => format!("files {marker}"),
             None => "files".to_string(),
         };
@@ -186,7 +200,6 @@ impl ComponentPanel for FilesPanel {
 
 impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let linked = self.link.as_ref().and_then(Link::other).is_some();
         let this = cx.entity_id();
         let focus = self.focus.clone();
         div()
@@ -207,11 +220,9 @@ impl Render for FilesPanel {
                 files_style(&Settings::get(cx).theme),
             ))
             .context_menu(move |menu, _window, _cx| {
-                menu.action_context(focus.clone()).menu_with_disabled(
-                    "Open Linked Terminal",
-                    Box::new(OpenLinkedTerminal(this)),
-                    linked,
-                )
+                menu.action_context(focus.clone())
+                    .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
+                    .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
             })
     }
 }

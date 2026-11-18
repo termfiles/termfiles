@@ -1,4 +1,4 @@
-# Lets a file pane linked with a termfiles terminal move this shell.
+# Lets the panes linked with a termfiles terminal move this shell.
 #
 # termfiles builds it in, and starts the fish of a terminal with
 # `--init-command` sourcing it, which fish runs after your own config, so there

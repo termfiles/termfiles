@@ -1,4 +1,4 @@
-# Lets a file pane linked with a termfiles terminal move this shell.
+# Lets the panes linked with a termfiles terminal move this shell.
 #
 # termfiles builds it in, and starts the zsh of a terminal with ZDOTDIR
 # pointing at startup files of its own, which read your .zshenv and .zshrc as

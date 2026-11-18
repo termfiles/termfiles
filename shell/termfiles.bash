@@ -1,4 +1,4 @@
-# Lets a file pane linked with a termfiles terminal move this shell.
+# Lets the panes linked with a termfiles terminal move this shell.
 #
 # termfiles builds it in, and starts the bash of a terminal with `--rcfile`
 # naming an rc file that sources your own ~/.bashrc and then this, so there

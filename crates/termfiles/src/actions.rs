@@ -49,12 +49,12 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct NewFilesTab(pub EntityId);
 
-    /// Open a file pane linked with the terminal that asked, beside it.
+    /// Open a file pane linked with the pane that asked, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedFiles(pub EntityId);
 
-    /// Open a terminal linked with the file pane that asked, beside it.
+    /// Open a terminal linked with the pane that asked, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedTerminal(pub EntityId);
