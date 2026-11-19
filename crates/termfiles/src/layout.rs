@@ -121,6 +121,10 @@ pub struct Group {
     /// (`workspace::ToggleGroup`). Only a named group can be, for the key to
     /// find it by.
     pub hidden: bool,
+    /// Hidden whenever it has no tabs, and shown again when one arrives:
+    /// for a kept group, so a place for a pane takes no room while it is
+    /// empty. Needs `keep` and a `name`, for a key to open a tab in it.
+    pub hide_empty: bool,
 }
 
 #[cfg(test)]
@@ -132,6 +136,7 @@ impl Group {
             name: None,
             keep: false,
             hidden: false,
+            hide_empty: false,
         }
     }
 }
@@ -326,6 +331,8 @@ struct RawNode {
     name: Option<String>,
     keep: Option<bool>,
     hidden: Option<bool>,
+    #[serde(rename = "hide-empty")]
+    hide_empty: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -559,6 +566,9 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
         if raw.keep.is_some() {
             return Err(format!("`{at}.keep`: only a tab group can be kept"));
         }
+        if raw.hide_empty.is_some() {
+            return Err(format!("`{at}.hide-empty`: only a tab group can be hidden"));
+        }
         if raw.hidden.is_some() {
             return Err(format!("`{at}.hidden`: only a tab group can be hidden"));
         }
@@ -566,6 +576,7 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
     let name = tab_name(raw.name, &format!("{at}.name"))?;
     let keep = raw.keep.unwrap_or(false);
     let hidden = raw.hidden.unwrap_or(false);
+    let hide_empty = raw.hide_empty.unwrap_or(false);
     match (raw.split, raw.children, raw.tabs) {
         (Some(axis), Some(children), None) => {
             if children.is_empty() {
@@ -613,11 +624,22 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                     "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by"
                 ));
             }
+            if hide_empty && !keep {
+                return Err(format!(
+                    "`{at}.hide-empty`: only a kept group (`keep = true`) is ever empty"
+                ));
+            }
+            if hide_empty && name.is_none() {
+                return Err(format!(
+                    "`{at}.hide-empty`: the group needs a `name`, for a key to open a tab in it"
+                ));
+            }
             Ok(Node::Tabs(Group {
                 tabs,
                 name,
                 keep,
                 hidden,
+                hide_empty,
             }))
         }
         (None, None, None) => Err(format!(
@@ -903,6 +925,9 @@ fn group_fields(group: &Group) -> Vec<String> {
     if group.hidden {
         fields.push("hidden = true".to_string());
     }
+    if group.hide_empty {
+        fields.push("hide-empty = true".to_string());
+    }
     fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
     fields
 }
@@ -1117,6 +1142,14 @@ mod tests {
         refused(
             "split = \"horizontal\"\nhidden = true\nchildren = [{ tabs = [{ files = {} }] }]",
             "`root.hidden`: only a tab group can be hidden",
+        );
+        refused(
+            "name = \"a\"\nhide-empty = true\ntabs = [{ files = {} }]",
+            "`root.hide-empty`: only a kept group (`keep = true`) is ever empty",
+        );
+        refused(
+            "keep = true\nhide-empty = true\ntabs = []",
+            "`root.hide-empty`: the group needs a `name`",
         );
     }
 

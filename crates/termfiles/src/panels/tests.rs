@@ -4035,4 +4035,137 @@ mod hidden_groups {
             after[1].size.width
         );
     }
+
+    /// A kept group that hides when empty, with a terminal, beside a file
+    /// pane.
+    const HIDE_EMPTY: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { size = "30%", name = "side", keep = true, hide-empty = true, tabs = [{ terminal = { shell = "/bin/cat" } }] },
+        ]
+    "#;
+
+    fn hidden_now(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .groups
+                .iter()
+                .find(|group| group.name.as_deref() == Some("side"))
+                .expect("the group")
+                .hidden
+        })
+    }
+
+    /// Its last tab closed, the group hides, the keyboard going back to the
+    /// file pane; a tab opened in it shows it again.
+    #[gpui::test]
+    fn an_emptied_group_hides_and_a_tab_shows_it(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, HIDE_EMPTY);
+        let files = focus_of(&workspace, 0, cx);
+        let terminal = focus_of(&workspace, 1, cx);
+        focus(&files, cx);
+        focus(&terminal, cx);
+        let id = group_panels(&workspace, cx)[1];
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.remove_panel(id, window, cx))
+        });
+        cx.run_until_parked();
+        assert!(hidden_now(&workspace, cx));
+        assert_eq!(drawn(&workspace, cx).len(), 1);
+        assert!(has_focus(&files, cx), "back to the file pane");
+
+        cx.dispatch_action(NewTerminalIn {
+            group: "side".into(),
+        });
+        cx.run_until_parked();
+        assert!(!hidden_now(&workspace, cx));
+        assert_eq!(drawn(&workspace, cx).len(), 2);
+    }
+
+    /// One that starts empty starts hidden, and is saved with `hide-empty`
+    /// but not `hidden`: it would start hidden anyway.
+    #[gpui::test]
+    fn an_empty_group_starts_hidden_and_is_not_saved_hidden(cx: &mut TestAppContext) {
+        let text = HIDE_EMPTY.replace(
+            r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+            "tabs = []",
+        );
+        let (workspace, cx) = workspace(cx, &text);
+        assert!(hidden_now(&workspace, cx));
+        let root = cx
+            .update(|_window, cx| workspace.read(cx).layout_root(cx))
+            .expect("a root");
+        let layout::Node::Split { children, .. } = &root else {
+            panic!("a split");
+        };
+        let layout::Node::Tabs(group) = &children[1].1 else {
+            panic!("a group");
+        };
+        assert!(group.hide_empty && group.keep && !group.hidden);
+    }
+
+    /// Shown by its key while empty, it stays shown through other changes.
+    #[gpui::test]
+    fn a_group_shown_by_its_key_stays_shown(cx: &mut TestAppContext) {
+        let text = HIDE_EMPTY.replace(
+            r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+            "tabs = []",
+        );
+        let (workspace, cx) = workspace(cx, &text);
+        toggle(cx);
+        assert!(!hidden_now(&workspace, cx));
+        cx.dispatch_action(crate::actions::workspace::NewFiles);
+        cx.run_until_parked();
+        assert!(
+            !hidden_now(&workspace, cx),
+            "a layout change elsewhere does not hide it"
+        );
+    }
+
+    /// Hidden by its key with a tab in it, it stays hidden through changes.
+    #[gpui::test]
+    fn a_group_hidden_by_its_key_stays_hidden(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, HIDE_EMPTY);
+        toggle(cx);
+        cx.dispatch_action(crate::actions::workspace::NewFiles);
+        cx.run_until_parked();
+        assert!(hidden_now(&workspace, cx));
+    }
+
+    /// Dragged out by the real pointer, the last tab leaves the group
+    /// hidden, and is not hidden itself where it lands.
+    #[gpui::test]
+    fn dragging_the_last_tab_out_hides_the_group_not_the_tab(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, HIDE_EMPTY);
+        let terminal = group_panels(&workspace, cx)[1];
+        let bounds = drawn(&workspace, cx);
+        let close = cx.debug_bounds("title-button-×").expect("a tab drawn");
+        let own = bounds
+            .iter()
+            .find(|each| each.contains(&close.center()))
+            .expect("the × is in a group");
+        let grab = bounds[1].origin + gpui::Point::new(px(24.0), close.center().y - own.top());
+        drag_and_release(cx, grab, bounds[0].center(), Modifiers::none());
+
+        assert!(hidden_now(&workspace, cx));
+        let moved_hidden = cx.update(|_window, cx| {
+            let view = workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .panel(PanelId::from(terminal))
+                .expect("still docked")
+                .view();
+            view.downcast::<TerminalPanel>()
+                .expect("a terminal")
+                .read(cx)
+                .hidden
+        });
+        assert!(!moved_hidden, "the tab that moved is shown where it went");
+        assert_eq!(drawn(&workspace, cx).len(), 1);
+    }
 }

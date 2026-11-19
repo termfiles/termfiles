@@ -104,7 +104,7 @@ struct Built {
     /// whether it is kept, and whether it starts hidden. The dock numbers its
     /// groups itself, so a group is found by a panel in it once the dock has
     /// been built.
-    groups: Vec<(EntityId, Option<String>, bool, bool)>,
+    groups: Vec<(EntityId, PlannedGroup)>,
 }
 
 /// The window's contents: a dock with the file pane and one or more terminals,
@@ -179,25 +179,45 @@ pub(super) struct GroupInfo {
     pub(super) keep: bool,
     /// Not shown now. See [`Workspace::set_group_hidden`].
     pub(super) hidden: bool,
+    /// Hidden whenever it holds only its [`EmptyPanel`], and shown again
+    /// when a tab arrives. See [`Workspace::tidy_kept`].
+    pub(super) hide_empty: bool,
+    /// Hidden because it was empty, not by a key: a tab arriving shows it,
+    /// and it is not saved hidden, since it would start empty and so hidden
+    /// anyway.
+    pub(super) auto_hidden: bool,
+    /// Whether it had a tab when last looked at, so it hides when it
+    /// becomes empty, not whenever it is: a group a key showed empty stays
+    /// shown. True at the start, so one that starts empty starts hidden.
+    pub(super) had_tabs: bool,
+}
+
+/// A group as a layout asks for it, before the dock has numbered it.
+#[derive(Clone, Debug)]
+struct PlannedGroup {
+    name: Option<String>,
+    keep: bool,
+    hidden: bool,
+    hide_empty: bool,
 }
 
 /// The groups a layout named or keeps, as the dock numbered them: each found
 /// by a panel the layout put in it.
-fn group_infos(
-    dock: &DockArea,
-    groups: &[(EntityId, Option<String>, bool, bool)],
-) -> Vec<GroupInfo> {
+fn group_infos(dock: &DockArea, groups: &[(EntityId, PlannedGroup)]) -> Vec<GroupInfo> {
     let Some(tree) = dock.layout(DockPlacement::Center) else {
         return Vec::new();
     };
     groups
         .iter()
-        .filter_map(|(panel, name, keep, hidden)| {
+        .filter_map(|(panel, planned)| {
             Some(GroupInfo {
                 node: tree.find_panel_node(PanelId::from(*panel))?,
-                name: name.clone().map(SharedString::from),
-                keep: *keep,
-                hidden: *hidden,
+                name: planned.name.clone().map(SharedString::from),
+                keep: planned.keep,
+                hidden: planned.hidden,
+                hide_empty: planned.hide_empty,
+                auto_hidden: false,
+                had_tabs: true,
             })
         })
         .collect()
@@ -273,6 +293,8 @@ impl Workspace {
         for node in hidden {
             workspace.set_group_hidden(node, true, window, cx);
         }
+        // A group that hides when empty and starts empty starts hidden.
+        workspace.hide_or_show_empty(window, cx);
         workspace
     }
 
@@ -295,6 +317,7 @@ impl Workspace {
                 name,
                 keep,
                 hidden,
+                hide_empty,
             }) => {
                 let mut group = DockLayout::tabs();
                 // A kept group that starts with no tabs holds an empty
@@ -343,7 +366,13 @@ impl Workspace {
                 if (name.is_some() || *keep)
                     && let Some(first) = first
                 {
-                    built.groups.push((first, name.clone(), *keep, *hidden));
+                    let planned = PlannedGroup {
+                        name: name.clone(),
+                        keep: *keep,
+                        hidden: *hidden,
+                        hide_empty: *hide_empty,
+                    };
+                    built.groups.push((first, planned));
                 }
                 group
             }
@@ -987,6 +1016,56 @@ impl Workspace {
                     .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
             }
         }
+        self.hide_or_show_empty(window, cx);
+    }
+
+    /// A group that hides when empty (`hide-empty`) is hidden when it comes
+    /// to hold nothing but its empty panel, and shown again once a tab is in
+    /// it, if it was hidden for being empty: one hidden by a key stays
+    /// hidden, and one a key showed while empty stays shown.
+    ///
+    /// A tab still on its way out of a drop counts as being there, so the
+    /// group is hidden only once it has gone; hiding it sooner would hide the
+    /// tab with it.
+    fn hide_or_show_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Whether each such group holds only its empty panel, or `None` for
+        // one the dock no longer has.
+        let empty: Vec<(NodeId, Option<bool>)> = self
+            .groups
+            .iter()
+            .filter(|group| group.hide_empty)
+            .map(|group| {
+                let empty = self.group_contents(group.node, cx).map(|panels| {
+                    !panels.is_empty() && panels.iter().all(|panel| self.is_empty_panel(*panel, cx))
+                });
+                (group.node, empty)
+            })
+            .collect();
+        let mut hide = Vec::new();
+        let mut show = Vec::new();
+        for (node, empty) in empty {
+            let (Some(empty), Some(group)) = (
+                empty,
+                self.groups.iter_mut().find(|group| group.node == node),
+            ) else {
+                continue;
+            };
+            if empty && group.had_tabs && !group.hidden {
+                hide.push(node);
+            } else if !empty && group.auto_hidden {
+                show.push(node);
+            }
+            group.had_tabs = !empty;
+        }
+        for node in hide {
+            self.set_group_hidden(node, true, window, cx);
+            if let Some(group) = self.groups.iter_mut().find(|group| group.node == node) {
+                group.auto_hidden = true;
+            }
+        }
+        for node in show {
+            self.set_group_hidden(node, false, window, cx);
+        }
     }
 
     /// Hide the tab group `node`, or show it again. Its panes go on as they
@@ -1020,6 +1099,9 @@ impl Workspace {
         }
         if let Some(group) = self.groups.iter_mut().find(|group| group.node == node) {
             group.hidden = hidden;
+            // Whoever calls this hides or shows it on purpose; the one case
+            // of hiding it for being empty marks it so afterwards.
+            group.auto_hidden = false;
         }
         self.dock.update(cx, |_, cx| cx.notify());
 

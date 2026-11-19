@@ -229,7 +229,10 @@ fn layout_node(
                     tabs,
                     name: info.and_then(|group| group.name.as_ref().map(ToString::to_string)),
                     keep,
-                    hidden: info.is_some_and(|group| group.hidden),
+                    // Hidden for being empty is not saved: it starts empty, and
+                    // so hidden, anyway.
+                    hidden: info.is_some_and(|group| group.hidden && !group.auto_hidden),
+                    hide_empty: info.is_some_and(|group| group.hide_empty),
                 })
             })
         }

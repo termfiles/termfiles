@@ -177,7 +177,8 @@ children = [
   nest. A tab group can also have a `name`, which a key binding finds it by
   (see [Configuration](#configuration)), and `keep = true` to
   [keep it](#kept-groups) when its last tab goes; a kept group may start
-  with `tabs = []`. A named group can start `hidden = true`
+  with `tabs = []`. A named group can start `hidden = true`, and a kept
+  one can hide while it is empty with `hide-empty = true`
   ([Hidden groups](#hidden-groups)).
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
@@ -203,11 +204,11 @@ things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `tabs = []` in a group not kept, a
-`name`, `keep` or `hidden` on a split, `hidden` on a group with no `name`,
-two groups with one `name`, a `[[keymap]]` row
-with a key it does not know or missing one, or an unknown version stops
-termfiles with an error that says where the mistake is. So does naming a
-layout that does not exist.
+`name`, `keep`, `hidden` or `hide-empty` on a split, `hidden` on a group
+with no `name`, `hide-empty` on a group with no `name` or not kept, two
+groups with one `name`, a `[[keymap]]` row with a key it does not know or
+missing one, or an unknown version stops termfiles with an error that says
+where the mistake is. So does naming a layout that does not exist.
 
 A layout can have `[[keymap]]` rows of its own, written as the config
 file's are (see [Configuration](#configuration)). They are laid over the
@@ -266,6 +267,19 @@ to the tab the group shows, since a group is shown to be used. Opening a
 pane in a hidden group (`workspace::NewTerminalIn`) shows the group too.
 A window whose every group is hidden stays open.
 
+A kept group with `hide-empty = true` hides itself when its last tab
+goes, and shows itself again when a tab arrives, so a place for a pane
+takes no room while it is empty. It needs a `name`, since the way a tab
+arrives in a hidden group is a key bound to `workspace::NewTerminalIn` or
+`workspace::NewFilesIn`. It hides when it becomes empty, and starts hidden
+if it starts empty; a key still overrules it: shown by its key while empty,
+it stays shown, and hidden by its key, it stays hidden when a tab arrives
+some other way.
+
+```toml
+{ size = "30%", name = "side", keep = true, hide-empty = true, tabs = [] }
+```
+
 A single-pane layout needs no split:
 
 ```toml
@@ -298,7 +312,9 @@ that others are attached to gets a `name`, numbered the same way, and each
 pane its `attached-to`; an attachment to a floating pane is left out. Sends
 are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
-saved as `tabs = []`. A hidden group is saved `hidden = true`.
+saved as `tabs = []`. A hidden group is saved `hidden = true`, unless it
+is hidden only for being empty (`hide-empty`): it starts empty, and so
+hidden, anyway.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
