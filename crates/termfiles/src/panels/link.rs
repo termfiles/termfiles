@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{AnyView, App, Entity, EntityId, Task, WeakEntity};
+use gpui::{App, Entity, EntityId, Task, WeakEntity};
 
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
@@ -73,17 +73,6 @@ impl Member {
                     cx.notify();
                 });
             }
-        }
-    }
-
-    /// The pane `view` shows, if it is one that can follow.
-    pub(super) fn of(view: AnyView) -> Option<Self> {
-        match view.downcast::<TerminalPanel>() {
-            Ok(terminal) => Some(Self::from(&terminal)),
-            Err(view) => view
-                .downcast::<FilesPanel>()
-                .ok()
-                .map(|files| Self::from(&files)),
         }
     }
 

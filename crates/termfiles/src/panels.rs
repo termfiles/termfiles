@@ -24,11 +24,13 @@
 //!
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
 //! two panels, [`chrome`] the dock's look and the panels' title-bar controls,
-//! [`workspace`] the window holding them, [`link`] panes following each
-//! other, [`sends`] panes sending their moves one way, [`attach`] panes
-//! closing with others, [`shares`] keeping the window's proportions when a
-//! group goes, [`wide_drop`] dropping a pane beside a whole stack, and
-//! [`saving`] turning what is on screen back into a layout.
+//! [`workspace`] the window holding them, [`pane`] any pane of the window
+//! as one type, [`groups`] the tab groups a layout names or keeps (with
+//! [`empty`] holding a kept one), [`link`] panes following each other,
+//! [`sends`] panes sending their moves one way, [`attach`] panes closing
+//! with others, [`shares`] keeping the window's proportions when a group
+//! goes, [`wide_drop`] dropping a pane beside a whole stack, and [`saving`]
+//! turning what is on screen back into a layout.
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -43,7 +45,9 @@ mod attach;
 mod chrome;
 mod empty;
 mod files;
+mod groups;
 mod link;
+mod pane;
 mod saving;
 mod sends;
 mod shares;

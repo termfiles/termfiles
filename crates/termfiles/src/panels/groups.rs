@@ -1,0 +1,397 @@
+//! Tab groups a layout names or keeps: keeping one past its last tab, hiding
+//! and showing it, opening a pane in it, and what a key binding's condition
+//! can ask of it.
+//!
+//! The dock numbers its groups itself and drops one as soon as it is empty
+//! (gpui-base 0.7.2), so a group is known here by the node the dock gave it,
+//! and a kept group is held with an [`EmptyPanel`] whenever it has no tabs.
+
+use gpui::{App, AppContext, Context, Entity, EntityId, KeyContext, SharedString, Window};
+use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelId};
+
+use crate::actions::context;
+
+use super::empty::EmptyPanel;
+use super::pane::{Pane, PaneKind};
+use super::workspace::{DropLanding, Workspace, active_panel_of, insert_panel};
+
+/// A tab group a layout named, or keeps when its tabs are gone.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct GroupInfo {
+    pub(super) node: NodeId,
+    /// What a key binding finds it by (`workspace::NewTerminalIn`).
+    pub(super) name: Option<SharedString>,
+    /// Kept when its last tab goes, holding an [`EmptyPanel`] meanwhile.
+    pub(super) keep: bool,
+    /// Not shown now. See [`Workspace::set_group_hidden`].
+    pub(super) hidden: bool,
+    /// Hidden whenever it holds only its [`EmptyPanel`]. See
+    /// [`Workspace::hide_empty_groups`].
+    pub(super) hide_empty: bool,
+}
+
+/// A group as a layout asks for it, before the dock has numbered it.
+#[derive(Clone, Debug)]
+pub(super) struct PlannedGroup {
+    pub(super) name: Option<String>,
+    pub(super) keep: bool,
+    pub(super) hidden: bool,
+    pub(super) hide_empty: bool,
+}
+
+/// The groups a layout named or keeps, while the dock has them, and the
+/// names of those it no longer has, so a key binding's condition on one
+/// can still be answered (see [`Workspace::key_context`]).
+#[derive(Default)]
+pub(super) struct Groups {
+    live: Vec<GroupInfo>,
+    gone: Vec<SharedString>,
+}
+
+impl Groups {
+    /// The groups `planned` asks for, as the dock numbered them: each found
+    /// by a panel the layout put in it.
+    pub(super) fn numbered(dock: &DockArea, planned: &[(EntityId, PlannedGroup)]) -> Self {
+        let Some(tree) = dock.layout(DockPlacement::Center) else {
+            return Self::default();
+        };
+        let live = planned
+            .iter()
+            .filter_map(|(panel, planned)| {
+                Some(GroupInfo {
+                    node: tree.find_panel_node(PanelId::from(*panel))?,
+                    name: planned.name.clone().map(SharedString::from),
+                    keep: planned.keep,
+                    hidden: planned.hidden,
+                    hide_empty: planned.hide_empty,
+                })
+            })
+            .collect();
+        Self {
+            live,
+            gone: Vec::new(),
+        }
+    }
+
+    pub(super) fn iter(&self) -> impl Iterator<Item = &GroupInfo> {
+        self.live.iter()
+    }
+
+    /// The group the dock numbered `node`.
+    pub(super) fn at(&self, node: NodeId) -> Option<&GroupInfo> {
+        self.live.iter().find(|group| group.node == node)
+    }
+
+    fn named(&self, name: &str) -> Option<&GroupInfo> {
+        self.live
+            .iter()
+            .find(|group| group.name.as_deref() == Some(name))
+    }
+
+    fn set_hidden(&mut self, node: NodeId, hidden: bool) {
+        if let Some(group) = self.live.iter_mut().find(|group| group.node == node) {
+            group.hidden = hidden;
+        }
+    }
+
+    /// Forget the groups `nodes`, which the dock no longer has, keeping
+    /// their names.
+    fn forget(&mut self, nodes: &[NodeId]) {
+        let (gone, live) = std::mem::take(&mut self.live)
+            .into_iter()
+            .partition(|group| nodes.contains(&group.node));
+        self.live = live;
+        self.gone
+            .extend(gone.into_iter().filter_map(|group: GroupInfo| group.name));
+    }
+}
+
+impl Workspace {
+    /// An empty panel for a kept group named `name`.
+    pub(super) fn spawn_empty(name: Option<&str>, cx: &mut Context<Self>) -> Entity<EmptyPanel> {
+        let name = name.map(|name| SharedString::from(name.to_string()));
+        cx.new(|cx| EmptyPanel::new(name, cx))
+    }
+
+    /// The panels in the tab group `node`, if the dock still has it.
+    pub(super) fn group_contents(&self, node: NodeId, cx: &App) -> Option<Vec<PanelId>> {
+        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+        match tree.find_node(node)?.kind() {
+            PaneRef::Tabs { panels, .. } => Some(panels.to_vec()),
+            PaneRef::Split { .. } => None,
+        }
+    }
+
+    /// The tab group `panel` is in.
+    pub(super) fn group_of(&self, panel: PanelId, cx: &App) -> Option<NodeId> {
+        self.dock
+            .read(cx)
+            .layout(DockPlacement::Center)?
+            .find_panel_node(panel)
+    }
+
+    pub(super) fn is_empty_panel(&self, panel: PanelId, cx: &App) -> bool {
+        self.docked_pane(panel, cx)
+            .is_some_and(|pane| pane.is_empty())
+    }
+
+    /// How many tabs the group `node` has, its empty panel not counted;
+    /// `None` once the dock no longer has it.
+    fn tab_count(&self, node: NodeId, cx: &App) -> Option<usize> {
+        let panels = self.group_contents(node, cx)?;
+        Some(
+            panels
+                .iter()
+                .filter(|panel| !self.is_empty_panel(**panel, cx))
+                .count(),
+        )
+    }
+
+    /// Whether the group `node` holds nothing but its empty panel.
+    fn holds_only_empty(&self, node: NodeId, cx: &App) -> bool {
+        self.group_contents(node, cx).is_some_and(|panels| {
+            !panels.is_empty() && panels.iter().all(|panel| self.is_empty_panel(*panel, cx))
+        })
+    }
+
+    /// The group named `name`, while the dock still has it.
+    fn named_group(&self, name: &str, cx: &App) -> Option<GroupInfo> {
+        self.groups
+            .named(name)
+            .filter(|group| self.group_contents(group.node, cx).is_some())
+            .cloned()
+    }
+
+    /// `panel` is about to leave its tab group: if that is a kept group and
+    /// `panel` its last tab, give the group an empty panel first, so the dock
+    /// has something left in it and does not take it away.
+    pub(super) fn hold_group(
+        &mut self,
+        panel: PanelId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self.group_of(panel, cx) else {
+            return;
+        };
+        let Some(group) = self.groups.at(node).filter(|group| group.keep) else {
+            return;
+        };
+        if self.group_contents(node, cx).as_deref() != Some(&[panel][..])
+            || self.is_empty_panel(panel, cx)
+        {
+            return;
+        }
+        let empty = Self::spawn_empty(group.name.as_deref(), cx);
+        // A hidden group's stand-in is hidden with it.
+        empty.update(cx, |empty, _| empty.hidden = group.hidden);
+        let landing = DropLanding {
+            node,
+            placement: None,
+        };
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, Pane::Empty(empty).handle(), Some(landing), window, cx);
+        });
+    }
+
+    /// After the dock's layout changed: a kept group that has tabs again
+    /// gives up its empty panel, a group the dock no longer has is
+    /// forgotten, and one that hides when empty and now is, hidden.
+    pub(super) fn tidy_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut gone = Vec::new();
+        let mut spare = Vec::new();
+        for group in self.groups.iter() {
+            let Some(panels) = self.group_contents(group.node, cx) else {
+                gone.push(group.node);
+                continue;
+            };
+            let (empties, tabs): (Vec<PanelId>, Vec<PanelId>) = panels
+                .into_iter()
+                .partition(|panel| self.is_empty_panel(*panel, cx));
+            // The tab on its way out of a drop does not count: it is going.
+            if tabs.iter().any(|panel| Some(*panel) != self.leaving) {
+                spare.extend(empties);
+            }
+        }
+        self.groups.forget(&gone);
+        for panel in spare {
+            if let Some(Pane::Empty(empty)) = self.docked_pane(panel, cx) {
+                self.dock
+                    .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
+            }
+        }
+        self.hide_empty_groups(window, cx);
+    }
+
+    /// A group that hides when empty (`hide-empty`) is hidden while it holds
+    /// nothing but its empty panel. Nothing shows it again by itself: a tab
+    /// opened in it stays hidden with it, until a key shows the group; and a
+    /// key does not show it while it is empty (see [`Self::toggle_group`]).
+    ///
+    /// A tab still on its way out of a drop counts as being there, so the
+    /// group is hidden only once it has gone; hiding it sooner would hide the
+    /// tab with it.
+    pub(super) fn hide_empty_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let empty: Vec<NodeId> = self
+            .groups
+            .iter()
+            .filter(|group| group.hide_empty && !group.hidden)
+            .filter(|group| self.holds_only_empty(group.node, cx))
+            .map(|group| group.node)
+            .collect();
+        for node in empty {
+            self.set_group_hidden(node, true, window, cx);
+        }
+    }
+
+    /// Hide the tab group `node`, or show it again. Its panes go on as they
+    /// were, only not drawn, and a hidden group gives up its place to the
+    /// groups beside it, which the dock gives back when it is shown.
+    ///
+    /// The keyboard follows: hiding the group that has it hands it back to
+    /// the pane that had it before it went into the group (the one focused
+    /// most recently outside), and showing a group gives it to the tab the
+    /// group shows, since a group is shown to be used.
+    pub(super) fn set_group_hidden(
+        &mut self,
+        node: NodeId,
+        hidden: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(panels) = self.group_contents(node, cx) else {
+            return;
+        };
+        let panes: Vec<Pane> = panels
+            .iter()
+            .filter_map(|panel| self.docked_pane(*panel, cx))
+            .collect();
+        let had_focus = panes
+            .iter()
+            .any(|pane| pane.focus(cx).contains_focused(window, cx));
+        for pane in &panes {
+            pane.set_hidden(hidden, cx);
+        }
+        self.groups.set_hidden(node, hidden);
+        self.dock.update(cx, |_, cx| cx.notify());
+
+        if !hidden {
+            let shown = active_panel_of(self.dock.read(cx), node)
+                .and_then(|panel| self.docked_pane(panel, cx));
+            if let Some(shown) = shown {
+                shown.focus(cx).focus(window, cx);
+            }
+        } else if had_focus || window.focused(cx).is_none() {
+            self.focus_a_shown_pane(&panels, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Give the keyboard to the pane focused most recently that is still
+    /// shown and not one of `leaving`, or failing that, any shown pane.
+    fn focus_a_shown_pane(&mut self, leaving: &[PanelId], window: &mut Window, cx: &mut App) {
+        let shown: Vec<Pane> = self
+            .all_panes(cx)
+            .into_iter()
+            .filter(|pane| !leaving.contains(&PanelId::from(pane.id())))
+            .filter(|pane| !pane.hidden(cx))
+            .collect();
+        let previous = self
+            .sends
+            .most_recent(|id| shown.iter().any(|pane| pane.id() == id));
+        let target = previous
+            .and_then(|id| shown.iter().find(|pane| pane.id() == id))
+            .or(shown.first());
+        if let Some(target) = target {
+            target.focus(cx).focus(window, cx);
+        }
+    }
+
+    /// Hide the group named `name` if it is shown, show it if it is hidden.
+    /// A group that hides when empty is not shown while it is: there is
+    /// nothing in it to show. A name no group has does nothing, and says so
+    /// in the log.
+    pub(super) fn toggle_group(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(group) = self.named_group(name, cx) else {
+            log::warn!("no tab group is named {name:?}");
+            return;
+        };
+        if group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx) {
+            return;
+        }
+        self.set_group_hidden(group.node, !group.hidden, window, cx);
+    }
+
+    /// Open a pane of `kind` as a tab in the group named `name`, and give it
+    /// the keyboard. In a hidden group the pane is hidden with it, and the
+    /// keyboard stays where it is: opening a pane there does not show the
+    /// group, which a key can do as a next step (`actions`, with
+    /// `workspace::ToggleGroup`). A name no group has does nothing, and says
+    /// so in the log.
+    pub(super) fn open_in_group(
+        &mut self,
+        name: &str,
+        kind: PaneKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self.named_group(name, cx) else {
+            log::warn!("no tab group is named {name:?}");
+            return;
+        };
+        let pane = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
+        // The dock draws a group while any pane in it is visible.
+        pane.set_hidden(group.hidden, cx);
+        let landing = DropLanding {
+            node: group.node,
+            placement: None,
+        };
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, pane.handle(), Some(landing), window, cx);
+        });
+        if !group.hidden {
+            pane.focus(cx).focus(window, cx);
+        }
+    }
+
+    /// The window's key context: `Workspace`, and for each group the layout
+    /// named, what a key binding can make itself depend on, `side` here, as
+    /// a condition writes it:
+    ///
+    /// - `side.tabs`: how many tabs it has, its empty panel not counted, so
+    ///   `side.tabs == 2`;
+    /// - `side.empty` when it has none, and `side.gone` as well once the
+    ///   dock no longer has it (an unkept group whose last tab went);
+    /// - `side.hidden` or `side.shown`.
+    ///
+    /// gpui takes no `.` in a name, so the context holds them as
+    /// `side-tabs` and so on, which is what the keymap hands gpui for what
+    /// a condition writes (see `crate::keymap`).
+    ///
+    /// Asked at every render, so a binding sees the window as it is now.
+    pub(super) fn key_context(&self, cx: &App) -> KeyContext {
+        let mut keys = KeyContext::default();
+        keys.add(context::WORKSPACE);
+        let mut set = |name: &str, tabs: usize, state: &str| {
+            keys.set(format!("{name}-tabs"), tabs.to_string());
+            if tabs == 0 {
+                keys.add(format!("{name}-empty"));
+            }
+            keys.add(format!("{name}-{state}"));
+        };
+        for group in self.groups.iter() {
+            let Some(name) = &group.name else {
+                continue;
+            };
+            match self.tab_count(group.node, cx) {
+                Some(tabs) => set(name, tabs, if group.hidden { "hidden" } else { "shown" }),
+                // Gone, though the dock's word of it has not come yet.
+                None => set(name, 0, "gone"),
+            }
+        }
+        for name in &self.groups.gone {
+            set(name, 0, "gone");
+        }
+        keys
+    }
+}

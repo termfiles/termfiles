@@ -18,10 +18,11 @@ use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::files::FilesPanel;
+use super::groups::Groups;
 use super::link::Link;
 use super::sends::Sends;
 use super::terminal::TerminalPanel;
-use super::workspace::{GroupInfo, Workspace};
+use super::workspace::Workspace;
 
 /// What saving the layout needs, and what it last said.
 #[derive(Default)]
@@ -193,7 +194,7 @@ fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::
 struct Relations<'a> {
     attachments: &'a Attachments,
     sends: &'a Sends,
-    groups: &'a [GroupInfo],
+    groups: &'a Groups,
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -219,10 +220,7 @@ fn layout_node(
                 .collect();
             // A group the layout named or keeps says so again; a kept one
             // is saved even with no tabs, as it is on screen.
-            let info = relations
-                .groups
-                .iter()
-                .find(|group| group.node == node.id());
+            let info = relations.groups.at(node.id());
             let keep = info.is_some_and(|group| group.keep);
             (keep || !tabs.is_empty()).then(|| {
                 layout::Node::Tabs(layout::Group {

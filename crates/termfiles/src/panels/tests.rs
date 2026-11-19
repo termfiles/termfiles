@@ -647,8 +647,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             attachments: Default::default(),
             sends: Default::default(),
             pane_pick: None,
-            groups: Vec::new(),
-            group_names: Vec::new(),
+            groups: Default::default(),
             dragging: None,
             leaving: None,
         });
@@ -724,8 +723,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             attachments: Default::default(),
             sends: Default::default(),
             pane_pick: None,
-            groups: Vec::new(),
-            group_names: Vec::new(),
+            groups: Default::default(),
             dragging: None,
             leaving: None,
         })
@@ -876,8 +874,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             attachments: Default::default(),
             sends: Default::default(),
             pane_pick: None,
-            groups: Vec::new(),
-            group_names: Vec::new(),
+            groups: Default::default(),
             dragging: None,
             leaving: None,
         }
@@ -966,8 +963,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             attachments: Default::default(),
             sends: Default::default(),
             pane_pick: None,
-            groups: Vec::new(),
-            group_names: Vec::new(),
+            groups: Default::default(),
             dragging: None,
             leaving: None,
         });
