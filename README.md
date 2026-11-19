@@ -104,7 +104,9 @@ action = "terminal::SelectAll"
 context = "Terminal"
 ```
 
-The values shown are the defaults. The actions a keymap row can name:
+The `[mouse]` and `[theme]` values shown are the defaults; the `[terminal]`
+ones are examples, with each default in its comment. The actions a keymap
+row can name:
 
 | Context | Actions |
 |---|---|
@@ -160,9 +162,9 @@ children = [
   they are shares of its part, not of the window. Children without a size
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
-  shell = ... }`, each also taking `link`, `name` and `attached-to`. Every
-  field is optional. `dir` defaults to the home directory, and `shell` to
-  the configured one.
+  shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`
+  and `send`. Every field is optional. `dir` defaults to the home directory,
+  and `shell` to the configured one.
 - `link` names a [link](#linked-panes): the panes given the same name are
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
@@ -175,10 +177,12 @@ children = [
   one of those focused last instead of to all (`send = "all"`, the default).
 
 A layout is checked strictly: an unknown key, a node or tab that is two
-things at once, percentages adding up to more than 100%, a `link` name on
-one pane alone, two panes with one `name`, an `attached-to` or `sends-to`
-naming no other pane, or an unknown version stops termfiles with an error
-that says where the mistake is. So does naming a layout that does not exist.
+things at once, percentages adding up to more than 100%, a `shell` on a file
+pane, an empty `link`, `name` or name in a list, a `link` name on one pane
+alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
+other pane, a `send` with no `sends-to`, or an unknown version stops
+termfiles with an error that says where the mistake is. So does naming a
+layout that does not exist.
 
 A single-pane layout needs no split:
 
@@ -288,16 +292,17 @@ termfiles writes those files under `$XDG_RUNTIME_DIR/termfiles/shells/` when
 it first starts each shell. A terminal runs nushell unless `[terminal] shell`
 or the layout names another, whatever `$SHELL` says. The shell then moves at
 once while it is at its prompt — whatever is typed on the line stays — and,
-while a program runs, as soon as the prompt is back. Any other shell still
-is followed by the panes linked with it, but does not follow them.
-
+while a program runs, as soon as the prompt is back. Any other shell is still
+followed by the panes linked with it, or that it sends to, but does not
+follow other panes.
 
 The script is a small protocol any shell could implement, over
 [`termfiles msg`](#messages). termfiles starts the shell with `TERMFILES_BIN`
 (its executable), `TERMFILES_TO` (its pid) and `TERMFILES_TERMINAL` (the
 terminal's id). The shell sends `shell-ready <terminal>` once, to say it takes
-part. When a pane linked with it moves, termfiles keeps the directory and, as
-soon as the shell's line editor is reading keys, sends F17; the shell binds
+part. When a pane linked with it, or [sending](#sending-moves) to it, moves,
+termfiles keeps the directory and, as soon as the shell's line editor is
+reading keys, sends F17; the shell binds
 F17 to `take-cd <terminal>`, which replies with the directory, and changes
 there. A move is never written to disk.
 
@@ -367,8 +372,9 @@ termfiles msg info                           # its pid, layout and app id
 termfiles msg list                           # every termfiles running
 ```
 
-A terminal's shell also sends `shell-ready` and `take-cd`, for
-[Linked panes](#linked-panes); they are not meant to be sent by hand.
+A terminal's shell also sends `shell-ready` and `take-cd`, to follow other
+panes ([Linked panes](#linked-panes), [Sending moves](#sending-moves)); they
+are not meant to be sent by hand.
 
 With one termfiles running, that is the one a message goes to. With more,
 say which with `--to` (`-t`): a layout's name (`--to dropdown`), or a pid
@@ -453,9 +459,9 @@ message is one line of JSON, a list of strings (`["action",
 - **Panes already open cannot be linked**: a link grows only by opening a
   pane from one of its members. Nor can a pane leave its link except by
   closing.
-- **Only nushell, bash, zsh and fish follow their link.** Another shell would
-  need a script like those in `shell/` implementing the protocol in
-  [Linked panes](#linked-panes).
+- **Only nushell, bash, zsh and fish follow other panes**, by a link or a
+  send. Another shell would need a script like those in `shell/`
+  implementing the protocol in [Linked panes](#linked-panes).
 - **bash's prompt shows the old directory** after a move, until the next
   prompt: bash does not redraw it after a bound command. The shell has moved.
 - **A zsh prompt built in `precmd`** (`vcs_info`, powerlevel10k) shows the
@@ -560,8 +566,9 @@ the limit may be gone, and the workaround with it.
 - **A window cannot be hidden and shown again** (see Layouts above).
 - **The test scheduler rejects wake-ups from other threads.** A real shell's
   output arrives on the pty's reader thread, so the workspace tests run a
-  silent `cat` instead; a shell's output is covered only by
-  `termfiles-terminal`'s own tests.
+  silent `cat` instead. Real shells are covered without gpui's scheduler:
+  `termfiles-terminal`'s own tests, and the shell scripts' tests in
+  `crates/termfiles/src/shells.rs`, which drive the terminal pane directly.
 
 **libghostty-vt 0.2.2**
 
