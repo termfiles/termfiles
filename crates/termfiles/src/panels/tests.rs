@@ -1572,6 +1572,7 @@ mod settings {
                     action: Cow::Borrowed("terminal::SelectAll"),
                     context: Cow::Borrowed("Terminal"),
                     args: None,
+                    steps: Vec::new(),
                 }],
                 ..Settings::default()
             },
@@ -3743,6 +3744,7 @@ mod kept_groups {
                 action: Cow::Borrowed("workspace::NewTerminalIn"),
                 context: Cow::Borrowed("Workspace"),
                 args: Some(toml::from_str("group = \"side\"").unwrap()),
+                steps: Vec::new(),
             };
             crate::keymap::install(&[row], cx).expect("the row loads");
         });
@@ -3940,15 +3942,18 @@ mod hidden_groups {
         assert!(has_focus(&terminal, cx), "into the group shown");
     }
 
-    /// A pane opened in a hidden group brings the group back.
+    /// A pane opened in a hidden group is hidden with it: the group stays
+    /// hidden until its key shows it, the new pane with it.
     #[gpui::test]
-    fn opening_a_pane_in_a_hidden_group_shows_it(cx: &mut TestAppContext) {
+    fn a_pane_opened_in_a_hidden_group_stays_hidden(cx: &mut TestAppContext) {
         let (workspace, cx) = workspace(cx, SIDE);
         toggle(cx);
         cx.dispatch_action(NewTerminalIn {
             group: "side".into(),
         });
         cx.run_until_parked();
+        assert_eq!(drawn(&workspace, cx).len(), 1, "still hidden");
+        toggle(cx);
         assert_eq!(drawn(&workspace, cx).len(), 2);
     }
 
@@ -4065,9 +4070,9 @@ mod hidden_groups {
     }
 
     /// Its last tab closed, the group hides, the keyboard going back to the
-    /// file pane; a tab opened in it shows it again.
+    /// file pane; a tab opened in it stays hidden until the key shows it.
     #[gpui::test]
-    fn an_emptied_group_hides_and_a_tab_shows_it(cx: &mut TestAppContext) {
+    fn an_emptied_group_hides(cx: &mut TestAppContext) {
         let (workspace, cx) = workspace(cx, HIDE_EMPTY);
         let files = focus_of(&workspace, 0, cx);
         let terminal = focus_of(&workspace, 1, cx);
@@ -4086,14 +4091,18 @@ mod hidden_groups {
             group: "side".into(),
         });
         cx.run_until_parked();
-        assert!(!hidden_now(&workspace, cx));
+        assert!(hidden_now(&workspace, cx));
+        assert!(
+            has_focus(&files, cx),
+            "the keyboard is not given to a hidden pane"
+        );
+        toggle(cx);
         assert_eq!(drawn(&workspace, cx).len(), 2);
     }
 
-    /// One that starts empty starts hidden, and is saved with `hide-empty`
-    /// but not `hidden`: it would start hidden anyway.
+    /// One that starts empty starts hidden, and is saved so.
     #[gpui::test]
-    fn an_empty_group_starts_hidden_and_is_not_saved_hidden(cx: &mut TestAppContext) {
+    fn an_empty_group_starts_hidden(cx: &mut TestAppContext) {
         let text = HIDE_EMPTY.replace(
             r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
             "tabs = []",
@@ -4109,25 +4118,34 @@ mod hidden_groups {
         let layout::Node::Tabs(group) = &children[1].1 else {
             panic!("a group");
         };
-        assert!(group.hide_empty && group.keep && !group.hidden);
+        assert!(group.hide_empty && group.keep && group.hidden);
     }
 
-    /// Shown by its key while empty, it stays shown through other changes.
+    /// While it is empty, its key does not show it: there is nothing in it
+    /// to show. Once a tab is in it, the key hides and shows it as before.
     #[gpui::test]
-    fn a_group_shown_by_its_key_stays_shown(cx: &mut TestAppContext) {
+    fn an_empty_group_stays_hidden_through_its_key(cx: &mut TestAppContext) {
         let text = HIDE_EMPTY.replace(
             r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
             "tabs = []",
         );
         let (workspace, cx) = workspace(cx, &text);
         toggle(cx);
-        assert!(!hidden_now(&workspace, cx));
-        cx.dispatch_action(crate::actions::workspace::NewFiles);
+        assert!(hidden_now(&workspace, cx), "still hidden");
+        assert_eq!(drawn(&workspace, cx).len(), 1);
+
+        cx.dispatch_action(NewTerminalIn {
+            group: "side".into(),
+        });
         cx.run_until_parked();
         assert!(
-            !hidden_now(&workspace, cx),
-            "a layout change elsewhere does not hide it"
+            hidden_now(&workspace, cx),
+            "a tab opened in it does not show it"
         );
+        toggle(cx);
+        assert!(!hidden_now(&workspace, cx), "with a tab, the key shows it");
+        toggle(cx);
+        assert!(hidden_now(&workspace, cx), "and hides it");
     }
 
     /// Hidden by its key with a tab in it, it stays hidden through changes.
@@ -4207,6 +4225,11 @@ mod hidden_groups {
         cx.run_until_parked();
         assert_eq!(
             side_keys(&workspace, cx),
+            (Some("1".into()), vec!["side-hidden"])
+        );
+        toggle(cx);
+        assert_eq!(
+            side_keys(&workspace, cx),
             (Some("1".into()), vec!["side-shown"])
         );
     }
@@ -4230,7 +4253,8 @@ mod hidden_groups {
     }
 
     /// One key, two rows on conditions: while "side" is empty it opens a
-    /// terminal there, and once it has one it hides and shows the group.
+    /// terminal there and shows it, as steps, and once it has one it hides
+    /// and shows the group.
     #[gpui::test]
     fn a_binding_holds_only_where_its_condition_does(cx: &mut TestAppContext) {
         let text = HIDE_EMPTY.replace(
@@ -4239,20 +4263,32 @@ mod hidden_groups {
         );
         let (workspace, cx) = workspace(cx, &text);
         cx.update(|_window, cx| {
-            let row = |action: &'static str, context: &'static str| crate::keymap::Binding {
-                keys: "ctrl-alt-t".into(),
+            let group = || Some(toml::from_str("group = \"side\"").unwrap());
+            let step = |action: &str| crate::keymap::StepRow {
                 action: action.into(),
-                context: context.into(),
-                args: Some(toml::from_str("group = \"side\"").unwrap()),
+                args: group(),
+                context: None,
             };
-            crate::keymap::install(
-                &[
-                    row("workspace::NewTerminalIn", "Workspace && side.empty"),
-                    row("workspace::ToggleGroup", "Workspace && !side.empty"),
-                ],
-                cx,
-            )
-            .expect("the rows load");
+            let rows = [
+                crate::keymap::Binding {
+                    keys: "ctrl-alt-t".into(),
+                    action: "".into(),
+                    context: "Workspace && side.empty".into(),
+                    args: None,
+                    steps: vec![
+                        step("workspace::NewTerminalIn"),
+                        step("workspace::ToggleGroup"),
+                    ],
+                },
+                crate::keymap::Binding {
+                    keys: "ctrl-alt-t".into(),
+                    action: "workspace::ToggleGroup".into(),
+                    context: "Workspace && !side.empty".into(),
+                    args: group(),
+                    steps: Vec::new(),
+                },
+            ];
+            crate::keymap::install(&rows, cx).expect("the rows load");
         });
         let files = focus_of(&workspace, 0, cx);
         focus(&files, cx);
@@ -4264,7 +4300,7 @@ mod hidden_groups {
             Some("1"),
             "a terminal opened"
         );
-        assert!(!hidden_now(&workspace, cx));
+        assert!(!hidden_now(&workspace, cx), "and the group shown");
 
         cx.simulate_keystrokes("ctrl-alt-t");
         cx.run_until_parked();
@@ -4278,5 +4314,56 @@ mod hidden_groups {
         cx.simulate_keystrokes("ctrl-alt-t");
         cx.run_until_parked();
         assert!(!hidden_now(&workspace, cx), "and shows it");
+    }
+
+    /// A step's condition is asked just before it runs, after the steps
+    /// before it have acted: a step showing the group only while it is
+    /// hidden shows it when the group was hidden, and leaves it when not.
+    #[gpui::test]
+    fn a_step_runs_on_its_condition_as_it_is_then(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, SIDE);
+        cx.update(|_window, cx| {
+            let group = || Some(toml::from_str("group = \"side\"").unwrap());
+            let row = crate::keymap::Binding {
+                keys: "ctrl-alt-t".into(),
+                action: "".into(),
+                context: "Workspace".into(),
+                args: None,
+                steps: vec![
+                    crate::keymap::StepRow {
+                        action: "workspace::NewTerminalIn".into(),
+                        args: group(),
+                        context: None,
+                    },
+                    crate::keymap::StepRow {
+                        action: "workspace::ToggleGroup".into(),
+                        args: group(),
+                        context: Some("Workspace && side.hidden".into()),
+                    },
+                ],
+            };
+            crate::keymap::install(&[row], cx).expect("the row loads");
+        });
+        let files = focus_of(&workspace, 0, cx);
+        focus(&files, cx);
+
+        cx.simulate_keystrokes("ctrl-alt-t");
+        cx.run_until_parked();
+        assert_eq!(side_keys(&workspace, cx).0.as_deref(), Some("2"));
+        assert!(!hidden_now(&workspace, cx), "shown, it stays shown");
+
+        toggle(cx);
+        cx.update(|window, cx| {
+            window.activate_window();
+            files.focus(window, cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-alt-t");
+        cx.run_until_parked();
+        assert_eq!(side_keys(&workspace, cx).0.as_deref(), Some("3"));
+        assert!(
+            !hidden_now(&workspace, cx),
+            "hidden, the second step shows it"
+        );
     }
 }

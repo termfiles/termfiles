@@ -9,7 +9,7 @@
 
 /// Actions on the whole window, bound in the `Workspace` context.
 pub mod workspace {
-    use gpui::{Action, EntityId, SharedString, actions};
+    use gpui::{Action, EntityId, KeyBindingContextPredicate, SharedString, actions};
 
     actions!(
         workspace,
@@ -94,6 +94,36 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct ToggleGroup {
         pub group: SharedString,
+    }
+
+    /// Run several actions one after another, each only if its condition
+    /// holds just before it runs: what a keymap row with `actions = [...]`
+    /// binds its key to (see `crate::keymap`). Run by the workspace; see
+    /// `Workspace::run_steps`.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct RunSteps(pub Vec<Step>);
+
+    /// One step of [`RunSteps`]: an action, and the condition it runs on, if
+    /// it has one.
+    pub struct Step {
+        pub action: Box<dyn Action>,
+        pub context: Option<KeyBindingContextPredicate>,
+    }
+
+    impl Clone for Step {
+        fn clone(&self) -> Self {
+            Self {
+                action: self.action.boxed_clone(),
+                context: self.context.clone(),
+            }
+        }
+    }
+
+    impl PartialEq for Step {
+        fn eq(&self, other: &Self) -> bool {
+            self.action.partial_eq(other.action.as_ref()) && self.context == other.context
+        }
     }
 
     /// Open a file pane as a tab in the group named `group`; see

@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use termfiles_files::{expand_user_path, home_dir};
 
-use crate::keymap::Binding;
+use crate::keymap::{Binding, StepRow};
 use crate::settings;
 
 /// The one format version this build reads.
@@ -312,13 +312,68 @@ enum RawLength {
 }
 
 /// A `[[keymap]]` row, as written: the config file's rows, checked strictly.
+/// It runs one `action`, or `actions` one after another.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawBinding {
     keys: String,
-    action: String,
+    action: Option<String>,
+    actions: Option<Vec<RawStep>>,
     context: String,
     args: Option<toml::Table>,
+}
+
+/// One of a row's `actions`.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawStep {
+    action: String,
+    args: Option<toml::Table>,
+    context: Option<String>,
+}
+
+/// A row as a [`Binding`]: one action, or steps, never both, and `args`
+/// only beside the one action they are for.
+fn binding(row: RawBinding, at: &str) -> Result<Binding, String> {
+    let (action, steps) = match (row.action, row.actions) {
+        (Some(action), None) => (action, Vec::new()),
+        (None, Some(steps)) if steps.is_empty() => {
+            return Err(format!("`{at}.actions` is empty"));
+        }
+        (None, Some(_)) if row.args.is_some() => {
+            return Err(format!(
+                "`{at}.args`: a row of `actions` gives each its own `args`"
+            ));
+        }
+        (None, Some(steps)) => {
+            let steps = steps
+                .into_iter()
+                .map(|step| StepRow {
+                    action: step.action,
+                    args: step.args,
+                    context: step.context,
+                })
+                .collect();
+            (String::new(), steps)
+        }
+        (None, None) => {
+            return Err(format!(
+                "`{at}` runs nothing: give it `action` or `actions`"
+            ));
+        }
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "`{at}` has both `action` and `actions`: a row runs one or the other"
+            ));
+        }
+    };
+    Ok(Binding {
+        keys: row.keys.into(),
+        action: action.into(),
+        context: row.context.into(),
+        args: row.args,
+        steps,
+    })
 }
 
 #[derive(Deserialize)]
@@ -400,13 +455,9 @@ impl Layout {
         let keymap = raw
             .keymap
             .into_iter()
-            .map(|row| Binding {
-                keys: row.keys.into(),
-                action: row.action.into(),
-                context: row.context.into(),
-                args: row.args,
-            })
-            .collect();
+            .enumerate()
+            .map(|(ix, row)| binding(row, &format!("keymap[{ix}]")))
+            .collect::<Result<_, _>>()?;
         Ok(Layout {
             app_id,
             width,
@@ -1204,6 +1255,44 @@ mod tests {
         )
         .expect_err("an unknown key in a row");
         assert!(err.contains("when"), "{err}");
+    }
+
+    /// A row can run `actions`, each with its own `args` and `context`, in
+    /// place of one `action`; it cannot have both, nor `args` of its own.
+    #[test]
+    fn a_keymap_row_can_run_steps() {
+        let row = |fields: &str| {
+            format!(
+                "version = 1\n[[keymap]]\nkeys = \"ctrl-alt-t\"\ncontext = \"Workspace\"\n{fields}\n[root]\ntabs = [{{ files = {{}} }}]"
+            )
+        };
+        let layout = parse(&row(r#"actions = [
+              { action = "workspace::NewTerminalIn", args = { group = "side" } },
+              { action = "workspace::ToggleGroup", args = { group = "side" }, context = "Workspace && side.hidden" },
+            ]"#));
+        let steps = &layout.keymap[0].steps;
+        assert_eq!(steps.len(), 2);
+        assert_eq!(steps[0].action, "workspace::NewTerminalIn");
+        assert_eq!(steps[0].context, None);
+        assert_eq!(
+            steps[1].context.as_deref(),
+            Some("Workspace && side.hidden")
+        );
+
+        let refused = |fields: &str, wanted: &str| {
+            let err = Layout::parse(&row(fields)).expect_err("refused");
+            assert!(err.contains(wanted), "{err}");
+        };
+        refused(
+            "action = \"workspace::NewTerminal\"\nactions = [{ action = \"workspace::NewFiles\" }]",
+            "`keymap[0]` has both `action` and `actions`",
+        );
+        refused("actions = []", "`keymap[0].actions` is empty");
+        refused(
+            "actions = [{ action = \"workspace::NewFiles\" }]\nargs = { group = \"a\" }",
+            "`keymap[0].args`: a row of `actions` gives each its own `args`",
+        );
+        refused("", "`keymap[0]` runs nothing");
     }
 
     #[test]

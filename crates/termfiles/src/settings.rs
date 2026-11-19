@@ -37,7 +37,7 @@ use gpui::{App, Global};
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
-use crate::keymap::Binding;
+use crate::keymap::{Binding, StepRow};
 
 /// Everything the config file can set.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -380,33 +380,75 @@ impl<'a, 'p> Reader<'a, 'p> {
         };
         let mut bindings = Vec::new();
         for (ix, row) in rows.iter().enumerate() {
-            let field = |name: &str| row.get(name).and_then(Value::as_str).map(str::to_owned);
-            match (row.as_table(), field("keys"), field("action"), field("context")) {
-                (Some(table), Some(keys), Some(action), Some(context)) => {
-                    let extra: Vec<&String> = table
-                        .keys()
-                        .filter(|name| !matches!(name.as_str(), "keys" | "action" | "context" | "args"))
-                        .collect();
-                    if !extra.is_empty() {
-                        self.problems.push(format!(
-                            "keymap row {}: unknown keys ignored: {extra:?}",
-                            ix + 1
-                        ));
-                    }
-                    bindings.push(Binding {
-                        keys: Cow::Owned(keys),
-                        action: Cow::Owned(action),
-                        context: Cow::Owned(context),
-                        args: table.get("args").and_then(Value::as_table).cloned(),
-                    });
-                }
-                _ => self.problems.push(format!(
-                    "keymap row {} is ignored: it needs `keys`, `action` and `context`, each a string",
-                    ix + 1
-                )),
+            match self.keymap_row(row) {
+                Ok(binding) => bindings.push(binding),
+                Err(why) => self
+                    .problems
+                    .push(format!("keymap row {} is ignored: {why}", ix + 1)),
             }
         }
         bindings
+    }
+
+    /// One `[[keymap]]` row: `keys` and `context`, and one `action` (with its
+    /// `args`) or `actions`, each a table of `action`, `args` and `context`.
+    /// Keys it does not know are noted and left out; a row without what it
+    /// needs is refused, saying why.
+    fn keymap_row(&mut self, row: &Value) -> Result<Binding, String> {
+        let table = row.as_table().ok_or("a row has to be a table")?;
+        let text = |name: &str| table.get(name).and_then(Value::as_str).map(str::to_owned);
+        let needs = "it needs `keys` and `context`, each a string, and `action` or `actions`";
+        let (Some(keys), Some(context)) = (text("keys"), text("context")) else {
+            return Err(needs.into());
+        };
+        let extra: Vec<&String> = table
+            .keys()
+            .filter(|name| {
+                !matches!(
+                    name.as_str(),
+                    "keys" | "action" | "actions" | "context" | "args"
+                )
+            })
+            .collect();
+        if !extra.is_empty() {
+            self.problems.push(format!(
+                "keymap row `{keys}`: unknown keys ignored: {extra:?}"
+            ));
+        }
+        let args = table.get("args").and_then(Value::as_table).cloned();
+        let (action, steps) = match (text("action"), table.get("actions")) {
+            (Some(action), None) => (action, Vec::new()),
+            (None, Some(steps)) => {
+                let steps = steps.as_array().ok_or("`actions` has to be a list")?;
+                if steps.is_empty() {
+                    return Err("`actions` is empty".into());
+                }
+                let steps = steps
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, step)| {
+                        let field =
+                            |name: &str| step.get(name).and_then(Value::as_str).map(str::to_owned);
+                        Ok(StepRow {
+                            action: field("action").ok_or_else(|| {
+                                format!("`actions[{ix}]` needs an `action`, a string")
+                            })?,
+                            args: step.get("args").and_then(Value::as_table).cloned(),
+                            context: field("context"),
+                        })
+                    })
+                    .collect::<Result<_, String>>()?;
+                (String::new(), steps)
+            }
+            _ => return Err(needs.into()),
+        };
+        Ok(Binding {
+            keys: Cow::Owned(keys),
+            action: Cow::Owned(action),
+            context: Cow::Owned(context),
+            args,
+            steps,
+        })
     }
 
     /// Report the keys nothing asked for: most likely typos.

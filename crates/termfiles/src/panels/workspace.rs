@@ -1,6 +1,7 @@
 //! The window's contents: the dock, the panels floating over it, the command
 //! palette, and the messages `termfiles msg` sends.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -23,7 +24,7 @@ use crate::actions::context;
 use crate::actions::workspace::{
     AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab, NewTerminal,
     NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
-    SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane, ToggleGroup,
+    RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane, Step, ToggleGroup,
 };
 use crate::layout;
 use crate::palette::{Chosen, Palette};
@@ -183,17 +184,9 @@ pub(super) struct GroupInfo {
     pub(super) keep: bool,
     /// Not shown now. See [`Workspace::set_group_hidden`].
     pub(super) hidden: bool,
-    /// Hidden whenever it holds only its [`EmptyPanel`], and shown again
-    /// when a tab arrives. See [`Workspace::tidy_kept`].
+    /// Hidden whenever it holds only its [`EmptyPanel`]. See
+    /// [`Workspace::hide_empty_groups`].
     pub(super) hide_empty: bool,
-    /// Hidden because it was empty, not by a key: a tab arriving shows it,
-    /// and it is not saved hidden, since it would start empty and so hidden
-    /// anyway.
-    pub(super) auto_hidden: bool,
-    /// Whether it had a tab when last looked at, so it hides when it
-    /// becomes empty, not whenever it is: a group a key showed empty stays
-    /// shown. True at the start, so one that starts empty starts hidden.
-    pub(super) had_tabs: bool,
 }
 
 /// A group as a layout asks for it, before the dock has numbered it.
@@ -220,8 +213,6 @@ fn group_infos(dock: &DockArea, groups: &[(EntityId, PlannedGroup)]) -> Vec<Grou
                 keep: planned.keep,
                 hidden: planned.hidden,
                 hide_empty: planned.hide_empty,
-                auto_hidden: false,
-                had_tabs: true,
             })
         })
         .collect()
@@ -302,7 +293,7 @@ impl Workspace {
             workspace.set_group_hidden(node, true, window, cx);
         }
         // A group that hides when empty and starts empty starts hidden.
-        workspace.hide_or_show_empty(window, cx);
+        workspace.hide_empty_groups(window, cx);
         workspace
     }
 
@@ -1024,55 +1015,27 @@ impl Workspace {
                     .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
             }
         }
-        self.hide_or_show_empty(window, cx);
+        self.hide_empty_groups(window, cx);
     }
 
-    /// A group that hides when empty (`hide-empty`) is hidden when it comes
-    /// to hold nothing but its empty panel, and shown again once a tab is in
-    /// it, if it was hidden for being empty: one hidden by a key stays
-    /// hidden, and one a key showed while empty stays shown.
+    /// A group that hides when empty (`hide-empty`) is hidden while it holds
+    /// nothing but its empty panel. Nothing shows it again by itself: a tab
+    /// opened in it stays hidden with it, until a key shows the group; and a
+    /// key does not show it while it is empty (see [`Self::toggle_group`]).
     ///
     /// A tab still on its way out of a drop counts as being there, so the
     /// group is hidden only once it has gone; hiding it sooner would hide the
     /// tab with it.
-    fn hide_or_show_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Whether each such group holds only its empty panel, or `None` for
-        // one the dock no longer has.
-        let empty: Vec<(NodeId, Option<bool>)> = self
+    fn hide_empty_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let empty: Vec<NodeId> = self
             .groups
             .iter()
-            .filter(|group| group.hide_empty)
-            .map(|group| {
-                let empty = self.group_contents(group.node, cx).map(|panels| {
-                    !panels.is_empty() && panels.iter().all(|panel| self.is_empty_panel(*panel, cx))
-                });
-                (group.node, empty)
-            })
+            .filter(|group| group.hide_empty && !group.hidden)
+            .filter(|group| self.holds_only_empty(group.node, cx))
+            .map(|group| group.node)
             .collect();
-        let mut hide = Vec::new();
-        let mut show = Vec::new();
-        for (node, empty) in empty {
-            let (Some(empty), Some(group)) = (
-                empty,
-                self.groups.iter_mut().find(|group| group.node == node),
-            ) else {
-                continue;
-            };
-            if empty && group.had_tabs && !group.hidden {
-                hide.push(node);
-            } else if !empty && group.auto_hidden {
-                show.push(node);
-            }
-            group.had_tabs = !empty;
-        }
-        for node in hide {
+        for node in empty {
             self.set_group_hidden(node, true, window, cx);
-            if let Some(group) = self.groups.iter_mut().find(|group| group.node == node) {
-                group.auto_hidden = true;
-            }
-        }
-        for node in show {
-            self.set_group_hidden(node, false, window, cx);
         }
     }
 
@@ -1107,9 +1070,6 @@ impl Workspace {
         }
         if let Some(group) = self.groups.iter_mut().find(|group| group.node == node) {
             group.hidden = hidden;
-            // Whoever calls this hides or shows it on purpose; the one case
-            // of hiding it for being empty marks it so afterwards.
-            group.auto_hidden = false;
         }
         self.dock.update(cx, |_, cx| cx.notify());
 
@@ -1152,7 +1112,60 @@ impl Workspace {
             log::warn!("no tab group is named {name:?}");
             return;
         };
+        // A group that hides when empty is not shown while it is: there is
+        // nothing in it to show. A tab opened in it shows it.
+        if group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx) {
+            return;
+        }
         self.set_group_hidden(group.node, !group.hidden, window, cx);
+    }
+
+    /// Whether the group `node` holds nothing but its empty panel.
+    fn holds_only_empty(&self, node: NodeId, cx: &App) -> bool {
+        self.group_contents(node, cx).is_some_and(|panels| {
+            !panels.is_empty() && panels.iter().all(|panel| self.is_empty_panel(*panel, cx))
+        })
+    }
+
+    /// Run `steps` in order, each from where the keyboard is, as its key
+    /// would, if its condition holds just before it runs.
+    ///
+    /// A step's action is dispatched for after this one is done, and the
+    /// rest are run after that, so each condition is asked once the steps
+    /// before it have acted. The window's context is gpui's last drawn one,
+    /// which a step may have changed since; so its `Workspace` part is made
+    /// anew, from the groups as they are now (see [`Self::key_context`]).
+    fn run_steps(
+        &mut self,
+        mut steps: VecDeque<Step>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(step) = steps.pop_front() else {
+            return;
+        };
+        let holds = step.context.as_ref().is_none_or(|condition| {
+            let mut contexts = window.context_stack();
+            let now = self.key_context(cx);
+            match contexts
+                .iter()
+                .position(|context| context.contains(context::WORKSPACE))
+            {
+                Some(ix) => contexts[ix] = now,
+                None => contexts.insert(0, now),
+            }
+            // As a binding matches: at any depth, the context there being
+            // the innermost.
+            (0..contexts.len()).any(|depth| condition.eval(&contexts[..=depth]))
+        });
+        if holds {
+            window.dispatch_action(step.action, cx);
+        }
+        if !steps.is_empty() {
+            cx.defer_in(window, move |workspace, window, cx| {
+                workspace.run_steps(steps, window, cx);
+            });
+        }
     }
 
     /// The group named `name`, while the dock still has it.
@@ -1165,7 +1178,10 @@ impl Workspace {
     }
 
     /// Open a terminal, or a file pane, as a tab in the group named `name`,
-    /// and give it the keyboard. A name no group has does nothing, and says
+    /// and give it the keyboard. In a hidden group the pane is hidden with
+    /// it, and the keyboard stays where it is: opening a pane there does not
+    /// show the group, which a key can do as a next step (`actions`, with
+    /// `workspace::ToggleGroup`). A name no group has does nothing, and says
     /// so in the log.
     fn open_in_group(
         &mut self,
@@ -1179,11 +1195,6 @@ impl Workspace {
             return;
         };
         let node = group.node;
-        // A pane opened in a hidden group is meant to be seen: the group
-        // comes back first.
-        if group.hidden {
-            self.set_group_hidden(node, false, window, cx);
-        }
         let dir = self.new_panel_dir(cx);
         let (handle, focus) = if terminal {
             let terminal = Self::spawn_terminal(&dir, None, window, cx);
@@ -1194,6 +1205,8 @@ impl Workspace {
             let focus = files.read(cx).focus.clone();
             (panel_handle(files), focus)
         };
+        // The dock draws a group while any pane in it is visible.
+        set_pane_hidden(handle.view(), group.hidden, cx);
         let landing = DropLanding {
             node,
             placement: None,
@@ -1201,7 +1214,9 @@ impl Workspace {
         self.dock.update(cx, |dock, cx| {
             insert_panel(dock, handle, Some(landing), window, cx);
         });
-        focus.focus(window, cx);
+        if !group.hidden {
+            focus.focus(window, cx);
+        }
     }
 
     /// Close one panel, docked or floating.
@@ -1902,6 +1917,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, action: &ToggleGroup, window, cx| {
                 workspace.toggle_group(&action.group, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, action: &RunSteps, window, cx| {
+                workspace.run_steps(action.0.iter().cloned().collect(), window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
                 workspace.split(action.0, window, cx);

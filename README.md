@@ -120,10 +120,10 @@ goes to the program.
 
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
 file pane as a tab in the tab group a layout named, given by the row's
-`args`, even one [kept](#kept-groups) with no tabs left or
-[hidden](#hidden-groups), which they show again. `workspace::ToggleGroup`
-hides that group, or shows it if it is hidden:
-`args`, even one [kept](#kept-groups) with no tabs left:
+`args`, even one [kept](#kept-groups) with no tabs left. In a
+[hidden](#hidden-groups) group the new pane is hidden with it, and the
+keyboard stays where it is: nothing shows a group but a key that says so.
+`workspace::ToggleGroup` hides that group, or shows it if it is hidden:
 
 ```toml
 [[keymap]]
@@ -158,11 +158,13 @@ They are in the `Workspace` context, so a condition joins them to
 empty). One key can then mean different things, a row for each:
 
 ```toml
-[[keymap]]   # while side is empty, open a terminal in it
+[[keymap]]   # while side is empty, open a terminal in it and show it
 keys = "ctrl-alt-t"
-action = "workspace::NewTerminalIn"
 context = "Workspace && side.empty"
-args = { group = "side" }
+actions = [
+  { action = "workspace::NewTerminalIn", args = { group = "side" } },
+  { action = "workspace::ToggleGroup", args = { group = "side" } },
+]
 
 [[keymap]]   # once it has one, hide and show it
 keys = "ctrl-alt-t"
@@ -178,6 +180,29 @@ The `.` is termfiles' own: gpui takes only letters, digits, `_` and `-` in
 a name, so a row's condition has each `.` turned into `-` before gpui reads
 it, and the window's context holds `side-empty` and the rest. A group name
 cannot have a `-` of its own, so a condition can only mean one thing.
+
+### Steps
+
+A row can run several actions one after another: `actions`, a list of
+`{ action, args, context }` in place of the row's own `action` and `args`.
+Each step's `context` is a condition like a row's, asked just before that
+step runs, after the steps before it have acted; a step without one always
+runs, and one whose condition does not hold is passed over. A row has
+`action` or `actions`, not both.
+
+```toml
+[[keymap]]   # a terminal in side, showing side if it is hidden
+keys = "ctrl-alt-t"
+context = "Workspace"
+actions = [
+  { action = "workspace::NewTerminalIn", args = { group = "side" } },
+  { action = "workspace::ToggleGroup", args = { group = "side" }, context = "Workspace && side.hidden" },
+]
+```
+
+Each step is sent from where the keyboard is when it runs, as its own key
+would be; a step that moves the keyboard moves where the next one is sent
+from.
 
 ## Layouts
 
@@ -308,18 +333,20 @@ args = { group = "side" }
 
 The keyboard follows. Hiding the group that has it hands it back to the
 pane that had it before it went into the group; showing a group gives it
-to the tab the group shows, since a group is shown to be used. Opening a
-pane in a hidden group (`workspace::NewTerminalIn`) shows the group too.
+to the tab the group shows, since a group is shown to be used. A pane
+opened in a hidden group (`workspace::NewTerminalIn`) is hidden with it, and
+the group stays hidden until its key shows it; a row of [steps](#steps) can
+open a pane and show the group at one key.
 A window whose every group is hidden stays open.
 
 A kept group with `hide-empty = true` hides itself when its last tab
-goes, and shows itself again when a tab arrives, so a place for a pane
-takes no room while it is empty. It needs a `name`, since the way a tab
-arrives in a hidden group is a key bound to `workspace::NewTerminalIn` or
-`workspace::NewFilesIn`. It hides when it becomes empty, and starts hidden
-if it starts empty; a key still overrules it: shown by its key while empty,
-it stays shown, and hidden by its key, it stays hidden when a tab arrives
-some other way.
+goes, so a place for a pane takes no room while it is empty, and starts
+hidden if it starts empty. Nothing shows it again by itself: a tab opened
+in it stays hidden with it, until its key shows the group, which
+`workspace::ToggleGroup` does not do while the group is empty, there being
+nothing in it to show. It needs a `name`, since a key bound to
+`workspace::NewTerminalIn` or `workspace::NewFilesIn` is how a tab gets
+into a hidden group.
 
 ```toml
 { size = "30%", name = "side", keep = true, hide-empty = true, tabs = [] }
@@ -357,9 +384,7 @@ that others are attached to gets a `name`, numbered the same way, and each
 pane its `attached-to`; an attachment to a floating pane is left out. Sends
 are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
-saved as `tabs = []`. A hidden group is saved `hidden = true`, unless it
-is hidden only for being empty (`hide-empty`): it starts empty, and so
-hidden, anyway.
+saved as `tabs = []`. A hidden group is saved `hidden = true`.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.

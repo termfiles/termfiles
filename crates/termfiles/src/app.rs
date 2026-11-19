@@ -62,7 +62,10 @@ pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut Ap
         for error in errors {
             eprintln!(
                 "termfiles: {file}: keymap `{}` → `{}` in {}: {}",
-                error.binding.keys, error.binding.action, error.binding.context, error.reason
+                error.binding.keys,
+                error.binding.runs(),
+                error.binding.context,
+                error.reason
             );
         }
         std::process::exit(1);

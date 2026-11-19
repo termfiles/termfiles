@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::actions::context;
-use crate::actions::workspace::{NewFilesIn, NewTerminalIn, ToggleGroup};
+use crate::actions::workspace::{NewFilesIn, NewTerminalIn, RunSteps, Step, ToggleGroup};
 use crate::settings::Settings;
 
 /// One keymap row: borrowed for the built-in ones, owned for a user's.
@@ -26,6 +26,7 @@ pub struct Binding {
     /// A keystroke, or a space-separated sequence: `ctrl-shift-c`, `g g`.
     pub keys: Cow<'static, str>,
     /// The action's full name, as its namespace spells it: `terminal::Copy`.
+    /// Unused when the row has `steps`.
     pub action: Cow<'static, str>,
     /// The key context it is bound in; see [`crate::actions::context`].
     pub context: Cow<'static, str>,
@@ -33,6 +34,29 @@ pub struct Binding {
     /// tab group of [`NewTerminalIn`], [`NewFilesIn`] and [`ToggleGroup`]. See
     /// [`build_action`].
     pub args: Option<toml::Table>,
+    /// The actions a row with `actions = [...]` runs in place of `action`,
+    /// one after another; empty for a row of one action.
+    pub steps: Vec<StepRow>,
+}
+
+/// One of a row's `actions`: an action and its args, as a row has them, and
+/// the condition it runs on, written as a row's `context` is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StepRow {
+    pub action: String,
+    pub args: Option<toml::Table>,
+    pub context: Option<String>,
+}
+
+impl Binding {
+    /// What the row runs, for a message: its action, or its steps' in order.
+    pub fn runs(&self) -> String {
+        if self.steps.is_empty() {
+            return self.action.to_string();
+        }
+        let steps: Vec<&str> = self.steps.iter().map(|step| step.action.as_str()).collect();
+        steps.join(", then ")
+    }
 }
 
 const fn bind(keys: &'static str, action: &'static str, context: &'static str) -> Binding {
@@ -41,6 +65,7 @@ const fn bind(keys: &'static str, action: &'static str, context: &'static str) -
         action: Cow::Borrowed(action),
         context: Cow::Borrowed(context),
         args: None,
+        steps: Vec::new(),
     }
 }
 
@@ -96,16 +121,17 @@ pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     (bindings, errors)
 }
 
-/// The action a row names. Most are built by name, through the registry;
-/// the ones that take a tab group are built here from the row's `args`,
+/// The action `name` with `args`. Most are built by name, through the
+/// registry; the ones that take a tab group are built here from the args,
 /// since gpui builds an action with arguments only from JSON it can describe,
 /// which these do not.
-fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
+fn build_action(
+    name: &str,
+    args: Option<&toml::Table>,
+    cx: &App,
+) -> Result<Box<dyn Action>, String> {
     let group = || -> Result<SharedString, String> {
-        let args = row
-            .args
-            .as_ref()
-            .ok_or_else(|| format!("`{}` needs `args = {{ group = \"...\" }}`", row.action))?;
+        let args = args.ok_or_else(|| format!("`{name}` needs `args = {{ group = \"...\" }}`"))?;
         if let Some(other) = args.keys().find(|key| *key != "group") {
             return Err(format!("unknown arg `{other}`: it takes only `group`"));
         }
@@ -115,12 +141,12 @@ fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
             .map(|group| SharedString::from(group.to_string()))
             .ok_or_else(|| "`args.group` has to be a tab group's name".to_string())
     };
-    match row.action.as_ref() {
+    match name {
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
         "workspace::ToggleGroup" => Ok(Box::new(ToggleGroup { group: group()? })),
         name => {
-            if row.args.is_some() {
+            if args.is_some() {
                 return Err(format!("`{name}` takes no args"));
             }
             cx.build_action(name, None)
@@ -129,14 +155,45 @@ fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
     }
 }
 
+/// A condition as a row writes it, for gpui. A condition names a group's
+/// state `side.empty`; gpui takes no `.` in a name, so it is given
+/// `side-empty`, which the window's context holds (see
+/// `Workspace::key_context`). A group's name has no `-`, so nothing written
+/// can be read two ways.
+pub fn condition(written: &str) -> Result<KeyBindingContextPredicate, String> {
+    KeyBindingContextPredicate::parse(&written.replace('.', "-"))
+        .map_err(|err| format!("bad context `{written}`: {err}"))
+}
+
+/// What a row runs: its action, or for a row of steps, one action running
+/// them in order (see [`RunSteps`]).
+fn row_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
+    if row.steps.is_empty() {
+        return build_action(&row.action, row.args.as_ref(), cx);
+    }
+    let steps = row
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(ix, step)| {
+            let fail = |err: String| format!("step {}: {err}", ix + 1);
+            Ok(Step {
+                action: build_action(&step.action, step.args.as_ref(), cx).map_err(fail)?,
+                context: step
+                    .context
+                    .as_deref()
+                    .map(condition)
+                    .transpose()
+                    .map_err(fail)?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(Box::new(RunSteps(steps)))
+}
+
 fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
-    let action = build_action(row, cx)?;
-    // A condition names a group's state `side.empty`; gpui takes no `.` in a
-    // name, so it is given `side-empty`, which the window's context holds
-    // (see `Workspace::key_context`). A group's name has no `-`, so nothing
-    // written can be read two ways.
-    let context = KeyBindingContextPredicate::parse(&row.context.replace('.', "-"))
-        .map_err(|err| format!("bad context: {err}"))?;
+    let action = row_action(row, cx)?;
+    let context = condition(&row.context)?;
     KeyBinding::load(
         &row.keys,
         action,
@@ -164,7 +221,7 @@ pub fn install(layout: &[Binding], cx: &mut App) -> Result<(), Vec<KeymapError>>
         log::error!(
             "keymap: `{}` → `{}` in {}: {}",
             error.binding.keys,
-            error.binding.action,
+            error.binding.runs(),
             error.binding.context,
             error.reason
         );
@@ -222,6 +279,43 @@ mod tests {
         assert!(reasons[0].contains("needs `args"), "{reasons:?}");
         assert!(reasons[1].contains("unknown arg `focus`"), "{reasons:?}");
         assert!(reasons[2].contains("takes no args"), "{reasons:?}");
+    }
+
+    /// A row of steps builds each, and names the step that is wrong.
+    #[gpui::test]
+    fn a_row_of_steps_says_which_step_is_wrong(cx: &mut TestAppContext) {
+        let step = |action: &str, context: Option<&str>| super::StepRow {
+            action: action.into(),
+            args: None,
+            context: context.map(str::to_owned),
+        };
+        let row = |steps| Binding {
+            steps,
+            ..bind("ctrl-alt-t", "", "Workspace")
+        };
+        let (bindings, errors) = cx.update(|cx| {
+            load(
+                &[
+                    row(vec![
+                        step("workspace::NewTerminal", None),
+                        step("workspace::NewFiles", Some("Workspace && side.empty")),
+                    ]),
+                    row(vec![
+                        step("workspace::NewTerminal", None),
+                        step("workspace::Nope", None),
+                    ]),
+                    row(vec![step("workspace::NewTerminal", Some("&&"))]),
+                ],
+                cx,
+            )
+        });
+        assert_eq!(bindings.len(), 1);
+        let reasons: Vec<&str> = errors.iter().map(|error| error.reason.as_str()).collect();
+        assert!(
+            reasons[0].starts_with("step 2: unknown action"),
+            "{reasons:?}"
+        );
+        assert!(reasons[1].starts_with("step 1: bad context"), "{reasons:?}");
     }
 
     /// No two built-in rows claim the same keys in the same context: the
