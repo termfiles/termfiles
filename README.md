@@ -117,6 +117,7 @@ row can name:
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
 goes to the program.
+
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
 file pane as a tab in the tab group a layout named, given by the row's
 `args`, even one [kept](#kept-groups) with no tabs left or
@@ -135,6 +136,48 @@ args = { group = "side" }
 These need a group name, so the command palette and `termfiles msg action`
 do not offer them; a keymap row is the way to reach them. A row for a group
 no layout names, or that has gone, does nothing.
+
+### Conditions
+
+A row's `context` is a condition, gpui's: names joined with `&&`, `||` and
+`!`, and `A > B` for "B inside A". A row holds only where its condition
+does; elsewhere the key goes to the next row that holds, or to the program
+in a terminal. Besides `Workspace`, `Terminal` and `Files`, the window's
+context says how each tab group a layout named is, `side` here:
+
+| In `Workspace` | Holds when |
+|---|---|
+| `side.tabs == 2` | the group has 2 tabs (`!=` too; an empty group's own tab is not counted) |
+| `side.empty` | it has no tabs |
+| `side.hidden`, `side.shown` | it is hidden, or shown |
+| `side.gone` | the dock no longer has it (an unkept group whose last tab went) |
+
+They are in the `Workspace` context, so a condition joins them to
+`Workspace` (`Workspace && side.empty`), or to a pane inside it
+(`Workspace && side.empty > Terminal`, for a terminal while `side` is
+empty). One key can then mean different things, a row for each:
+
+```toml
+[[keymap]]   # while side is empty, open a terminal in it
+keys = "ctrl-alt-t"
+action = "workspace::NewTerminalIn"
+context = "Workspace && side.empty"
+args = { group = "side" }
+
+[[keymap]]   # once it has one, hide and show it
+keys = "ctrl-alt-t"
+action = "workspace::ToggleGroup"
+context = "Workspace && !side.empty"
+args = { group = "side" }
+```
+
+A number can only be compared for being equal or not: gpui's conditions
+have no `<` or `>` on values (`>` is "inside").
+
+The `.` is termfiles' own: gpui takes only letters, digits, `_` and `-` in
+a name, so a row's condition has each `.` turned into `-` before gpui reads
+it, and the window's context holds `side-empty` and the rest. A group name
+cannot have a `-` of its own, so a condition can only mean one thing.
 
 ## Layouts
 
@@ -174,8 +217,9 @@ children = [
 ```
 
 - A node is a split (`split` and `children`) or a tab group (`tabs`). Splits
-  nest. A tab group can also have a `name`, which a key binding finds it by
-  (see [Configuration](#configuration)), and `keep = true` to
+  nest. A tab group can also have a `name` of letters, digits and `_`,
+  which a key binding finds it and tests it by (see
+  [Conditions](#conditions)), and `keep = true` to
   [keep it](#kept-groups) when its last tab goes; a kept group may start
   with `tabs = []`. A named group can start `hidden = true`, and a kept
   one can hide while it is empty with `hide-empty = true`
@@ -204,11 +248,12 @@ things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `tabs = []` in a group not kept, a
-`name`, `keep`, `hidden` or `hide-empty` on a split, `hidden` on a group
-with no `name`, `hide-empty` on a group with no `name` or not kept, two
-groups with one `name`, a `[[keymap]]` row with a key it does not know or
-missing one, or an unknown version stops termfiles with an error that says
-where the mistake is. So does naming a layout that does not exist.
+`name`, `keep`, `hidden` or `hide-empty` on a split, a group `name` that is
+not letters, digits and `_`, `hidden` on a group with no `name`,
+`hide-empty` on a group with no `name` or not kept, two groups with one
+`name`, a `[[keymap]]` row with a key it does not know or missing one, or an
+unknown version stops termfiles with an error that says where the mistake
+is. So does naming a layout that does not exist.
 
 A layout can have `[[keymap]]` rows of its own, written as the config
 file's are (see [Configuration](#configuration)). They are laid over the
@@ -699,6 +744,11 @@ the limit may be gone, and the workaround with it.
   silent `cat` instead. Real shells are covered without gpui's scheduler:
   `termfiles-terminal`'s own tests, and the shell scripts' tests in
   `crates/termfiles/src/shells.rs`, which drive the terminal pane directly.
+- **A key binding condition's names take only letters, digits, `_` and `-`**, and a
+  value can only be compared for being equal or not. termfiles writes a
+  group's state as `side.empty` and turns the `.` into `-` before gpui
+  parses the condition (`keymap::build`); a group's name has no `-`, so the
+  two cannot be confused.
 
 **libghostty-vt 0.2.2**
 

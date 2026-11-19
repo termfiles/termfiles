@@ -648,6 +648,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             sends: Default::default(),
             pane_pick: None,
             groups: Vec::new(),
+            group_names: Vec::new(),
             dragging: None,
             leaving: None,
         });
@@ -724,6 +725,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             sends: Default::default(),
             pane_pick: None,
             groups: Vec::new(),
+            group_names: Vec::new(),
             dragging: None,
             leaving: None,
         })
@@ -875,6 +877,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             sends: Default::default(),
             pane_pick: None,
             groups: Vec::new(),
+            group_names: Vec::new(),
             dragging: None,
             leaving: None,
         }
@@ -964,6 +967,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             sends: Default::default(),
             pane_pick: None,
             groups: Vec::new(),
+            group_names: Vec::new(),
             dragging: None,
             leaving: None,
         });
@@ -4167,5 +4171,112 @@ mod hidden_groups {
         });
         assert!(!moved_hidden, "the tab that moved is shown where it went");
         assert_eq!(drawn(&workspace, cx).len(), 1);
+    }
+
+    /// What the window's key context says of the group "side".
+    fn side_keys(
+        workspace: &Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> (Option<String>, Vec<&'static str>) {
+        cx.update(|_window, cx| {
+            let keys = workspace.read(cx).key_context(cx);
+            let flags = ["side-empty", "side-hidden", "side-shown", "side-gone"]
+                .into_iter()
+                .filter(|flag| keys.contains(flag))
+                .collect();
+            (keys.get("side-tabs").map(|tabs| tabs.to_string()), flags)
+        })
+    }
+
+    /// The key context follows the group: its tabs, and whether it is
+    /// empty, hidden, shown or gone.
+    #[gpui::test]
+    fn the_key_context_says_how_a_group_is(cx: &mut TestAppContext) {
+        let text = HIDE_EMPTY.replace(
+            r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+            "tabs = []",
+        );
+        let (workspace, cx) = workspace(cx, &text);
+        assert_eq!(
+            side_keys(&workspace, cx),
+            (Some("0".into()), vec!["side-empty", "side-hidden"])
+        );
+        cx.dispatch_action(NewTerminalIn {
+            group: "side".into(),
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            side_keys(&workspace, cx),
+            (Some("1".into()), vec!["side-shown"])
+        );
+    }
+
+    /// An unkept group that loses its last tab is gone, and says so.
+    #[gpui::test]
+    fn the_key_context_says_a_group_is_gone(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, SIDE);
+        let terminal = group_panels(&workspace, cx)[1];
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(terminal, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            side_keys(&workspace, cx),
+            (Some("0".into()), vec!["side-empty", "side-gone"]),
+            "an unkept group goes with its last tab"
+        );
+    }
+
+    /// One key, two rows on conditions: while "side" is empty it opens a
+    /// terminal there, and once it has one it hides and shows the group.
+    #[gpui::test]
+    fn a_binding_holds_only_where_its_condition_does(cx: &mut TestAppContext) {
+        let text = HIDE_EMPTY.replace(
+            r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+            "tabs = []",
+        );
+        let (workspace, cx) = workspace(cx, &text);
+        cx.update(|_window, cx| {
+            let row = |action: &'static str, context: &'static str| crate::keymap::Binding {
+                keys: "ctrl-alt-t".into(),
+                action: action.into(),
+                context: context.into(),
+                args: Some(toml::from_str("group = \"side\"").unwrap()),
+            };
+            crate::keymap::install(
+                &[
+                    row("workspace::NewTerminalIn", "Workspace && side.empty"),
+                    row("workspace::ToggleGroup", "Workspace && !side.empty"),
+                ],
+                cx,
+            )
+            .expect("the rows load");
+        });
+        let files = focus_of(&workspace, 0, cx);
+        focus(&files, cx);
+
+        cx.simulate_keystrokes("ctrl-alt-t");
+        cx.run_until_parked();
+        assert_eq!(
+            side_keys(&workspace, cx).0.as_deref(),
+            Some("1"),
+            "a terminal opened"
+        );
+        assert!(!hidden_now(&workspace, cx));
+
+        cx.simulate_keystrokes("ctrl-alt-t");
+        cx.run_until_parked();
+        assert!(hidden_now(&workspace, cx), "now the key hides the group");
+        assert_eq!(
+            side_keys(&workspace, cx).0.as_deref(),
+            Some("1"),
+            "no second terminal"
+        );
+
+        cx.simulate_keystrokes("ctrl-alt-t");
+        cx.run_until_parked();
+        assert!(!hidden_now(&workspace, cx), "and shows it");
     }
 }

@@ -574,6 +574,17 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
         }
     }
     let name = tab_name(raw.name, &format!("{at}.name"))?;
+    // A group's name appears in key binding conditions (`side.empty`), where
+    // what is written is handed to gpui with `.` made `-` (see
+    // `crate::keymap`): no `-` of its own, then, nor anything else gpui does
+    // not take in a name.
+    if let Some(name) = &name
+        && !name.chars().all(|c| c.is_alphanumeric() || c == '_')
+    {
+        return Err(format!(
+            "`{at}.name`: {name:?} has to be letters, digits and `_` only, to be used in a key binding's condition"
+        ));
+    }
     let keep = raw.keep.unwrap_or(false);
     let hidden = raw.hidden.unwrap_or(false);
     let hide_empty = raw.hide_empty.unwrap_or(false);
@@ -1150,6 +1161,14 @@ mod tests {
         refused(
             "keep = true\nhide-empty = true\ntabs = []",
             "`root.hide-empty`: the group needs a `name`",
+        );
+        refused(
+            "name = \"my side\"\ntabs = [{ files = {} }]",
+            "`root.name`: \"my side\" has to be letters, digits and `_` only",
+        );
+        refused(
+            "name = \"my-side\"\ntabs = [{ files = {} }]",
+            "`root.name`: \"my-side\" has to be letters, digits and `_` only",
         );
     }
 

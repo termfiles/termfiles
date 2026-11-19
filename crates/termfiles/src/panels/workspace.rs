@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, AppContext, Bounds, Context, DragMoveEvent, Empty, Entity, EntityId, FocusHandle,
-    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, SharedString,
-    WeakEntity, Window, canvas, div, fill, px, rgb,
+    IntoElement, KeyContext, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render,
+    SharedString, WeakEntity, Window, canvas, div, fill, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::ActiveTheme as _;
@@ -136,6 +136,10 @@ pub struct Workspace {
     pub(super) pane_pick: Option<PanePick>,
     /// The tab groups a layout named or keeps. See [`GroupInfo`].
     pub(super) groups: Vec<GroupInfo>,
+    /// The name of every group the layout named, gone or not, so a key
+    /// binding's condition on one can still be answered once it is gone.
+    /// See [`Self::key_context`].
+    pub(super) group_names: Vec<SharedString>,
     /// The docked panel being dragged by its tab, while one is.
     pub(super) dragging: Option<PanelId>,
     /// The tab whose drop is being made, until the drop is done: it is
@@ -277,6 +281,10 @@ impl Workspace {
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pane_pick: None,
+            group_names: groups
+                .iter()
+                .filter_map(|group| group.name.clone())
+                .collect(),
             groups,
             dragging: None,
             leaving: None,
@@ -1711,6 +1719,56 @@ impl Workspace {
     }
 }
 
+impl Workspace {
+    /// The window's key context: `Workspace`, and for each group the layout
+    /// named, what a key binding can make itself depend on, `side` here, as
+    /// a condition writes it:
+    ///
+    /// - `side.tabs`: how many tabs it has, its empty panel not counted, so
+    ///   `side.tabs == 2`;
+    /// - `side.empty` when it has none, and `side.gone` as well once the
+    ///   dock no longer has it (an unkept group whose last tab went);
+    /// - `side.hidden` or `side.shown`.
+    ///
+    /// gpui takes no `.` in a name, so the context holds them as
+    /// `side-tabs` and so on, which is what the keymap hands gpui for what
+    /// a condition writes (see `crate::keymap`).
+    ///
+    /// Asked at every render, so a binding sees the window as it is now.
+    pub(super) fn key_context(&self, cx: &App) -> KeyContext {
+        let mut keys = KeyContext::default();
+        keys.add(context::WORKSPACE);
+        for name in &self.group_names {
+            let group = self
+                .groups
+                .iter()
+                .find(|group| group.name.as_ref() == Some(name));
+            let panels = group.and_then(|group| self.group_contents(group.node, cx));
+            let tabs = panels.as_ref().map_or(0, |panels| {
+                panels
+                    .iter()
+                    .filter(|panel| !self.is_empty_panel(**panel, cx))
+                    .count()
+            });
+            keys.set(format!("{name}-tabs"), tabs.to_string());
+            if tabs == 0 {
+                keys.add(format!("{name}-empty"));
+            }
+            match (group, panels) {
+                (Some(group), Some(_)) => {
+                    keys.add(if group.hidden {
+                        format!("{name}-hidden")
+                    } else {
+                        format!("{name}-shown")
+                    });
+                }
+                _ => keys.add(format!("{name}-gone")),
+            }
+        }
+        keys
+    }
+}
+
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Built eagerly: the panels borrow `cx` while they are made.
@@ -1722,7 +1780,7 @@ impl Render for Workspace {
         let palette = self.render_palette(cx);
         let notice = self.render_notice(cx);
         div()
-            .key_context(context::WORKSPACE)
+            .key_context(self.key_context(cx))
             .size_full()
             .capture_any_mouse_up(cx.listener(|workspace, _: &MouseUpEvent, window, cx| {
                 workspace.measure_before_drop(window, cx);

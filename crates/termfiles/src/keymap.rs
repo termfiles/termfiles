@@ -131,7 +131,11 @@ fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
 
 fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
     let action = build_action(row, cx)?;
-    let context = KeyBindingContextPredicate::parse(&row.context)
+    // A condition names a group's state `side.empty`; gpui takes no `.` in a
+    // name, so it is given `side-empty`, which the window's context holds
+    // (see `Workspace::key_context`). A group's name has no `-`, so nothing
+    // written can be read two ways.
+    let context = KeyBindingContextPredicate::parse(&row.context.replace('.', "-"))
         .map_err(|err| format!("bad context: {err}"))?;
     KeyBinding::load(
         &row.keys,
