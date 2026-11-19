@@ -25,7 +25,7 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
-use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal};
+use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo};
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::Start;
 
@@ -145,8 +145,8 @@ pub struct TerminalPanel {
     shell_cd: ShellCd,
     /// The panes this one is linked with, if any.
     pub(super) link: Option<Link>,
-    /// The shell's directory when it was last looked at, while linked, so a
-    /// move is reported once.
+    /// The shell's directory when it was last looked at, so a move is
+    /// reported once. It starts where the shell does, so starting is not one.
     last_cwd: Option<PathBuf>,
 }
 
@@ -252,7 +252,7 @@ impl TerminalPanel {
             edge_scroll: None,
             shell_cd: ShellCd::default(),
             link: None,
-            last_cwd: None,
+            last_cwd: cwd.map(Path::to_path_buf),
         })
     }
 
@@ -527,15 +527,12 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// Report the shell's move to a new directory, if it is linked and has
-    /// moved since this last looked. Runs after each chunk of output: a `cd`
-    /// is followed by a prompt, which is output. A move the link asked for is
-    /// not reported: the rest of the group is there already, or going.
+    /// Report the shell's move to a new directory, if it has moved since this
+    /// last looked; the workspace decides who hears it (a link, the panes it
+    /// sends to). Runs after each chunk of output: a `cd` is followed by a
+    /// prompt, which is output. A move another pane asked for is not
+    /// reported: whoever sent it is there already.
     fn notice_move(&mut self, cx: &mut Context<Self>) {
-        let me = cx.entity_id();
-        if !self.link.as_ref().is_some_and(|link| link.is_live(me)) {
-            return;
-        }
         let Some(cwd) = self.pane.read(cx).cwd() else {
             return;
         };
@@ -814,6 +811,7 @@ impl Render for TerminalPanel {
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
                     .separator()
+                    .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))
             })
             .into_any_element()

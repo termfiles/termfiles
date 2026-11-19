@@ -14,7 +14,7 @@ use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_li
 
 use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
-use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal};
+use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo};
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
@@ -224,6 +224,7 @@ impl Render for FilesPanel {
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
                     .separator()
+                    .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))
             })
     }

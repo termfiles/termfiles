@@ -645,7 +645,8 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             drop_zones: DropZones::default(),
             wide_drop: None,
             attachments: Default::default(),
-            attach_pick: None,
+            sends: Default::default(),
+            pane_pick: None,
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -717,7 +718,8 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             drop_zones: DropZones::default(),
             wide_drop: None,
             attachments: Default::default(),
-            attach_pick: None,
+            sends: Default::default(),
+            pane_pick: None,
         })
     });
     cx.run_until_parked();
@@ -864,7 +866,8 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             drop_zones: DropZones::default(),
             wide_drop: None,
             attachments: Default::default(),
-            attach_pick: None,
+            sends: Default::default(),
+            pane_pick: None,
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -949,7 +952,8 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             drop_zones: DropZones::default(),
             wide_drop: None,
             attachments: Default::default(),
-            attach_pick: None,
+            sends: Default::default(),
+            pane_pick: None,
         });
         window.refresh();
         workspace
@@ -1316,7 +1320,7 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item (Attach To…), and three more Ups reach Select All, and
+/// last item (Attach To…), and four more Ups reach Select All, and
 /// Enter runs it — which can only select the
 /// terminal's text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
@@ -1332,7 +1336,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
         "the menu opened and took the keyboard"
     );
 
-    cx.simulate_keystrokes("up up up up enter");
+    cx.simulate_keystrokes("up up up up up enter");
     cx.run_until_parked();
 
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
@@ -3270,5 +3274,195 @@ mod attachments {
         });
         cx.run_until_parked();
         assert_eq!(saved(&workspace, cx), [(None, vec![]), (None, vec![])]);
+    }
+}
+
+mod sends {
+    //! Panes sending their moves one way: who follows whom, the last focused
+    //! choosing where a move goes, and keeping it in a layout.
+
+    use super::layouts::{group_panels, workspace_from};
+    use super::*;
+    use crate::actions::workspace::SendMovesTo;
+    use crate::layout;
+
+    /// Two file panes in different directories, each sending to a terminal,
+    /// which sends to the one of them focused last.
+    const TWO_TO_ONE: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/", name = "a", sends-to = ["t"] } }] },
+          { tabs = [{ files = { dir = "/tmp", name = "b", sends-to = ["t"] } }] },
+          { tabs = [{ terminal = { dir = "/usr", shell = "/bin/cat", name = "t", sends-to = ["a", "b"], send = "last-focused" } }] },
+        ]
+    "#;
+
+    struct Panes {
+        a: Entity<FilesPanel>,
+        b: Entity<FilesPanel>,
+        t: Entity<TerminalPanel>,
+    }
+
+    fn panes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Panes {
+        let ids = group_panels(workspace, cx);
+        cx.update(|_window, cx| {
+            let dock = workspace.read(cx).dock.read(cx);
+            let view = |ix: usize| dock.panel(PanelId::from(ids[ix])).expect("docked").view();
+            Panes {
+                a: view(0).downcast().expect("a file pane"),
+                b: view(1).downcast().expect("a file pane"),
+                t: view(2).downcast().expect("a terminal"),
+            }
+        })
+    }
+
+    fn cwd(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> PathBuf {
+        cx.update(|_window, cx| files.read(cx).cwd(cx))
+    }
+
+    /// Give `focus` the keyboard, in a window that is active: only then does
+    /// gpui report the focus moving in.
+    fn focus(focus: FocusHandle, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.activate_window();
+            focus.focus(window, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+    }
+
+    fn say(workspace: &Entity<Workspace>, words: &[&str], cx: &mut VisualTestContext) -> String {
+        let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+        let reply = cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.handle_message(&words, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        reply.expect("a reply")
+    }
+
+    /// The terminal is asked to go where the file pane focused last is, and
+    /// its own move reaches only that file pane.
+    #[gpui::test]
+    fn the_last_focused_file_pane_and_the_terminal_follow_each_other(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+        let Panes { a, b, t } = panes(&workspace, cx);
+        let id = t.entity_id().as_u64().to_string();
+        say(&workspace, &["shell-ready", &id], cx);
+
+        focus(cx.update(|_window, cx| b.read(cx).focus.clone()), cx);
+        assert_eq!(
+            say(&workspace, &["take-cd", &id], cx),
+            "/tmp",
+            "focusing b sends it"
+        );
+        focus(cx.update(|_window, cx| a.read(cx).focus.clone()), cx);
+        assert_eq!(say(&workspace, &["take-cd", &id], cx), "/", "then a");
+
+        cx.update(|_window, cx| t.update(cx, |_, cx| cx.emit(TerminalMoved("/var".into()))));
+        cx.run_until_parked();
+        assert_eq!(cwd(&a, cx), PathBuf::from("/var"), "a was focused last");
+        assert_eq!(cwd(&b, cx), PathBuf::from("/tmp"), "b stays");
+    }
+
+    /// One way: a file pane's move reaches the terminal, and not the other
+    /// file pane, which a does not send to.
+    #[gpui::test]
+    fn a_move_goes_only_where_it_is_sent(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+        let Panes { a, b, t } = panes(&workspace, cx);
+        let id = t.entity_id().as_u64().to_string();
+        say(&workspace, &["shell-ready", &id], cx);
+
+        cx.update(|_window, cx| a.update(cx, |a, cx| a.navigate_to("/etc".into(), cx)));
+        cx.run_until_parked();
+        assert_eq!(say(&workspace, &["take-cd", &id], cx), "/etc");
+        assert_eq!(cwd(&b, cx), PathBuf::from("/tmp"));
+    }
+
+    /// Send Moves To… lists how moves go first, then the other panes, each
+    /// marked when sent to; choosing a row toggles it.
+    #[gpui::test]
+    fn send_moves_to_toggles_its_rows(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+        let Panes { a, t, .. } = panes(&workspace, cx);
+        let titles = |cx: &mut VisualTestContext| {
+            cx.update(|_window, cx| {
+                workspace
+                    .read(cx)
+                    .palette
+                    .as_ref()
+                    .map(|palette| palette.titles(cx))
+                    .expect("the palette is open")
+            })
+        };
+        let choose = |row: usize, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| workspace.run_palette(row, window, cx))
+            });
+        };
+
+        cx.dispatch_action(SendMovesTo(t.entity_id()));
+        cx.run_until_parked();
+        let rows = titles(cx);
+        assert_eq!(rows.len(), 3, "{rows:?}");
+        assert!(rows[0].starts_with("✓ Only to the one"), "{rows:?}");
+        assert!(rows[1].starts_with("✓ File pane in /"), "{rows:?}");
+        assert!(rows[2].starts_with("✓ File pane in /tmp"), "{rows:?}");
+
+        choose(0, cx);
+        let (only, to_a) = cx.update(|_window, cx| {
+            let sends = &workspace.read(cx).sends;
+            (
+                sends.is_last_focused_only(t.entity_id()),
+                sends.sends_to(t.entity_id(), a.entity_id()),
+            )
+        });
+        assert!(!only, "now to all of them");
+        assert!(to_a);
+
+        cx.dispatch_action(SendMovesTo(t.entity_id()));
+        cx.run_until_parked();
+        choose(1, cx);
+        let to_a = cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .sends
+                .sends_to(t.entity_id(), a.entity_id())
+        });
+        assert!(!to_a, "a chosen again: no longer sent to");
+    }
+
+    /// A save writes the sends back, naming the panes sent to, and reads
+    /// back as what it was.
+    #[gpui::test]
+    fn a_save_keeps_the_sends(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+        let root = cx
+            .update(|_window, cx| workspace.read(cx).layout_root(cx))
+            .expect("a root");
+        let layout::Node::Split { children, .. } = &root else {
+            panic!("a split");
+        };
+        let tabs: Vec<_> = children
+            .iter()
+            .map(|(_, node)| match node {
+                layout::Node::Tabs(tabs) => tabs[0].clone(),
+                layout::Node::Split { .. } => panic!("groups"),
+            })
+            .collect();
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
+        assert_eq!(tabs[0].name.as_deref(), Some("1"));
+        assert_eq!(tabs[0].sends_to, names(&["3"]));
+        assert_eq!(tabs[1].sends_to, names(&["3"]));
+        assert_eq!(tabs[2].sends_to, names(&["1", "2"]));
+        assert_eq!(tabs[2].send, layout::Send::LastFocused);
+        assert_eq!(tabs[0].send, layout::Send::All);
+
+        let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
+        assert_eq!(layout::Layout::parse(&text).unwrap().root, root, "{text}");
     }
 }

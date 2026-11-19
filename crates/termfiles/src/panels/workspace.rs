@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyView, App, AppContext, Bounds, Context, DragMoveEvent, Empty, Entity, EntityId, IntoElement,
-    MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window, canvas, div,
-    fill, px, rgb,
+    AnyView, App, AppContext, Bounds, Context, DragMoveEvent, Empty, Entity, EntityId, FocusHandle,
+    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window,
+    canvas, div, fill, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::ActiveTheme as _;
@@ -22,7 +22,7 @@ use termfiles_files::home_dir;
 use crate::actions::context;
 use crate::actions::workspace::{
     AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
-    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs,
+    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs, SendMovesTo,
 };
 use crate::layout;
 use crate::palette::{Chosen, Palette};
@@ -35,6 +35,7 @@ use super::files::FilesMoved;
 use super::files::FilesPanel;
 use super::link::{Member, join};
 use super::saving::Saving;
+use super::sends::Sends;
 use super::shares::Shares;
 use super::terminal::{TerminalExited, TerminalMoved, TerminalPanel, default_shell};
 use super::wide_drop::{DropZones, WideDrop, wide_drop};
@@ -93,6 +94,10 @@ struct Built {
     /// together once every pane is built, since a pane can name one after it.
     names: Vec<(String, EntityId)>,
     attached: Vec<(EntityId, String)>,
+    /// Each pane's `sends-to`, by name, and the panes that send to the last
+    /// focused only.
+    sends: Vec<(EntityId, String)>,
+    last_focused_only: Vec<EntityId>,
 }
 
 /// The window's contents: a dock with the file pane and one or more terminals,
@@ -118,9 +123,35 @@ pub struct Workspace {
     pub(super) wide_drop: Option<(WideDrop, Dragged)>,
     /// Which pane closes with which. See [`super::attach`].
     pub(super) attachments: Attachments,
-    /// The pane whose attachments the palette is choosing, and the panes it
-    /// offers, in its order.
-    pub(super) attach_pick: Option<(EntityId, Vec<EntityId>)>,
+    /// Which pane sends its moves to which. See [`super::sends`].
+    pub(super) sends: Sends,
+    /// What the palette is choosing for a pane, while it is.
+    pub(super) pane_pick: Option<PanePick>,
+}
+
+/// What the palette is choosing for a pane: the pane, what for, and what
+/// each row it lists stands for, in its order.
+pub(super) struct PanePick {
+    purpose: PickFor,
+    pane: EntityId,
+    rows: Vec<PickRow>,
+}
+
+/// What a [`PanePick`] is choosing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickFor {
+    /// The panes it closes with ([`super::attach`]).
+    Attach,
+    /// The panes its moves are sent to ([`super::sends`]).
+    Send,
+}
+
+/// One row of a [`PanePick`].
+#[derive(Clone, Copy, Debug)]
+enum PickRow {
+    Pane(EntityId),
+    /// Whether its moves reach only the pane focused last.
+    LastFocusedOnly,
 }
 
 /// What a drag carries, as far as a wide drop is concerned.
@@ -174,7 +205,8 @@ impl Workspace {
             drop_zones,
             wide_drop: None,
             attachments: attachments_by_name(&built.names, &built.attached),
-            attach_pick: None,
+            sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
+            pane_pick: None,
         };
         workspace.watch_dock(window, cx);
         workspace
@@ -221,6 +253,12 @@ impl Workspace {
                     }
                     for to in &tab.attached_to {
                         built.attached.push((id, to.clone()));
+                    }
+                    for to in &tab.sends_to {
+                        built.sends.push((id, to.clone()));
+                    }
+                    if tab.send == layout::Send::LastFocused {
+                        built.last_focused_only.push(id);
                     }
                     group = group.panel_view(handle, cx);
                 }
@@ -317,6 +355,8 @@ impl Workspace {
         cx.subscribe_in(&panel, window, Self::on_terminal_moved)
             .detach();
         Self::watch_close(&panel, window, cx);
+        let focus = panel.read(cx).focus.clone();
+        Self::watch_focus(Member::from(&panel), &focus, window, cx);
         panel
     }
 
@@ -354,6 +394,8 @@ impl Workspace {
         cx.subscribe_in(&files, window, Self::on_files_moved)
             .detach();
         Self::watch_close(&files, window, cx);
+        let focus = files.read(cx).focus.clone();
+        Self::watch_focus(Member::from(&files), &focus, window, cx);
         files
     }
 
@@ -363,6 +405,7 @@ impl Workspace {
     fn watch_close<T: 'static>(panel: &Entity<T>, window: &Window, cx: &mut Context<Self>) {
         let id = panel.entity_id();
         cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
+            workspace.sends.closed(id);
             for pane in workspace.attachments.closed(id) {
                 workspace.remove_panel(pane, window, cx);
             }
@@ -390,33 +433,96 @@ impl Workspace {
         panes
     }
 
-    /// Offer the other panes for `pane` to attach to, each marked when it
-    /// is attached already; choosing one attaches or detaches it.
-    fn ask_attach_to(&mut self, pane: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        let others: Vec<AnyView> = self
-            .all_panes(cx)
-            .into_iter()
-            .filter(|view| view.entity_id() != pane)
-            .collect();
-        let choices = others
-            .iter()
-            .map(|view| {
-                let mark = if self.attachments.is_attached(pane, view.entity_id()) {
-                    "✓"
-                } else {
-                    "  "
-                };
-                format!("{mark} {}", pane_description(view, cx))
-            })
-            .collect();
-        let palette = Palette::pick("Close with which pane?", choices, window, cx);
-        self.palette = Some(palette);
-        self.attach_pick = Some((pane, others.iter().map(AnyView::entity_id).collect()));
+    /// Offer the other panes for `pane` to attach to, or to send its moves
+    /// to, each marked when it is already; choosing one adds or removes it.
+    /// Sending has one more row first, choosing between all the panes it
+    /// sends to and the one of them focused last.
+    fn ask_pane_pick(
+        &mut self,
+        purpose: PickFor,
+        pane: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mark = |on: bool| if on { "✓" } else { "  " };
+        let mut rows = Vec::new();
+        let mut choices = Vec::new();
+        if purpose == PickFor::Send {
+            rows.push(PickRow::LastFocusedOnly);
+            choices.push(format!(
+                "{} Only to the one of them focused last",
+                mark(self.sends.is_last_focused_only(pane))
+            ));
+        }
+        for view in self.all_panes(cx) {
+            let other = view.entity_id();
+            if other == pane {
+                continue;
+            }
+            let on = match purpose {
+                PickFor::Attach => self.attachments.is_attached(pane, other),
+                PickFor::Send => self.sends.sends_to(pane, other),
+            };
+            rows.push(PickRow::Pane(other));
+            choices.push(format!("{} {}", mark(on), pane_description(&view, cx)));
+        }
+        let prompt = match purpose {
+            PickFor::Attach => "Close with which pane?",
+            PickFor::Send => "Send moves to which pane?",
+        };
+        self.palette = Some(Palette::pick(prompt, choices, window, cx));
+        self.pane_pick = Some(PanePick {
+            purpose,
+            pane,
+            rows,
+        });
         cx.notify();
     }
 
-    /// A linked terminal's shell moved by itself: the rest of its group
-    /// follows.
+    /// Act on a row of [`Self::ask_pane_pick`]'s.
+    fn picked(&mut self, pick: PanePick, ix: usize) {
+        let pane = pick.pane;
+        match (pick.purpose, pick.rows.get(ix)) {
+            (PickFor::Attach, Some(PickRow::Pane(to))) => self.attachments.toggle(pane, *to),
+            (PickFor::Send, Some(PickRow::Pane(to))) => self.sends.toggle(pane, *to),
+            (_, Some(PickRow::LastFocusedOnly)) => {
+                let only = self.sends.is_last_focused_only(pane);
+                self.sends.set_last_focused_only(pane, !only);
+            }
+            (_, None) => {}
+        }
+    }
+
+    /// `from` moved to `dir` itself, or gained the keyboard there: the panes
+    /// it sends to follow, as it says (see [`super::sends`]).
+    fn send_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
+        for to in self.sends.receivers(from) {
+            if let Some(member) = self.panel_view(to, cx).and_then(Member::of) {
+                member.follow(dir, cx);
+            }
+        }
+    }
+
+    /// Note when `member` gains the keyboard, which decides where the panes
+    /// sending to the last focused send, and send its directory on.
+    fn watch_focus(
+        member: Member,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.on_focus_in(focus, window, move |workspace, _window, cx| {
+            let id = member.id();
+            workspace.sends.focused(id);
+            if let Some(dir) = member.dir(cx) {
+                workspace.send_on(id, &dir, cx);
+            }
+        })
+        .detach();
+    }
+
+    /// A terminal's shell moved by itself: its link and the panes it sends
+    /// to follow.
     fn on_terminal_moved(
         &mut self,
         terminal: &Entity<TerminalPanel>,
@@ -427,9 +533,10 @@ impl Workspace {
         if let Some(link) = terminal.read(cx).link.clone() {
             link.pass_on(terminal.entity_id(), dir, cx);
         }
+        self.send_on(terminal.entity_id(), dir, cx);
     }
 
-    /// A linked file pane moved by itself: the rest of its group follows.
+    /// A file pane moved by itself: its link and the panes it sends to follow.
     fn on_files_moved(
         &mut self,
         files: &Entity<FilesPanel>,
@@ -440,6 +547,7 @@ impl Workspace {
         if let Some(link) = files.read(cx).link.clone() {
             link.pass_on(files.entity_id(), dir, cx);
         }
+        self.send_on(files.entity_id(), dir, cx);
     }
 
     /// The pane `panel` is, as a link member, and the directory it is in.
@@ -796,6 +904,25 @@ fn attachments_by_name(
     attachments
 }
 
+/// The sends a layout asked for: each pane's `sends-to` names, as the panes
+/// given those names, and the panes whose moves reach the last focused only.
+fn sends_by_name(
+    names: &[(String, EntityId)],
+    sends: &[(EntityId, String)],
+    last_focused_only: &[EntityId],
+) -> Sends {
+    let mut by_name = Sends::default();
+    for (from, to) in sends {
+        if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
+            by_name.add(*from, *to);
+        }
+    }
+    for from in last_focused_only {
+        by_name.set_last_focused_only(*from, true);
+    }
+    by_name
+}
+
 /// Link the panes a layout gave the same link name, each name a group of its
 /// own. The layout has made sure no name is on one pane alone.
 fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
@@ -938,7 +1065,7 @@ impl Workspace {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.attach_pick = None;
+        self.pane_pick = None;
         if let Some(palette) = self.palette.take() {
             palette.restore_focus(window, cx);
         }
@@ -946,7 +1073,7 @@ impl Workspace {
     }
 
     pub(super) fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let pick = self.attach_pick.take();
+        let pick = self.pane_pick.take();
         let Some(palette) = self.palette.take() else {
             return;
         };
@@ -955,10 +1082,8 @@ impl Workspace {
                 let _ = self.save_layout_as(&name, cx);
             }
             Some(Chosen::Picked(ix)) => {
-                if let Some((pane, others)) = pick
-                    && let Some(to) = others.get(ix)
-                {
-                    self.attachments.toggle(pane, *to);
+                if let Some(pick) = pick {
+                    self.picked(pick, ix);
                 }
             }
             Some(Chosen::Ran) | None => {}
@@ -1169,7 +1294,10 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|workspace, action: &AttachTo, window, cx| {
-                workspace.ask_attach_to(action.0, window, cx);
+                workspace.ask_pane_pick(PickFor::Attach, action.0, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
+                workspace.ask_pane_pick(PickFor::Send, action.0, window, cx);
             }))
             .child(
                 div()

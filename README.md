@@ -43,8 +43,9 @@ In a terminal:
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
 - Right click opens a menu with Copy, Paste and Select All, Open Linked
-  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)), and
-  Attach To… (see [Attached panes](#attached-panes)).
+  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
+  Send Moves To… (see [Sending moves](#sending-moves)) and Attach To… (see
+  [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
@@ -52,7 +53,7 @@ In a terminal:
 
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
-Linked Terminal, Open Linked File Pane and Attach To….
+Linked Terminal, Open Linked File Pane, Send Moves To… and Attach To….
 
 ## Configuration
 
@@ -166,16 +167,18 @@ children = [
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
   `dir`, and they follow each other from the first move on.
-- `name` gives a pane a name for `attached-to`, which lists the names of the
-  panes it [closes with](#attached-panes):
+- `name` gives a pane a name for `attached-to` and `sends-to` to use.
+  `attached-to` lists the panes it [closes with](#attached-panes):
   `files = { attached-to = ["shell"] }` closes when the pane with
-  `name = "shell"` does.
+  `name = "shell"` does. `sends-to` lists the panes its moves are
+  [sent to](#sending-moves), and `send = "last-focused"` sends them to the
+  one of those focused last instead of to all (`send = "all"`, the default).
 
 A layout is checked strictly: an unknown key, a node or tab that is two
 things at once, percentages adding up to more than 100%, a `link` name on
-one pane alone, two panes with one `name`, an `attached-to` naming no other
-pane, or an unknown version stops termfiles with an error that says where
-the mistake is. So does naming a layout that does not exist.
+one pane alone, two panes with one `name`, an `attached-to` or `sends-to`
+naming no other pane, or an unknown version stops termfiles with an error
+that says where the mistake is. So does naming a layout that does not exist.
 
 A single-pane layout needs no split:
 
@@ -206,7 +209,8 @@ Directories under your home are written with `~`. A terminal keeps a
 Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
 link whose other panes are floating is left out, since they are. A pane
 that others are attached to gets a `name`, numbered the same way, and each
-pane its `attached-to`; an attachment to a floating pane is left out.
+pane its `attached-to`; an attachment to a floating pane is left out. Sends
+are saved the same way, with `sends-to` and `send`.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
@@ -296,6 +300,30 @@ part. When a pane linked with it moves, termfiles keeps the directory and, as
 soon as the shell's line editor is reading keys, sends F17; the shell binds
 F17 to `take-cd <terminal>`, which replies with the directory, and changes
 there. A move is never written to disk.
+
+## Sending moves
+
+A pane can send its moves to others, one way: they follow it, and it does
+not follow them. Right-click the pane and choose **Send Moves To…**: the
+other panes are listed, the ones it sends to marked ✓, and choosing one
+adds or removes it. The first row chooses where a move goes: to every pane
+it sends to, or **only to the one of them focused last**.
+
+A pane sends its directory when it moves by itself, and when it gains the
+keyboard, so clicking into it brings the panes it sends to round to it. A
+pane that moved because it was sent a move does not send that on, so two
+panes can send to each other without a move bouncing back.
+
+For example, two file panes in different directories can both send to one
+terminal, and the terminal send to the one of them focused last: click into
+either file pane and the terminal goes there; `cd` in the terminal and only
+that file pane follows, while the other stays where it is. A file pane
+sending to a terminal that sends nothing back is a terminal that follows it,
+and not the other way.
+
+Sending sits beside [links](#linked-panes), which remain the quick way to
+have every pane follow every other. A layout keeps sends with `name`,
+`sends-to` and `send` (see [Layouts](#layouts)).
 
 ## Attached panes
 
@@ -437,6 +465,22 @@ message is one line of JSON, a list of strings (`["action",
   shell ask for a waiting move.
 - **A shell that runs the script but has another key bound to F17**, or no
   line editor, never asks; the move waits until the next one replaces it.
+
+### Sending moves
+
+- **What sends to what is hard to see.** Nothing on screen shows a send;
+  only Send Moves To… does, one pane at a time. In a layout file they are
+  spread over the panes' `name` and `sends-to`, so the more there are, the
+  harder they are to follow.
+- **Every send is set up one by one**, a pane at a time: there is no way to
+  make a whole arrangement of them in one step.
+- **"Focused last" means the window's keyboard focus**: a pane counts as
+  focused when the keyboard goes into it, by a click or a key, and only
+  while the window itself is active.
+- **Focusing a pane that sends moves the panes it sends to**, even when that
+  was not the point of the click. A pane that sends back to it (as the
+  terminal in the example does) is moved to where the pane is, which is
+  where it already is unless its shell could not follow.
 
 ### Attached panes
 

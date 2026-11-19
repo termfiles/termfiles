@@ -19,6 +19,7 @@ use crate::settings::Settings;
 use super::attach::Attachments;
 use super::files::FilesPanel;
 use super::link::Link;
+use super::sends::Sends;
 use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
@@ -70,8 +71,9 @@ fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
 /// Links are named 1, 2, ... in reading order, so a save does not depend on
 /// how many this run has made, and one left on a single pane is dropped:
 /// its others are floating, which a layout leaves out. The same goes for
-/// attachments: a pane is named only if another is attached to it, the names
-/// numbered the same way, and an attachment to a floating pane is dropped.
+/// attachments and sends: a pane is named only if another is attached to it
+/// or sends to it, the names numbered the same way, and one to a floating
+/// pane is dropped.
 fn name_tabs(root: &mut layout::Node) {
     // In reading order: each link id with how many panes have it, and each
     // pane's id.
@@ -89,7 +91,8 @@ fn name_tabs(root: &mut layout::Node) {
     let mut targets: Vec<String> = Vec::new();
     each_tab(root, &mut |tab| {
         tab.attached_to.retain(|to| panes.contains(to));
-        for to in &tab.attached_to {
+        tab.sends_to.retain(|to| panes.contains(to));
+        for to in tab.attached_to.iter().chain(&tab.sends_to) {
             if !targets.contains(to) {
                 targets.push(to.clone());
             }
@@ -125,13 +128,21 @@ fn name_tabs(root: &mut layout::Node) {
             .iter()
             .filter_map(|id| rename(&pane_names, id))
             .collect();
+        tab.sends_to = tab
+            .sends_to
+            .iter()
+            .filter_map(|id| rename(&pane_names, id))
+            .collect();
+        if tab.sends_to.is_empty() {
+            tab.send = layout::Send::All;
+        }
     });
 }
 
 /// A layout tab for a docked panel, if it is one of this app's panels. Its
-/// link, its name and what it is attached to are given as ids, which
+/// link, its name, what it is attached to and sends to are given as ids, which
 /// [`name_tabs`] turns into names once the whole layout is known.
-fn layout_tab(view: AnyView, attachments: &Attachments, cx: &App) -> Option<layout::Tab> {
+fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::Tab> {
     let id = view.entity_id();
     let (pane, link) = match view.downcast::<TerminalPanel>() {
         Ok(terminal) => {
@@ -159,11 +170,29 @@ fn layout_tab(view: AnyView, attachments: &Attachments, cx: &App) -> Option<layo
         pane,
         link,
         name: Some(id.as_u64().to_string()),
-        attached_to: attachments
+        attached_to: relations
+            .attachments
             .attached_to(id)
             .map(|to| to.as_u64().to_string())
             .collect(),
+        sends_to: relations
+            .sends
+            .targets(id)
+            .map(|to| to.as_u64().to_string())
+            .collect(),
+        send: if relations.sends.is_last_focused_only(id) {
+            layout::Send::LastFocused
+        } else {
+            layout::Send::All
+        },
     })
+}
+
+/// What saving needs to know of how panes go with each other, beyond what
+/// each pane holds itself.
+struct Relations<'a> {
+    attachments: &'a Attachments,
+    sends: &'a Sends,
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -178,14 +207,14 @@ fn layout_node(
     dock: &DockArea,
     node: &PaneNode,
     state: &PanelState,
-    attachments: &Attachments,
+    relations: &Relations,
     cx: &App,
 ) -> Option<layout::Node> {
     match node.kind() {
         PaneRef::Tabs { panels, .. } => {
             let tabs: Vec<_> = panels
                 .iter()
-                .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), attachments, cx))
+                .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), relations, cx))
                 .collect();
             (!tabs.is_empty()).then_some(layout::Node::Tabs(tabs))
         }
@@ -201,7 +230,7 @@ fn layout_node(
                 let Some(child) = state
                     .children
                     .get(ix)
-                    .and_then(|state| layout_node(dock, child, state, attachments, cx))
+                    .and_then(|state| layout_node(dock, child, state, relations, cx))
                 else {
                     continue;
                 };
@@ -244,7 +273,8 @@ impl Workspace {
         self
     }
 
-    /// The arrangement in the dock now, as a layout's root, with its links.
+    /// The arrangement in the dock now, as a layout's root, with how its
+    /// panes go with each other.
     /// Floating panels are not part of it: a layout has no place for them.
     pub(super) fn layout_root(&self, cx: &App) -> Option<layout::Node> {
         let dock = self.dock.read(cx);
@@ -253,7 +283,10 @@ impl Workspace {
             dock,
             tree.root(),
             &dock.dump(cx).center,
-            &self.attachments,
+            &Relations {
+                attachments: &self.attachments,
+                sends: &self.sends,
+            },
             cx,
         )?;
         name_tabs(&mut root);

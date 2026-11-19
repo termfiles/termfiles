@@ -20,7 +20,9 @@
 //! A split's child may have a `size`: pixels, or a percentage of that split.
 //! Children without one share what is left. A pane may have a `link`: the
 //! panes with the same name are linked, following each other's directory.
-//! A pane may have a `name`, and `attached-to` names the panes it closes with.
+//! A pane may have a `name`, `attached-to` names the panes it closes with, and
+//! `sends-to` the panes that follow its moves (`send` says all, or the one
+//! focused last).
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -108,11 +110,26 @@ pub struct Tab {
     /// The link this pane is in: the panes with the same name follow each
     /// other's directory. A name is only a label within one layout.
     pub link: Option<String>,
-    /// A name for `attached_to` to refer to this pane by.
+    /// A name for `attached_to` and `sends_to` to refer to this pane by.
     pub name: Option<String>,
     /// The names of the panes this one closes with: when any of them
     /// closes, so does this.
     pub attached_to: Vec<String>,
+    /// The names of the panes this one's moves are sent to: they follow it,
+    /// as `send` says.
+    pub sends_to: Vec<String>,
+    pub send: Send,
+}
+
+/// Which of the panes in its `sends-to` a pane's move reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Send {
+    /// Every one of them.
+    #[default]
+    All,
+    /// Only the one of them that had the keyboard last.
+    LastFocused,
 }
 
 /// What a tab shows.
@@ -150,6 +167,8 @@ impl Tab {
             link: None,
             name: None,
             attached_to: Vec::new(),
+            sends_to: Vec::new(),
+            send: Send::All,
         }
     }
 }
@@ -282,6 +301,9 @@ struct RawPane {
     name: Option<String>,
     #[serde(default)]
     attached_to: Vec<String>,
+    #[serde(default)]
+    sends_to: Vec<String>,
+    send: Option<Send>,
 }
 
 // ---- reading and checking ----
@@ -332,8 +354,8 @@ impl Layout {
 
 /// The checks that need the whole layout: every link name is on two panes
 /// or more (one alone links nothing, and is most likely a misspelling of
-/// another), no two panes have the same `name`, and every `attached-to`
-/// names another pane.
+/// another), no two panes have the same `name`, and every `attached-to` and
+/// `sends-to` names another pane.
 fn check_tabs(root: &Node) -> Result<(), String> {
     fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a Tab, String)>) {
         match node {
@@ -376,17 +398,22 @@ fn check_tabs(root: &Node) -> Result<(), String> {
         }
     }
     for (tab, at) in &tabs {
-        for (ix, to) in tab.attached_to.iter().enumerate() {
-            if tab.name.as_ref() == Some(to) {
-                return Err(format!(
-                    "`{at}.attached-to[{ix}]`: {to:?} is this pane; a pane is attached to others"
-                ));
-            }
-            if !tabs
-                .iter()
-                .any(|(other, _)| other.name.as_ref() == Some(to))
-            {
-                return Err(format!("`{at}.attached-to[{ix}]`: no pane is named {to:?}"));
+        for (key, names) in [
+            ("attached-to", &tab.attached_to),
+            ("sends-to", &tab.sends_to),
+        ] {
+            for (ix, to) in names.iter().enumerate() {
+                if tab.name.as_ref() == Some(to) {
+                    return Err(format!(
+                        "`{at}.{key}[{ix}]`: {to:?} is this pane; it can only name others"
+                    ));
+                }
+                if !tabs
+                    .iter()
+                    .any(|(other, _)| other.name.as_ref() == Some(to))
+                {
+                    return Err(format!("`{at}.{key}[{ix}]`: no pane is named {to:?}"));
+                }
             }
         }
     }
@@ -539,19 +566,28 @@ fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
             shell: raw.shell,
         },
     };
-    let attached_to = raw
-        .attached_to
-        .into_iter()
-        .enumerate()
-        .map(|(ix, name)| {
-            tab_name(Some(name), &format!("{at}.attached-to[{ix}]")).map(Option::unwrap_or_default)
-        })
-        .collect::<Result<_, _>>()?;
+    let names = |list: Vec<String>, key: &str| {
+        list.into_iter()
+            .enumerate()
+            .map(|(ix, name)| {
+                tab_name(Some(name), &format!("{at}.{key}[{ix}]")).map(Option::unwrap_or_default)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    };
+    let attached_to = names(raw.attached_to, "attached-to")?;
+    let sends_to = names(raw.sends_to, "sends-to")?;
+    if raw.send.is_some() && sends_to.is_empty() {
+        return Err(format!(
+            "`{at}.send` says which panes a move reaches, but there is no `sends-to`"
+        ));
+    }
     Ok(Tab {
         pane,
         link: tab_name(raw.link, &format!("{at}.link"))?,
         name: tab_name(raw.name, &format!("{at}.name"))?,
         attached_to,
+        sends_to,
+        send: raw.send.unwrap_or_default(),
     })
 }
 
@@ -758,13 +794,17 @@ fn tabs_value(tabs: &[Tab]) -> String {
             if let Some(name) = &tab.name {
                 fields.push(format!("name = {}", string_value(name)));
             }
-            if !tab.attached_to.is_empty() {
-                let names: Vec<String> = tab
-                    .attached_to
-                    .iter()
-                    .map(|name| string_value(name))
-                    .collect();
-                fields.push(format!("attached-to = [{}]", names.join(", ")));
+            for (key, names) in [
+                ("attached-to", &tab.attached_to),
+                ("sends-to", &tab.sends_to),
+            ] {
+                if !names.is_empty() {
+                    let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
+                    fields.push(format!("{key} = [{}]", names.join(", ")));
+                }
+            }
+            if tab.send == Send::LastFocused && !tab.sends_to.is_empty() {
+                fields.push("send = \"last-focused\"".to_string());
             }
             format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
         })
@@ -1231,10 +1271,11 @@ mod tests {
         );
     }
 
-    /// `attached-to` names a pane by its `name`: one that is there, not the
-    /// pane itself, and no two panes share a name. A file pane has no shell.
+    /// `attached-to` and `sends-to` name a pane by its `name`: one that is
+    /// there, not the pane itself, and no two panes share a name. A file pane
+    /// has no shell, and `send` needs a `sends-to`.
     #[test]
-    fn attachments_name_other_panes() {
+    fn attachments_and_sends_name_other_panes() {
         let layout = |a: &str, b: &str| {
             format!(
                 r#"
@@ -1288,6 +1329,17 @@ mod tests {
             "`root.children[0].tabs[0].files.attached-to[0]` is empty",
         );
         refused(r#"shell = "/bin/sh""#, "", "a file pane runs no shell");
+        refused(
+            r#"sends-to = ["x"]"#,
+            r#"name = "t""#,
+            "`root.children[0].tabs[0].files.sends-to[0]`: no pane is named \"x\"",
+        );
+        refused(
+            r#"send = "last-focused""#,
+            "",
+            "`root.children[0].tabs[0].files.send` says which panes a move reaches",
+        );
+        refused(r#"send = "some""#, "", "unknown variant");
 
         let root = Node::Tabs(vec![
             Tab {

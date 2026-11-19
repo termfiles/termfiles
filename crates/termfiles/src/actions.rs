@@ -64,6 +64,12 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct AttachTo(pub EntityId);
+
+    /// Choose the panes the pane that asked sends its moves to, and whether
+    /// they reach only the one focused last.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SendMovesTo(pub EntityId);
 }
 
 /// Actions on the focused terminal, bound in the `Terminal` context.

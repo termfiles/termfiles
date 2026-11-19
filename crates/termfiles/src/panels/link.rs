@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{App, Entity, EntityId, Task, WeakEntity};
+use gpui::{AnyView, App, Entity, EntityId, Task, WeakEntity};
 
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
@@ -36,7 +36,7 @@ pub(super) enum Member {
 }
 
 impl Member {
-    fn id(&self) -> EntityId {
+    pub(super) fn id(&self) -> EntityId {
         match self {
             Self::Terminal(terminal) => terminal.entity_id(),
             Self::Files(files) => files.entity_id(),
@@ -76,8 +76,37 @@ impl Member {
         }
     }
 
-    /// Move the member to `dir`, as following its link.
-    fn follow(&self, dir: &Path, cx: &mut App) {
+    /// The pane `view` shows, if it is one that can follow.
+    pub(super) fn of(view: AnyView) -> Option<Self> {
+        match view.downcast::<TerminalPanel>() {
+            Ok(terminal) => Some(Self::from(&terminal)),
+            Err(view) => view
+                .downcast::<FilesPanel>()
+                .ok()
+                .map(|files| Self::from(&files)),
+        }
+    }
+
+    /// Where the member is now: a file pane's directory, or a terminal's
+    /// shell's (where it started, when that cannot be read).
+    pub(super) fn dir(&self, cx: &App) -> Option<PathBuf> {
+        match self {
+            Self::Terminal(terminal) => {
+                let terminal = terminal.upgrade()?;
+                let terminal = terminal.read(cx);
+                terminal
+                    .pane
+                    .read(cx)
+                    .cwd()
+                    .or_else(|| terminal.start_dir.clone())
+            }
+            Self::Files(files) => Some(files.upgrade()?.read(cx).cwd(cx)),
+        }
+    }
+
+    /// Move the member to `dir`, as following another pane: a terminal's
+    /// shell is asked to, and neither passes the move on.
+    pub(super) fn follow(&self, dir: &Path, cx: &mut App) {
         match self {
             Self::Terminal(terminal) => {
                 let _ = terminal.update(cx, |terminal, cx| terminal.request_cd(dir, cx));
