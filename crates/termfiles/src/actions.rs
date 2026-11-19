@@ -9,7 +9,7 @@
 
 /// Actions on the whole window, bound in the `Workspace` context.
 pub mod workspace {
-    use gpui::{Action, EntityId, actions};
+    use gpui::{Action, EntityId, SharedString, actions};
 
     actions!(
         workspace,
@@ -77,6 +77,24 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct SplitPane(pub EntityId);
+
+    /// Open a terminal as a tab in the tab group a layout named `group`, even
+    /// one it keeps with no tabs left. Bound from a keymap row's
+    /// `args = { group = "..." }`, which the keymap builds it from (see
+    /// `crate::keymap`), since an action name alone cannot carry the group.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct NewTerminalIn {
+        pub group: SharedString,
+    }
+
+    /// Open a file pane as a tab in the group named `group`; see
+    /// [`NewTerminalIn`].
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct NewFilesIn {
+        pub group: SharedString,
+    }
 }
 
 /// Actions on the focused terminal, bound in the `Terminal` context.

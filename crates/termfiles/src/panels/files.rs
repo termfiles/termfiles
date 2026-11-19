@@ -182,6 +182,14 @@ impl BasePanel for FilesPanel {
     fn panel_name(&self) -> &'static str {
         "files"
     }
+
+    /// The dock's own close (its tab's ×, its group menu) would close the
+    /// panel behind the workspace's back, past what a close has to do: keep
+    /// the window's proportions, and keep a kept group from going with it.
+    /// So it is not offered, and the title bar's × is the way to close.
+    fn closable(&self, _cx: &App) -> bool {
+        false
+    }
 }
 
 impl ComponentPanel for FilesPanel {

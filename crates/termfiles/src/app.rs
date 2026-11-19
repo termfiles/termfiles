@@ -51,7 +51,22 @@ pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut Ap
     }
     cx.set_global(settings);
 
-    keymap::install(cx);
+    // The layout's own rows are checked as strictly as the rest of it, but
+    // whether an action exists can only be asked once the app is up: a bad
+    // row stops termfiles here, before a window opens.
+    if let Err(errors) = keymap::install(&layout.keymap, cx) {
+        let file = source
+            .path
+            .as_ref()
+            .map_or("the layout".to_string(), |path| path.display().to_string());
+        for error in errors {
+            eprintln!(
+                "termfiles: {file}: keymap `{}` → `{}` in {}: {}",
+                error.binding.keys, error.binding.action, error.binding.context, error.reason
+            );
+        }
+        std::process::exit(1);
+    }
 
     // gpui hides the mouse pointer on a key press until the mouse moves, and
     // by default also on any key that runs an action. In a file manager the

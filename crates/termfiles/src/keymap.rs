@@ -1,4 +1,5 @@
-//! Which keys do what: the built-in keymap, and the user's laid over it.
+//! Which keys do what: the built-in keymap, the config file's laid over it, and
+//! the layout's over both.
 //!
 //! Every binding is a row of plain strings — keys, action name, context —
 //! and is built through the action registry. The built-in rows are built the
@@ -11,13 +12,16 @@
 
 use std::borrow::Cow;
 
-use gpui::{App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate};
+use gpui::{
+    Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, SharedString,
+};
 
 use crate::actions::context;
+use crate::actions::workspace::{NewFilesIn, NewTerminalIn};
 use crate::settings::Settings;
 
 /// One keymap row: borrowed for the built-in ones, owned for a user's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Binding {
     /// A keystroke, or a space-separated sequence: `ctrl-shift-c`, `g g`.
     pub keys: Cow<'static, str>,
@@ -25,6 +29,9 @@ pub struct Binding {
     pub action: Cow<'static, str>,
     /// The key context it is bound in; see [`crate::actions::context`].
     pub context: Cow<'static, str>,
+    /// What the action is given, for the ones that take something: the
+    /// tab group of [`NewTerminalIn`] and [`NewFilesIn`]. See [`build_action`].
+    pub args: Option<toml::Table>,
 }
 
 const fn bind(keys: &'static str, action: &'static str, context: &'static str) -> Binding {
@@ -32,6 +39,7 @@ const fn bind(keys: &'static str, action: &'static str, context: &'static str) -
         keys: Cow::Borrowed(keys),
         action: Cow::Borrowed(action),
         context: Cow::Borrowed(context),
+        args: None,
     }
 }
 
@@ -61,7 +69,7 @@ pub const DEFAULT: &[Binding] = &[
 ];
 
 /// A row that could not be turned into a binding.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct KeymapError {
     pub binding: Binding,
     pub reason: String,
@@ -87,10 +95,40 @@ pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     (bindings, errors)
 }
 
+/// The action a row names. Most are built by name, through the registry;
+/// the ones that take a tab group are built here from the row's `args`,
+/// since gpui builds an action with arguments only from JSON it can describe,
+/// which these do not.
+fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
+    let group = || -> Result<SharedString, String> {
+        let args = row
+            .args
+            .as_ref()
+            .ok_or_else(|| format!("`{}` needs `args = {{ group = \"...\" }}`", row.action))?;
+        if let Some(other) = args.keys().find(|key| *key != "group") {
+            return Err(format!("unknown arg `{other}`: it takes only `group`"));
+        }
+        args.get("group")
+            .and_then(|group| group.as_str())
+            .filter(|group| !group.trim().is_empty())
+            .map(|group| SharedString::from(group.to_string()))
+            .ok_or_else(|| "`args.group` has to be a tab group's name".to_string())
+    };
+    match row.action.as_ref() {
+        "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
+        "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
+        name => {
+            if row.args.is_some() {
+                return Err(format!("`{name}` takes no args"));
+            }
+            cx.build_action(name, None)
+                .map_err(|err| format!("unknown action: {err}"))
+        }
+    }
+}
+
 fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
-    let action = cx
-        .build_action(&row.action, None)
-        .map_err(|err| format!("unknown action: {err}"))?;
+    let action = build_action(row, cx)?;
     let context = KeyBindingContextPredicate::parse(&row.context)
         .map_err(|err| format!("bad context: {err}"))?;
     KeyBinding::load(
@@ -104,10 +142,12 @@ fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
     .map_err(|err| format!("bad keys: {err}"))
 }
 
-/// Install the built-in keymap, then the user's `[[keymap]]` rows over it:
-/// bound later, a user row wins on the same keys in the same context. Rows
-/// that fail are logged; see [`load`].
-pub fn install(cx: &mut App) {
+/// Install the built-in keymap, then the config file's `[[keymap]]` rows,
+/// then the layout's: bound later, a row wins on the same keys in the same
+/// context. A config row that fails is logged and skipped, as a config
+/// mistake is (see [`load`]). The layout's rows are handed back when any
+/// fails, and none of them bound: a layout is checked strictly.
+pub fn install(layout: &[Binding], cx: &mut App) -> Result<(), Vec<KeymapError>> {
     let rows: Vec<Binding> = DEFAULT
         .iter()
         .chain(&Settings::get(cx).keymap)
@@ -123,7 +163,13 @@ pub fn install(cx: &mut App) {
             error.reason
         );
     }
+    let (layout_bindings, layout_errors) = load(layout, cx);
     cx.bind_keys(bindings);
+    if !layout_errors.is_empty() {
+        return Err(layout_errors);
+    }
+    cx.bind_keys(layout_bindings);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -140,6 +186,36 @@ mod tests {
         let (bindings, errors) = cx.update(|cx| load(DEFAULT, cx));
         assert_eq!(errors, Vec::new());
         assert_eq!(bindings.len(), DEFAULT.len());
+    }
+
+    /// A row's `args` build the actions that take a group, and only those:
+    /// one missing them, or given something else, is refused.
+    #[gpui::test]
+    fn a_group_action_is_built_from_its_args(cx: &mut TestAppContext) {
+        let row = |action: &'static str, args: Option<&str>| Binding {
+            args: args.map(|args| toml::from_str(args).expect("a table")),
+            ..bind("ctrl-alt-t", action, "Workspace")
+        };
+        let (bindings, errors) = cx.update(|cx| {
+            load(
+                &[
+                    row("workspace::NewTerminalIn", Some("group = \"side\"")),
+                    row("workspace::NewFilesIn", Some("group = \"side\"")),
+                    row("workspace::NewTerminalIn", None),
+                    row(
+                        "workspace::NewTerminalIn",
+                        Some("group = \"side\"\nfocus = true"),
+                    ),
+                    row("workspace::NewTerminal", Some("group = \"side\"")),
+                ],
+                cx,
+            )
+        });
+        assert_eq!(bindings.len(), 2);
+        let reasons: Vec<&str> = errors.iter().map(|error| error.reason.as_str()).collect();
+        assert!(reasons[0].contains("needs `args"), "{reasons:?}");
+        assert!(reasons[1].contains("unknown arg `focus`"), "{reasons:?}");
+        assert!(reasons[2].contains("takes no args"), "{reasons:?}");
     }
 
     /// No two built-in rows claim the same keys in the same context: the

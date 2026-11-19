@@ -243,6 +243,12 @@ pub(super) fn floating_title_suffix(panel: EntityId, theme: &Theme) -> impl Into
     title_controls().child(title_button(panel, "×", ClosePanel(panel), theme))
 }
 
+/// An empty group's title-bar controls: only the `+` to put a tab back in
+/// it. It cannot be popped out or closed: it is what keeps the group.
+pub(super) fn empty_title_suffix(panel: EntityId) -> impl IntoElement {
+    title_controls().child(new_tab_button(panel))
+}
+
 /// The `+` that opens another panel as a tab in this panel's group.
 fn new_tab_button(panel: EntityId) -> impl IntoElement {
     Button::new(format!("new-tab-{panel:?}"))

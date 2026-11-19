@@ -1,0 +1,87 @@
+//! What a kept tab group shows while it has no tabs.
+//!
+//! The dock removes a tab group the moment its last panel goes, and has no
+//! way to keep one (gpui-base 0.7.2). So a group a layout keeps holds an
+//! [`EmptyPanel`] whenever it would otherwise be empty, put there before its
+//! last tab leaves and taken away again once a tab arrives (see
+//! `Workspace::hold_group` and `Workspace::tidy_kept`). It is a panel only to
+//! the dock: it is not saved in a layout, cannot be closed, floated or
+//! dragged, and every list of panes leaves it out.
+
+use gpui::prelude::*;
+use gpui::{
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString, Window,
+    div, rgb,
+};
+use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+
+use crate::settings::Settings;
+
+use super::chrome::empty_title_suffix;
+
+pub struct EmptyPanel {
+    focus: FocusHandle,
+    /// The group's name, for the title; `None` for an unnamed one.
+    group: Option<SharedString>,
+}
+
+impl EmptyPanel {
+    pub(super) fn new(group: Option<SharedString>, cx: &mut Context<Self>) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            group,
+        }
+    }
+}
+
+impl EventEmitter<PanelEvent> for EmptyPanel {}
+
+impl Focusable for EmptyPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl BasePanel for EmptyPanel {
+    fn panel_name(&self) -> &'static str {
+        "empty"
+    }
+
+    /// Closing it would take the group with it, which is what it is there to
+    /// stop.
+    fn closable(&self, _cx: &App) -> bool {
+        false
+    }
+}
+
+impl ComponentPanel for EmptyPanel {
+    fn title(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(match &self.group {
+            Some(group) => format!("{group} (empty)"),
+            None => "empty".to_string(),
+        })
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        Some(empty_title_suffix(cx.entity_id()))
+    }
+}
+
+impl Render for EmptyPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = &Settings::get(cx).theme;
+        div()
+            .track_focus(&self.focus)
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(theme.pane_background))
+            .text_color(rgb(theme.files_text_muted))
+            .child("No tabs here. The + above opens one.")
+    }
+}

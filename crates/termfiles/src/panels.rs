@@ -41,6 +41,7 @@
 
 mod attach;
 mod chrome;
+mod empty;
 mod files;
 mod link;
 mod saving;

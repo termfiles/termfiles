@@ -35,6 +35,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use termfiles_files::{expand_user_path, home_dir};
 
+use crate::keymap::Binding;
 use crate::settings;
 
 /// The one format version this build reads.
@@ -65,6 +66,9 @@ pub struct Layout {
     /// Open as a Wayland layer-shell surface instead of an ordinary window.
     pub layer_shell: Option<LayerShell>,
     pub root: Node,
+    /// Key bindings of this layout's own, laid over the built-in keymap and
+    /// the config file's.
+    pub keymap: Vec<Binding>,
 }
 
 /// A size: pixels, or a percentage of what contains it.
@@ -100,7 +104,30 @@ pub enum Node {
         /// Each child with the size it asked for, if any.
         children: Vec<(Option<Length>, Node)>,
     },
-    Tabs(Vec<Tab>),
+    Tabs(Group),
+}
+
+/// A tab group: its tabs, a name a key binding can find it by, and whether
+/// it stays when its last tab goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub tabs: Vec<Tab>,
+    pub name: Option<String>,
+    /// Kept when its last tab closes or moves away, showing that it is empty
+    /// until a tab comes back. A kept group may start with no tabs.
+    pub keep: bool,
+}
+
+#[cfg(test)]
+impl Group {
+    /// A group of `tabs`, unnamed and not kept.
+    pub fn of(tabs: Vec<Tab>) -> Self {
+        Self {
+            tabs,
+            name: None,
+            keep: false,
+        }
+    }
 }
 
 /// One pane, as a tab: what it is, and how it goes with other panes.
@@ -192,6 +219,8 @@ struct RawLayout {
     app_id: Option<String>,
     window: Option<RawWindow>,
     root: RawNode,
+    #[serde(default)]
+    keymap: Vec<RawBinding>,
 }
 
 /// `[window.layer-shell]`: the window as a Wayland layer-shell surface —
@@ -271,6 +300,16 @@ enum RawLength {
     Text(String),
 }
 
+/// A `[[keymap]]` row, as written: the config file's rows, checked strictly.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBinding {
+    keys: String,
+    action: String,
+    context: String,
+    args: Option<toml::Table>,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawNode {
@@ -278,6 +317,8 @@ struct RawNode {
     split: Option<Axis>,
     children: Option<Vec<RawNode>>,
     tabs: Option<Vec<RawTab>>,
+    name: Option<String>,
+    keep: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -342,13 +383,48 @@ impl Layout {
         }
         let root = node(raw.root, "root")?;
         check_tabs(&root)?;
+        let keymap = raw
+            .keymap
+            .into_iter()
+            .map(|row| Binding {
+                keys: row.keys.into(),
+                action: row.action.into(),
+                context: row.context.into(),
+                args: row.args,
+            })
+            .collect();
         Ok(Layout {
             app_id,
             width,
             height,
             layer_shell,
             root,
+            keymap,
         })
+    }
+}
+
+/// No two tab groups have the same `name`, since a key binding finds a group
+/// by it. `seen` holds the names found so far.
+fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> Result<(), String> {
+    match node {
+        Node::Tabs(group) => {
+            if let Some(name) = &group.name {
+                if seen.contains(&name.as_str()) {
+                    return Err(format!(
+                        "`{at}.name`: another group is named {name:?} already"
+                    ));
+                }
+                seen.push(name);
+            }
+            Ok(())
+        }
+        Node::Split { children, .. } => {
+            for (ix, (_, child)) in children.iter().enumerate() {
+                check_group_names(child, &format!("{at}.children[{ix}]"), seen)?;
+            }
+            Ok(())
+        }
     }
 }
 
@@ -357,10 +433,11 @@ impl Layout {
 /// another), no two panes have the same `name`, and every `attached-to` and
 /// `sends-to` names another pane.
 fn check_tabs(root: &Node) -> Result<(), String> {
+    check_group_names(root, "root", &mut Vec::new())?;
     fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a Tab, String)>) {
         match node {
-            Node::Tabs(tabs) => {
-                for (ix, tab) in tabs.iter().enumerate() {
+            Node::Tabs(group) => {
+                for (ix, tab) in group.tabs.iter().enumerate() {
                     found.push((tab, format!("{at}.tabs[{ix}].{}", tab.kind())));
                 }
             }
@@ -468,6 +545,16 @@ fn length(raw: RawLength, at: &str) -> Result<Length, String> {
 }
 
 fn node(raw: RawNode, at: &str) -> Result<Node, String> {
+    if raw.tabs.is_none() {
+        if raw.name.is_some() {
+            return Err(format!("`{at}.name`: only a tab group has a name"));
+        }
+        if raw.keep.is_some() {
+            return Err(format!("`{at}.keep`: only a tab group can be kept"));
+        }
+    }
+    let name = tab_name(raw.name, &format!("{at}.name"))?;
+    let keep = raw.keep.unwrap_or(false);
     match (raw.split, raw.children, raw.tabs) {
         (Some(axis), Some(children), None) => {
             if children.is_empty() {
@@ -500,14 +587,17 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
             })
         }
         (None, None, Some(tabs)) => {
-            if tabs.is_empty() {
-                return Err(format!("`{at}.tabs` is empty"));
+            if tabs.is_empty() && !keep {
+                return Err(format!(
+                    "`{at}.tabs` is empty: only a group with `keep = true` can start with none"
+                ));
             }
-            tabs.into_iter()
+            let tabs = tabs
+                .into_iter()
                 .enumerate()
                 .map(|(ix, raw)| tab(raw, &format!("{at}.tabs[{ix}]")))
-                .collect::<Result<_, _>>()
-                .map(Node::Tabs)
+                .collect::<Result<_, _>>()?;
+            Ok(Node::Tabs(Group { tabs, name, keep }))
         }
         (None, None, None) => Err(format!(
             "`{at}` is empty: give it `tabs`, or `split` and `children`"
@@ -742,7 +832,10 @@ pub fn write(path: &Path, text: &str) -> Result<(), String> {
 /// The root's own keys, one per line, as `[root]` holds them.
 fn root_fields(root: &Node) -> String {
     match root {
-        Node::Tabs(tabs) => format!("tabs = {}\n", tabs_value(tabs)),
+        Node::Tabs(group) => group_fields(group)
+            .into_iter()
+            .map(|field| format!("{field}\n"))
+            .collect(),
         Node::Split { axis, children } => {
             format!(
                 "split = {}\nchildren = {}\n",
@@ -763,7 +856,7 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
             fields.push(format!("size = {}", length_value(*size)));
         }
         match node {
-            Node::Tabs(tabs) => fields.push(format!("tabs = {}", tabs_value(tabs))),
+            Node::Tabs(group) => fields.extend(group_fields(group)),
             Node::Split { axis, children } => {
                 fields.push(format!("split = {}", axis_value(*axis)));
                 fields.push(format!("children = {}", children_value(children, &inner)));
@@ -774,6 +867,20 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
     text.push_str(indent);
     text.push(']');
     text
+}
+
+/// A tab group's keys: its name and whether it is kept, when it says so,
+/// then its tabs.
+fn group_fields(group: &Group) -> Vec<String> {
+    let mut fields = Vec::new();
+    if let Some(name) = &group.name {
+        fields.push(format!("name = {}", string_value(name)));
+    }
+    if group.keep {
+        fields.push("keep = true".to_string());
+    }
+    fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
+    fields
 }
 
 fn tabs_value(tabs: &[Tab]) -> String {
@@ -854,7 +961,7 @@ fn string_value(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Axis, BUILTIN, Layout, Length, Node, Pane, Tab, list, resolve};
+    use super::{Axis, BUILTIN, Group, Layout, Length, Node, Pane, Tab, list, resolve};
     use std::path::PathBuf;
 
     fn parse(text: &str) -> Layout {
@@ -876,10 +983,10 @@ mod tests {
         assert_eq!(children.len(), 2);
         assert_eq!(children[0].0, Some(Length::Pixels(360.0)));
         assert!(
-            matches!(&children[0].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab { pane: Pane::Files { .. }, .. }]))
+            matches!(&children[0].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Files { .. }, .. }]))
         );
         assert!(
-            matches!(&children[1].1, Node::Tabs(tabs) if matches!(tabs[..], [Tab { pane: Pane::Terminal { .. }, .. }]))
+            matches!(&children[1].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Terminal { .. }, .. }]))
         );
     }
 
@@ -913,17 +1020,106 @@ mod tests {
         assert_eq!(children[1].0, None);
         assert_eq!(
             children[1].1,
-            Node::Tabs(vec![
+            Node::Tabs(Group::of(vec![
                 Tab::terminal(PathBuf::from("/srv"), Some("/bin/bash")),
                 Tab::terminal(termfiles_files::home_dir().unwrap(), None),
-            ])
+            ]))
         );
     }
 
     #[test]
     fn a_single_pane_layout_needs_no_split() {
         let layout = parse("version = 1\n[root]\ntabs = [{ terminal = {} }]");
-        assert!(matches!(layout.root, Node::Tabs(tabs) if tabs.len() == 1));
+        assert!(matches!(layout.root, Node::Tabs(Group { tabs, .. }) if tabs.len() == 1));
+    }
+
+    /// A group can have a name and be kept, a kept one may start with no
+    /// tabs, and either says so again when saved.
+    #[test]
+    fn a_group_is_named_and_kept() {
+        let layout = parse(
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { name = "side", keep = true, tabs = [] },
+              { name = "main", tabs = [{ terminal = {} }] },
+            ]
+            "#,
+        );
+        let Node::Split { children, .. } = &layout.root else {
+            panic!("a split");
+        };
+        let groups: Vec<(Option<&str>, bool, usize)> = children
+            .iter()
+            .map(|(_, node)| match node {
+                Node::Tabs(group) => (group.name.as_deref(), group.keep, group.tabs.len()),
+                Node::Split { .. } => panic!("groups"),
+            })
+            .collect();
+        assert_eq!(groups, [(Some("side"), true, 0), (Some("main"), false, 1)]);
+
+        let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+        assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+    }
+
+    #[test]
+    fn only_a_kept_group_starts_empty_and_names_are_one_each() {
+        let refused = |root: &str, wanted: &str| {
+            let err = Layout::parse(&format!("version = 1\n[root]\n{root}")).expect_err("refused");
+            assert!(err.contains(wanted), "{err}");
+        };
+        refused(
+            "tabs = []",
+            "only a group with `keep = true` can start with none",
+        );
+        refused(
+            "split = \"horizontal\"\nkeep = true\nchildren = [{ tabs = [{ files = {} }] }]",
+            "`root.keep`: only a tab group can be kept",
+        );
+        refused(
+            "split = \"horizontal\"\nchildren = [{ name = \"a\", tabs = [{ files = {} }] }, { name = \"a\", tabs = [{ files = {} }] }]",
+            "`root.children[1].name`: another group is named \"a\"",
+        );
+        refused(
+            "name = \"\"\ntabs = [{ files = {} }]",
+            "`root.name` is empty",
+        );
+    }
+
+    /// A layout's `[[keymap]]` rows are read as the config file's are, and
+    /// as strictly as the rest of the layout.
+    #[test]
+    fn a_layout_has_keymap_rows() {
+        let layout = parse(
+            r#"
+            version = 1
+            [[keymap]]
+            keys = "ctrl-alt-t"
+            action = "workspace::NewTerminalIn"
+            context = "Workspace"
+            args = { group = "side" }
+
+            [root]
+            name = "side"
+            keep = true
+            tabs = []
+            "#,
+        );
+        assert_eq!(layout.keymap.len(), 1);
+        assert_eq!(layout.keymap[0].action, "workspace::NewTerminalIn");
+        let group = layout.keymap[0]
+            .args
+            .as_ref()
+            .and_then(|args| args.get("group"));
+        assert_eq!(group.and_then(|group| group.as_str()), Some("side"));
+
+        let err = Layout::parse(
+            "version = 1\n[[keymap]]\nkeys = \"a\"\naction = \"x\"\ncontext = \"y\"\nwhen = 1\n[root]\ntabs = [{ files = {} }]",
+        )
+        .expect_err("an unknown key in a row");
+        assert!(err.contains("when"), "{err}");
     }
 
     #[test]
@@ -1179,7 +1375,7 @@ mod tests {
             children: vec![
                 (
                     Some(Length::Percent(30.5)),
-                    Node::Tabs(vec![Tab::files(home.clone())]),
+                    Node::Tabs(Group::of(vec![Tab::files(home.clone())])),
                 ),
                 (
                     None,
@@ -1188,12 +1384,12 @@ mod tests {
                         children: vec![
                             (
                                 Some(Length::Pixels(240.0)),
-                                Node::Tabs(vec![
+                                Node::Tabs(Group::of(vec![
                                     Tab::terminal(home.join("src"), Some("/bin/bash")),
                                     Tab::terminal(PathBuf::from("/tmp/a \"quoted\" dir"), None),
-                                ]),
+                                ])),
                             ),
-                            (None, Node::Tabs(vec![Tab::files("/")])),
+                            (None, Node::Tabs(Group::of(vec![Tab::files("/")]))),
                         ],
                     },
                 ),
@@ -1210,10 +1406,10 @@ mod tests {
             text.contains("dir = \"~/src\""),
             "a directory under home is spelled with `~`:\n{text}"
         );
-        let single = Node::Tabs(vec![Tab::files("/")]);
+        let single = Node::Tabs(Group::of(vec![Tab::files("/")]));
         assert_eq!(parse(&replace_root(BUILTIN, &single).unwrap()).root, single);
 
-        let linked = Node::Tabs(vec![
+        let linked = Node::Tabs(Group::of(vec![
             Tab {
                 link: Some("1".into()),
                 ..Tab::files("/")
@@ -1222,7 +1418,7 @@ mod tests {
                 link: Some("1".into()),
                 ..Tab::terminal("/", None)
             },
-        ]);
+        ]));
         let text = replace_root(BUILTIN, &linked).unwrap();
         assert_eq!(parse(&text).root, linked, "saved as:\n{text}");
     }
@@ -1253,7 +1449,7 @@ mod tests {
         let links: Vec<_> = children
             .iter()
             .map(|(_, node)| match node {
-                Node::Tabs(tabs) => tabs[0].link.clone(),
+                Node::Tabs(Group { tabs, .. }) => tabs[0].link.clone(),
                 Node::Split { .. } => None,
             })
             .collect();
@@ -1296,7 +1492,9 @@ mod tests {
         let tabs: Vec<_> = children
             .iter()
             .filter_map(|(_, node)| match node {
-                Node::Tabs(tabs) => Some((tabs[0].name.clone(), tabs[0].attached_to.clone())),
+                Node::Tabs(Group { tabs, .. }) => {
+                    Some((tabs[0].name.clone(), tabs[0].attached_to.clone()))
+                }
                 Node::Split { .. } => None,
             })
             .collect();
@@ -1341,7 +1539,7 @@ mod tests {
         );
         refused(r#"send = "some""#, "", "unknown variant");
 
-        let root = Node::Tabs(vec![
+        let root = Node::Tabs(Group::of(vec![
             Tab {
                 attached_to: vec!["1".into()],
                 ..Tab::files("/")
@@ -1350,7 +1548,7 @@ mod tests {
                 name: Some("1".into()),
                 ..Tab::terminal("/", None)
             },
-        ]);
+        ]));
         let text = super::replace_root(BUILTIN, &root).unwrap();
         assert_eq!(parse(&text).root, root, "saved as:\n{text}");
     }

@@ -385,7 +385,7 @@ impl<'a, 'p> Reader<'a, 'p> {
                 (Some(table), Some(keys), Some(action), Some(context)) => {
                     let extra: Vec<&String> = table
                         .keys()
-                        .filter(|name| !matches!(name.as_str(), "keys" | "action" | "context"))
+                        .filter(|name| !matches!(name.as_str(), "keys" | "action" | "context" | "args"))
                         .collect();
                     if !extra.is_empty() {
                         self.problems.push(format!(
@@ -397,6 +397,7 @@ impl<'a, 'p> Reader<'a, 'p> {
                         keys: Cow::Owned(keys),
                         action: Cow::Owned(action),
                         context: Cow::Owned(context),
+                        args: table.get("args").and_then(Value::as_table).cloned(),
                     });
                 }
                 _ => self.problems.push(format!(

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, AppContext, Bounds, Context, DragMoveEvent, Empty, Entity, EntityId, FocusHandle,
-    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, WeakEntity, Window,
-    canvas, div, fill, px, rgb,
+    IntoElement, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Render, SharedString,
+    WeakEntity, Window, canvas, div, fill, px, rgb,
 };
 use gpui_kit::base::Placement;
 use gpui_kit::component::ActiveTheme as _;
@@ -21,9 +21,9 @@ use termfiles_files::home_dir;
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
-    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs, SendMovesTo,
-    SplitPane,
+    AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab, NewTerminal,
+    NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
+    SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane,
 };
 use crate::layout;
 use crate::palette::{Chosen, Palette};
@@ -32,6 +32,7 @@ use crate::shells::Start;
 
 use super::attach::Attachments;
 use super::chrome::{dock_area, floating_title_suffix};
+use super::empty::EmptyPanel;
 use super::files::FilesMoved;
 use super::files::FilesPanel;
 use super::link::{Member, join};
@@ -99,6 +100,10 @@ struct Built {
     /// focused only.
     sends: Vec<(EntityId, String)>,
     last_focused_only: Vec<EntityId>,
+    /// The groups the layout named or keeps: a panel in each, its name, and
+    /// whether it is kept. The dock numbers its groups itself, so a group is
+    /// found by a panel in it once the dock has been built.
+    groups: Vec<(EntityId, Option<String>, bool)>,
 }
 
 /// The window's contents: a dock with the file pane and one or more terminals,
@@ -128,6 +133,14 @@ pub struct Workspace {
     pub(super) sends: Sends,
     /// What the palette is choosing for a pane, while it is.
     pub(super) pane_pick: Option<PanePick>,
+    /// The tab groups a layout named or keeps. See [`GroupInfo`].
+    pub(super) groups: Vec<GroupInfo>,
+    /// The docked panel being dragged by its tab, while one is.
+    pub(super) dragging: Option<PanelId>,
+    /// The tab whose drop is being made, until the drop is done: it is
+    /// still in its old group while the dock moves it, which must not count
+    /// as that group having a tab. See [`Self::tidy_kept`].
+    pub(super) leaving: Option<PanelId>,
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -155,6 +168,34 @@ enum PickRow {
     LastFocusedOnly,
 }
 
+/// A tab group a layout named, or keeps when its tabs are gone.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct GroupInfo {
+    pub(super) node: NodeId,
+    /// What a key binding finds it by (`workspace::NewTerminalIn`).
+    pub(super) name: Option<SharedString>,
+    /// Kept when its last tab goes, holding an [`EmptyPanel`] meanwhile.
+    pub(super) keep: bool,
+}
+
+/// The groups a layout named or keeps, as the dock numbered them: each found
+/// by a panel the layout put in it.
+fn group_infos(dock: &DockArea, groups: &[(EntityId, Option<String>, bool)]) -> Vec<GroupInfo> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    groups
+        .iter()
+        .filter_map(|(panel, name, keep)| {
+            Some(GroupInfo {
+                node: tree.find_panel_node(PanelId::from(*panel))?,
+                name: name.clone().map(SharedString::from),
+                keep: *keep,
+            })
+        })
+        .collect()
+}
+
 /// What a drag carries, as far as a wide drop is concerned.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Dragged {
@@ -176,6 +217,7 @@ impl Workspace {
         let drop_zones = DropZones::default();
         let dock = dock_area("termfiles", &drop_zones, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
+        let groups = group_infos(dock.read(cx), &built.groups);
 
         // The keyboard starts on the first terminal, or else the first file
         // pane, in reading order.
@@ -208,6 +250,9 @@ impl Workspace {
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pane_pick: None,
+            groups,
+            dragging: None,
+            leaving: None,
         };
         workspace.watch_dock(window, cx);
         workspace
@@ -227,8 +272,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> DockLayout {
         match node {
-            layout::Node::Tabs(tabs) => {
+            layout::Node::Tabs(layout::Group { tabs, name, keep }) => {
                 let mut group = DockLayout::tabs();
+                // A kept group that starts with no tabs holds an empty
+                // panel, as it does whenever its tabs are gone.
+                let mut first = None;
+                if tabs.is_empty() {
+                    let empty = Self::spawn_empty(name.as_deref(), cx);
+                    first = Some(empty.entity_id());
+                    group = group.panel_view(panel_handle(empty), cx);
+                }
                 for tab in tabs {
                     // `panel_view` + `panel_handle`, not `panel`: the dock
                     // needs the skin's own presentation handle to draw a
@@ -246,6 +299,7 @@ impl Workspace {
                         }
                     };
                     let id = handle.view().entity_id();
+                    first.get_or_insert(id);
                     if let Some(name) = &tab.link {
                         built.links.push((name.clone(), member));
                     }
@@ -262,6 +316,11 @@ impl Workspace {
                         built.last_focused_only.push(id);
                     }
                     group = group.panel_view(handle, cx);
+                }
+                if (name.is_some() || *keep)
+                    && let Some(first) = first
+                {
+                    built.groups.push((first, name.clone(), *keep));
                 }
                 group
             }
@@ -435,6 +494,8 @@ impl Workspace {
             });
         }
         panes.extend(self.floating.iter().map(|floating| floating.handle.view()));
+        // An empty group's stand-in is no pane to the user.
+        panes.retain(|view| view.clone().downcast::<EmptyPanel>().is_err());
         panes
     }
 
@@ -790,6 +851,146 @@ impl Workspace {
         true
     }
 
+    /// An empty panel for a kept group named `name`.
+    fn spawn_empty(name: Option<&str>, cx: &mut Context<Self>) -> Entity<EmptyPanel> {
+        let name = name.map(|name| SharedString::from(name.to_string()));
+        cx.new(|cx| EmptyPanel::new(name, cx))
+    }
+
+    /// The panels in the tab group `node`, if the dock still has it.
+    fn group_contents(&self, node: NodeId, cx: &App) -> Option<Vec<PanelId>> {
+        let dock = self.dock.read(cx);
+        let mut found = None;
+        dock.layout(DockPlacement::Center)?
+            .root()
+            .walk(&mut |each| {
+                if each.id() == node
+                    && let PaneRef::Tabs { panels, .. } = each.kind()
+                {
+                    found = Some(panels.to_vec());
+                }
+            });
+        found
+    }
+
+    fn is_empty_panel(&self, panel: PanelId, cx: &App) -> bool {
+        self.dock
+            .read(cx)
+            .panel(panel)
+            .is_some_and(|handle| handle.view().downcast::<EmptyPanel>().is_ok())
+    }
+
+    /// `panel` is about to leave its tab group: if that is a kept group and
+    /// `panel` its last tab, give the group an empty panel first, so the dock
+    /// has something left in it and does not take it away.
+    fn hold_group(&mut self, panel: PanelId, window: &mut Window, cx: &mut Context<Self>) {
+        // `panel` is the one leaving.
+        let Some(node) = self
+            .dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(panel))
+        else {
+            return;
+        };
+        let Some(group) = self
+            .groups
+            .iter()
+            .find(|group| group.node == node && group.keep)
+        else {
+            return;
+        };
+        let name = group.name.clone();
+        if self.group_contents(node, cx).as_deref() != Some(&[panel][..])
+            || self.is_empty_panel(panel, cx)
+        {
+            return;
+        }
+        let empty = Self::spawn_empty(name.as_deref(), cx);
+        let landing = DropLanding {
+            node,
+            placement: None,
+        };
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, panel_handle(empty), Some(landing), window, cx);
+        });
+    }
+
+    /// After the dock's layout changed: a kept group that has tabs again
+    /// gives up its empty panel, and a group the dock no longer has is
+    /// forgotten.
+    fn tidy_kept(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut stale = Vec::new();
+        let mut spare = Vec::new();
+        for group in &self.groups {
+            let Some(panels) = self.group_contents(group.node, cx) else {
+                stale.push(group.node);
+                continue;
+            };
+            let empties: Vec<PanelId> = panels
+                .iter()
+                .copied()
+                .filter(|panel| self.is_empty_panel(*panel, cx))
+                .collect();
+            // The tab on its way out of a drop does not count: it is going.
+            let staying = panels
+                .iter()
+                .filter(|panel| !empties.contains(panel) && Some(**panel) != self.leaving)
+                .count();
+            if staying > 0 {
+                spare.extend(empties);
+            }
+        }
+        self.groups.retain(|group| !stale.contains(&group.node));
+        for panel in spare {
+            let view = self.dock.read(cx).panel(panel).map(|handle| handle.view());
+            if let Some(empty) = view.and_then(|view| view.downcast::<EmptyPanel>().ok()) {
+                self.dock
+                    .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
+            }
+        }
+    }
+
+    /// Open a terminal, or a file pane, as a tab in the group named `name`,
+    /// and give it the keyboard. A name no group has does nothing, and says
+    /// so in the log.
+    fn open_in_group(
+        &mut self,
+        name: &str,
+        terminal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(node) = self
+            .groups
+            .iter()
+            .find(|group| group.name.as_deref() == Some(name))
+            .map(|group| group.node)
+            .filter(|node| self.group_contents(*node, cx).is_some())
+        else {
+            log::warn!("no tab group is named {name:?}");
+            return;
+        };
+        let dir = self.new_panel_dir(cx);
+        let (handle, focus) = if terminal {
+            let terminal = Self::spawn_terminal(&dir, None, window, cx);
+            let focus = terminal.read(cx).focus.clone();
+            (panel_handle(terminal), focus)
+        } else {
+            let files = Self::spawn_files(dir, window, cx);
+            let focus = files.read(cx).focus.clone();
+            (panel_handle(files), focus)
+        };
+        let landing = DropLanding {
+            node,
+            placement: None,
+        };
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, handle, Some(landing), window, cx);
+        });
+        focus.focus(window, cx);
+    }
+
     /// Close one panel, docked or floating.
     ///
     /// A floating panel is not in the dock at all; dropping it from the list is
@@ -807,6 +1008,7 @@ impl Workspace {
             cx.notify();
             return;
         }
+        self.hold_group(PanelId::from(panel), window, cx);
         self.dock.update(cx, |dock, cx| {
             remove_from_dock(dock, panel, window, cx);
         });
@@ -827,6 +1029,7 @@ impl Workspace {
         if self.floating_index(panel).is_some() {
             return;
         }
+        self.hold_group(PanelId::from(panel), window, cx);
         let Some(handle) = self
             .dock
             .update(cx, |dock, cx| remove_from_dock(dock, panel, window, cx))
@@ -888,6 +1091,9 @@ impl Workspace {
         {
             self.dock
                 .update(cx, |dock, cx| before.restore(dock, window, cx));
+        }
+        if matches!(event, DockEvent::LayoutChanged) {
+            self.tidy_kept(window, cx);
         }
         if let DockEvent::DragDrop { item, target } = event
             && let Some(drag) = item.value().downcast_ref::<FloatingDrag>()
@@ -1262,6 +1468,28 @@ impl Render for Workspace {
             .size_full()
             .capture_any_mouse_up(cx.listener(|workspace, _: &MouseUpEvent, window, cx| {
                 workspace.measure_before_drop(window, cx);
+                // A tab dropped anywhere leaves its group: a kept group
+                // whose last tab it is holds an empty panel first. The empty
+                // panel itself is not dragged anywhere: it is what keeps its
+                // group, and nothing else to the user.
+                if let Some(panel) = workspace.dragging.take() {
+                    if workspace.is_empty_panel(panel, cx) {
+                        workspace.track_wide_drop(Default::default(), None, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
+                    workspace.hold_group(panel, window, cx);
+                    workspace.leaving = Some(panel);
+                    // Until the drop is done: once it is, the tab is
+                    // wherever it went, and counts there like any other.
+                    let this = cx.weak_entity();
+                    window.on_next_frame(move |window, cx| {
+                        let _ = this.update(cx, |workspace, cx| {
+                            workspace.leaving = None;
+                            workspace.tidy_kept(window, cx);
+                        });
+                    });
+                }
                 // Docking a floating panel asks for Shift at the release too.
                 let floating_unshifted =
                     matches!(workspace.wide_drop, Some((_, Dragged::Floating(_))))
@@ -1278,6 +1506,7 @@ impl Render for Workspace {
             .on_drag_move(cx.listener(
                 |workspace, event: &DragMoveEvent<DragPanel>, _window, cx| {
                     let panel = event.drag(cx).panel();
+                    workspace.dragging = Some(panel);
                     workspace.track_wide_drop(
                         event.event.position,
                         Some(Dragged::Docked(panel)),
@@ -1346,6 +1575,14 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
                 workspace.ask_pane_pick(PickFor::Send, action.0, window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, action: &NewTerminalIn, window, cx| {
+                    workspace.open_in_group(&action.group, true, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, action: &NewFilesIn, window, cx| {
+                workspace.open_in_group(&action.group, false, window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
                 workspace.split(action.0, window, cx);

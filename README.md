@@ -110,13 +110,29 @@ row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn` and `workspace::NewFilesIn` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
 goes to the program.
+
+`workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
+file pane as a tab in the tab group a layout named, given by the row's
+`args`, even one [kept](#kept-groups) with no tabs left:
+
+```toml
+[[keymap]]
+keys = "ctrl-alt-t"
+action = "workspace::NewTerminalIn"
+context = "Workspace"
+args = { group = "side" }
+```
+
+They need a group name, so the command palette and `termfiles msg action`
+do not offer them; a keymap row is the way to reach them. A row for a group
+no layout names, or that has gone, does nothing.
 
 ## Layouts
 
@@ -156,7 +172,10 @@ children = [
 ```
 
 - A node is a split (`split` and `children`) or a tab group (`tabs`). Splits
-  nest.
+  nest. A tab group can also have a `name`, which a key binding finds it by
+  (see [Configuration](#configuration)), and `keep = true` to
+  [keep it](#kept-groups) when its last tab goes; a kept group may start
+  with `tabs = []`.
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
@@ -180,9 +199,46 @@ A layout is checked strictly: an unknown key, a node or tab that is two
 things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
-other pane, a `send` with no `sends-to`, or an unknown version stops
+other pane, a `send` with no `sends-to`, `tabs = []` in a group not kept, a
+`name` or `keep` on a split, two groups with one `name`, a `[[keymap]]` row
+with a key it does not know or missing one, or an unknown version stops
 termfiles with an error that says where the mistake is. So does naming a
 layout that does not exist.
+
+A layout can have `[[keymap]]` rows of its own, written as the config
+file's are (see [Configuration](#configuration)). They are laid over the
+built-in keymap and the config file's, so a layout's row wins on the same
+keys in the same context, and they hold for the window the layout opens. A
+row whose action does not exist, or whose keys, context or `args` are wrong,
+stops termfiles before the window opens, saying which row.
+
+### Kept groups
+
+A tab group with `keep = true` stays when its last tab closes, is floated,
+or is dragged away: it shows that it is empty, with a `+` in its title bar
+to open a tab there again, until a tab comes back. Together with a key
+binding that opens a pane in it, a layout can have a place that is always
+there for a terminal, say:
+
+```toml
+version = 1
+
+[[keymap]]
+keys = "ctrl-alt-t"
+action = "workspace::NewTerminalIn"
+context = "Workspace"
+args = { group = "side" }
+
+[root]
+split = "horizontal"
+children = [
+  { tabs = [{ files = { dir = "~" } }] },
+  { size = "30%", name = "side", keep = true, tabs = [] },
+]
+```
+
+A window with a kept group stays open when its last pane closes, since the
+group is still there.
 
 A single-pane layout needs no split:
 
@@ -214,7 +270,9 @@ Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
 link whose other panes are floating is left out, since they are. A pane
 that others are attached to gets a `name`, numbered the same way, and each
 pane its `attached-to`; an attachment to a floating pane is left out. Sends
-are saved the same way, with `sends-to` and `send`.
+are saved the same way, with `sends-to` and `send`. A group the layout
+named or kept keeps its `name` and `keep`, and a kept group with no tabs is
+saved as `tabs = []`.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
@@ -454,6 +512,19 @@ message is one line of JSON, a list of strings (`["action",
   start the layout and `termfiles msg --to <layout> close` can close it,
   shells and all.
 
+### Kept groups
+
+- **An empty kept group shows a tab of its own**, "side (empty)": the dock
+  draws a tab for whatever a group holds. It cannot be closed, floated or
+  dragged, and goes as soon as a real tab arrives.
+- **Only a layout names or keeps a group.** A group made by a drag or a
+  split later has no name and is not kept, and none can be named on screen.
+- **A group is found by its name only while the dock has it**: an unkept
+  named group that lost its last tab is gone, and its bindings do nothing.
+- **The dock's own close is gone**, its tab × and its group menu's: every
+  pane closes by the × in its title bar, which keeps the window's
+  proportions and a kept group as the dock's own close could not.
+
 ### Linked panes
 
 - **Panes already open cannot be linked**: a link grows only by opening a
@@ -545,6 +616,16 @@ the limit may be gone, and the workaround with it.
   target would make that one call.
 - **Splits in the same direction merge** (see Layouts above): the dock
   flattens them whenever it tidies its tree.
+- **A tab group is removed the moment its last panel goes**, with no way to
+  keep one. A kept group is given an empty panel of termfiles' own just
+  before its last tab leaves it (`crates/termfiles/src/panels/empty.rs`,
+  `Workspace::hold_group`), and loses it once a tab is back
+  (`Workspace::tidy_kept`). Since the dock moves a dropped tab itself, the
+  drag's release is where its group is held, as with the proportions above.
+  A group the host could keep would make all of it go.
+- **A panel's own close in the dock goes around the host**: its tab's × and
+  its group menu close it with no say from termfiles. So the panels tell the
+  dock they cannot be closed (`closable`), and close by their title bar's ×.
 - **A drop splits only the group it lands on.** Dropped at the right edge of
   the top group of a stack, a pane goes beside that group alone, and the
   dock offers no way to choose a wider target. termfiles shows its own zone

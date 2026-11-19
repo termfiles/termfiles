@@ -21,7 +21,7 @@ use super::files::FilesPanel;
 use super::link::Link;
 use super::sends::Sends;
 use super::terminal::TerminalPanel;
-use super::workspace::Workspace;
+use super::workspace::{GroupInfo, Workspace};
 
 /// What saving the layout needs, and what it last said.
 #[derive(Default)]
@@ -56,7 +56,7 @@ fn link_id(link: Option<&Link>, me: EntityId) -> Option<String> {
 /// Every tab in `node`, in reading order.
 fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
     match node {
-        layout::Node::Tabs(tabs) => tabs.iter_mut().for_each(&mut *each),
+        layout::Node::Tabs(group) => group.tabs.iter_mut().for_each(&mut *each),
         layout::Node::Split { children, .. } => {
             for (_, child) in children {
                 each_tab(child, each);
@@ -193,6 +193,7 @@ fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::
 struct Relations<'a> {
     attachments: &'a Attachments,
     sends: &'a Sends,
+    groups: &'a [GroupInfo],
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -216,7 +217,20 @@ fn layout_node(
                 .iter()
                 .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), relations, cx))
                 .collect();
-            (!tabs.is_empty()).then_some(layout::Node::Tabs(tabs))
+            // A group the layout named or keeps says so again; a kept one
+            // is saved even with no tabs, as it is on screen.
+            let info = relations
+                .groups
+                .iter()
+                .find(|group| group.node == node.id());
+            let keep = info.is_some_and(|group| group.keep);
+            (keep || !tabs.is_empty()).then(|| {
+                layout::Node::Tabs(layout::Group {
+                    tabs,
+                    name: info.and_then(|group| group.name.as_ref().map(ToString::to_string)),
+                    keep,
+                })
+            })
         }
         PaneRef::Split { axis, children, .. } => {
             let measured: Vec<f32> = match &state.info {
@@ -286,6 +300,7 @@ impl Workspace {
             &Relations {
                 attachments: &self.attachments,
                 sends: &self.sends,
+                groups: &self.groups,
             },
             cx,
         )?;
