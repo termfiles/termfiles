@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::prelude::*;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    Window, div,
+    WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
@@ -14,11 +14,14 @@ use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_li
 
 use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
-use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo};
+use crate::actions::workspace::{
+    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
+};
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
 use super::link::Link;
+use super::workspace::Workspace;
 
 /// The file pane's colors, from the theme.
 fn files_style(theme: &Theme) -> FilesStyle {
@@ -39,6 +42,10 @@ pub struct FilesPanel {
     pub(super) focus: FocusHandle,
     /// The panes this one is linked with, if any.
     pub(super) link: Option<Link>,
+    /// The workspace holding the pane, which knows what is sent to it.
+    /// Set once the workspace has made the pane; a pane made on its own (in
+    /// a test) has none, and offers no split.
+    pub(super) workspace: WeakEntity<Workspace>,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -60,6 +67,7 @@ impl FilesPanel {
             pane: cx.new(|_| FilesPane::new(cwd)),
             focus: cx.focus_handle(),
             link: None,
+            workspace: WeakEntity::new_invalid(),
         }
     }
 
@@ -201,6 +209,7 @@ impl ComponentPanel for FilesPanel {
 impl Render for FilesPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity_id();
+        let workspace = self.workspace.clone();
         let focus = self.focus.clone();
         div()
             .id(("files-pane", cx.entity_id()))
@@ -219,10 +228,17 @@ impl Render for FilesPanel {
                 self.pane.clone(),
                 files_style(&Settings::get(cx).theme),
             ))
-            .context_menu(move |menu, _window, _cx| {
+            .context_menu(move |menu, _window, cx| {
+                // Asked when the menu opens: whether a split is allowed
+                // depends on what sends to this pane, which the workspace
+                // keeps.
+                let can_split = workspace
+                    .upgrade()
+                    .is_some_and(|workspace| workspace.read(cx).can_split(this));
                 menu.action_context(focus.clone())
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
+                    .menu_with_disabled("Split", Box::new(SplitPane(this)), !can_split)
                     .separator()
                     .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))

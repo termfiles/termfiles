@@ -1320,7 +1320,8 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item (Attach To…), and four more Ups reach Select All, and
+/// last item (Attach To…), and four more Ups reach Select All (Split, off
+/// for a terminal no workspace made, is passed over), and
 /// Enter runs it — which can only select the
 /// terminal's text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
@@ -3283,7 +3284,7 @@ mod sends {
 
     use super::layouts::{group_panels, workspace_from};
     use super::*;
-    use crate::actions::workspace::SendMovesTo;
+    use crate::actions::workspace::{SendMovesTo, SplitPane};
     use crate::layout;
 
     /// Two file panes in different directories, each sending to a terminal,
@@ -3464,5 +3465,77 @@ mod sends {
 
         let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
         assert_eq!(layout::Layout::parse(&text).unwrap().root, root, "{text}");
+    }
+
+    /// A terminal sending to one file pane, or to two at once, and the first
+    /// file pane sending to the terminal.
+    fn sending(to: &str, send: &str) -> String {
+        format!(
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              {{ tabs = [{{ files = {{ dir = "/tmp", name = "a", sends-to = ["t"] }} }}] }},
+              {{ tabs = [{{ files = {{ dir = "/", name = "b" }} }}] }},
+              {{ tabs = [{{ terminal = {{ shell = "/bin/cat", name = "t", sends-to = {to}, send = "{send}" }} }}] }},
+            ]
+            "#
+        )
+    }
+
+    /// Splitting a file pane the terminal sends to opens another beside it,
+    /// in its directory, and the terminal then sends to the one of the two
+    /// focused last, while the new pane sends to the terminal as the first
+    /// does.
+    #[gpui::test]
+    fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a"]"#, "all"));
+        let Panes { a, b, t } = panes(&workspace, cx);
+        cx.dispatch_action(SplitPane(a.entity_id()));
+        cx.run_until_parked();
+
+        let ids = group_panels(&workspace, cx);
+        assert_eq!(ids.len(), 4, "a pane more");
+        assert_eq!(ids[0], a.entity_id());
+        let new = ids[1];
+        assert_eq!(ids[2..], [b.entity_id(), t.entity_id()], "beside a");
+        let (dir, targets, only, new_targets) = cx.update(|_window, cx| {
+            let workspace = workspace.read(cx);
+            let dock = workspace.dock.read(cx);
+            let files: Entity<FilesPanel> = dock
+                .panel(PanelId::from(new))
+                .expect("docked")
+                .view()
+                .downcast()
+                .expect("a file pane, like a");
+            (
+                files.read(cx).cwd(cx),
+                workspace.sends.targets(t.entity_id()).collect::<Vec<_>>(),
+                workspace.sends.is_last_focused_only(t.entity_id()),
+                workspace.sends.targets(new).collect::<Vec<_>>(),
+            )
+        });
+        assert_eq!(dir, PathBuf::from("/tmp"), "where a is");
+        assert_eq!(targets, [a.entity_id(), new]);
+        assert!(only, "to the one focused last");
+        assert_eq!(new_targets, [t.entity_id()], "and it sends where a does");
+    }
+
+    /// A terminal that sends to two panes at once wants both to follow, so
+    /// a pane it sends to cannot be split; one sending to the last focused
+    /// already can.
+    #[gpui::test]
+    fn a_pane_sent_to_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a", "b"]"#, "all"));
+        let Panes { a, .. } = panes(&workspace, cx);
+        assert!(!cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
+        cx.dispatch_action(SplitPane(a.entity_id()));
+        cx.run_until_parked();
+        assert_eq!(group_panels(&workspace, cx).len(), 3, "nothing opened");
+
+        let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a", "b"]"#, "last-focused"));
+        let Panes { a, .. } = panes(&workspace, cx);
+        assert!(cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
     }
 }

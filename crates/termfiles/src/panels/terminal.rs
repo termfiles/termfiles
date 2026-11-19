@@ -25,12 +25,15 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
-use crate::actions::workspace::{AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo};
+use crate::actions::workspace::{
+    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
+};
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::Start;
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, ShellCd};
+use super::workspace::Workspace;
 
 /// How much output one frame may consume from a busy shell.
 ///
@@ -145,6 +148,10 @@ pub struct TerminalPanel {
     shell_cd: ShellCd,
     /// The panes this one is linked with, if any.
     pub(super) link: Option<Link>,
+    /// The workspace holding the pane, which knows what is sent to it.
+    /// Set once the workspace has made the pane; a pane made on its own (in
+    /// a test) has none, and offers no split.
+    pub(super) workspace: WeakEntity<Workspace>,
     /// The shell's directory when it was last looked at, so a move is
     /// reported once. It starts where the shell does, so starting is not one.
     last_cwd: Option<PathBuf>,
@@ -252,6 +259,7 @@ impl TerminalPanel {
             edge_scroll: None,
             shell_cd: ShellCd::default(),
             link: None,
+            workspace: WeakEntity::new_invalid(),
             last_cwd: cwd.map(Path::to_path_buf),
         })
     }
@@ -797,9 +805,16 @@ impl Render for TerminalPanel {
         }
         let has_selection = self.pane.read(cx).has_selection();
         let this = cx.entity_id();
+        let workspace = self.workspace.clone();
         let focus = self.focus.clone();
         panel
-            .context_menu(move |menu, _window, _cx| {
+            .context_menu(move |menu, _window, cx| {
+                // Asked when the menu opens: whether a split is allowed
+                // depends on what sends to this pane, which the workspace
+                // keeps.
+                let can_split = workspace
+                    .upgrade()
+                    .is_some_and(|workspace| workspace.read(cx).can_split(this));
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
                 menu.action_context(focus.clone())
@@ -810,6 +825,7 @@ impl Render for TerminalPanel {
                     .separator()
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
+                    .menu_with_disabled("Split", Box::new(SplitPane(this)), !can_split)
                     .separator()
                     .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))

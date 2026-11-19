@@ -44,8 +44,8 @@ In a terminal:
 - Middle click pastes the primary selection.
 - Right click opens a menu with Copy, Paste and Select All, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
-  Send Moves To… (see [Sending moves](#sending-moves)) and Attach To… (see
-  [Attached panes](#attached-panes)).
+  Split, Send Moves To… (see [Sending moves](#sending-moves)) and Attach To…
+  (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
@@ -53,7 +53,7 @@ In a terminal:
 
 In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
-Linked Terminal, Open Linked File Pane, Send Moves To… and Attach To….
+Linked Terminal, Open Linked File Pane, Split, Send Moves To… and Attach To….
 
 ## Configuration
 
@@ -320,6 +320,16 @@ either file pane and the terminal goes there; `cd` in the terminal and only
 that file pane follows, while the other stays where it is. A file pane
 sending to a terminal that sends nothing back is a terminal that follows it,
 and not the other way.
+
+**Split** opens another pane like the one right-clicked (a file pane or a
+terminal), in its directory, beside it, and puts it in that pane's place in
+the sends, both ways: every pane sending to it sends to the new one too, to
+the one of the two focused last, and the new pane sends where it does, the
+same way. Starting from a file pane and a terminal sending to each other,
+splitting the file pane gives the example above. Split is off for a pane
+that something sends to two or more panes at once: that pane wants all of
+them to follow, which turning it to the last focused would undo, so it
+wants another arrangement.
 
 Sending sits beside [links](#linked-panes), which remain the quick way to
 have every pane follow every other. A layout keeps sends with `name`,

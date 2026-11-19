@@ -23,6 +23,7 @@ use crate::actions::context;
 use crate::actions::workspace::{
     AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesTab, NewTerminal, NewTerminalTab,
     OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, SaveLayout, SaveLayoutAs, SendMovesTo,
+    SplitPane,
 };
 use crate::layout;
 use crate::palette::{Chosen, Palette};
@@ -355,6 +356,8 @@ impl Workspace {
         cx.subscribe_in(&panel, window, Self::on_terminal_moved)
             .detach();
         Self::watch_close(&panel, window, cx);
+        let workspace = cx.weak_entity();
+        panel.update(cx, |panel, _| panel.workspace = workspace);
         let focus = panel.read(cx).focus.clone();
         Self::watch_focus(Member::from(&panel), &focus, window, cx);
         panel
@@ -394,6 +397,8 @@ impl Workspace {
         cx.subscribe_in(&files, window, Self::on_files_moved)
             .detach();
         Self::watch_close(&files, window, cx);
+        let workspace = cx.weak_entity();
+        files.update(cx, |files, _| files.workspace = workspace);
         let focus = files.read(cx).focus.clone();
         Self::watch_focus(Member::from(&files), &focus, window, cx);
         files
@@ -598,6 +603,49 @@ impl Workspace {
         let terminal = Self::spawn_terminal(&dir, None, window, cx);
         join(with, Member::from(&terminal), cx);
         self.open_beside(panel_handle(terminal), source, window, cx);
+    }
+
+    /// Whether `pane` can be split: see [`Sends::can_split`].
+    pub(super) fn can_split(&self, pane: EntityId) -> bool {
+        self.sends.can_split(pane)
+    }
+
+    /// Open a pane like `pane`, in its directory, beside it, and have every
+    /// pane that sends to `pane` send to the new one too, to the one of the
+    /// two focused last, and the new one send where `pane` does (see
+    /// [`Sends::split`]). A terminal starts the shell `pane`'s layout named,
+    /// if any. Nothing happens when it cannot be split.
+    fn split(&mut self, pane: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_split(pane) {
+            return;
+        }
+        let Some(view) = self.panel_view(pane, cx) else {
+            return;
+        };
+        let new = match view.downcast::<TerminalPanel>() {
+            Ok(terminal) => {
+                let (dir, shell) = {
+                    let terminal = terminal.read(cx);
+                    let dir = terminal
+                        .pane
+                        .read(cx)
+                        .cwd()
+                        .or_else(|| terminal.start_dir.clone());
+                    (dir, terminal.layout_shell.clone())
+                };
+                let dir = dir.unwrap_or_else(|| self.new_panel_dir(cx));
+                panel_handle(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
+            }
+            Err(view) => {
+                let Ok(files) = view.downcast::<FilesPanel>() else {
+                    return;
+                };
+                let dir = files.read(cx).cwd(cx);
+                panel_handle(Self::spawn_files(dir, window, cx))
+            }
+        };
+        self.sends.split(pane, new.view().entity_id());
+        self.open_beside(new, pane, window, cx);
     }
 
     /// The view of a panel, docked or floating.
@@ -1298,6 +1346,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
                 workspace.ask_pane_pick(PickFor::Send, action.0, window, cx);
+            }))
+            .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
+                workspace.split(action.0, window, cx);
             }))
             .child(
                 div()

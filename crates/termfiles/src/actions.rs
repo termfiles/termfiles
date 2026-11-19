@@ -70,6 +70,13 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct SendMovesTo(pub EntityId);
+
+    /// Open another pane like the one that asked, beside it, in its place in
+    /// the sends: each pane sending there sends to both, to the one focused
+    /// last, and the new pane sends where the first does.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SplitPane(pub EntityId);
 }
 
 /// Actions on the focused terminal, bound in the `Terminal` context.

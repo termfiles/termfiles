@@ -61,6 +61,41 @@ impl Sends {
             .map(|(_, to)| *to)
     }
 
+    /// The panes that send to `to`.
+    pub(super) fn senders(&self, to: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+        self.edges
+            .iter()
+            .filter(move |(_, each)| *each == to)
+            .map(|(from, _)| *from)
+    }
+
+    /// Whether `pane` can be split (see `Workspace::split`): every pane that
+    /// sends to it either sends to the last focused only already, or sends
+    /// to it alone, so turning it to the last focused changes nothing it
+    /// meant. A pane sending to two or more at once wants them all to
+    /// follow, which a split would undo.
+    pub(super) fn can_split(&self, pane: EntityId) -> bool {
+        self.senders(pane)
+            .all(|from| self.is_last_focused_only(from) || self.targets(from).count() < 2)
+    }
+
+    /// `pane` was split into `new`, which takes its place in the sends both
+    /// ways: whatever sends to `pane` sends to `new` too, only to the one of
+    /// the two focused last, and `new` sends where `pane` does, the same way.
+    pub(super) fn split(&mut self, pane: EntityId, new: EntityId) {
+        let senders: Vec<EntityId> = self.senders(pane).collect();
+        for from in senders {
+            self.add(from, new);
+            self.set_last_focused_only(from, true);
+        }
+        let targets: Vec<EntityId> = self.targets(pane).collect();
+        for to in targets {
+            self.add(new, to);
+        }
+        let only = self.is_last_focused_only(pane);
+        self.set_last_focused_only(new, only);
+    }
+
     pub(super) fn is_last_focused_only(&self, from: EntityId) -> bool {
         self.last_focused_only.contains(&from)
     }
@@ -133,6 +168,34 @@ mod tests {
         );
         sends.focused(a);
         assert_eq!(sends.receivers(term), [a]);
+    }
+
+    #[test]
+    fn a_split_takes_the_panes_place_both_ways() {
+        let (term, a, b, other) = (id(1), id(2), id(3), id(4));
+        let mut sends = Sends::default();
+        sends.add(term, a);
+        sends.add(a, term);
+        assert!(sends.can_split(a), "term sends to a alone");
+        sends.split(a, b);
+        assert_eq!(sends.targets(term).collect::<Vec<_>>(), [a, b]);
+        assert!(sends.is_last_focused_only(term));
+        assert_eq!(
+            sends.targets(b).collect::<Vec<_>>(),
+            [term],
+            "b sends where a does"
+        );
+        assert!(!sends.is_last_focused_only(b), "and the same way");
+        assert!(sends.can_split(b), "to the last focused already");
+
+        sends.add(other, a);
+        sends.add(other, term);
+        assert!(!sends.can_split(a), "other sends to two at once");
+        assert!(
+            sends.can_split(term) == sends.can_split(a),
+            "the same sender"
+        );
+        assert!(sends.can_split(id(9)), "nothing sends to it");
     }
 
     #[test]
