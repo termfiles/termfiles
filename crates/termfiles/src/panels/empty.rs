@@ -23,6 +23,8 @@ pub struct EmptyPanel {
     focus: FocusHandle,
     /// The group's name, for the title; `None` for an unnamed one.
     group: Option<SharedString>,
+    /// In a hidden group, and so not drawn.
+    pub(super) hidden: bool,
 }
 
 impl EmptyPanel {
@@ -30,6 +32,7 @@ impl EmptyPanel {
         Self {
             focus: cx.focus_handle(),
             group,
+            hidden: false,
         }
     }
 }
@@ -45,6 +48,12 @@ impl Focusable for EmptyPanel {
 impl BasePanel for EmptyPanel {
     fn panel_name(&self) -> &'static str {
         "empty"
+    }
+
+    /// A pane in a hidden group is not drawn, and its group gives up its
+    /// place; see `Workspace::set_group_hidden`.
+    fn visible(&self, _cx: &App) -> bool {
+        !self.hidden
     }
 
     /// Closing it would take the group with it, which is what it is there to

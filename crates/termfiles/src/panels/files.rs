@@ -46,6 +46,8 @@ pub struct FilesPanel {
     /// Set once the workspace has made the pane; a pane made on its own (in
     /// a test) has none, and offers no split.
     pub(super) workspace: WeakEntity<Workspace>,
+    /// In a hidden group, and so not drawn.
+    pub(super) hidden: bool,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -68,6 +70,7 @@ impl FilesPanel {
             focus: cx.focus_handle(),
             link: None,
             workspace: WeakEntity::new_invalid(),
+            hidden: false,
         }
     }
 
@@ -181,6 +184,12 @@ impl FilesPanel {
 impl BasePanel for FilesPanel {
     fn panel_name(&self) -> &'static str {
         "files"
+    }
+
+    /// A pane in a hidden group is not drawn, and its group gives up its
+    /// place; see `Workspace::set_group_hidden`.
+    fn visible(&self, _cx: &App) -> bool {
+        !self.hidden
     }
 
     /// The dock's own close (its tab's ×, its group menu) would close the

@@ -3793,3 +3793,246 @@ mod kept_groups {
         assert_eq!(Layout::parse(&text).unwrap().root, root, "{text}");
     }
 }
+
+mod hidden_groups {
+    //! Tab groups hidden and shown again by name: where the space goes, where
+    //! the keyboard goes, and what a layout says of it.
+
+    use super::layouts::group_panels;
+    use super::*;
+    use crate::actions::workspace::{NewTerminalIn, ToggleGroup};
+    use crate::layout::{self, Layout};
+    use gpui::{Bounds, Pixels};
+
+    /// A file pane, beside a terminal in a group named "side" taking 30%.
+    const SIDE: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { size = "30%", name = "side", tabs = [{ terminal = { shell = "/bin/cat" } }] },
+        ]
+    "#;
+
+    fn workspace<'a>(
+        cx: &'a mut TestAppContext,
+        text: &str,
+    ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+        cx.update(|cx| {
+            cx.set_global(crate::settings::Settings {
+                terminal: crate::settings::TerminalSettings {
+                    shell: Some("/bin/cat".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+        });
+        let (workspace, _, cx) = super::layouts::workspace_from(cx, text);
+        (workspace, cx)
+    }
+
+    /// Where each group the dock draws now is.
+    fn drawn(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Bounds<Pixels>> {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.refresh();
+            let _ = cx;
+        });
+        cx.run_until_parked();
+        cx.update(|_window, cx| {
+            let workspace = workspace.read(cx);
+            tab_groups(workspace.dock.read(cx))
+                .into_iter()
+                .filter(|node| {
+                    !workspace
+                        .groups
+                        .iter()
+                        .any(|group| group.node == *node && group.hidden)
+                })
+                .filter_map(|node| workspace.drop_zones.bounds(node))
+                .collect()
+        })
+    }
+
+    fn toggle(cx: &mut VisualTestContext) {
+        cx.dispatch_action(ToggleGroup {
+            group: "side".into(),
+        });
+        cx.run_until_parked();
+    }
+
+    fn focus_of(
+        workspace: &Entity<Workspace>,
+        ix: usize,
+        cx: &mut VisualTestContext,
+    ) -> FocusHandle {
+        let id = group_panels(workspace, cx)[ix];
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .dock
+                .read(cx)
+                .panel(PanelId::from(id))
+                .expect("docked")
+                .focus_handle(cx)
+        })
+    }
+
+    fn has_focus(focus: &FocusHandle, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| focus.contains_focused(window, cx))
+    }
+
+    fn focus(focus: &FocusHandle, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.activate_window();
+            focus.focus(window, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+    }
+
+    /// Hidden, the group gives its space to the one beside it; shown, it has
+    /// its own back.
+    #[gpui::test]
+    fn a_hidden_group_gives_its_place_and_gets_it_back(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, SIDE);
+        let before = drawn(&workspace, cx);
+        assert_eq!(before.len(), 2);
+        let window = before[0].size.width + before[1].size.width;
+
+        toggle(cx);
+        let hidden = drawn(&workspace, cx);
+        assert_eq!(hidden.len(), 1, "only the file pane's group is drawn");
+        assert!(
+            (hidden[0].size.width - window).abs() < px(2.0),
+            "{hidden:?} in {window:?}"
+        );
+
+        toggle(cx);
+        let shown = drawn(&workspace, cx);
+        assert_eq!(shown.len(), 2);
+        assert!(
+            (shown[1].size.width - before[1].size.width).abs() < px(2.0),
+            "back to {:?}, was {:?}",
+            shown[1].size.width,
+            before[1].size.width
+        );
+    }
+
+    /// Hiding the group that has the keyboard hands it back to the pane that
+    /// had it before; showing a group gives it the keyboard.
+    #[gpui::test]
+    fn the_keyboard_goes_back_where_it_was(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, SIDE);
+        let files = focus_of(&workspace, 0, cx);
+        let terminal = focus_of(&workspace, 1, cx);
+        focus(&files, cx);
+        focus(&terminal, cx);
+
+        toggle(cx);
+        assert!(has_focus(&files, cx), "back to the file pane");
+        toggle(cx);
+        assert!(has_focus(&terminal, cx), "into the group shown");
+    }
+
+    /// A pane opened in a hidden group brings the group back.
+    #[gpui::test]
+    fn opening_a_pane_in_a_hidden_group_shows_it(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(cx, SIDE);
+        toggle(cx);
+        cx.dispatch_action(NewTerminalIn {
+            group: "side".into(),
+        });
+        cx.run_until_parked();
+        assert_eq!(drawn(&workspace, cx).len(), 2);
+    }
+
+    /// A layout can start a group hidden, and saves it as it is.
+    #[gpui::test]
+    fn a_layout_starts_a_group_hidden_and_saves_it_so(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(
+            cx,
+            &SIDE.replace(r#"name = "side","#, r#"name = "side", hidden = true,"#),
+        );
+        assert_eq!(drawn(&workspace, cx).len(), 1);
+        let root = cx
+            .update(|_window, cx| workspace.read(cx).layout_root(cx))
+            .expect("a root");
+        let layout::Node::Split { children, .. } = &root else {
+            panic!("a split");
+        };
+        let layout::Node::Tabs(group) = &children[1].1 else {
+            panic!("a group");
+        };
+        assert!(group.hidden);
+        let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
+        assert_eq!(Layout::parse(&text).unwrap().root, root, "{text}");
+
+        toggle(cx);
+        assert_eq!(drawn(&workspace, cx).len(), 2);
+    }
+
+    /// Every group hidden is still a window with panes in it: it stays.
+    #[gpui::test]
+    fn hiding_every_group_keeps_the_window(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(
+            cx,
+            r#"
+            version = 1
+            [root]
+            name = "side"
+            tabs = [{ files = { dir = "/" } }]
+            "#,
+        );
+        toggle(cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.close_window_if_empty(window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            group_panels(&workspace, cx).len(),
+            1,
+            "the pane is still there"
+        );
+    }
+
+    /// A pane closed while a group is hidden leaves the hidden group its
+    /// share: shown again, it comes back as wide as it was.
+    #[gpui::test]
+    fn a_hidden_group_keeps_its_share_through_a_close(cx: &mut TestAppContext) {
+        let (workspace, cx) = workspace(
+            cx,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/" } }] },
+              { tabs = [{ files = { dir = "/" } }] },
+              { size = "30%", name = "side", tabs = [{ files = { dir = "/" } }] },
+            ]
+            "#,
+        );
+        let before = drawn(&workspace, cx);
+        let side = before[2].size.width;
+        let middle = group_panels(&workspace, cx)[1];
+        toggle(cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(middle, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        toggle(cx);
+        let after = drawn(&workspace, cx);
+        assert_eq!(after.len(), 2);
+        assert!(
+            (after[1].size.width - side).abs() < px(2.0),
+            "side came back at {:?}, was {side:?}",
+            after[1].size.width
+        );
+    }
+}

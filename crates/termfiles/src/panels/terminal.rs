@@ -152,6 +152,8 @@ pub struct TerminalPanel {
     /// Set once the workspace has made the pane; a pane made on its own (in
     /// a test) has none, and offers no split.
     pub(super) workspace: WeakEntity<Workspace>,
+    /// In a hidden group, and so not drawn.
+    pub(super) hidden: bool,
     /// The shell's directory when it was last looked at, so a move is
     /// reported once. It starts where the shell does, so starting is not one.
     last_cwd: Option<PathBuf>,
@@ -260,6 +262,7 @@ impl TerminalPanel {
             shell_cd: ShellCd::default(),
             link: None,
             workspace: WeakEntity::new_invalid(),
+            hidden: false,
             last_cwd: cwd.map(Path::to_path_buf),
         })
     }
@@ -717,6 +720,12 @@ impl BasePanel for TerminalPanel {
         // Every terminal shares this name, so a persisted layout could not tell
         // two apart. Give each a distinct name before layouts are persisted.
         "terminal"
+    }
+
+    /// A pane in a hidden group is not drawn, and its group gives up its
+    /// place; see `Workspace::set_group_hidden`.
+    fn visible(&self, _cx: &App) -> bool {
+        !self.hidden
     }
 
     /// The dock's own close (its tab's ×, its group menu) would close the

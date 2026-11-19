@@ -107,6 +107,12 @@ impl Sends {
         }
     }
 
+    /// Of the panes `among` allows, the one that had the keyboard most
+    /// recently, if any has.
+    pub(super) fn most_recent(&self, among: impl Fn(EntityId) -> bool) -> Option<EntityId> {
+        self.focused.iter().rev().copied().find(|pane| among(*pane))
+    }
+
     /// `pane` has just gained the keyboard.
     pub(super) fn focused(&mut self, pane: EntityId) {
         self.focused.retain(|each| *each != pane);

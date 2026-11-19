@@ -88,6 +88,14 @@ pub mod workspace {
         pub group: SharedString,
     }
 
+    /// Hide the tab group a layout named `group`, or show it if it is
+    /// hidden; built from a keymap row's `args`, as [`NewTerminalIn`] is.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ToggleGroup {
+        pub group: SharedString,
+    }
+
     /// Open a file pane as a tab in the group named `group`; see
     /// [`NewTerminalIn`].
     #[derive(Clone, PartialEq, Action)]

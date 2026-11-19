@@ -229,6 +229,7 @@ fn layout_node(
                     tabs,
                     name: info.and_then(|group| group.name.as_ref().map(ToString::to_string)),
                     keep,
+                    hidden: info.is_some_and(|group| group.hidden),
                 })
             })
         }

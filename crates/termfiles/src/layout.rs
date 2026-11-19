@@ -116,6 +116,11 @@ pub struct Group {
     /// Kept when its last tab closes or moves away, showing that it is empty
     /// until a tab comes back. A kept group may start with no tabs.
     pub keep: bool,
+    /// Not shown: it gives up its place to the groups beside it, its panes
+    /// going on as they were, until a key shows it again
+    /// (`workspace::ToggleGroup`). Only a named group can be, for the key to
+    /// find it by.
+    pub hidden: bool,
 }
 
 #[cfg(test)]
@@ -126,6 +131,7 @@ impl Group {
             tabs,
             name: None,
             keep: false,
+            hidden: false,
         }
     }
 }
@@ -319,6 +325,7 @@ struct RawNode {
     tabs: Option<Vec<RawTab>>,
     name: Option<String>,
     keep: Option<bool>,
+    hidden: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -552,9 +559,13 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
         if raw.keep.is_some() {
             return Err(format!("`{at}.keep`: only a tab group can be kept"));
         }
+        if raw.hidden.is_some() {
+            return Err(format!("`{at}.hidden`: only a tab group can be hidden"));
+        }
     }
     let name = tab_name(raw.name, &format!("{at}.name"))?;
     let keep = raw.keep.unwrap_or(false);
+    let hidden = raw.hidden.unwrap_or(false);
     match (raw.split, raw.children, raw.tabs) {
         (Some(axis), Some(children), None) => {
             if children.is_empty() {
@@ -597,7 +608,17 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 .enumerate()
                 .map(|(ix, raw)| tab(raw, &format!("{at}.tabs[{ix}]")))
                 .collect::<Result<_, _>>()?;
-            Ok(Node::Tabs(Group { tabs, name, keep }))
+            if hidden && name.is_none() {
+                return Err(format!(
+                    "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by"
+                ));
+            }
+            Ok(Node::Tabs(Group {
+                tabs,
+                name,
+                keep,
+                hidden,
+            }))
         }
         (None, None, None) => Err(format!(
             "`{at}` is empty: give it `tabs`, or `split` and `children`"
@@ -879,6 +900,9 @@ fn group_fields(group: &Group) -> Vec<String> {
     if group.keep {
         fields.push("keep = true".to_string());
     }
+    if group.hidden {
+        fields.push("hidden = true".to_string());
+    }
     fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
     fields
 }
@@ -1085,6 +1109,14 @@ mod tests {
         refused(
             "name = \"\"\ntabs = [{ files = {} }]",
             "`root.name` is empty",
+        );
+        refused(
+            "hidden = true\ntabs = [{ files = {} }]",
+            "`root.hidden`: a hidden group needs a `name`",
+        );
+        refused(
+            "split = \"horizontal\"\nhidden = true\nchildren = [{ tabs = [{ files = {} }] }]",
+            "`root.hidden`: only a tab group can be hidden",
         );
     }
 

@@ -17,7 +17,7 @@ use gpui::{
 };
 
 use crate::actions::context;
-use crate::actions::workspace::{NewFilesIn, NewTerminalIn};
+use crate::actions::workspace::{NewFilesIn, NewTerminalIn, ToggleGroup};
 use crate::settings::Settings;
 
 /// One keymap row: borrowed for the built-in ones, owned for a user's.
@@ -30,7 +30,8 @@ pub struct Binding {
     /// The key context it is bound in; see [`crate::actions::context`].
     pub context: Cow<'static, str>,
     /// What the action is given, for the ones that take something: the
-    /// tab group of [`NewTerminalIn`] and [`NewFilesIn`]. See [`build_action`].
+    /// tab group of [`NewTerminalIn`], [`NewFilesIn`] and [`ToggleGroup`]. See
+    /// [`build_action`].
     pub args: Option<toml::Table>,
 }
 
@@ -117,6 +118,7 @@ fn build_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
     match row.action.as_ref() {
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
+        "workspace::ToggleGroup" => Ok(Box::new(ToggleGroup { group: group()? })),
         name => {
             if row.args.is_some() {
                 return Err(format!("`{name}` takes no args"));

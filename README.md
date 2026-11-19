@@ -110,16 +110,18 @@ row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn` and `workspace::NewFilesIn` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
 goes to the program.
-
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
 file pane as a tab in the tab group a layout named, given by the row's
+`args`, even one [kept](#kept-groups) with no tabs left or
+[hidden](#hidden-groups), which they show again. `workspace::ToggleGroup`
+hides that group, or shows it if it is hidden:
 `args`, even one [kept](#kept-groups) with no tabs left:
 
 ```toml
@@ -130,7 +132,7 @@ context = "Workspace"
 args = { group = "side" }
 ```
 
-They need a group name, so the command palette and `termfiles msg action`
+These need a group name, so the command palette and `termfiles msg action`
 do not offer them; a keymap row is the way to reach them. A row for a group
 no layout names, or that has gone, does nothing.
 
@@ -175,7 +177,8 @@ children = [
   nest. A tab group can also have a `name`, which a key binding finds it by
   (see [Configuration](#configuration)), and `keep = true` to
   [keep it](#kept-groups) when its last tab goes; a kept group may start
-  with `tabs = []`.
+  with `tabs = []`. A named group can start `hidden = true`
+  ([Hidden groups](#hidden-groups)).
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
@@ -200,7 +203,8 @@ things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `tabs = []` in a group not kept, a
-`name` or `keep` on a split, two groups with one `name`, a `[[keymap]]` row
+`name`, `keep` or `hidden` on a split, `hidden` on a group with no `name`,
+two groups with one `name`, a `[[keymap]]` row
 with a key it does not know or missing one, or an unknown version stops
 termfiles with an error that says where the mistake is. So does naming a
 layout that does not exist.
@@ -240,6 +244,28 @@ children = [
 A window with a kept group stays open when its last pane closes, since the
 group is still there.
 
+### Hidden groups
+
+A named tab group can be hidden and shown again, by a key bound to
+`workspace::ToggleGroup`. Hidden, it gives its place up to the groups beside
+it; shown, it takes back the same place, at the size it had. Its panes go on
+as they were meanwhile: a terminal's program keeps running. A layout can
+start a group hidden with `hidden = true`.
+
+```toml
+[[keymap]]
+keys = "ctrl-alt-s"
+action = "workspace::ToggleGroup"
+context = "Workspace"
+args = { group = "side" }
+```
+
+The keyboard follows. Hiding the group that has it hands it back to the
+pane that had it before it went into the group; showing a group gives it
+to the tab the group shows, since a group is shown to be used. Opening a
+pane in a hidden group (`workspace::NewTerminalIn`) shows the group too.
+A window whose every group is hidden stays open.
+
 A single-pane layout needs no split:
 
 ```toml
@@ -272,7 +298,7 @@ that others are attached to gets a `name`, numbered the same way, and each
 pane its `attached-to`; an attachment to a floating pane is left out. Sends
 are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
-saved as `tabs = []`.
+saved as `tabs = []`. A hidden group is saved `hidden = true`.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.
@@ -512,15 +538,18 @@ message is one line of JSON, a list of strings (`["action",
   start the layout and `termfiles msg --to <layout> close` can close it,
   shells and all.
 
-### Kept groups
+### Kept and hidden groups
 
 - **An empty kept group shows a tab of its own**, "side (empty)": the dock
   draws a tab for whatever a group holds. It cannot be closed, floated or
   dragged, and goes as soon as a real tab arrives.
-- **Only a layout names or keeps a group.** A group made by a drag or a
-  split later has no name and is not kept, and none can be named on screen.
+- **Only a layout names, keeps or hides a group.** A group made by a drag or
+  a split later has no name and is not kept, and none can be named on
+  screen, so only a layout's named groups can be hidden.
 - **A group is found by its name only while the dock has it**: an unkept
   named group that lost its last tab is gone, and its bindings do nothing.
+- **Nothing on screen shows a hidden group**, or offers to show it: only its
+  key brings it back, so a layout that hides a group should bind one.
 - **The dock's own close is gone**, its tab × and its group menu's: every
   pane closes by the × in its title bar, which keeps the window's
   proportions and a kept group as the dock's own close could not.
@@ -626,6 +655,10 @@ the limit may be gone, and the workaround with it.
 - **A panel's own close in the dock goes around the host**: its tab's × and
   its group menu close it with no say from termfiles. So the panels tell the
   dock they cannot be closed (`closable`), and close by their title bar's ×.
+- **The dock calls a region empty when nothing in it is drawn**
+  (`DockArea::is_empty`), so a window whose every group is hidden would
+  count as empty and close. termfiles counts the panes in its groups
+  instead (`Workspace::close_window_if_empty`).
 - **A drop splits only the group it lands on.** Dropped at the right edge of
   the top group of a stack, a pane goes beside that group alone, and the
   dock offers no way to choose a wider target. termfiles shows its own zone
