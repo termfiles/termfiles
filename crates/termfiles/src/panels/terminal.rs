@@ -8,13 +8,14 @@ use std::rc::Rc;
 use gpui::prelude::*;
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Task, WeakEntity,
-    Window, canvas, div, px, rgb,
+    ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent,
+    Task, WeakEntity, Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
+use termfiles_files::DraggedFiles;
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
@@ -29,7 +30,7 @@ use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
 };
 use crate::settings::{Settings, TerminalSettings};
-use crate::shells::Start;
+use crate::shells::{Start, typed_paths};
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, ShellCd};
@@ -702,6 +703,25 @@ impl TerminalPanel {
             .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
     }
 
+    /// Files dropped on the terminal: type their paths at the prompt, each
+    /// quoted for the shell and followed by a space. Typed as a paste, so
+    /// nothing runs until Enter; and the terminal takes the keyboard, for
+    /// the rest of the command.
+    pub(super) fn type_paths(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() || !self.pane.read(cx).is_running() {
+            return;
+        }
+        let text = typed_paths(&self.shell, paths);
+        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// Paste the clipboard's text into the child; see [`TerminalPane::paste`].
     fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
@@ -781,6 +801,12 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
+            .on_drop(cx.listener(|panel, files: &DraggedFiles, window, cx| {
+                panel.type_paths(&files.paths(), window, cx);
+            }))
+            .on_drop(cx.listener(|panel, outside: &ExternalPaths, window, cx| {
+                panel.type_paths(outside.paths(), window, cx);
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))

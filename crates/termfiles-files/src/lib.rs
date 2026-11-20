@@ -4,12 +4,16 @@
 //! the pixels, so the embedding application only has to place it and forward
 //! input. Nothing here reaches back into the application.
 
+mod drag;
 mod fs;
 mod listing;
 mod style;
+mod transfer;
 mod view;
 
+pub use drag::{DraggedFiles, FileDrop};
 pub use fs::{Entry, Kind, expand_user_path, format_size, format_time, home_dir};
 pub use listing::{FilesPane, Listing, read_listing};
 pub use style::FilesStyle;
+pub use transfer::{Transfer, transfer};
 pub use view::FilesPaneElement;

@@ -172,6 +172,34 @@ pub fn start_for(program: &str) -> Start {
         .clone()
 }
 
+/// `paths` as typed on `program`'s command line for files dropped on its
+/// terminal: each quoted as that shell needs (see [`quote_path`]) and
+/// followed by a space, ready for the next word.
+pub fn typed_paths(program: &str, paths: &[PathBuf]) -> String {
+    paths
+        .iter()
+        .map(|path| quote_path(program, path) + " ")
+        .collect()
+}
+
+/// `path` as `program` would read it typed on its command line: as it is
+/// when nothing in it means anything to a shell, else quoted the way that
+/// shell quotes (a shell termfiles does not know is taken to be POSIX).
+fn quote_path(program: &str, path: &Path) -> String {
+    let text = path.display().to_string();
+    let plain = !text.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || "/._-+,:@%".contains(c));
+    if plain {
+        text
+    } else if Shell::of(program) == Some(Shell::Nushell) {
+        nu_string(path)
+    } else {
+        posix_string(path)
+    }
+}
+
 /// nushell's config: the user's config, if there is one, then the script.
 fn nushell_config(script: &Path, user: Option<&Path>) -> String {
     let mut text =
@@ -263,6 +291,27 @@ fn posix_string(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_is_quoted_only_when_it_needs_to_be_and_as_its_shell_quotes() {
+        assert_eq!(
+            quote_path("bash", Path::new("/tmp/a-b_c.txt")),
+            "/tmp/a-b_c.txt"
+        );
+        assert_eq!(quote_path("zsh", Path::new("/tmp/a b")), "'/tmp/a b'");
+        assert_eq!(
+            quote_path("/bin/sh", Path::new("/tmp/it's")),
+            r"'/tmp/it'\''s'"
+        );
+        assert_eq!(quote_path("fish", Path::new("/tmp/$x")), "'/tmp/$x'");
+        assert_eq!(quote_path("nu", Path::new("/tmp/it's")), "r#'/tmp/it's'#");
+    }
+
+    #[test]
+    fn dropped_paths_are_typed_each_followed_by_a_space() {
+        let paths = [PathBuf::from("/a"), PathBuf::from("/b c")];
+        assert_eq!(typed_paths("bash", &paths), "/a '/b c' ");
+    }
 
     #[test]
     fn a_shell_is_known_by_its_file_name() {

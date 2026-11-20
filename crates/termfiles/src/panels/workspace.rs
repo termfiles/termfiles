@@ -36,6 +36,7 @@ use super::chrome::{dock_area, floating_title_suffix};
 use super::files::{FilesMoved, FilesPanel};
 use super::groups::{Groups, PlannedGroup};
 use super::link::{Member, join};
+use super::notice::Notice;
 use super::pane::{Pane, PaneKind};
 use super::saving::Saving;
 use super::sends::Sends;
@@ -120,6 +121,8 @@ pub struct Workspace {
     /// The command palette, while it is open.
     pub(super) palette: Option<Palette>,
     pub(super) saving: Saving,
+    /// The message in the corner, while there is one.
+    pub(super) notice: Option<Notice>,
     /// The slots as drawn when a drag was released, until the dock has acted
     /// on the drop. See [`Self::measure_before_drop`].
     pub(super) before_drop: Option<Shares>,
@@ -211,6 +214,7 @@ impl Workspace {
         let mut workspace = Self {
             palette: None,
             saving: Saving::default(),
+            notice: None,
             dock,
             primary_files: built
                 .files

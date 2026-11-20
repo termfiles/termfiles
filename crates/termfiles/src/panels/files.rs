@@ -241,10 +241,17 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
-            .child(FilesPaneElement::new(
-                self.pane.clone(),
-                files_style(&Settings::get(cx).theme),
-            ))
+            .child(
+                FilesPaneElement::new(self.pane.clone(), files_style(&Settings::get(cx).theme))
+                    .on_drop({
+                        let workspace = self.workspace.clone();
+                        move |drop, window, cx| {
+                            let _ = workspace.update(cx, |workspace, cx| {
+                                workspace.drop_files(drop, window, cx);
+                            });
+                        }
+                    }),
+            )
             .context_menu(move |menu, _window, cx| {
                 // Asked when the menu opens: whether a split is allowed
                 // depends on what sends to this pane, which the workspace

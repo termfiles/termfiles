@@ -634,6 +634,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
         let workspace = cx.new(|_cx| Workspace {
             palette: None,
             saving: Saving::default(),
+            notice: None,
             dock: dock.clone(),
             primary_files: docked.downgrade(),
             floating: vec![FloatingPanel {
@@ -714,6 +715,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
         cx.new(|_cx| Workspace {
             palette: None,
             saving: Saving::default(),
+            notice: None,
             dock: dock.clone(),
             primary_files: only.downgrade(),
             floating: Vec::new(),
@@ -861,6 +863,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
         Workspace {
             palette: None,
             saving: Saving::default(),
+            notice: None,
             dock,
             primary_files: docked.downgrade(),
             floating: vec![FloatingPanel {
@@ -950,6 +953,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
         let workspace = cx.new(|_cx| Workspace {
             palette: None,
             saving: Saving::default(),
+            notice: None,
             dock: dock.clone(),
             primary_files: docked.downgrade(),
             floating: vec![FloatingPanel {
@@ -2450,7 +2454,6 @@ mod palette {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .saving
                 .notice
                 .as_ref()
                 .map(|notice| notice.text.to_string())
@@ -4360,6 +4363,169 @@ mod hidden_groups {
         assert!(
             !hidden_now(&workspace, cx),
             "hidden, the second step shows it"
+        );
+    }
+}
+
+mod file_drops {
+    //! Dragging a file pane's row onto another file pane: moved there, or
+    //! copied with Ctrl, and never written over.
+
+    use super::layouts::workspace_from;
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    /// Directories `a` and `b/sub` for one test, gone again when it ends.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let dir =
+                std::env::temp_dir().join(format!("termfiles-drop-{name}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(dir.join("a")).unwrap();
+            fs::create_dir_all(dir.join("b/sub")).unwrap();
+            fs::write(dir.join("a/note"), "hi").unwrap();
+            Self(dir)
+        }
+
+        fn path(&self, rest: &str) -> PathBuf {
+            self.0.join(rest)
+        }
+
+        /// A file pane on `a` beside one on `b`.
+        fn layout(&self) -> String {
+            format!(
+                r#"
+                version = 1
+                [root]
+                split = "horizontal"
+                children = [
+                  {{ tabs = [{{ files = {{ dir = "{}" }} }}] }},
+                  {{ tabs = [{{ files = {{ dir = "{}" }} }}] }},
+                ]
+                "#,
+                self.path("a").display(),
+                self.path("b").display()
+            )
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Drag what `from` draws onto what `to` draws, `modifiers` held.
+    /// (`debug_bounds` takes only a `'static` selector, and these are made
+    /// from the test's paths, so they are leaked.)
+    fn drag(from: String, to: String, modifiers: Modifiers, cx: &mut VisualTestContext) {
+        let (from, to): (&'static str, &'static str) = (from.leak(), to.leak());
+        let from = cx.debug_bounds(from).expect("the dragged row").center();
+        let to = cx.debug_bounds(to).expect("the drop target").center();
+        cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), modifiers);
+        cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+    }
+
+    /// The names a file pane on `dir` lists.
+    fn listed(
+        workspace: &Entity<Workspace>,
+        dir: &Path,
+        cx: &mut VisualTestContext,
+    ) -> Vec<String> {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                        Some(files)
+                    }
+                    _ => None,
+                })
+                .expect("a pane on the directory")
+                .read(cx)
+                .pane
+                .read(cx)
+                .entries()
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect()
+        })
+    }
+
+    fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.to_string())
+        })
+    }
+
+    #[gpui::test]
+    fn a_file_dropped_on_another_pane_moves_there(cx: &mut TestAppContext) {
+        let dir = Scratch::new("move");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+
+        drag(
+            format!("file-row {}", dir.path("a/note").display()),
+            format!("files-header {}", dir.path("b").display()),
+            Modifiers::none(),
+            cx,
+        );
+
+        assert!(!dir.path("a/note").exists());
+        assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
+        assert_eq!(listed(&workspace, &dir.path("a"), cx), Vec::<String>::new());
+        assert_eq!(listed(&workspace, &dir.path("b"), cx), ["sub", "note"]);
+    }
+
+    #[gpui::test]
+    fn ctrl_copies_into_the_directory_row_under_the_pointer(cx: &mut TestAppContext) {
+        let dir = Scratch::new("copy");
+        let (_workspace, _, cx) = workspace_from(cx, &dir.layout());
+
+        drag(
+            format!("file-row {}", dir.path("a/note").display()),
+            format!("file-row {}", dir.path("b/sub").display()),
+            Modifiers::control(),
+            cx,
+        );
+
+        assert!(dir.path("a/note").exists(), "a copy leaves the original");
+        assert_eq!(fs::read_to_string(dir.path("b/sub/note")).unwrap(), "hi");
+        assert!(
+            !dir.path("b/note").exists(),
+            "the row took it, not the pane"
+        );
+    }
+
+    #[gpui::test]
+    fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
+        let dir = Scratch::new("taken");
+        fs::write(dir.path("b/note"), "old").unwrap();
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+
+        drag(
+            format!("file-row {}", dir.path("a/note").display()),
+            format!("files-header {}", dir.path("b").display()),
+            Modifiers::none(),
+            cx,
+        );
+
+        assert!(dir.path("a/note").exists());
+        assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "old");
+        assert!(
+            notice(&workspace, cx).is_some_and(|text| text.contains("already has note")),
+            "{:?}",
+            notice(&workspace, cx)
         );
     }
 }

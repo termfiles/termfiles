@@ -55,6 +55,27 @@ In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
 Linked Terminal, Open Linked File Pane, Split, Send Moves To… and Attach To….
 
+### Dragging files
+
+A file pane's row can be dragged:
+
+- **Onto a file pane**, it is moved into the directory row under the
+  pointer, or else into the directory the pane lists (its header lights up).
+  Hold Ctrl at the drop to copy it instead. A directory is moved or copied
+  with everything in it, and a move to another filesystem is a copy and then
+  a removal. Nothing is ever written over: when the name is taken there, or
+  a directory would go inside itself, nothing is done, and a notice says
+  why.
+- **Onto a terminal**, its path is typed at the prompt, quoted the way that
+  terminal's shell quotes (nushell's own way, POSIX for the others) and
+  followed by a space. It is typed as a paste, so nothing runs until Enter,
+  and the terminal takes the keyboard.
+- **Out of the window**, it is handed to the other application as a file
+  (on Wayland; see [Because of a library](#because-of-a-library)).
+
+Files dragged in from another application are taken the same way, onto a
+file pane or a terminal.
+
 ## Configuration
 
 termfiles reads `$XDG_CONFIG_HOME/termfiles/config.toml` (`~/.config/termfiles/config.toml`
@@ -590,7 +611,15 @@ message is one line of JSON, a list of strings (`["action",
 ### File pane
 
 - Opening a file (rather than a directory) is not implemented yet.
-- The listing does not refresh when the directory changes on disk.
+- The listing does not refresh when the directory changes on disk. A drop
+  rereads the panes on the directories it changed, and no others: a pane
+  inside a directory that was moved away shows it is gone.
+- Only one row is selected at a time, so a drag carries one file.
+- A drop whose name is taken is refused; there is no overwriting, and no
+  keeping both under another name.
+- Whether Ctrl is held is the window's last word on it. For files dragged in
+  from another application, the window may not have heard the key, and the
+  drop then moves them.
 
 ### Command palette
 
@@ -764,6 +793,11 @@ the limit may be gone, and the workaround with it.
 **gpui-pre 0.3.8**
 
 - **A window cannot be hidden and shown again** (see Layouts above).
+- **A drag leaves the window only on Wayland.** gpui hands a drag that
+  leaves the window to the platform (`external_drag_payload`), and only its
+  Wayland backend can take one; on X11 a file dragged out of the window
+  goes nowhere. Dragging files in works on both. The tests cannot leave the
+  window either, so dragging out is not covered by them.
 - **The test scheduler rejects wake-ups from other threads.** A real shell's
   output arrives on the pty's reader thread, so the workspace tests run a
   silent `cat` instead. Real shells are covered without gpui's scheduler:

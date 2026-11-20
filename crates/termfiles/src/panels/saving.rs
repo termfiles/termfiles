@@ -2,10 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::prelude::*;
-use gpui::{
-    AnyView, App, Axis, Context, EntityId, IntoElement, SharedString, Task, Window, div, px, rgb,
-};
+use gpui::{AnyView, App, Axis, Context, EntityId, Window};
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, PaneNode, PaneRef, PanelInfo, PanelState,
 };
@@ -14,7 +11,6 @@ use termfiles_files::home_dir;
 
 use crate::layout;
 use crate::palette::Palette;
-use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::files::FilesPanel;
@@ -24,7 +20,7 @@ use super::sends::Sends;
 use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
-/// What saving the layout needs, and what it last said.
+/// What saving the layout needs.
 #[derive(Default)]
 pub(super) struct Saving {
     /// The layout this window started from; "Save Layout" writes over it.
@@ -32,20 +28,7 @@ pub(super) struct Saving {
     pub(super) source: Option<layout::Source>,
     /// Where "Save Layout As" puts a named layout.
     pub(super) layouts_dir: Option<PathBuf>,
-    /// The last save's outcome, shown for a few seconds.
-    pub(super) notice: Option<Notice>,
 }
-
-pub(super) struct Notice {
-    pub(super) text: SharedString,
-    error: bool,
-    /// Takes the notice down; dropped with it, so a newer one is not taken
-    /// down early by an older one's timer.
-    _dismiss: Task<()>,
-}
-
-/// How long a save's outcome stays on screen.
-const NOTICE_SECONDS: u64 = 4;
 
 /// A pane's link, while it has another member to follow, by its number:
 /// [`name_tabs`] turns these into the names a layout keeps.
@@ -395,60 +378,5 @@ impl Workspace {
             }
             Err(err) => self.show_notice(Err(format!("Could not save the layout: {err}")), cx),
         }
-    }
-
-    /// Show how a save went, for a few seconds, and hand it back.
-    fn show_notice(
-        &mut self,
-        outcome: Result<String, String>,
-        cx: &mut Context<Self>,
-    ) -> Result<String, String> {
-        let (text, error) = match outcome.clone() {
-            Ok(text) => (text, false),
-            Err(text) => {
-                log::warn!("{text}");
-                (text, true)
-            }
-        };
-        let dismiss = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(NOTICE_SECONDS))
-                .await;
-            let _ = this.update(cx, |workspace, cx| {
-                workspace.saving.notice = None;
-                cx.notify();
-            });
-        });
-        self.saving.notice = Some(Notice {
-            text: text.into(),
-            error,
-            _dismiss: dismiss,
-        });
-        cx.notify();
-        outcome
-    }
-
-    pub(super) fn render_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        let notice = self.saving.notice.as_ref()?;
-        let theme = &Settings::get(cx).theme;
-        Some(
-            div()
-                .absolute()
-                .bottom(px(16.0))
-                .right(px(16.0))
-                .max_w(px(560.0))
-                .px(px(12.0))
-                .py(px(8.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(rgb(if notice.error {
-                    theme.files_error
-                } else {
-                    theme.pane_border
-                }))
-                .bg(rgb(theme.pane_background))
-                .text_color(rgb(theme.foreground))
-                .child(notice.text.clone()),
-        )
     }
 }
