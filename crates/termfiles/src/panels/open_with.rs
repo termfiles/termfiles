@@ -1,0 +1,100 @@
+//! Open With…: choosing the application a file opens with, from those the
+//! desktop has (see [`crate::apps`]), in the palette.
+//!
+//! The applications for the file's type come first, the desktop's default
+//! marked and leading, then every other application that opens a file. The
+//! list is found off the UI thread (it reads every `.desktop` entry, and
+//! asks `xdg-mime`), so the palette opens once it is ready.
+
+use std::path::PathBuf;
+
+use gpui::{Context, Window};
+
+use crate::apps::{Choices, DesktopApp, Sources, choices_for};
+use crate::opener::launch;
+use crate::palette::Palette;
+
+use super::workspace::{Pick, Workspace};
+
+/// The applications the palette is offering for a file, in its order.
+pub(super) struct AppPick {
+    path: PathBuf,
+    apps: Vec<DesktopApp>,
+}
+
+impl Workspace {
+    /// Find the applications for the file at `path`, and offer them.
+    pub(super) fn ask_open_with(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { choices_for(&path, &Sources::from_env()) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let choices = found.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                workspace.offer_apps(path, choices, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Offer `choices` for the file at `path` in the palette.
+    pub(super) fn offer_apps(
+        &mut self,
+        path: PathBuf,
+        choices: Choices,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut rows = Vec::new();
+        for (at, app) in choices.for_type.iter().enumerate() {
+            rows.push(if at == 0 && choices.has_default {
+                format!("{} (default)", app.name)
+            } else {
+                app.name.clone()
+            });
+        }
+        rows.extend(
+            choices
+                .others
+                .iter()
+                .map(|app| format!("Other: {}", app.name)),
+        );
+        if rows.is_empty() {
+            let _ = self.show_notice(Err("no application to open it with".into()), cx);
+            return;
+        }
+        let apps = choices.for_type.into_iter().chain(choices.others).collect();
+        self.palette = Some(Palette::pick(
+            "Open with which application?",
+            rows,
+            window,
+            cx,
+        ));
+        self.pick = Some(Pick::App(AppPick { path, apps }));
+        cx.notify();
+    }
+
+    /// Open the file with the application of the row chosen.
+    pub(super) fn open_with_picked(&mut self, pick: AppPick, row: usize, cx: &mut Context<Self>) {
+        let Some(app) = pick.apps.get(row) else {
+            return;
+        };
+        let name = pick.path.file_name().map_or_else(
+            || pick.path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        );
+        let started = app
+            .command_for(&pick.path)
+            .map_err(|err| format!("cannot open {name}: {err}"))
+            .and_then(|argv| launch(&argv, &name));
+        if let Err(err) = started {
+            let _ = self.show_notice(Err(err), cx);
+        }
+    }
+}

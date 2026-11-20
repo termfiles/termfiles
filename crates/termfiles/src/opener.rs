@@ -65,6 +65,30 @@ pub fn open_with(
     Ok(())
 }
 
+/// Start an application chosen for a file: `argv`, a program and its
+/// arguments with the file among them (`crate::apps::DesktopApp::command_for`).
+/// Only a failure to start is reported: the application runs on as long as
+/// the user keeps it, and how it ends is its own business. A thread of its
+/// own waits for it, so it does not linger as a zombie.
+pub fn launch(argv: &[String], file_name: &str) -> Result<(), String> {
+    let (program, args) = argv
+        .split_first()
+        .ok_or_else(|| format!("cannot open {file_name}: no command"))?;
+    let mut child = Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("cannot open {file_name}: {program}: {err}"))?;
+    let _ = std::thread::Builder::new()
+        .name("termfiles-app".into())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,16 +113,12 @@ mod tests {
     #[test]
     fn an_opener_that_fails_says_so_with_its_last_line() {
         let script = std::env::temp_dir().join(format!("termfiles-opener-{}", std::process::id()));
-        std::fs::write(
-            &script,
-            "#!/bin/sh\necho 'no application for it' >&2\nexit 3\n",
-        )
-        .unwrap();
-        let mut perms = std::fs::metadata(&script).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut perms, 0o755);
-        std::fs::set_permissions(&script, perms).unwrap();
+        // Run by `sh`, not executed itself: a file just written can still be
+        // open for writing in a child another test is forking, which makes
+        // executing it fail with ETXTBSY.
+        std::fs::write(&script, "echo 'no application for it' >&2\nexit 3\n").unwrap();
 
-        let outcome = open(script.to_str().unwrap(), "/tmp/photo.png");
+        let outcome = open(&format!("sh {}", script.display()), "/tmp/photo.png");
         let _ = std::fs::remove_file(&script);
         assert_eq!(
             outcome,
@@ -116,6 +136,25 @@ mod tests {
     fn an_opener_can_carry_arguments() {
         // `test -e PATH`: true for a path that is there.
         assert_eq!(open("test -e", "/tmp"), Ok(Ok(())));
+    }
+
+    #[test]
+    fn a_launched_application_runs_with_its_arguments() {
+        let made = std::env::temp_dir().join(format!("termfiles-launch-{}", std::process::id()));
+        let _ = std::fs::remove_file(&made);
+        let argv = ["touch".to_string(), made.display().to_string()];
+        launch(&argv, "x").unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !made.exists() {
+            assert!(std::time::Instant::now() < deadline, "touch never ran");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = std::fs::remove_file(&made);
+        let err = launch(&["termfiles-no-such-app".into()], "x").unwrap_err();
+        assert!(
+            err.starts_with("cannot open x: termfiles-no-such-app:"),
+            "{err}"
+        );
     }
 
     #[test]

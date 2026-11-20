@@ -175,6 +175,15 @@ impl RenderOnce for FilesPaneElement {
                             .when(outline_cursor && cursor == Some(ix), |this| {
                                 this.border_color(rgb(style.text_muted))
                             })
+                            .on_mouse_down(MouseButton::Right, {
+                                let rows = rows.clone();
+                                move |_: &MouseDownEvent, _window, cx| {
+                                    rows.update(cx, |pane, cx| {
+                                        pane.point_at(ix);
+                                        cx.notify();
+                                    });
+                                }
+                            })
                             .on_mouse_down(MouseButton::Left, {
                                 let rows = rows.clone();
                                 move |event: &MouseDownEvent, _window, cx| {

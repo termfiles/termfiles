@@ -32,7 +32,8 @@
 //! with others, [`shares`] keeping the window's proportions when a group
 //! goes, [`wide_drop`] dropping a pane beside a whole stack, [`file_drop`]
 //! files dropped on a file pane, [`notice`] the message in the window's
-//! corner, and [`saving`] turning what is on screen back into a layout.
+//! corner, [`open_with`] choosing the application a file opens with, and
+//! [`saving`] turning what is on screen back into a layout.
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -52,6 +53,7 @@ mod filter;
 mod groups;
 mod link;
 mod notice;
+mod open_with;
 mod pane;
 mod saving;
 mod sends;

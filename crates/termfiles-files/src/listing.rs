@@ -342,6 +342,20 @@ impl FilesPane {
         }
     }
 
+    /// The right button pressed on entry `ix`'s row, for its menu: the menu
+    /// acts on the cursor, so it goes there, keeping the selection if the row
+    /// is in it and picking the row alone if not.
+    pub fn point_at(&mut self, ix: usize) {
+        if self.place(ix).is_none() {
+            return;
+        }
+        if self.is_selected(ix) {
+            self.cursor = Some(ix);
+        } else {
+            self.pick(ix);
+        }
+    }
+
     /// The left button pressed on entry `ix`'s row, `modifiers` held: Shift
     /// selects from the anchor to it, Ctrl adds it to the selection, and on
     /// its own a press picks it alone. On a row already selected, Ctrl and a
@@ -557,6 +571,17 @@ mod tests {
         click(&mut pane, 0, CTRL);
         let dragged: Vec<String> = pane.dragged_from(0).into_iter().map(|e| e.name).collect();
         assert_eq!(dragged, ["a"]);
+    }
+
+    #[test]
+    fn the_right_button_moves_the_cursor_keeping_a_selection_it_lands_in() {
+        let mut pane = pane(&["a", "b", "c"]);
+        click(&mut pane, 1, SHIFT);
+        pane.point_at(0);
+        assert_eq!(cursor(&pane), Some("a"));
+        assert_eq!(selected(&pane), ["a", "b"]);
+        pane.point_at(2);
+        assert_eq!(selected(&pane), ["c"]);
     }
 
     #[test]

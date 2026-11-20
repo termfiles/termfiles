@@ -58,9 +58,14 @@ goes to the parent, Home goes to the home directory. A click picks a row;
 Ctrl+click adds a row to the selection or takes it out, Shift+click and
 Shift with the arrows select every row from the last one picked, Ctrl+A
 selects them all, and Escape goes back to the cursor's row alone. The cursor
-is outlined when the selection is more than its row. Right click opens a
-menu with Open Linked Terminal, Open Linked File Pane, Split, Send Moves
-To… and Attach To….
+is outlined when the selection is more than its row. Right click puts the
+cursor on the row and opens a menu with Open With…, Open Linked Terminal,
+Open Linked File Pane, Split, Send Moves To… and Attach To….
+
+Open With… (also `files::OpenWith` in the palette) asks which application to
+open the row under the cursor with: those the desktop has for the file's type
+(its `.desktop` entries, and the type `xdg-mime` tells), the desktop's default
+first, then every other application that opens a file, marked "Other:".
 
 A file pane narrows its rows to the names in its directory that hold what
 is typed, in order but not necessarily together (`rdm` finds `README.md`),
@@ -165,7 +170,7 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::Open`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::Open`, `files::OpenWith`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
@@ -643,6 +648,11 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
+- Open With… offers no application that runs in a terminal
+  (`Terminal=true`, such as vim), since it would start with no terminal to
+  run in, and does not remember the choice or make it the default. It reads
+  the desktop's entries and asks `xdg-mime`, so it works where those are
+  (Linux and the BSDs), not on macOS.
 - A file is opened by handing its path to the opener, which picks the
   application. A notice shows only what the opener itself reports: an
   opener that hands the file on and returns (as `xdg-open` does for most

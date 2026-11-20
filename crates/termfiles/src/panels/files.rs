@@ -17,8 +17,8 @@ use termfiles_files::{
 
 use crate::actions::context;
 use crate::actions::files::{
-    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToParent, Open, SelectAll,
-    SelectNext, SelectPrevious,
+    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToParent, Open, OpenWith,
+    SelectAll, SelectNext, SelectPrevious,
 };
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
@@ -303,6 +303,21 @@ impl FilesPanel {
     /// Backspace. From the search field it reaches here only when the field
     /// is empty (the field passes the key on then), and means nothing: the
     /// bar stays as it is.
+    /// Offer the applications the entry under the cursor can be opened with.
+    fn open_with(&mut self, _: &OpenWith, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| entry.path.clone())
+        else {
+            return;
+        };
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            workspace.ask_open_with(path, window, cx);
+        });
+    }
+
     fn go_to_parent(&mut self, _: &GoToParent, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_focused(window, cx) {
             return;
@@ -395,6 +410,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::close_search_action))
             .on_key_down(cx.listener(Self::type_to_search))
             .on_action(cx.listener(Self::open))
+            .on_action(cx.listener(Self::open_with))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
             .child(
@@ -424,6 +440,8 @@ impl Render for FilesPanel {
                     .upgrade()
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
                 menu.action_context(focus.clone())
+                    .menu("Open With…", Box::new(OpenWith))
+                    .separator()
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
                     .menu_with_disabled("Split", Box::new(SplitPane(this)), !can_split)

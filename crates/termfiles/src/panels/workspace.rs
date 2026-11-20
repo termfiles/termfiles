@@ -37,6 +37,7 @@ use super::files::{FilesMoved, FilesPanel};
 use super::groups::{Groups, PlannedGroup};
 use super::link::{Member, join};
 use super::notice::Notice;
+use super::open_with::AppPick;
 use super::pane::{Pane, PaneKind};
 use super::saving::Saving;
 use super::sends::Sends;
@@ -135,8 +136,8 @@ pub struct Workspace {
     pub(super) attachments: Attachments,
     /// Which pane sends its moves to which. See [`super::sends`].
     pub(super) sends: Sends,
-    /// What the palette is choosing for a pane, while it is.
-    pub(super) pane_pick: Option<PanePick>,
+    /// What the palette is choosing, while it is.
+    pub(super) pick: Option<Pick>,
     /// The tab groups a layout named or keeps. See [`super::groups`].
     pub(super) groups: Groups,
     /// The docked panel being dragged by its tab, while one is.
@@ -145,6 +146,14 @@ pub struct Workspace {
     /// still in its old group while the dock moves it, which must not count
     /// as that group having a tab. See [`Self::tidy_kept`].
     pub(super) leaving: Option<PanelId>,
+}
+
+/// What the palette is choosing, when it is asking to pick one of a list.
+pub(super) enum Pick {
+    /// Panes for a pane to attach to or send to.
+    Panes(PanePick),
+    /// The application to open a file with. See [`super::open_with`].
+    App(AppPick),
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -226,7 +235,7 @@ impl Workspace {
             wide_drop: None,
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
-            pane_pick: None,
+            pick: None,
             groups,
             dragging: None,
             leaving: None,
@@ -560,11 +569,11 @@ impl Workspace {
             PickFor::Send => "Send moves to which pane?",
         };
         self.palette = Some(Palette::pick(prompt, choices, window, cx));
-        self.pane_pick = Some(PanePick {
+        self.pick = Some(Pick::Panes(PanePick {
             purpose,
             pane,
             rows,
-        });
+        }));
         cx.notify();
     }
 
@@ -1203,7 +1212,7 @@ impl Workspace {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pane_pick = None;
+        self.pick = None;
         if let Some(palette) = self.palette.take() {
             palette.restore_focus(window, cx);
         }
@@ -1211,7 +1220,7 @@ impl Workspace {
     }
 
     pub(super) fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let pick = self.pane_pick.take();
+        let pick = self.pick.take();
         let Some(palette) = self.palette.take() else {
             return;
         };
@@ -1219,11 +1228,11 @@ impl Workspace {
             Some(Chosen::LayoutName(name)) => {
                 let _ = self.save_layout_as(&name, cx);
             }
-            Some(Chosen::Picked(ix)) => {
-                if let Some(pick) = pick {
-                    self.picked(pick, ix);
-                }
-            }
+            Some(Chosen::Picked(ix)) => match pick {
+                Some(Pick::Panes(pick)) => self.picked(pick, ix),
+                Some(Pick::App(pick)) => self.open_with_picked(pick, ix, cx),
+                None => {}
+            },
             Some(Chosen::Ran) | None => {}
         }
         cx.notify();

@@ -170,6 +170,9 @@ pub mod files {
             CloseSearch,
             /// Enter the selected directory, or open the selected file.
             Open,
+            /// Choose the application to open the entry under the cursor
+            /// with.
+            OpenWith,
             /// Go to the parent directory.
             GoToParent,
             /// Go to the home directory.
@@ -222,6 +225,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::Search", "Files: Search"),
     command("files::CloseSearch", "Files: Close Search"),
     command("files::Open", "Files: Open"),
+    command("files::OpenWith", "Files: Open With…"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),
 ];

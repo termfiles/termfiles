@@ -647,7 +647,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             wide_drop: None,
             attachments: Default::default(),
             sends: Default::default(),
-            pane_pick: None,
+            pick: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -724,7 +724,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             wide_drop: None,
             attachments: Default::default(),
             sends: Default::default(),
-            pane_pick: None,
+            pick: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -876,7 +876,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             wide_drop: None,
             attachments: Default::default(),
             sends: Default::default(),
-            pane_pick: None,
+            pick: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -966,7 +966,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             wide_drop: None,
             attachments: Default::default(),
             sends: Default::default(),
-            pane_pick: None,
+            pick: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -4709,6 +4709,67 @@ mod file_drops {
         let said = notice(&workspace, cx).expect("a notice");
         assert!(
             said.starts_with("cannot open note: termfiles-no-such-opener:"),
+            "{said}"
+        );
+    }
+
+    /// Open With… offers the applications, the default first and the
+    /// others after; the row chosen runs with the file, and one that cannot
+    /// start says why.
+    #[gpui::test]
+    fn open_with_runs_the_application_chosen(cx: &mut TestAppContext) {
+        use crate::apps::{Choices, DesktopApp};
+        let dir = Scratch::new("with");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        let copied = dir.path("b/copied");
+        let choices = Choices {
+            file_type: Some("text/plain".into()),
+            for_type: vec![DesktopApp::new(
+                "missing.desktop",
+                "Missing",
+                "termfiles-no-such-app %f",
+                &["text/plain"],
+            )],
+            has_default: true,
+            others: vec![DesktopApp::new(
+                "copy.desktop",
+                "Copy",
+                &format!("cp %f \"{}\"", copied.display()),
+                &[],
+            )],
+        };
+        let offer = |cx: &mut VisualTestContext| {
+            let (note, choices) = (dir.path("a/note"), choices.clone());
+            cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.offer_apps(note, choices, window, cx);
+                })
+            });
+        };
+        let choose = |row: usize, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| {
+                workspace.update(cx, |workspace, cx| workspace.run_palette(row, window, cx));
+            });
+            cx.run_until_parked();
+        };
+
+        offer(cx);
+        choose(1, cx);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !copied.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the application never ran"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(fs::read_to_string(&copied).unwrap(), "hi");
+
+        offer(cx);
+        choose(0, cx);
+        let said = notice(&workspace, cx).expect("a notice");
+        assert!(
+            said.starts_with("cannot open note: termfiles-no-such-app:"),
             "{said}"
         );
     }

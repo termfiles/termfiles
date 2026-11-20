@@ -8,6 +8,7 @@ use std::path::PathBuf;
 
 mod actions;
 mod app;
+mod apps;
 mod ipc;
 mod keymap;
 mod layout;
