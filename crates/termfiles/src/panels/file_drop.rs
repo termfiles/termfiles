@@ -54,7 +54,9 @@ impl Workspace {
         .detach();
     }
 
-    /// Reread the file panes showing any of `dirs`.
+    /// Reread the file panes showing any of `dirs`. A watched pane would
+    /// see the change itself; this is for one whose directory could not be
+    /// watched, and costs a watched one only a second read.
     fn reload_listings(&self, dirs: &[PathBuf], cx: &mut App) {
         for pane in self.all_panes(cx) {
             if let Pane::Files(files) = pane

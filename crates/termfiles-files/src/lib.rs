@@ -10,6 +10,7 @@ mod listing;
 mod style;
 mod transfer;
 mod view;
+mod watch;
 
 pub use drag::{DraggedFiles, FileDrop};
 pub use fs::{Entry, Kind, expand_user_path, format_size, format_time, home_dir};
@@ -17,3 +18,4 @@ pub use listing::{FilesPane, Listing, read_listing};
 pub use style::FilesStyle;
 pub use transfer::{Transfer, transfer};
 pub use view::FilesPaneElement;
+pub use watch::DirWatcher;

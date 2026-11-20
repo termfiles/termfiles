@@ -1,16 +1,19 @@
 //! A directory listing as a dock panel.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    WeakEntity, Window, div,
+    Task, WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
-use termfiles_files::{FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing};
+use termfiles_files::{
+    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing,
+};
 
 use crate::actions::context;
 use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
@@ -48,6 +51,27 @@ pub struct FilesPanel {
     pub(super) workspace: WeakEntity<Workspace>,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
+    /// The watch on the directory in view, once started; see
+    /// [`Self::start_watching`].
+    watching: Option<Watching>,
+}
+
+/// How long a file pane waits after a change in its directory before it
+/// reads it again, gathering the changes that come with it: a copy of many
+/// files is one read, not one per file.
+const SETTLE: Duration = Duration::from_millis(100);
+
+/// A file pane's watch on its directory.
+struct Watching {
+    /// What the watcher tells of a change, kept to give to the next
+    /// directory's watcher.
+    changes: flume::Sender<()>,
+    /// The watch on the directory in view: `None` where it cannot be
+    /// watched (inotify's limit reached, a filesystem without it), which
+    /// leaves the listing as it was read.
+    watcher: Option<DirWatcher>,
+    /// Rereads the listing after changes; ends with the pane.
+    _reread: Task<()>,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -71,6 +95,7 @@ impl FilesPanel {
             link: None,
             workspace: WeakEntity::new_invalid(),
             hidden: false,
+            watching: None,
         }
     }
 
@@ -103,6 +128,48 @@ impl FilesPanel {
         .detach();
     }
 
+    /// Watch the directory in view, and each one the pane moves to after,
+    /// rereading the listing when it changes on disk.
+    ///
+    /// Separate from [`Self::new`] for the same reason as a terminal's
+    /// `start_pump`: the watcher is a thread of its own, whose wakeups a test
+    /// scheduler refuses.
+    pub(super) fn start_watching(&mut self, cx: &mut Context<Self>) {
+        let (changes, heard) = flume::unbounded::<()>();
+        let reread = cx.spawn(async move |this, cx| {
+            while heard.recv_async().await.is_ok() {
+                cx.background_executor().timer(SETTLE).await;
+                heard.drain();
+                if this.update(cx, |panel, cx| panel.reload(cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.watching = Some(Watching {
+            changes,
+            watcher: None,
+            _reread: reread,
+        });
+        self.watch_cwd(cx);
+    }
+
+    /// Point the watch, if there is one, at the directory now in view.
+    fn watch_cwd(&mut self, cx: &App) {
+        let dir = self.cwd(cx);
+        let Some(watching) = self.watching.as_mut() else {
+            return;
+        };
+        // The old watch goes first, so a directory watched twice (moving
+        // back to it) never is.
+        watching.watcher = None;
+        let changes = watching.changes.clone();
+        watching.watcher = DirWatcher::new(&dir, move || {
+            let _ = changes.send(());
+        })
+        .inspect_err(|err| log::warn!("{err}; its listing will not follow changes"))
+        .ok();
+    }
+
     /// Move to a directory and repopulate the list, and tell the panes linked
     /// with this one. A move to where it is already does nothing.
     pub(super) fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
@@ -124,6 +191,7 @@ impl FilesPanel {
         }
         self.pane
             .update(cx, |files, _| files.cwd = dir.to_path_buf());
+        self.watch_cwd(cx);
         self.reload(cx);
         cx.notify();
         true

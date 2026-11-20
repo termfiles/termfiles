@@ -7039,6 +7039,7 @@ dependencies = [
  "anyhow",
  "gpui-pre",
  "log",
+ "notify",
 ]
 
 [[package]]

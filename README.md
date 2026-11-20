@@ -55,6 +55,10 @@ In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
 the parent, Home goes to the home directory. Right click opens a menu with Open
 Linked Terminal, Open Linked File Pane, Split, Send Moves To… and Attach To….
 
+A file pane follows its directory on disk: a file made, removed, renamed or
+written to there, by a terminal beside it or anything else, shows in the
+listing a moment later, with the selection kept on the same name.
+
 ### Dragging files
 
 A file pane's row can be dragged:
@@ -614,9 +618,15 @@ message is one line of JSON, a list of strings (`["action",
 ### File pane
 
 - Opening a file (rather than a directory) is not implemented yet.
-- The listing does not refresh when the directory changes on disk. A drop
-  rereads the panes on the directories it changed, and no others: a pane
-  inside a directory that was moved away shows it is gone.
+- A directory that cannot be watched is not followed: past inotify's limit
+  on watches (`fs.inotify.max_user_watches`), or on a filesystem that does
+  not report changes, such as a network mount changed from another machine.
+  Its listing stays as it was read, until the pane moves or a drop changes
+  it, and the log says so.
+- Only the directory's own entries are watched, not what is inside its
+  subdirectories, which the listing does not show.
+- A pane inside a directory that was moved away shows it is gone, rather
+  than following it to its new name.
 - Only one row is selected at a time, so a drag carries one file.
 - A drop whose name is taken is refused; there is no overwriting, and no
   keeping both under another name.

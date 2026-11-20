@@ -454,15 +454,25 @@ impl Workspace {
         });
     }
 
-    /// Build a file pane showing `dir`, and start reading it. Every file pane
-    /// is subscribed here, so a linked one's moves reach its group.
+    /// Build a file pane showing `dir`, start reading it, and watch it for
+    /// changes. Every file pane is subscribed here, so a linked one's moves
+    /// reach its group.
+    ///
+    /// Under test the directory is not watched: the watcher's thread would
+    /// wake the test scheduler from outside, which it refuses. A test that
+    /// wants the watch starts it itself, with parking allowed.
     fn spawn_files(
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<FilesPanel> {
         let files = cx.new(|cx| FilesPanel::new(dir, cx));
-        files.update(cx, |files, cx| files.reload(cx));
+        files.update(cx, |files, cx| {
+            files.reload(cx);
+            if !cfg!(test) {
+                files.start_watching(cx);
+            }
+        });
         cx.subscribe_in(&files, window, Self::on_files_moved)
             .detach();
         Self::watch_close(&files, window, cx);

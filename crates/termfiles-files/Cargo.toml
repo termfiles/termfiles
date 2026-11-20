@@ -7,3 +7,6 @@ edition.workspace = true
 gpui.workspace = true
 anyhow.workspace = true
 log.workspace = true
+# Watching a listed directory for changes (inotify on Linux). The version
+# the rest of the graph already has.
+notify = "8.2"
