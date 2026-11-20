@@ -11,6 +11,11 @@
 //! - the **selection**, the rows a drag carries. Most of the time it is the
 //!   cursor's row alone; Ctrl+click, Shift+click and Shift with the arrows
 //!   make it more, and it can even leave the cursor's row out.
+//!
+//! A **filter** narrows the rows shown to the names that fuzzily match it,
+//! best first (see [`crate::fuzzy`]). The cursor and the selection stay
+//! among the rows shown, and the arrow keys and Shift ranges go by the order
+//! shown.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -18,6 +23,7 @@ use std::path::{Path, PathBuf};
 use gpui::Modifiers;
 
 use crate::fs::{self, Entry};
+use crate::fuzzy::fuzzy_match;
 
 /// What the listing is currently showing.
 #[derive(Clone)]
@@ -26,6 +32,16 @@ pub enum Listing {
     Entries(Vec<Entry>),
     /// The directory could not be read; the message is shown in place of the list.
     Error(String),
+}
+
+/// One row shown: which entry, and what of its name the filter matched.
+#[derive(Clone, Debug)]
+pub struct Row {
+    /// Index into the listing's entries.
+    pub entry: usize,
+    /// Byte offsets into the name of the characters the filter matched;
+    /// empty without a filter.
+    pub marks: Vec<usize>,
 }
 
 /// The listed directory, the cursor and the selection in it.
@@ -37,15 +53,19 @@ pub struct FilesPane {
     /// The directory being shown. Always absolute once resolved.
     pub cwd: PathBuf,
     pub listing: Listing,
-    /// The row the arrow keys move and Enter opens.
+    /// What the rows are narrowed to; empty for every row.
+    filter: String,
+    /// The rows shown, in the order shown.
+    rows: Vec<Row>,
+    /// The entry the arrow keys move and Enter opens; always one shown.
     pub cursor: Option<usize>,
-    /// The rows selected, by index into the listing.
+    /// The entries selected, all of them shown.
     selection: BTreeSet<usize>,
-    /// Where a Shift range starts: the row last picked without Shift.
+    /// Where a Shift range starts: the entry last picked without Shift.
     anchor: Option<usize>,
-    /// A row pressed while it was already selected. What the press does to
-    /// the selection waits for the release, since the press may instead be
-    /// the start of dragging the whole selection.
+    /// An entry pressed while it was already selected. What the press does
+    /// to the selection waits for the release, since the press may instead
+    /// be the start of dragging the whole selection.
     pressed: Option<usize>,
     /// Kept so the view can ask for a repaint without going through the parent.
     pub scroll: gpui::UniformListScrollHandle,
@@ -56,6 +76,8 @@ impl FilesPane {
         Self {
             cwd,
             listing: Listing::Empty,
+            filter: String::new(),
+            rows: Vec::new(),
             cursor: None,
             selection: BTreeSet::new(),
             anchor: None,
@@ -65,7 +87,7 @@ impl FilesPane {
     }
 
     /// Apply a freshly read listing of `dir`, keeping the cursor and the
-    /// selection on the same names where they still exist.
+    /// selection on the same names where they are still shown.
     ///
     /// Reads finish in any order, so a listing for a directory the pane has
     /// since left is dropped: otherwise a slow read of the old directory that
@@ -82,46 +104,114 @@ impl FilesPane {
             .iter()
             .filter_map(|&ix| self.name(ix).map(str::to_owned))
             .collect();
-        let old_cursor = self.cursor;
+        let old_place = self.place_of_cursor();
         self.pressed = None;
         self.listing = match result {
-            Ok(entries) => {
-                let find = |name: &str| entries.iter().position(|entry| entry.name == name);
-                // A cursor whose row went stays where it was, on the row
-                // that took its place (or the last one); a first listing
-                // puts it at the top.
-                self.cursor = cursor.and_then(|name| find(&name)).or_else(|| {
-                    let last = entries.len().checked_sub(1)?;
-                    Some(old_cursor.unwrap_or(0).min(last))
-                });
-                self.anchor = anchor.and_then(|name| find(&name)).or(self.cursor);
-                self.selection = selection.iter().filter_map(|name| find(name)).collect();
-                // With nothing it held left, the selection is the cursor's
-                // row, as it is when a listing is first shown.
-                if self.selection.is_empty() {
-                    self.selection.extend(self.cursor);
-                }
-                Listing::Entries(entries)
-            }
-            Err(err) => {
-                self.cursor = None;
-                self.anchor = None;
-                self.selection.clear();
-                Listing::Error(err)
-            }
+            Ok(entries) => Listing::Entries(entries),
+            Err(err) => Listing::Error(err),
         };
+        self.match_rows();
+        let (rows, entries) = (&self.rows, self.entries());
+        let find = |name: &str| {
+            rows.iter()
+                .map(|row| row.entry)
+                .find(|&ix| entries[ix].name == name)
+        };
+        // A cursor whose row went stays at its place, on the row that took
+        // it (or the last one); a first listing puts it at the top.
+        let new_cursor = cursor.and_then(|name| find(&name)).or_else(|| {
+            let last = rows.len().checked_sub(1)?;
+            Some(rows[old_place.unwrap_or(0).min(last)].entry)
+        });
+        let new_anchor = anchor.and_then(|name| find(&name)).or(new_cursor);
+        let new_selection = selection.iter().filter_map(|name| find(name)).collect();
+        self.cursor = new_cursor;
+        self.anchor = new_anchor;
+        self.selection = new_selection;
+        // With nothing it held left, the selection is the cursor's row, as it
+        // is when a listing is first shown.
+        if self.selection.is_empty() {
+            self.selection.extend(self.cursor);
+        }
         true
     }
 
-    /// Show `dir` in place of the directory in view, nothing picked in it
-    /// until its listing arrives.
+    /// Show `dir` in place of the directory in view, nothing picked or
+    /// filtered in it until its listing arrives.
     pub fn set_cwd(&mut self, dir: PathBuf) {
         self.cwd = dir;
         self.listing = Listing::Empty;
+        self.filter.clear();
+        self.rows.clear();
         self.cursor = None;
         self.anchor = None;
         self.pressed = None;
         self.selection.clear();
+    }
+
+    /// What the rows are narrowed to; empty when they are not.
+    pub fn filter(&self) -> &str {
+        &self.filter
+    }
+
+    /// Narrow the rows to the names matching `filter`, best first, with
+    /// the cursor on the best; an empty filter shows every row again, the
+    /// cursor staying where it was.
+    pub fn set_filter(&mut self, filter: &str) {
+        if filter == self.filter {
+            return;
+        }
+        self.filter = filter.to_owned();
+        self.pressed = None;
+        let cursor = self.cursor;
+        self.match_rows();
+        let shown = |ix: &usize| self.rows.iter().any(|row| row.entry == *ix);
+        let cursor = match cursor.filter(shown) {
+            Some(ix) if self.filter.is_empty() => Some(ix),
+            _ => self.rows.first().map(|row| row.entry),
+        };
+        match cursor {
+            Some(ix) => self.pick(ix),
+            None => {
+                self.cursor = None;
+                self.anchor = None;
+                self.selection.clear();
+            }
+        }
+        self.scroll_to_cursor();
+    }
+
+    /// Work out the rows shown from the entries and the filter.
+    fn match_rows(&mut self) {
+        let entries = match &self.listing {
+            Listing::Entries(entries) => entries.as_slice(),
+            _ => &[],
+        };
+        if self.filter.is_empty() {
+            self.rows = (0..entries.len())
+                .map(|entry| Row {
+                    entry,
+                    marks: Vec::new(),
+                })
+                .collect();
+            return;
+        }
+        let mut matched: Vec<(i32, usize, Row)> = entries
+            .iter()
+            .enumerate()
+            .filter_map(|(entry, it)| {
+                let found = fuzzy_match(&self.filter, &it.name)?;
+                let row = Row {
+                    entry,
+                    marks: found.positions,
+                };
+                Some((found.score, it.name.len(), row))
+            })
+            .collect();
+        // Best first; between equals, the shorter name, then the listing's
+        // own order (directories first, by name).
+        matched.sort_by(|a, b| (b.0, a.1, a.2.entry).cmp(&(a.0, b.1, b.2.entry)));
+        self.rows = matched.into_iter().map(|(_, _, row)| row).collect();
     }
 
     pub fn entries(&self) -> &[Entry] {
@@ -131,8 +221,22 @@ impl FilesPane {
         }
     }
 
+    /// The rows shown, in the order shown.
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
     fn name(&self, ix: usize) -> Option<&str> {
         self.entries().get(ix).map(|entry| entry.name.as_str())
+    }
+
+    /// Where entry `ix` is among the rows shown.
+    fn place(&self, ix: usize) -> Option<usize> {
+        self.rows.iter().position(|row| row.entry == ix)
+    }
+
+    fn place_of_cursor(&self) -> Option<usize> {
+        self.place(self.cursor?)
     }
 
     /// The entry under the cursor.
@@ -144,17 +248,18 @@ impl FilesPane {
         self.selection.contains(&ix)
     }
 
-    /// The selected entries, in the listing's order.
+    /// The selected entries, in the order shown.
     pub fn selected_entries(&self) -> Vec<&Entry> {
         let entries = self.entries();
-        self.selection
+        self.rows
             .iter()
-            .filter_map(|&ix| entries.get(ix))
+            .filter(|row| self.is_selected(row.entry))
+            .filter_map(|row| entries.get(row.entry))
             .collect()
     }
 
-    /// What dragging row `ix` carries: the whole selection when the row is
-    /// in it, else the row alone.
+    /// What dragging entry `ix` carries: the whole selection when it is in
+    /// it, else the entry alone.
     pub fn dragged_from(&self, ix: usize) -> Vec<Entry> {
         if self.is_selected(ix) {
             self.selected_entries().into_iter().cloned().collect()
@@ -163,60 +268,71 @@ impl FilesPane {
         }
     }
 
-    /// Put the cursor on `ix`, picking that row alone.
+    /// Put the cursor on entry `ix`, picking it alone.
     fn pick(&mut self, ix: usize) {
         self.cursor = Some(ix);
         self.anchor = Some(ix);
         self.selection = BTreeSet::from([ix]);
     }
 
-    /// Put the cursor on `ix`, selecting every row from the anchor to it.
+    /// Put the cursor on entry `ix`, selecting every row shown from the
+    /// anchor to it.
     fn reach(&mut self, ix: usize) {
-        let anchor = self.anchor.unwrap_or(ix);
+        let Some(to) = self.place(ix) else {
+            return;
+        };
+        let from = self
+            .anchor
+            .and_then(|anchor| self.place(anchor))
+            .unwrap_or(to);
         self.cursor = Some(ix);
-        self.selection = (anchor.min(ix)..=anchor.max(ix)).collect();
+        self.selection = self.rows[from.min(to)..=from.max(to)]
+            .iter()
+            .map(|row| row.entry)
+            .collect();
     }
 
     fn scroll_to_cursor(&self) {
-        if let Some(ix) = self.cursor {
-            self.scroll.scroll_to_item(ix, gpui::ScrollStrategy::Center);
+        if let Some(place) = self.place_of_cursor() {
+            self.scroll
+                .scroll_to_item(place, gpui::ScrollStrategy::Center);
         }
     }
 
-    /// Move the cursor by `delta`, picking the row it lands on alone.
+    /// Move the cursor by `delta` rows, picking the row it lands on alone.
     /// Wraps at both ends.
     pub fn move_cursor(&mut self, delta: isize) {
-        let len = self.entries().len();
+        let len = self.rows.len();
         if len == 0 {
             return;
         }
-        let current = self.cursor.unwrap_or(0) as isize;
+        let current = self.place_of_cursor().unwrap_or(0) as isize;
         // Wrapping keeps `j` at the bottom jumping to the top, which is what
         // arrow-key navigation in a short listing wants.
         let next = (current + delta).rem_euclid(len as isize) as usize;
-        self.pick(next);
+        self.pick(self.rows[next].entry);
         self.scroll_to_cursor();
     }
 
-    /// Move the cursor by `delta`, selecting every row from the anchor to
-    /// where it lands. Stops at the ends rather than wrapping, which would
-    /// turn the range inside out.
+    /// Move the cursor by `delta` rows, selecting every row from the anchor
+    /// to where it lands. Stops at the ends rather than wrapping, which
+    /// would turn the range inside out.
     pub fn extend_cursor(&mut self, delta: isize) {
-        let len = self.entries().len();
+        let len = self.rows.len();
         if len == 0 {
             return;
         }
-        let Some(current) = self.cursor else {
+        let Some(current) = self.place_of_cursor() else {
             return self.move_cursor(0);
         };
         let next = (current as isize + delta).clamp(0, len as isize - 1) as usize;
-        self.reach(next);
+        self.reach(self.rows[next].entry);
         self.scroll_to_cursor();
     }
 
-    /// Select every row.
+    /// Select every row shown.
     pub fn select_all(&mut self) {
-        self.selection = (0..self.entries().len()).collect();
+        self.selection = self.rows.iter().map(|row| row.entry).collect();
     }
 
     /// Select the cursor's row alone again.
@@ -226,13 +342,13 @@ impl FilesPane {
         }
     }
 
-    /// The left button pressed on row `ix`, `modifiers` held: Shift
-    /// selects from the anchor to it, Ctrl adds it to the selection, and
-    /// on its own a press picks it alone. On a row already selected, Ctrl
-    /// and a plain press wait for the release: see [`Self::release`].
+    /// The left button pressed on entry `ix`'s row, `modifiers` held: Shift
+    /// selects from the anchor to it, Ctrl adds it to the selection, and on
+    /// its own a press picks it alone. On a row already selected, Ctrl and a
+    /// plain press wait for the release: see [`Self::release`].
     pub fn press(&mut self, ix: usize, modifiers: Modifiers) {
         self.pressed = None;
-        if ix >= self.entries().len() {
+        if self.place(ix).is_none() {
             return;
         }
         if modifiers.shift {
@@ -250,9 +366,9 @@ impl FilesPane {
         }
     }
 
-    /// The left button released on row `ix` without the press having
-    /// become a drag. A press on a row that was selected acts now: with
-    /// Ctrl the row leaves the selection, without it the row is picked
+    /// The left button released on entry `ix`'s row without the press
+    /// having become a drag. A press on a row that was selected acts now:
+    /// with Ctrl the row leaves the selection, without it the row is picked
     /// alone.
     pub fn release(&mut self, ix: usize, modifiers: Modifiers) {
         if self.pressed.take() != Some(ix) || modifiers.shift {
@@ -484,5 +600,67 @@ mod tests {
 
         assert!(pane.set_listing(Path::new("/new"), Ok(vec![entry("fresh")])));
         assert_eq!(cursor(&pane), Some("fresh"));
+    }
+
+    fn shown(pane: &FilesPane) -> Vec<&str> {
+        pane.rows()
+            .iter()
+            .map(|row| pane.entries()[row.entry].name.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn a_filter_shows_the_matching_names_best_first_with_the_cursor_on_the_best() {
+        let mut pane = pane(&["Cargo.lock", "Cargo.toml", "crates", "README.md"]);
+        pane.move_cursor(3);
+        pane.set_filter("cr");
+        assert_eq!(shown(&pane), ["crates", "Cargo.lock", "Cargo.toml"]);
+        assert_eq!(cursor(&pane), Some("crates"));
+        assert_eq!(selected(&pane), ["crates"]);
+        assert_eq!(pane.rows()[0].marks, [0, 1]);
+
+        pane.set_filter("zzz");
+        assert!(shown(&pane).is_empty());
+        assert_eq!(pane.cursor, None);
+        assert!(pane.selected_entries().is_empty());
+    }
+
+    #[test]
+    fn clearing_the_filter_shows_every_row_and_keeps_the_cursor() {
+        let mut pane = pane(&["a", "b", "c"]);
+        pane.set_filter("c");
+        pane.set_filter("");
+        assert_eq!(shown(&pane), ["a", "b", "c"]);
+        assert_eq!(cursor(&pane), Some("c"));
+    }
+
+    #[test]
+    fn keys_and_ranges_go_by_the_rows_shown() {
+        let mut pane = pane(&["ab", "b", "xab", "yab"]);
+        pane.set_filter("ab");
+        assert_eq!(shown(&pane), ["ab", "xab", "yab"]);
+        pane.move_cursor(1);
+        assert_eq!(cursor(&pane), Some("xab"));
+        pane.extend_cursor(1);
+        assert_eq!(selected(&pane), ["xab", "yab"]);
+        pane.select_all();
+        assert_eq!(selected(&pane), ["ab", "xab", "yab"], "not the hidden b");
+        pane.move_cursor(1);
+        assert_eq!(cursor(&pane), Some("ab"), "wraps among the rows shown");
+    }
+
+    #[test]
+    fn a_reread_keeps_the_filter() {
+        let mut pane = pane(&["note", "other"]);
+        pane.set_filter("no");
+        pane.set_listing(
+            Path::new("/tmp"),
+            Ok(vec![entry("new-note"), entry("note"), entry("other")]),
+        );
+        assert_eq!(shown(&pane), ["note", "new-note"]);
+        assert_eq!(cursor(&pane), Some("note"));
+
+        pane.set_cwd(PathBuf::from("/elsewhere"));
+        assert_eq!(pane.filter(), "", "a move clears it");
     }
 }

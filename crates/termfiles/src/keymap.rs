@@ -69,6 +69,10 @@ const fn bind(keys: &'static str, action: &'static str, context: &'static str) -
     }
 }
 
+/// The text field of a file pane's search bar: gpui-component's `Input`,
+/// inside the bar's own context.
+const SEARCH_FIELD: &str = "FilesSearch > Input";
+
 /// The keymap the app starts with.
 pub const DEFAULT: &[Binding] = &[
     // Anywhere in the window.
@@ -96,6 +100,15 @@ pub const DEFAULT: &[Binding] = &[
     bind("enter", "files::Open", context::FILES),
     bind("backspace", "files::GoToParent", context::FILES),
     bind("home", "files::GoHome", context::FILES),
+    bind("ctrl-f", "files::Search", context::FILES),
+    // In the search bar's field, the keys that move about the listing go on
+    // doing so, ahead of the field's own (which would move its caret).
+    bind("up", "files::SelectPrevious", SEARCH_FIELD),
+    bind("down", "files::SelectNext", SEARCH_FIELD),
+    bind("shift-up", "files::ExtendSelectionUp", SEARCH_FIELD),
+    bind("shift-down", "files::ExtendSelectionDown", SEARCH_FIELD),
+    bind("enter", "files::Open", SEARCH_FIELD),
+    bind("escape", "files::CloseSearch", SEARCH_FIELD),
 ];
 
 /// A row that could not be turned into a binding.

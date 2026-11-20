@@ -161,8 +161,13 @@ pub mod files {
             ExtendSelectionDown,
             /// Select every entry.
             SelectAll,
-            /// Select the entry under the cursor alone.
+            /// Close the search bar if it is open; else select the entry under
+            /// the cursor alone.
             ClearSelection,
+            /// Open the search bar, or go back to it, to type in.
+            Search,
+            /// Close the search bar, showing every entry again.
+            CloseSearch,
             /// Enter the selected directory, or open the selected file.
             Open,
             /// Go to the parent directory.
@@ -178,6 +183,8 @@ pub mod context {
     pub const WORKSPACE: &str = "Workspace";
     pub const TERMINAL: &str = "Terminal";
     pub const FILES: &str = "Files";
+    /// A file pane's search bar, inside `Files`.
+    pub const FILES_SEARCH: &str = "FilesSearch";
 }
 
 /// An action as the command palette shows it.
@@ -212,6 +219,8 @@ pub const COMMANDS: &[Command] = &[
     command("files::ExtendSelectionDown", "Files: Extend Selection Down"),
     command("files::SelectAll", "Files: Select All"),
     command("files::ClearSelection", "Files: Clear Selection"),
+    command("files::Search", "Files: Search"),
+    command("files::CloseSearch", "Files: Close Search"),
     command("files::Open", "Files: Open"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),

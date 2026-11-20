@@ -26,6 +26,7 @@ use crate::actions::workspace::{
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
+use super::filter::SearchField;
 use super::link::Link;
 use super::workspace::Workspace;
 
@@ -57,6 +58,9 @@ pub struct FilesPanel {
     /// The watch on the directory in view, once started; see
     /// [`Self::start_watching`].
     watching: Option<Watching>,
+    /// The search bar's field, once the bar has been opened; see
+    /// `super::filter`.
+    pub(super) search: Option<SearchField>,
 }
 
 /// How long a file pane waits after a change in its directory before it
@@ -99,6 +103,7 @@ impl FilesPanel {
             workspace: WeakEntity::new_invalid(),
             hidden: false,
             watching: None,
+            search: None,
         }
     }
 
@@ -194,6 +199,7 @@ impl FilesPanel {
         }
         self.pane
             .update(cx, |files, _| files.set_cwd(dir.to_path_buf()));
+        self.forget_search();
         self.watch_cwd(cx);
         self.reload(cx);
         cx.notify();
@@ -257,7 +263,10 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn clear_selection(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
+    fn clear_selection(&mut self, _: &ClearSelection, window: &mut Window, cx: &mut Context<Self>) {
+        if self.searching() {
+            return self.close_search(window, cx);
+        }
         self.pane.update(cx, |files, _| files.select_cursor_only());
         cx.notify();
     }
@@ -267,14 +276,24 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn go_to_parent(&mut self, _: &GoToParent, _: &mut Window, cx: &mut Context<Self>) {
+    /// Backspace. From the search field it reaches here only when the field
+    /// is empty (the field passes the key on then), and means nothing: the
+    /// bar stays as it is.
+    fn go_to_parent(&mut self, _: &GoToParent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_focused(window, cx) {
+            return;
+        }
         if let Some(parent) = self.pane.read(cx).cwd.parent() {
             self.navigate_to(parent.to_path_buf(), cx);
         }
         cx.notify();
     }
 
-    fn go_home(&mut self, _: &GoHome, _: &mut Window, cx: &mut Context<Self>) {
+    fn go_home(&mut self, _: &GoHome, window: &mut Window, cx: &mut Context<Self>) {
+        // In the search field, Home is the field's.
+        if self.search_focused(window, cx) {
+            return;
+        }
         if let Some(home) = home_dir() {
             self.navigate_to(home, cx);
         }
@@ -325,14 +344,19 @@ impl ComponentPanel for FilesPanel {
 }
 
 impl Render for FilesPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity_id();
+        let theme = Settings::get(cx).theme.clone();
+        let search_bar = self.search_bar(&theme, window, cx);
         let workspace = self.workspace.clone();
         let focus = self.focus.clone();
         div()
             .id(("files-pane", cx.entity_id()))
             .key_context(context::FILES)
             .track_focus(&self.focus)
+            // What draws text without a color of its own (the search field)
+            // takes the listing's.
+            .text_color(gpui::rgb(theme.files_text))
             .flex()
             .flex_col()
             .size_full()
@@ -343,11 +367,15 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::extend_selection_down))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::clear_selection))
+            .on_action(cx.listener(Self::search))
+            .on_action(cx.listener(Self::close_search_action))
+            .on_key_down(cx.listener(Self::type_to_search))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
             .child(
-                FilesPaneElement::new(self.pane.clone(), files_style(&Settings::get(cx).theme))
+                FilesPaneElement::new(self.pane.clone(), files_style(&theme))
+                    .when_some(search_bar, |element, bar| element.filter_field(bar))
                     .on_drop({
                         let workspace = self.workspace.clone();
                         move |drop, window, cx| {

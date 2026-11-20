@@ -60,6 +60,18 @@ is outlined when the selection is more than its row. Right click opens a
 menu with Open Linked Terminal, Open Linked File Pane, Split, Send Moves
 To… and Attach To….
 
+A file pane narrows its rows to the names in its directory that hold what
+is typed, in order but not necessarily together (`rdm` finds `README.md`),
+best match first, with the matched characters in bold. Case counts only
+when what is typed has an uppercase letter.
+
+Typing a character on the listing opens a search bar under the header with
+the character in it, and Ctrl+F opens it empty (or goes back to it). Its
+text edits as any field's does, and it shows how many names match, of how
+many. It stays open with nothing in it, until Escape or its × closes it, or
+the pane goes into another directory. In it the arrows, Shift with them and
+Enter still move about and open rows.
+
 A file pane follows its directory on disk: a file made, removed, renamed or
 written to there, by a terminal beside it or anything else, shows in the
 listing a moment later, with the cursor and the selection kept on the same names.
@@ -146,7 +158,8 @@ row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Open`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::Open`, `files::GoToParent`, `files::GoHome` |
+| `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
@@ -624,6 +637,12 @@ message is one line of JSON, a list of strings (`["action",
 ### File pane
 
 - Opening a file (rather than a directory) is not implemented yet.
+- The character that opens the search bar goes in as the key gives it,
+  before an input method has a field to compose in: to search by text typed
+  through one (Japanese, say), open the bar with Ctrl+F first.
+- Filtering looks only at the names in the directory listed, not in its
+  subdirectories, and while it is on the rows go best match first, not
+  directories first.
 - A directory that cannot be watched is not followed: past inotify's limit
   on watches (`fs.inotify.max_user_watches`), or on a filesystem that does
   not report changes, such as a network mount changed from another machine.

@@ -23,8 +23,9 @@
 //! workspace only the floating.
 //!
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
-//! two panels, [`chrome`] the dock's look and the panels' title-bar controls,
-//! [`workspace`] the window holding them, [`pane`] any pane of the window
+//! two panels (with [`filter`] a file pane's name filter), [`chrome`] the
+//! dock's look and the panels' title-bar controls, [`workspace`] the window
+//! holding them, [`pane`] any pane of the window
 //! as one type, [`groups`] the tab groups a layout names or keeps (with
 //! [`empty`] holding a kept one), [`link`] panes following each other,
 //! [`sends`] panes sending their moves one way, [`attach`] panes closing
@@ -47,6 +48,7 @@ mod chrome;
 mod empty;
 mod file_drop;
 mod files;
+mod filter;
 mod groups;
 mod link;
 mod notice;

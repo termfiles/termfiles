@@ -7,8 +7,9 @@
 //! application.
 
 use gpui::{
-    App, AppContext, Entity, ExternalPaths, IntoElement, MouseButton, MouseDownEvent, RenderOnce,
-    SharedString, Window, div, prelude::*, px, rgb, uniform_list,
+    AnyElement, App, AppContext, Entity, ExternalPaths, FontWeight, HighlightStyle, IntoElement,
+    MouseButton, MouseDownEvent, RenderOnce, SharedString, StyledText, Window, div, prelude::*, px,
+    rgb, uniform_list,
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
@@ -29,11 +30,16 @@ const ROW_HEIGHT: f32 = 24.0;
 /// are handed to [`Self::on_drop`], into the directory row under the
 /// pointer or else the directory listed; without a handler, nothing takes
 /// a drop.
+///
+/// The rows drawn are those the pane's filter shows, in its order, with
+/// the characters it matched in bold. The field the filter is typed in is
+/// the caller's, drawn under the header ([`Self::filter_field`]).
 #[derive(IntoElement)]
 pub struct FilesPaneElement {
     pane: Entity<FilesPane>,
     style: FilesStyle,
     on_drop: Option<DropHandler>,
+    filter_field: Option<AnyElement>,
 }
 
 impl FilesPaneElement {
@@ -42,7 +48,14 @@ impl FilesPaneElement {
             pane,
             style,
             on_drop: None,
+            filter_field: None,
         }
+    }
+
+    /// Draw `field` under the header, for typing the filter in.
+    pub fn filter_field(mut self, field: impl IntoElement) -> Self {
+        self.filter_field = Some(field.into_any_element());
+        self
     }
 
     /// Call `handler` with files dropped on the listing.
@@ -86,14 +99,19 @@ impl RenderOnce for FilesPaneElement {
         let picked = pane.clone();
         let rows = self.pane.clone();
         let on_drop = self.on_drop.clone();
+        let shown = pane.rows().to_vec();
+        let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
         let list = uniform_list(
             "file-list",
-            entries.len(),
+            shown.len(),
             move |range: std::ops::Range<usize>, _window: &mut Window, _cx: &mut App| {
                 let rows = rows.clone();
                 range
-                    .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
-                    .map(|(ix, entry)| {
+                    .filter_map(|place| {
+                        let row = shown.get(place)?;
+                        Some((row.entry, entries.get(row.entry)?, &row.marks))
+                    })
+                    .map(|(ix, entry, marks)| {
                         let color = match entry.kind {
                             Kind::Directory => style.directory,
                             Kind::Executable => style.executable,
@@ -164,7 +182,7 @@ impl RenderOnce for FilesPaneElement {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_color(rgb(color))
-                                    .child(SharedString::from(entry.name.clone())),
+                                    .child(marked_name(&entry.name, marks)),
                             )
                             .child(
                                 div()
@@ -210,10 +228,39 @@ impl RenderOnce for FilesPaneElement {
                     })
                     .child(SharedString::from(pane.display_path())),
             )
-            .child(list);
+            .children(self.filter_field)
+            .map(|listing| {
+                if nothing_matched {
+                    listing.child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .text_color(rgb(style.text_muted))
+                            .child("No name matches"),
+                    )
+                } else {
+                    listing.child(list)
+                }
+            });
         match &self.on_drop {
             Some(handler) => take_drops(listing, pane.cwd.clone(), handler).into_any_element(),
             None => listing.into_any_element(),
         }
     }
+}
+
+/// `name` with the characters at `marks` (byte offsets) in bold.
+fn marked_name(name: &str, marks: &[usize]) -> StyledText {
+    let bold = HighlightStyle {
+        font_weight: Some(FontWeight::BOLD),
+        ..Default::default()
+    };
+    let highlights: Vec<_> = marks
+        .iter()
+        .filter_map(|&at| {
+            let len = name.get(at..)?.chars().next()?.len_utf8();
+            Some((at..at + len, bold))
+        })
+        .collect();
+    StyledText::new(SharedString::from(name.to_owned())).with_highlights(highlights)
 }

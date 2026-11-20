@@ -1460,6 +1460,131 @@ mod keymap {
         assert_eq!(selected_name(&panel, cx).as_deref(), Some("b"));
     }
 
+    /// The names the pane shows, in the order shown, and whether its search
+    /// bar is open.
+    fn shown(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> (Vec<String>, bool) {
+        cx.update(|_window, cx| {
+            let panel = panel.read(cx);
+            let pane = panel.pane.read(cx);
+            let names = pane
+                .rows()
+                .iter()
+                .map(|row| pane.entries()[row.entry].name.clone())
+                .collect();
+            (names, panel.searching())
+        })
+    }
+
+    /// A fresh directory for one test, gone again when it ends.
+    struct Scratch(PathBuf);
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A file pane on a fresh directory holding `names` (a name ending in
+    /// `/` a directory), focused.
+    fn files_in<'a>(
+        cx: &'a mut TestAppContext,
+        test: &str,
+        names: &[&str],
+    ) -> (Entity<FilesPanel>, Scratch, &'a mut VisualTestContext) {
+        init_kit(cx);
+        let dir =
+            std::env::temp_dir().join(format!("termfiles-search-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in names {
+            match name.strip_suffix('/') {
+                Some(sub) => std::fs::create_dir_all(dir.join(sub)).unwrap(),
+                None => std::fs::write(dir.join(name), "").unwrap(),
+            }
+        }
+        let start = dir.clone();
+        let (panel, cx) = cx.add_window_view(move |window, cx| {
+            let mut panel = FilesPanel::new(start, cx);
+            panel.reload(cx);
+            panel.focus.focus(window, cx);
+            panel
+        });
+        cx.run_until_parked();
+        (panel, Scratch(dir), cx)
+    }
+
+    fn cwd(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> PathBuf {
+        cx.update(|_, cx| panel.read(cx).cwd(cx))
+    }
+
+    fn listing_has_keys(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> bool {
+        cx.update(|window, cx| panel.read(cx).focus.is_focused(window))
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|name| name.to_string()).collect()
+    }
+
+    /// A character typed on the listing opens the search bar with it; the
+    /// field then takes the rest and edits it, the arrows still move the
+    /// cursor, emptying it leaves it open (Backspace on nothing going
+    /// nowhere), and Escape closes it, giving the listing the keyboard back.
+    #[gpui::test]
+    fn typing_on_the_listing_opens_the_search_bar(cx: &mut TestAppContext) {
+        let (panel, dir, cx) = files_in(cx, "typed", &["alpha", "beta", "bravo", "lab"]);
+
+        cx.simulate_keystrokes("b");
+        assert_eq!(shown(&panel, cx), (names(&["beta", "bravo", "lab"]), true));
+        cx.simulate_keystrokes("r");
+        assert_eq!(shown(&panel, cx), (names(&["bravo"]), true));
+        cx.simulate_keystrokes("backspace down");
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("bravo"));
+
+        cx.simulate_keystrokes("backspace backspace");
+        let all = names(&["alpha", "beta", "bravo", "lab"]);
+        assert_eq!(
+            shown(&panel, cx),
+            (all.clone(), true),
+            "emptied, still open"
+        );
+        assert_eq!(cwd(&panel, cx), dir.0, "Backspace on nothing went nowhere");
+
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(&panel, cx), (all, false));
+        assert!(listing_has_keys(&panel, cx));
+        cx.simulate_keystrokes("down");
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("lab"));
+    }
+
+    /// Enter in the field opens the row under the cursor; going into a
+    /// directory closes the bar, and the listing has the keyboard.
+    #[gpui::test]
+    fn enter_in_the_search_bar_goes_into_the_directory(cx: &mut TestAppContext) {
+        let (panel, dir, cx) = files_in(cx, "enter", &["inner/", "notes"]);
+        std::fs::write(dir.0.join("inner/file"), "").unwrap();
+
+        cx.simulate_keystrokes("i n enter");
+        cx.run_until_parked();
+        assert_eq!(cwd(&panel, cx), dir.0.join("inner"));
+        assert_eq!(shown(&panel, cx), (names(&["file"]), false));
+        assert!(listing_has_keys(&panel, cx));
+    }
+
+    /// Ctrl+F opens the bar empty; Escape on the listing closes an open one
+    /// before it does anything to the selection.
+    #[gpui::test]
+    fn ctrl_f_opens_the_search_bar_and_escape_closes_it(cx: &mut TestAppContext) {
+        let (panel, _dir, cx) = files_in(cx, "ctrlf", &["one", "two"]);
+        cx.simulate_keystrokes("ctrl-f");
+        assert_eq!(shown(&panel, cx), (names(&["one", "two"]), true));
+        cx.simulate_keystrokes("t w");
+        assert_eq!(shown(&panel, cx), (names(&["two"]), true));
+
+        cx.update(|window, cx| panel.update(cx, |panel, cx| panel.focus.focus(window, cx)));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(shown(&panel, cx), (names(&["one", "two"]), false));
+    }
+
     /// Ctrl+Shift+C is bound in the terminal's context, and copies there.
     #[gpui::test]
     fn the_copy_chord_copies_in_a_terminal(cx: &mut TestAppContext) {
