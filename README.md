@@ -51,17 +51,23 @@ In a terminal:
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway.
 
-In a file pane: arrow keys move, Enter opens a directory, Backspace goes to
-the parent, Home goes to the home directory. Right click opens a menu with Open
-Linked Terminal, Open Linked File Pane, Split, Send Moves To… and Attach To….
+In a file pane: arrow keys move the cursor, Enter opens a directory,
+Backspace goes to the parent, Home goes to the home directory. A click picks
+a row; Ctrl+click adds a row to the selection or takes it out, Shift+click
+and Shift with the arrows select every row from the last one picked, Ctrl+A
+selects them all, and Escape goes back to the cursor's row alone. The cursor
+is outlined when the selection is more than its row. Right click opens a
+menu with Open Linked Terminal, Open Linked File Pane, Split, Send Moves
+To… and Attach To….
 
 A file pane follows its directory on disk: a file made, removed, renamed or
 written to there, by a terminal beside it or anything else, shows in the
-listing a moment later, with the selection kept on the same name.
+listing a moment later, with the cursor and the selection kept on the same names.
 
 ### Dragging files
 
-A file pane's row can be dragged:
+A file pane's row can be dragged, and with it every other selected row
+(a row outside the selection goes alone):
 
 - **Onto a file pane**, it is moved into the directory row under the
   pointer, or else into the directory the pane lists (its header lights up).
@@ -140,7 +146,7 @@ row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::Open`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Open`, `files::GoToParent`, `files::GoHome` |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
@@ -627,7 +633,6 @@ message is one line of JSON, a list of strings (`["action",
   subdirectories, which the listing does not show.
 - A pane inside a directory that was moved away shows it is gone, rather
   than following it to its new name.
-- Only one row is selected at a time, so a drag carries one file.
 - A drop whose name is taken is refused; there is no overwriting, and no
   keeping both under another name.
 - Whether Ctrl is held is the window's last word on it. For files dragged in

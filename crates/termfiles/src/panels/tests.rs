@@ -1443,7 +1443,7 @@ mod keymap {
                 .read(cx)
                 .pane
                 .read(cx)
-                .selected_entry()
+                .cursor_entry()
                 .map(|entry| entry.name.clone())
         })
     }
@@ -4504,6 +4504,33 @@ mod file_drops {
         assert!(
             !dir.path("b/note").exists(),
             "the row took it, not the pane"
+        );
+    }
+
+    #[gpui::test]
+    fn every_selected_row_goes_with_the_one_dragged(cx: &mut TestAppContext) {
+        let dir = Scratch::new("many");
+        fs::write(dir.path("a/other"), "").unwrap();
+        fs::write(dir.path("a/stays"), "").unwrap();
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        let row = |name: &str| -> &'static str {
+            format!("file-row {}", dir.path(name).display()).leak()
+        };
+
+        // "note" is selected as the first row; Ctrl+click adds "other".
+        let other = cx.debug_bounds(row("a/other")).expect("the row").center();
+        cx.simulate_click(other, Modifiers::control());
+        drag(
+            row("a/note").to_string(),
+            format!("files-header {}", dir.path("b").display()),
+            Modifiers::none(),
+            cx,
+        );
+
+        assert_eq!(listed(&workspace, &dir.path("a"), cx), ["stays"]);
+        assert_eq!(
+            listed(&workspace, &dir.path("b"), cx),
+            ["sub", "note", "other"]
         );
     }
 

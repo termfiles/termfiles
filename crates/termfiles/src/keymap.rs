@@ -89,6 +89,10 @@ pub const DEFAULT: &[Binding] = &[
     // In a file pane.
     bind("up", "files::SelectPrevious", context::FILES),
     bind("down", "files::SelectNext", context::FILES),
+    bind("shift-up", "files::ExtendSelectionUp", context::FILES),
+    bind("shift-down", "files::ExtendSelectionDown", context::FILES),
+    bind("ctrl-a", "files::SelectAll", context::FILES),
+    bind("escape", "files::ClearSelection", context::FILES),
     bind("enter", "files::Open", context::FILES),
     bind("backspace", "files::GoToParent", context::FILES),
     bind("home", "files::GoHome", context::FILES),

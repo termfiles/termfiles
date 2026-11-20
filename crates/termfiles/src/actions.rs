@@ -149,10 +149,20 @@ pub mod files {
     actions!(
         files,
         [
-            /// Move the selection up one entry.
+            /// Move the cursor up one entry, selecting that entry alone.
             SelectPrevious,
-            /// Move the selection down one entry.
+            /// Move the cursor down one entry, selecting that entry alone.
             SelectNext,
+            /// Move the cursor up one entry, selecting from where the
+            /// selection started to it.
+            ExtendSelectionUp,
+            /// Move the cursor down one entry, selecting from where the
+            /// selection started to it.
+            ExtendSelectionDown,
+            /// Select every entry.
+            SelectAll,
+            /// Select the entry under the cursor alone.
+            ClearSelection,
             /// Enter the selected directory, or open the selected file.
             Open,
             /// Go to the parent directory.
@@ -198,6 +208,10 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::SelectAll", "Terminal: Select All"),
     command("files::SelectPrevious", "Files: Select Previous"),
     command("files::SelectNext", "Files: Select Next"),
+    command("files::ExtendSelectionUp", "Files: Extend Selection Up"),
+    command("files::ExtendSelectionDown", "Files: Extend Selection Down"),
+    command("files::SelectAll", "Files: Select All"),
+    command("files::ClearSelection", "Files: Clear Selection"),
     command("files::Open", "Files: Open"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),

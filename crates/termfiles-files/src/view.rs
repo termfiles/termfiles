@@ -78,7 +78,12 @@ impl RenderOnce for FilesPaneElement {
             }
         };
 
-        let selected = pane.selected;
+        let cursor = pane.cursor;
+        // The cursor is outlined only where the highlight alone would not
+        // show it: with more than its own row selected, or its own row not.
+        let outline_cursor =
+            pane.selected_entries().len() > 1 || cursor.is_some_and(|ix| !pane.is_selected(ix));
+        let picked = pane.clone();
         let rows = self.pane.clone();
         let on_drop = self.on_drop.clone();
         let list = uniform_list(
@@ -107,7 +112,7 @@ impl RenderOnce for FilesPaneElement {
                                 move || format!("file-row {}", path.display())
                             })
                             .on_drag(
-                                DraggedFiles(vec![entry.clone()]),
+                                DraggedFiles(picked.dragged_from(ix)),
                                 move |files, _offset, _window, cx| {
                                     cx.new(|_| DragPreview::new(files, style))
                                 },
@@ -132,16 +137,27 @@ impl RenderOnce for FilesPaneElement {
                             .gap_3()
                             .px_3()
                             .h(px(ROW_HEIGHT))
-                            .when(selected == Some(ix), |this| this.bg(rgb(style.selection)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                move |_event: &MouseDownEvent, _window, cx| {
+                            .when(picked.is_selected(ix), |this| this.bg(rgb(style.selection)))
+                            .border_1()
+                            .border_color(gpui::transparent_black())
+                            .when(outline_cursor && cursor == Some(ix), |this| {
+                                this.border_color(rgb(style.text_muted))
+                            })
+                            .on_mouse_down(MouseButton::Left, {
+                                let rows = rows.clone();
+                                move |event: &MouseDownEvent, _window, cx| {
                                     rows.update(cx, |pane, cx| {
-                                        pane.selected = Some(ix);
+                                        pane.press(ix, event.modifiers);
                                         cx.notify();
                                     });
-                                },
-                            )
+                                }
+                            })
+                            .on_click(move |event, _window, cx| {
+                                rows.update(cx, |pane, cx| {
+                                    pane.release(ix, event.modifiers());
+                                    cx.notify();
+                                });
+                            })
                             .child(
                                 div()
                                     .flex_1()

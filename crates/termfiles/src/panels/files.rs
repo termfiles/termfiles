@@ -16,7 +16,10 @@ use termfiles_files::{
 };
 
 use crate::actions::context;
-use crate::actions::files::{GoHome, GoToParent, Open, SelectNext, SelectPrevious};
+use crate::actions::files::{
+    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToParent, Open, SelectAll,
+    SelectNext, SelectPrevious,
+};
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
 };
@@ -190,19 +193,19 @@ impl FilesPanel {
             return false;
         }
         self.pane
-            .update(cx, |files, _| files.cwd = dir.to_path_buf());
+            .update(cx, |files, _| files.set_cwd(dir.to_path_buf()));
         self.watch_cwd(cx);
         self.reload(cx);
         cx.notify();
         true
     }
 
-    /// Act on the selected row, the way Enter does.
+    /// Act on the row under the cursor, the way Enter does.
     fn open_selected(&mut self, cx: &mut Context<Self>) {
         let Some((path, kind)) = self
             .pane
             .read(cx)
-            .selected_entry()
+            .cursor_entry()
             .map(|entry| (entry.path.clone(), entry.kind))
         else {
             return;
@@ -220,12 +223,42 @@ impl FilesPanel {
     // business; see `crate::keymap`.
 
     fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.move_selection(-1));
+        self.pane.update(cx, |files, _| files.move_cursor(-1));
         cx.notify();
     }
 
     fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.move_selection(1));
+        self.pane.update(cx, |files, _| files.move_cursor(1));
+        cx.notify();
+    }
+
+    fn extend_selection_up(
+        &mut self,
+        _: &ExtendSelectionUp,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane.update(cx, |files, _| files.extend_cursor(-1));
+        cx.notify();
+    }
+
+    fn extend_selection_down(
+        &mut self,
+        _: &ExtendSelectionDown,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane.update(cx, |files, _| files.extend_cursor(1));
+        cx.notify();
+    }
+
+    fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.select_all());
+        cx.notify();
+    }
+
+    fn clear_selection(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.select_cursor_only());
         cx.notify();
     }
 
@@ -306,6 +339,10 @@ impl Render for FilesPanel {
             .min_w_0()
             .on_action(cx.listener(Self::select_previous))
             .on_action(cx.listener(Self::select_next))
+            .on_action(cx.listener(Self::extend_selection_up))
+            .on_action(cx.listener(Self::extend_selection_down))
+            .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::clear_selection))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
