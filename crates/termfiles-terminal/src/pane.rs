@@ -135,6 +135,13 @@ impl TerminalPane {
         self.pty.as_ref()?.cwd()
     }
 
+    /// The program in the terminal's foreground now, which is not the one
+    /// this pane started while that runs another. See
+    /// [`Pty::foreground_program`].
+    pub fn foreground_program(&self) -> Option<PathBuf> {
+        self.pty.as_ref()?.foreground_program()
+    }
+
     /// Whether the program this pane started is reading keys itself, rather
     /// than a program it is running: for a shell, whether its line editor is
     /// waiting at the prompt. See [`Pty::child_at_prompt`].

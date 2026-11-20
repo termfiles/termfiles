@@ -66,10 +66,13 @@ A file pane's row can be dragged:
   a removal. Nothing is ever written over: when the name is taken there, or
   a directory would go inside itself, nothing is done, and a notice says
   why.
-- **Onto a terminal**, its path is typed at the prompt, quoted the way that
-  terminal's shell quotes (nushell's own way, POSIX for the others) and
-  followed by a space. It is typed as a paste, so nothing runs until Enter,
-  and the terminal takes the keyboard.
+- **Onto a terminal**, its path is typed at the prompt, quoted
+  for the program in the terminal's foreground (nushell's own way, POSIX
+  for the others) and followed by a space: bash started from nushell gets
+  bash's quoting, and a program that is no shell (vim, ssh) gets POSIX
+  quoting. The foreground is read from `/proc`; where it cannot be, the
+  quoting is that of the shell the terminal started. It is typed as a
+  paste, so nothing runs until Enter, and the terminal takes the keyboard.
 - **Out of the window**, it is handed to the other application as a file
   (on Wayland; see [Because of a library](#because-of-a-library)).
 

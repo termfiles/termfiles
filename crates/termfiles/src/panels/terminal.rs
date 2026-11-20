@@ -704,19 +704,28 @@ impl TerminalPanel {
     }
 
     /// Files dropped on the terminal: type their paths at the prompt, each
-    /// quoted for the shell and followed by a space. Typed as a paste, so
-    /// nothing runs until Enter; and the terminal takes the keyboard, for
-    /// the rest of the command.
+    /// quoted and followed by a space. Typed as a paste, so nothing runs
+    /// until Enter; and the terminal takes the keyboard, for the rest of the
+    /// command.
+    ///
+    /// Quoted for the program in the foreground, not the shell this pane
+    /// started: bash run from nushell gets bash's quoting, and a program
+    /// that is no shell termfiles knows (vim, ssh) gets POSIX quoting. Only
+    /// when the foreground cannot be read is it the started shell's.
     pub(super) fn type_paths(
         &mut self,
         paths: &[PathBuf],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if paths.is_empty() || !self.pane.read(cx).is_running() {
+        let pane = self.pane.read(cx);
+        if paths.is_empty() || !pane.is_running() {
             return;
         }
-        let text = typed_paths(&self.shell, paths);
+        let program = pane
+            .foreground_program()
+            .map_or_else(|| self.shell.clone(), |p| p.display().to_string());
+        let text = typed_paths(&program, paths);
         self.pane.update(cx, |terminal, _| terminal.paste(&text));
         self.focus.focus(window, cx);
         cx.notify();

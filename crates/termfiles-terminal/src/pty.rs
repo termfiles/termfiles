@@ -138,6 +138,20 @@ impl Pty {
         std::fs::read_link(format!("/proc/{pid}/cwd")).ok()
     }
 
+    /// The program in the terminal's foreground now: the executable of the
+    /// leader of its foreground process group. For a shell at its prompt,
+    /// the shell; for a command it runs, or another shell started from it,
+    /// that, since a shell with job control hands the terminal to each
+    /// command's group.
+    ///
+    /// Read from `/proc`, so only on Linux, and `None` when the terminal has
+    /// no foreground group or its leader cannot be read.
+    #[cfg(unix)]
+    pub fn foreground_program(&self) -> Option<PathBuf> {
+        let leader = self.master.process_group_leader()?;
+        std::fs::read_link(format!("/proc/{leader}/exe")).ok()
+    }
+
     /// Whether the child itself is reading keys from the terminal: for a
     /// shell, whether its line editor is waiting at the prompt.
     ///
@@ -304,6 +318,47 @@ mod tests {
                 );
                 std::thread::sleep(Duration::from_millis(20));
             }
+        }
+    }
+    /// A shell with job control hands the terminal to the command it runs,
+    /// and the foreground program is that command, not the shell.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_foreground_program_is_the_command_a_shell_runs() {
+        use super::{Pty, Size};
+        use std::time::{Duration, Instant};
+
+        let sleep = std::env::var_os("PATH")
+            .and_then(|path| {
+                std::env::split_paths(&path)
+                    .map(|dir| dir.join("sleep"))
+                    .find(|candidate| candidate.is_file())
+            })
+            .expect("sleep on PATH");
+        let sleep = std::fs::canonicalize(sleep).expect("sleep resolves");
+        let shell = std::fs::canonicalize("/bin/sh").expect("/bin/sh resolves");
+
+        // `set -m` gives the script job control, as an interactive shell has.
+        let pty = Pty::spawn(
+            "/bin/sh",
+            &["-c".into(), "set -m; sleep 30".into()],
+            None,
+            &[],
+            Size::default(),
+        )
+        .expect("spawn");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let now = pty.foreground_program();
+            if now.as_ref() == Some(&sleep) {
+                break;
+            }
+            assert!(
+                now.is_none() || now.as_ref() == Some(&shell),
+                "the foreground was {now:?}, neither the shell nor sleep"
+            );
+            assert!(Instant::now() < deadline, "sleep never took the terminal");
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 }
