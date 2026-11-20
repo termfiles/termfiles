@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
-use crate::fs::{self, Kind};
+use crate::fs::{self, Entry, Kind};
 use crate::listing::{FilesPane, Listing};
 use crate::style::FilesStyle;
 
@@ -25,6 +25,8 @@ const ROW_HEIGHT: f32 = 24.0;
 /// Selection is the pane's own business, so clicking a row updates the pane
 /// directly. Focus is the caller's: wrap this in an element that tracks the
 /// focus handle and the click will arrive there too.
+///
+/// A double-clicked row is handed to [`Self::on_open`].
 ///
 /// A row drags its file ([`DraggedFiles`]). Files dropped on the listing
 /// are handed to [`Self::on_drop`], into the directory row under the
@@ -39,8 +41,12 @@ pub struct FilesPaneElement {
     pane: Entity<FilesPane>,
     style: FilesStyle,
     on_drop: Option<DropHandler>,
+    on_open: Option<OpenHandler>,
     filter_field: Option<AnyElement>,
 }
+
+/// What a listing calls when a row is double-clicked, with its entry.
+type OpenHandler = std::rc::Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
 
 impl FilesPaneElement {
     pub fn new(pane: Entity<FilesPane>, style: FilesStyle) -> Self {
@@ -48,6 +54,7 @@ impl FilesPaneElement {
             pane,
             style,
             on_drop: None,
+            on_open: None,
             filter_field: None,
         }
     }
@@ -61,6 +68,12 @@ impl FilesPaneElement {
     /// Call `handler` with files dropped on the listing.
     pub fn on_drop(mut self, handler: impl Fn(FileDrop, &mut Window, &mut App) + 'static) -> Self {
         self.on_drop = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    /// Call `handler` with the entry of a row double-clicked, to open it.
+    pub fn on_open(mut self, handler: impl Fn(&Entry, &mut Window, &mut App) + 'static) -> Self {
+        self.on_open = Some(std::rc::Rc::new(handler));
         self
     }
 }
@@ -99,6 +112,7 @@ impl RenderOnce for FilesPaneElement {
         let picked = pane.clone();
         let rows = self.pane.clone();
         let on_drop = self.on_drop.clone();
+        let on_open = self.on_open.clone();
         let shown = pane.rows().to_vec();
         let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
         let list = uniform_list(
@@ -170,11 +184,20 @@ impl RenderOnce for FilesPaneElement {
                                     });
                                 }
                             })
-                            .on_click(move |event, _window, cx| {
-                                rows.update(cx, |pane, cx| {
-                                    pane.release(ix, event.modifiers());
-                                    cx.notify();
-                                });
+                            .on_click({
+                                let (on_open, entry) = (on_open.clone(), entry.clone());
+                                move |event, window, cx| {
+                                    rows.update(cx, |pane, cx| {
+                                        pane.release(ix, event.modifiers());
+                                        cx.notify();
+                                    });
+                                    // The first click of the two picked the row.
+                                    if event.click_count() == 2
+                                        && let Some(open) = &on_open
+                                    {
+                                        open(&entry, window, cx);
+                                    }
+                                }
                             })
                             .child(
                                 div()

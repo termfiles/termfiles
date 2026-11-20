@@ -51,10 +51,12 @@ In a terminal:
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway.
 
-In a file pane: arrow keys move the cursor, Enter opens a directory,
-Backspace goes to the parent, Home goes to the home directory. A click picks
-a row; Ctrl+click adds a row to the selection or takes it out, Shift+click
-and Shift with the arrows select every row from the last one picked, Ctrl+A
+In a file pane: arrow keys move the cursor; Enter or a double click opens a
+row, going into a directory in the pane, and handing a file to the
+application the desktop has for it (`[files] opener`, below). Backspace
+goes to the parent, Home goes to the home directory. A click picks a row;
+Ctrl+click adds a row to the selection or takes it out, Shift+click and
+Shift with the arrows select every row from the last one picked, Ctrl+A
 selects them all, and Escape goes back to the cursor's row alone. The cursor
 is outlined when the selection is more than its row. Right click opens a
 menu with Open Linked Terminal, Open Linked File Pane, Split, Send Moves
@@ -120,6 +122,11 @@ font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
 font-size = 14                             # pixels; default: 13
 line-height = 1.4                          # times the font's own; default: 1.4
 
+[files]
+opener = "xdg-open"                        # given a file's path, opens it; "open"
+                                           # on macOS; may carry arguments, as
+                                           # "handlr open"
+
 [mouse]
 hide-while-typing = true                   # hide the pointer while typing text
 
@@ -150,9 +157,9 @@ action = "terminal::SelectAll"
 context = "Terminal"
 ```
 
-The `[mouse]` and `[theme]` values shown are the defaults; the `[terminal]`
-ones are examples, with each default in its comment. The actions a keymap
-row can name:
+The `[files]`, `[mouse]` and `[theme]` values shown are the defaults; the
+`[terminal]` ones are examples, with each default in its comment. The
+actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
@@ -636,7 +643,10 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
-- Opening a file (rather than a directory) is not implemented yet.
+- A file is opened by handing its path to the opener, which picks the
+  application. A notice shows only what the opener itself reports: an
+  opener that hands the file on and returns (as `xdg-open` does for most
+  desktops) cannot say whether the application then managed to open it.
 - The character that opens the search bar goes in as the key gives it,
   before an input method has a field to compose in: to search by text typed
   through one (Japanese, say), open the bar with Ctrl+F first.

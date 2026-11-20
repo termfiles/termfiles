@@ -4659,6 +4659,60 @@ mod file_drops {
         );
     }
 
+    /// Press and release the left button twice on what `selector` draws, as
+    /// a double click.
+    fn double_click(selector: String, cx: &mut VisualTestContext) {
+        let at = cx.debug_bounds(selector.leak()).expect("the row").center();
+        for click_count in [1, 2] {
+            cx.simulate_event(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(gpui::MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn double_clicking_a_directory_goes_into_it(cx: &mut TestAppContext) {
+        let dir = Scratch::new("into");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        double_click(format!("file-row {}", dir.path("b/sub").display()), cx);
+        assert_eq!(
+            listed(&workspace, &dir.path("b/sub"), cx),
+            Vec::<String>::new(),
+            "the pane on b is in b/sub"
+        );
+        assert_eq!(notice(&workspace, cx), None);
+    }
+
+    /// A file is handed to the opener; one that cannot be started (or
+    /// that fails) says why, in the corner.
+    #[gpui::test]
+    fn a_file_that_cannot_be_opened_says_why(cx: &mut TestAppContext) {
+        let dir = Scratch::new("open");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        cx.update(|_window, cx| {
+            let mut settings = crate::settings::Settings::get(cx).clone();
+            settings.files.opener = "termfiles-no-such-opener --flag".into();
+            cx.set_global(settings);
+        });
+        double_click(format!("file-row {}", dir.path("a/note").display()), cx);
+        let said = notice(&workspace, cx).expect("a notice");
+        assert!(
+            said.starts_with("cannot open note: termfiles-no-such-opener:"),
+            "{said}"
+        );
+    }
+
     #[gpui::test]
     fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
         let dir = Scratch::new("taken");

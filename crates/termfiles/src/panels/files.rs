@@ -12,7 +12,7 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 use termfiles_files::{
-    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, home_dir, read_listing,
+    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, home_dir, read_listing,
 };
 
 use crate::actions::context;
@@ -216,12 +216,36 @@ impl FilesPanel {
         else {
             return;
         };
+        self.open_path(path, kind, cx);
+    }
+
+    /// Open what is at `path`: go into a directory, or hand a file to the
+    /// opener (`[files] opener`, the desktop's application for it by
+    /// default). Why a file could not be opened shows as a notice.
+    pub(super) fn open_path(&mut self, path: PathBuf, kind: Kind, cx: &mut Context<Self>) {
         if kind.is_dir() {
-            self.navigate_to(path, cx);
-        } else {
-            // TODO: hand non-directory selections to an external opener
-            // (`xdg-open`) or a built-in viewer, once there is one to hand to.
-            log::info!("opening {} is not implemented yet", path.display());
+            return self.navigate_to(path, cx);
+        }
+        let (tell, heard) = flume::bounded(1);
+        let opener = Settings::get(cx).files.opener.clone();
+        let started = crate::opener::open_with(&opener, &path, move |outcome| {
+            let _ = tell.send(outcome);
+        });
+        let workspace = self.workspace.clone();
+        let notice = move |err: String, cx: &mut App| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                let _ = workspace.show_notice(Err(err), cx);
+            });
+        };
+        match started {
+            Err(err) => notice(err, cx),
+            Ok(()) => cx
+                .spawn(async move |_, cx| {
+                    if let Ok(Err(err)) = heard.recv_async().await {
+                        cx.update(|cx| notice(err, cx));
+                    }
+                })
+                .detach(),
         }
     }
 
@@ -376,6 +400,13 @@ impl Render for FilesPanel {
             .child(
                 FilesPaneElement::new(self.pane.clone(), files_style(&theme))
                     .when_some(search_bar, |element, bar| element.filter_field(bar))
+                    .on_open({
+                        let panel = cx.entity().downgrade();
+                        move |entry, _window, cx| {
+                            let (path, kind) = (entry.path.clone(), entry.kind);
+                            let _ = panel.update(cx, |panel, cx| panel.open_path(path, kind, cx));
+                        }
+                    })
                     .on_drop({
                         let workspace = self.workspace.clone();
                         move |drop, window, cx| {

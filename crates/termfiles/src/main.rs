@@ -11,6 +11,7 @@ mod app;
 mod ipc;
 mod keymap;
 mod layout;
+mod opener;
 mod palette;
 mod panels;
 mod settings;

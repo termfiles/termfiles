@@ -9,6 +9,9 @@
 //! font-family = "JetBrains Mono"
 //! font-size = 14
 //!
+//! [files]
+//! opener = "handlr open"
+//!
 //! [mouse]
 //! hide-while-typing = true
 //!
@@ -43,6 +46,7 @@ use crate::keymap::{Binding, StepRow};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
     pub terminal: TerminalSettings,
+    pub files: FilesSettings,
     pub mouse: MouseSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
@@ -73,6 +77,23 @@ impl Default for TerminalSettings {
             font_family: "Maple Mono NF CN".into(),
             font_size: 13.0,
             line_height: 1.4,
+        }
+    }
+}
+
+/// `[files]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilesSettings {
+    /// The program a file is opened with, given its path: the desktop's
+    /// application for the file, by default (see [`crate::opener`]). Split
+    /// on spaces, so it can carry arguments (`handlr open`).
+    pub opener: String,
+}
+
+impl Default for FilesSettings {
+    fn default() -> Self {
+        Self {
+            opener: crate::opener::OPENER.into(),
         }
     }
 }
@@ -218,6 +239,17 @@ impl Settings {
                     .unwrap_or(defaults.line_height),
             };
             terminal.finish();
+        }
+
+        if let Some(section) = file.section("files") {
+            let mut files = Reader::new(Some("files"), Some(section), &mut *file.problems);
+            settings.files = FilesSettings {
+                opener: files
+                    .value("opener")
+                    .filter(|opener: &String| !opener.trim().is_empty())
+                    .unwrap_or_else(|| FilesSettings::default().opener),
+            };
+            files.finish();
         }
 
         if let Some(section) = file.section("mouse") {
@@ -485,6 +517,9 @@ mod tests {
             font-size = 14
             line-height = 1.2
 
+            [files]
+            opener = "handlr open"
+
             [mouse]
             hide-while-typing = false
 
@@ -503,6 +538,7 @@ mod tests {
         assert_eq!(settings.terminal.font_family, "JetBrains Mono");
         assert_eq!(settings.terminal.font_size, 14.0);
         assert_eq!(settings.terminal.line_height, 1.2);
+        assert_eq!(settings.files.opener, "handlr open");
         assert!(!settings.mouse.hide_while_typing);
         assert_eq!(settings.theme.background, 0x000000);
         assert_eq!(settings.theme.files_directory, 0xabcdef);
