@@ -188,6 +188,8 @@ pub mod files {
             FocusList,
             /// Enter the selected directory, or open the selected file.
             Open,
+            /// Go into the directory under the cursor; on a file, nothing.
+            EnterDirectory,
             /// Choose the application to open the entry under the cursor
             /// with.
             OpenWith,
@@ -257,6 +259,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::FocusList", "Files: Focus List"),
     command("files::Open", "Files: Open"),
     command("files::OpenWith", "Files: Open With…"),
+    command("files::EnterDirectory", "Files: Enter Directory"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),
 ];

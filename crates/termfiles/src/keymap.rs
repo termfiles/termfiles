@@ -116,7 +116,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("shift-j", "files::ExtendSelectionDown", VIM_LIST),
     bind("shift-k", "files::ExtendSelectionUp", VIM_LIST),
     bind("h", "files::GoToParent", VIM_LIST),
-    bind("l", "files::Open", VIM_LIST),
+    bind("l", "files::EnterDirectory", VIM_LIST),
     bind("o", "files::Open", VIM_LIST),
     bind("shift-o", "files::OpenWith", VIM_LIST),
     bind("g g", "files::GoToTop", VIM_LIST),

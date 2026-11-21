@@ -17,9 +17,9 @@ use termfiles_files::{
 
 use crate::actions::context;
 use crate::actions::files::{
-    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToBottom, GoToParent,
-    GoToTop, HalfPageDown, HalfPageUp, Open, OpenWith, PageDown, PageUp, SelectAll, SelectNext,
-    SelectPrevious, ToggleSelected,
+    ClearSelection, EnterDirectory, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToBottom,
+    GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenWith, PageDown, PageUp, SelectAll,
+    SelectNext, SelectPrevious, ToggleSelected,
 };
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
@@ -296,6 +296,22 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// Go into the directory under the cursor, as `l` does with vim's keys:
+    /// a file is left alone, to be opened by Open.
+    fn enter_directory(&mut self, _: &EnterDirectory, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .filter(|entry| entry.kind.is_dir())
+            .map(|entry| entry.path.clone())
+        else {
+            return;
+        };
+        self.navigate_to(path, cx);
+        cx.notify();
+    }
+
     fn go_to_top(&mut self, _: &GoToTop, _: &mut Window, cx: &mut Context<Self>) {
         self.pane.update(cx, |files, _| files.cursor_to_end(false));
         cx.notify();
@@ -463,6 +479,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::close_search_action))
             .on_action(cx.listener(Self::focus_list))
             .on_key_down(cx.listener(Self::type_to_search))
+            .on_action(cx.listener(Self::enter_directory))
             .on_action(cx.listener(Self::go_to_top))
             .on_action(cx.listener(Self::go_to_bottom))
             .on_action(cx.listener(Self::page_up))

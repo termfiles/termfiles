@@ -1632,6 +1632,23 @@ mod keymap {
         cx.simulate_keystrokes("escape");
         assert!(!shown(&panel, cx).1);
 
+        // On a file, `l` does nothing: opening is `o` and Enter. Were it
+        // opened, the opener would leave a mark.
+        let mark = dir.0.join("opened");
+        let script = dir.0.join("opener.sh");
+        std::fs::write(&script, format!("touch '{}'\n", mark.display())).unwrap();
+        cx.update(|_, cx| {
+            let mut settings = crate::settings::Settings::get(cx).clone();
+            settings.files.opener = format!("sh {}", script.display());
+            cx.set_global(settings);
+        });
+        cx.simulate_keystrokes("g g j l");
+        cx.run_until_parked();
+        assert_eq!(cursor(cx).as_deref(), Some("alpha"));
+        assert_eq!(cwd(&panel, cx), dir.0);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(!mark.exists(), "l opened a file");
+
         cx.simulate_keystrokes("g g l");
         cx.run_until_parked();
         assert_eq!(cwd(&panel, cx), dir.0.join("inner"));
