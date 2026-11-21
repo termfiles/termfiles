@@ -461,6 +461,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::clear_selection))
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::close_search_action))
+            .on_action(cx.listener(Self::focus_list))
             .on_key_down(cx.listener(Self::type_to_search))
             .on_action(cx.listener(Self::go_to_top))
             .on_action(cx.listener(Self::go_to_bottom))

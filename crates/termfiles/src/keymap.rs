@@ -138,6 +138,9 @@ pub const DEFAULT: &[Binding] = &[
     bind("shift-down", "files::ExtendSelectionDown", SEARCH_FIELD),
     bind("enter", "files::Open", SEARCH_FIELD),
     bind("escape", "files::CloseSearch", SEARCH_FIELD),
+    // With vim's keys, Enter in the field goes back to the listing with the
+    // rows found, for its keys (`O`, `Space`) to act on, rather than opening.
+    bind("enter", "files::FocusList", "vim > Input"),
 ];
 
 /// A row that could not be turned into a binding.

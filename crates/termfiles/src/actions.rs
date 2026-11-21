@@ -183,6 +183,9 @@ pub mod files {
             Search,
             /// Close the search bar, showing every entry again.
             CloseSearch,
+            /// Give the keyboard from the search bar's field back to the
+            /// listing, the bar staying open and the rows narrowed.
+            FocusList,
             /// Enter the selected directory, or open the selected file.
             Open,
             /// Choose the application to open the entry under the cursor
@@ -203,9 +206,10 @@ pub mod context {
     pub const FILES: &str = "Files";
     /// A file pane's search bar, inside `Files`.
     pub const FILES_SEARCH: &str = "FilesSearch";
-    /// On a file pane's `Files` while vim's keys move about it (`[files]
-    /// vim-keys`) and its search bar does not have the keyboard: the keys
-    /// bound here are plain characters, which the field would want.
+    /// While vim's keys move about a file pane (`[files] vim-keys`): on its
+    /// search bar's `FilesSearch`, and on its `Files` while the bar's field
+    /// does not have the keyboard, since the keys bound there are plain
+    /// characters, which the field would want.
     pub const VIM: &str = "vim";
 }
 
@@ -250,6 +254,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::ClearSelection", "Files: Clear Selection"),
     command("files::Search", "Files: Search"),
     command("files::CloseSearch", "Files: Close Search"),
+    command("files::FocusList", "Files: Focus List"),
     command("files::Open", "Files: Open"),
     command("files::OpenWith", "Files: Open With…"),
     command("files::GoToParent", "Files: Go to Parent Directory"),

@@ -1611,6 +1611,18 @@ mod keymap {
         assert!(shown(&panel, cx).1);
         let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
         assert_eq!(typed, "al", "in the field, characters are text");
+        // Enter leaves the field for the listing, the rows still narrowed,
+        // and the listing's keys work on them.
+        cx.simulate_keystrokes("backspace enter");
+        assert_eq!(
+            shown(&panel, cx),
+            (names(&["alpha", "beta", "gamma"]), true)
+        );
+        assert!(listing_has_keys(&panel, cx));
+        assert_eq!(cwd(&panel, cx), dir.0, "nothing was opened");
+        cx.simulate_keystrokes("j");
+        assert_eq!(cursor(cx).as_deref(), Some("beta"));
+        // On the listing, Escape closes the bar.
         cx.simulate_keystrokes("escape");
         assert!(!shown(&panel, cx).1);
         cx.simulate_keystrokes("f f");

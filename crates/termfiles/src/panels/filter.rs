@@ -26,7 +26,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 
 use crate::actions::context;
-use crate::actions::files::{CloseSearch, Search};
+use crate::actions::files::{CloseSearch, FocusList, Search};
 use crate::settings::Theme;
 
 use super::files::FilesPanel;
@@ -146,9 +146,14 @@ impl FilesPanel {
         } else {
             rgb(theme.files_border)
         };
+        let mut keys = gpui::KeyContext::default();
+        keys.add(context::FILES_SEARCH);
+        if crate::settings::Settings::get(cx).files.vim_keys {
+            keys.add(context::VIM);
+        }
         Some(
             div()
-                .key_context(context::FILES_SEARCH)
+                .key_context(keys)
                 .px_2()
                 .py(px(6.0))
                 .border_b_1()
@@ -221,6 +226,20 @@ impl FilesPanel {
 
     pub(super) fn search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
         self.open_search(None, window, cx);
+    }
+
+    /// Leave the search field for the listing, keeping the bar and what it
+    /// narrowed the rows to, so the listing's keys act on the rows found.
+    pub(super) fn focus_list(
+        &mut self,
+        _: &FocusList,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.search_focused(window, cx) {
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn close_search_action(
