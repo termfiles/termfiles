@@ -1329,6 +1329,9 @@ impl Workspace {
                 .flex_col()
                 .items_center()
                 .pt(px(64.0))
+                // Over the panes: nothing behind it is hovered, clicked or
+                // scrolled while the palette is open, a wheel over it included.
+                .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|workspace, _: &MouseDownEvent, window, cx| {
