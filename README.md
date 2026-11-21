@@ -81,9 +81,38 @@ many. It stays open with nothing in it, until Escape or its × closes it, or
 the pane goes into another directory. In it the arrows, Shift with them and
 Enter still move about and open rows.
 
+Page Up and Page Down move the cursor a page, Ctrl+Home and Ctrl+End to the
+first row and the last.
+
 A file pane follows its directory on disk: a file made, removed, renamed or
 written to there, by a terminal beside it or anything else, shows in the
-listing a moment later, with the cursor and the selection kept on the same names.
+listing a moment later, with the cursor and the selection kept on the same
+names.
+
+### vim's keys
+
+With `vim-keys = true` under `[files]` (see [Configuration](#configuration)),
+a file pane moves by vim's keys, much as [yazi](https://yazi-rs.github.io)
+does. A character is then a command, so typing one no longer opens the
+search bar: `/` or `f` does, and in the bar characters are text as ever.
+The keys above keep working beside these.
+
+| Key | Does |
+|---|---|
+| `j` / `k` | Down / up a row |
+| `J` / `K` | Down / up, selecting from where the selection started |
+| `h` | The parent directory |
+| `l`, `o` | Open: into a directory, a file with its application |
+| `O` | Open With… |
+| `gg` / `G` | The first row / the last |
+| `Ctrl+d` / `Ctrl+u` | Down / up half a page |
+| `Ctrl+f` / `Ctrl+b` | Down / up a page (in place of Ctrl+F's search) |
+| `Space` | Select the row, or take it out of the selection, and go down |
+| `gh` | The home directory |
+| `/`, `f` | Search |
+
+They are bindings in the `Files && vim` context, which a keymap can change
+or add to.
 
 ### Dragging files
 
@@ -133,6 +162,7 @@ line-height = 1.4                          # times the font's own; default: 1.4
 opener = "xdg-open"                        # given a file's path, opens it; "open"
                                            # on macOS; may carry arguments, as
                                            # "handlr open"
+vim-keys = false                           # move about a file pane by vim's keys
 
 [mouse]
 hide-while-typing = true                   # hide the pointer while typing text
@@ -172,8 +202,9 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::Open`, `files::OpenWith`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::Open`, `files::OpenWith`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
+| `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
 while that kind of pane has the keyboard. In a terminal, a key with no binding
@@ -650,6 +681,10 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
+- vim's keys cover moving about, opening, selecting and searching, not the
+  rest of yazi's: there is no copying, cutting, pasting, deleting or renaming
+  of files by key yet, no visual mode, no `n`/`N` through the matches, and
+  no history to go back and forth in.
 - Open With… offers no application that runs in a terminal
   (`Terminal=true`, such as vim), since it would start with no terminal to
   run in, and does not remember the choice or make it the default. It reads

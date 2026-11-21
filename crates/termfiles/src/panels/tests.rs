@@ -1570,6 +1570,64 @@ mod keymap {
         assert!(listing_has_keys(&panel, cx));
     }
 
+    /// With `[files] vim-keys`, the listing moves by vim's keys and a
+    /// character no longer opens the search bar; `/` does, and in it the same
+    /// characters are text.
+    #[gpui::test]
+    fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
+        let mut settings = crate::settings::Settings::default();
+        settings.files.vim_keys = true;
+        cx.update(|cx| cx.set_global(settings));
+        let (panel, dir, cx) = files_in(cx, "vim", &["inner/", "alpha", "beta", "gamma"]);
+        let cursor = |cx: &mut VisualTestContext| selected_name(&panel, cx);
+
+        cx.simulate_keystrokes("j j");
+        assert_eq!(cursor(cx).as_deref(), Some("beta"));
+        assert!(
+            !shown(&panel, cx).1,
+            "a character is a command, not a search"
+        );
+        cx.simulate_keystrokes("k");
+        assert_eq!(cursor(cx).as_deref(), Some("alpha"));
+        cx.simulate_keystrokes("shift-g");
+        assert_eq!(cursor(cx).as_deref(), Some("gamma"));
+        cx.simulate_keystrokes("g g");
+        assert_eq!(cursor(cx).as_deref(), Some("inner"));
+
+        // Space takes the cursor's row out of the selection, or puts it in,
+        // and steps down.
+        cx.simulate_keystrokes("space space");
+        let selected = cx.update(|_, cx| {
+            let pane = panel.read(cx).pane.read(cx);
+            pane.selected_entries()
+                .iter()
+                .map(|entry| entry.name.clone())
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(selected, ["alpha"]);
+        assert_eq!(cursor(cx).as_deref(), Some("beta"));
+
+        cx.simulate_keystrokes("/ a l");
+        assert!(shown(&panel, cx).1);
+        let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+        assert_eq!(typed, "al", "in the field, characters are text");
+        cx.simulate_keystrokes("escape");
+        assert!(!shown(&panel, cx).1);
+        cx.simulate_keystrokes("f f");
+        assert!(shown(&panel, cx).1, "f opens it too");
+        let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+        assert_eq!(typed, "f", "and the next f is text");
+        cx.simulate_keystrokes("escape");
+        assert!(!shown(&panel, cx).1);
+
+        cx.simulate_keystrokes("g g l");
+        cx.run_until_parked();
+        assert_eq!(cwd(&panel, cx), dir.0.join("inner"));
+        cx.simulate_keystrokes("h");
+        cx.run_until_parked();
+        assert_eq!(cwd(&panel, cx), dir.0);
+    }
+
     /// Ctrl+F opens the bar empty; Escape on the listing closes an open one
     /// before it does anything to the selection.
     #[gpui::test]

@@ -73,6 +73,9 @@ const fn bind(keys: &'static str, action: &'static str, context: &'static str) -
 /// inside the bar's own context.
 const SEARCH_FIELD: &str = "FilesSearch > Input";
 
+/// A file pane's listing while vim's keys move about it.
+const VIM_LIST: &str = "Files && vim";
+
 /// The keymap the app starts with.
 pub const DEFAULT: &[Binding] = &[
     // Anywhere in the window.
@@ -101,6 +104,32 @@ pub const DEFAULT: &[Binding] = &[
     bind("backspace", "files::GoToParent", context::FILES),
     bind("home", "files::GoHome", context::FILES),
     bind("ctrl-f", "files::Search", context::FILES),
+    bind("pageup", "files::PageUp", context::FILES),
+    bind("pagedown", "files::PageDown", context::FILES),
+    bind("ctrl-home", "files::GoToTop", context::FILES),
+    bind("ctrl-end", "files::GoToBottom", context::FILES),
+    // vim's keys, as yazi has them, while `[files] vim-keys` is on (see
+    // `crate::actions::context::VIM`). Listed after the plain ones, so on
+    // the same keys (Ctrl+F) these win.
+    bind("j", "files::SelectNext", VIM_LIST),
+    bind("k", "files::SelectPrevious", VIM_LIST),
+    bind("shift-j", "files::ExtendSelectionDown", VIM_LIST),
+    bind("shift-k", "files::ExtendSelectionUp", VIM_LIST),
+    bind("h", "files::GoToParent", VIM_LIST),
+    bind("l", "files::Open", VIM_LIST),
+    bind("o", "files::Open", VIM_LIST),
+    bind("shift-o", "files::OpenWith", VIM_LIST),
+    bind("g g", "files::GoToTop", VIM_LIST),
+    bind("shift-g", "files::GoToBottom", VIM_LIST),
+    bind("g h", "files::GoHome", VIM_LIST),
+    bind("ctrl-d", "files::HalfPageDown", VIM_LIST),
+    bind("ctrl-u", "files::HalfPageUp", VIM_LIST),
+    bind("ctrl-f", "files::PageDown", VIM_LIST),
+    bind("ctrl-b", "files::PageUp", VIM_LIST),
+    bind("space", "files::ToggleSelected", VIM_LIST),
+    bind("/", "files::Search", VIM_LIST),
+    // yazi's filter key.
+    bind("f", "files::Search", VIM_LIST),
     // In the search bar's field, the keys that move about the listing go on
     // doing so, ahead of the field's own (which would move its caret).
     bind("up", "files::SelectPrevious", SEARCH_FIELD),

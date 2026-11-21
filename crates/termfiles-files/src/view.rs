@@ -18,7 +18,7 @@ use crate::listing::{FilesPane, Listing};
 use crate::style::FilesStyle;
 
 /// Row height, shared so the list and any click mapping cannot disagree.
-const ROW_HEIGHT: f32 = 24.0;
+pub(crate) const ROW_HEIGHT: f32 = 24.0;
 
 /// The file pane, ready to place in an element tree.
 ///

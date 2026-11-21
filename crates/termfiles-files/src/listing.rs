@@ -330,6 +330,50 @@ impl FilesPane {
         self.scroll_to_cursor();
     }
 
+    /// Move the cursor by `delta` rows, picking the row it lands on alone,
+    /// and stopping at the ends: a jump of a page, not a step that wraps.
+    pub fn jump_cursor(&mut self, delta: isize) {
+        let len = self.rows.len();
+        if len == 0 {
+            return;
+        }
+        let current = self.place_of_cursor().unwrap_or(0) as isize;
+        let next = (current + delta).clamp(0, len as isize - 1) as usize;
+        self.pick(self.rows[next].entry);
+        self.scroll_to_cursor();
+    }
+
+    /// Put the cursor on the first row shown, or the last.
+    pub fn cursor_to_end(&mut self, last: bool) {
+        let delta = if last { isize::MAX / 2 } else { isize::MIN / 2 };
+        self.jump_cursor(delta);
+    }
+
+    /// How many rows the list shows at once, as last drawn; 10 before it
+    /// has been.
+    pub fn page_rows(&self) -> usize {
+        let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
+        let rows = (height / crate::view::ROW_HEIGHT).floor() as usize;
+        if rows == 0 { 10 } else { rows }
+    }
+
+    /// Add the cursor's row to the selection, or take it out, and step the
+    /// cursor down to the next row (staying on the last), the selection kept.
+    pub fn toggle_and_step(&mut self) {
+        let Some(ix) = self.cursor else {
+            return;
+        };
+        if !self.selection.remove(&ix) {
+            self.selection.insert(ix);
+        }
+        let place = self.place(ix).unwrap_or(0);
+        if let Some(next) = self.rows.get(place + 1) {
+            self.cursor = Some(next.entry);
+        }
+        self.anchor = self.cursor;
+        self.scroll_to_cursor();
+    }
+
     /// Select every row shown.
     pub fn select_all(&mut self) {
         self.selection = self.rows.iter().map(|row| row.entry).collect();
@@ -582,6 +626,36 @@ mod tests {
         assert_eq!(selected(&pane), ["a", "b"]);
         pane.point_at(2);
         assert_eq!(selected(&pane), ["c"]);
+    }
+
+    #[test]
+    fn a_jump_stops_at_the_ends_and_space_toggles_and_steps() {
+        let mut pane = pane(&["a", "b", "c", "d"]);
+        pane.jump_cursor(10);
+        assert_eq!(cursor(&pane), Some("d"), "no wrap");
+        pane.cursor_to_end(false);
+        assert_eq!(cursor(&pane), Some("a"));
+        pane.cursor_to_end(true);
+        assert_eq!(cursor(&pane), Some("d"));
+        pane.cursor_to_end(false);
+
+        // "a" is selected as the cursor's row: Space takes it out.
+        pane.toggle_and_step();
+        assert_eq!(selected(&pane), Vec::<&str>::new());
+        assert_eq!(cursor(&pane), Some("b"));
+        pane.toggle_and_step();
+        pane.toggle_and_step();
+        assert_eq!(selected(&pane), ["b", "c"]);
+        assert_eq!(cursor(&pane), Some("d"));
+        pane.toggle_and_step();
+        pane.toggle_and_step();
+        assert_eq!(
+            selected(&pane),
+            ["b", "c"],
+            "d in, then out again, on the last"
+        );
+        assert_eq!(cursor(&pane), Some("d"));
+        assert_eq!(pane.page_rows(), 10, "not drawn yet");
     }
 
     #[test]

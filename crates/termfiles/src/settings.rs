@@ -11,6 +11,7 @@
 //!
 //! [files]
 //! opener = "handlr open"
+//! vim-keys = true
 //!
 //! [mouse]
 //! hide-while-typing = true
@@ -88,12 +89,17 @@ pub struct FilesSettings {
     /// application for the file, by default (see [`crate::opener`]). Split
     /// on spaces, so it can carry arguments (`handlr open`).
     pub opener: String,
+    /// Move about a file pane with vim's keys, as yazi does: `j`, `k`, `h`,
+    /// `l`, `gg`, `G` and the rest (see `crate::keymap`). Characters typed
+    /// then are commands, so the search bar is `/`, not any character.
+    pub vim_keys: bool,
 }
 
 impl Default for FilesSettings {
     fn default() -> Self {
         Self {
             opener: crate::opener::OPENER.into(),
+            vim_keys: false,
         }
     }
 }
@@ -248,6 +254,7 @@ impl Settings {
                     .value("opener")
                     .filter(|opener: &String| !opener.trim().is_empty())
                     .unwrap_or_else(|| FilesSettings::default().opener),
+                vim_keys: files.value("vim-keys").unwrap_or(false),
             };
             files.finish();
         }
@@ -519,6 +526,7 @@ mod tests {
 
             [files]
             opener = "handlr open"
+            vim-keys = true
 
             [mouse]
             hide-while-typing = false
@@ -539,6 +547,7 @@ mod tests {
         assert_eq!(settings.terminal.font_size, 14.0);
         assert_eq!(settings.terminal.line_height, 1.2);
         assert_eq!(settings.files.opener, "handlr open");
+        assert!(settings.files.vim_keys);
         assert!(!settings.mouse.hide_while_typing);
         assert_eq!(settings.theme.background, 0x000000);
         assert_eq!(settings.theme.files_directory, 0xabcdef);

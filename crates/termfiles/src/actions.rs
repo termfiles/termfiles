@@ -159,6 +159,21 @@ pub mod files {
             /// Move the cursor down one entry, selecting from where the
             /// selection started to it.
             ExtendSelectionDown,
+            /// Put the cursor on the first entry.
+            GoToTop,
+            /// Put the cursor on the last entry.
+            GoToBottom,
+            /// Move the cursor up a page of entries.
+            PageUp,
+            /// Move the cursor down a page of entries.
+            PageDown,
+            /// Move the cursor up half a page of entries.
+            HalfPageUp,
+            /// Move the cursor down half a page of entries.
+            HalfPageDown,
+            /// Add the entry under the cursor to the selection, or take it
+            /// out, and move down to the next.
+            ToggleSelected,
             /// Select every entry.
             SelectAll,
             /// Close the search bar if it is open; else select the entry under
@@ -188,6 +203,10 @@ pub mod context {
     pub const FILES: &str = "Files";
     /// A file pane's search bar, inside `Files`.
     pub const FILES_SEARCH: &str = "FilesSearch";
+    /// On a file pane's `Files` while vim's keys move about it (`[files]
+    /// vim-keys`) and its search bar does not have the keyboard: the keys
+    /// bound here are plain characters, which the field would want.
+    pub const VIM: &str = "vim";
 }
 
 /// An action as the command palette shows it.
@@ -220,6 +239,13 @@ pub const COMMANDS: &[Command] = &[
     command("files::SelectNext", "Files: Select Next"),
     command("files::ExtendSelectionUp", "Files: Extend Selection Up"),
     command("files::ExtendSelectionDown", "Files: Extend Selection Down"),
+    command("files::GoToTop", "Files: Go to Top"),
+    command("files::GoToBottom", "Files: Go to Bottom"),
+    command("files::PageUp", "Files: Page Up"),
+    command("files::PageDown", "Files: Page Down"),
+    command("files::HalfPageUp", "Files: Half Page Up"),
+    command("files::HalfPageDown", "Files: Half Page Down"),
+    command("files::ToggleSelected", "Files: Toggle Selected"),
     command("files::SelectAll", "Files: Select All"),
     command("files::ClearSelection", "Files: Clear Selection"),
     command("files::Search", "Files: Search"),

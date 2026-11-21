@@ -207,6 +207,11 @@ impl FilesPanel {
             return;
         };
         // In the field, the field takes it.
+        // With vim's keys a character is a command, bound or not; the bar is
+        // `/`.
+        if crate::settings::Settings::get(cx).files.vim_keys {
+            return;
+        }
         if text.chars().any(char::is_control) || !self.focus.is_focused(window) {
             return;
         }

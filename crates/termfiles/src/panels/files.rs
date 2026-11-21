@@ -17,8 +17,9 @@ use termfiles_files::{
 
 use crate::actions::context;
 use crate::actions::files::{
-    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToParent, Open, OpenWith,
-    SelectAll, SelectNext, SelectPrevious,
+    ClearSelection, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToBottom, GoToParent,
+    GoToTop, HalfPageDown, HalfPageUp, Open, OpenWith, PageDown, PageUp, SelectAll, SelectNext,
+    SelectPrevious, ToggleSelected,
 };
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
@@ -295,6 +296,51 @@ impl FilesPanel {
         cx.notify();
     }
 
+    fn go_to_top(&mut self, _: &GoToTop, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.cursor_to_end(false));
+        cx.notify();
+    }
+
+    fn go_to_bottom(&mut self, _: &GoToBottom, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.cursor_to_end(true));
+        cx.notify();
+    }
+
+    /// Move the cursor `pages` pages of rows (half ones allowed), as many
+    /// rows as the list shows at once.
+    fn jump_pages(&mut self, pages: f32, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| {
+            let rows = (files.page_rows() as f32 * pages).round() as isize;
+            files.jump_cursor(if rows == 0 {
+                pages.signum() as isize
+            } else {
+                rows
+            });
+        });
+        cx.notify();
+    }
+
+    fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_pages(-1.0, cx);
+    }
+
+    fn page_down(&mut self, _: &PageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_pages(1.0, cx);
+    }
+
+    fn half_page_up(&mut self, _: &HalfPageUp, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_pages(-0.5, cx);
+    }
+
+    fn half_page_down(&mut self, _: &HalfPageDown, _: &mut Window, cx: &mut Context<Self>) {
+        self.jump_pages(0.5, cx);
+    }
+
+    fn toggle_selected(&mut self, _: &ToggleSelected, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |files, _| files.toggle_and_step());
+        cx.notify();
+    }
+
     fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
         self.open_selected(cx);
         cx.notify();
@@ -387,11 +433,18 @@ impl Render for FilesPanel {
         let this = cx.entity_id();
         let theme = Settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
+        let mut keys = gpui::KeyContext::default();
+        keys.add(context::FILES);
+        // vim's keys are characters, which the search field takes while it
+        // has the keyboard.
+        if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) {
+            keys.add(context::VIM);
+        }
         let workspace = self.workspace.clone();
         let focus = self.focus.clone();
         div()
             .id(("files-pane", cx.entity_id()))
-            .key_context(context::FILES)
+            .key_context(keys)
             .track_focus(&self.focus)
             // What draws text without a color of its own (the search field)
             // takes the listing's.
@@ -409,6 +462,13 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::search))
             .on_action(cx.listener(Self::close_search_action))
             .on_key_down(cx.listener(Self::type_to_search))
+            .on_action(cx.listener(Self::go_to_top))
+            .on_action(cx.listener(Self::go_to_bottom))
+            .on_action(cx.listener(Self::page_up))
+            .on_action(cx.listener(Self::page_down))
+            .on_action(cx.listener(Self::half_page_up))
+            .on_action(cx.listener(Self::half_page_down))
+            .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::open_with))
             .on_action(cx.listener(Self::go_to_parent))
