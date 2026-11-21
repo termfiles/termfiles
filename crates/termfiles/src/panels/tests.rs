@@ -1661,14 +1661,24 @@ mod keymap {
     #[gpui::test]
     fn going_up_puts_the_cursor_on_the_directory_left(cx: &mut TestAppContext) {
         let (panel, dir, cx) = files_in(cx, "up", &["apple/", "inner/", "zebra/", "notes"]);
-        std::fs::write(dir.0.join("inner/file"), "").unwrap();
-        cx.simulate_keystrokes("down enter");
-        cx.run_until_parked();
-        assert_eq!(cwd(&panel, cx), dir.0.join("inner"));
-        cx.simulate_keystrokes("backspace");
-        cx.run_until_parked();
+        std::fs::create_dir_all(dir.0.join("inner/before")).unwrap();
+        std::fs::create_dir_all(dir.0.join("inner/deep")).unwrap();
+        let step = |keys: &str, cx: &mut VisualTestContext| {
+            cx.simulate_keystrokes(keys);
+            cx.run_until_parked();
+        };
+        // Down two: inner, then deep (the second row there).
+        step("down enter", cx);
+        step("down enter", cx);
+        assert_eq!(cwd(&panel, cx), dir.0.join("inner/deep"));
+        step("backspace", cx);
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("deep"));
+        step("backspace", cx);
         assert_eq!(cwd(&panel, cx), dir.0);
         assert_eq!(selected_name(&panel, cx).as_deref(), Some("inner"));
+        // Back down the way it came.
+        step("enter", cx);
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("deep"));
     }
 
     /// Ctrl+F opens the bar empty; Escape on the listing closes an open one

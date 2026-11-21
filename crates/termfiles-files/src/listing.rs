@@ -67,8 +67,12 @@ pub struct FilesPane {
     /// to the selection waits for the release, since the press may instead
     /// be the start of dragging the whole selection.
     pressed: Option<usize>,
+    /// The deepest directory along the way the pane has come: moving up
+    /// keeps it, so the way back down is still known; moving anywhere else
+    /// (down past it, or off it) makes it where the pane is.
+    trail: PathBuf,
     /// The name to put the cursor on when the listing of a directory just
-    /// moved to arrives: the one the pane came up out of.
+    /// moved to arrives: the next step along the trail, if it goes on below.
     arriving_on: Option<String>,
     /// Kept so the view can ask for a repaint without going through the parent.
     pub scroll: gpui::UniformListScrollHandle,
@@ -77,6 +81,7 @@ pub struct FilesPane {
 impl FilesPane {
     pub fn new(cwd: PathBuf) -> Self {
         Self {
+            trail: cwd.clone(),
             cwd,
             listing: Listing::Empty,
             filter: String::new(),
@@ -142,12 +147,15 @@ impl FilesPane {
     }
 
     /// Show `dir` in place of the directory in view, nothing picked or
-    /// filtered in it until its listing arrives. Going up, the cursor then
-    /// lands on the directory the pane came out of (from `/a/b/c` to `/a`,
-    /// on `b`); elsewhere, on the first row.
+    /// filtered in it until its listing arrives. Where the trail goes on below
+    /// `dir`, the cursor then lands on its next step: from `/a/b/c` up to `/a`
+    /// on `b`, and back down to `/a/b` on `c`. Elsewhere it starts at the top.
     pub fn set_cwd(&mut self, dir: PathBuf) {
+        if !self.trail.starts_with(&dir) {
+            self.trail = dir.clone();
+        }
         self.arriving_on = self
-            .cwd
+            .trail
             .strip_prefix(&dir)
             .ok()
             .and_then(|below| below.components().next())
@@ -682,7 +690,20 @@ mod tests {
         assert_eq!(cursor(&pane), Some("b"));
         assert_eq!(selected(&pane), ["b"]);
 
-        // Going down, or across, starts at the top.
+        // Back down the way it came, the next step along it.
+        pane.set_cwd(PathBuf::from("/a/b"));
+        pane.set_listing(Path::new("/a/b"), Ok(vec![entry("a"), entry("c")]));
+        assert_eq!(cursor(&pane), Some("c"));
+        // Up twice and down again: still known.
+        pane.set_cwd(PathBuf::from("/"));
+        pane.set_listing(Path::new("/"), Ok(vec![entry("a"), entry("z")]));
+        assert_eq!(cursor(&pane), Some("a"));
+        pane.set_cwd(PathBuf::from("/a"));
+        pane.set_listing(Path::new("/a"), Ok(vec![entry("alpha"), entry("b")]));
+        assert_eq!(cursor(&pane), Some("b"));
+
+        // Off the trail (to a sibling), or past its end, starts at the top,
+        // and the trail is where the pane is now.
         pane.set_cwd(PathBuf::from("/a/zeta"));
         pane.set_listing(Path::new("/a/zeta"), Ok(vec![entry("one"), entry("two")]));
         assert_eq!(cursor(&pane), Some("one"));
