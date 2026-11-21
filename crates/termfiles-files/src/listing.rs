@@ -67,6 +67,9 @@ pub struct FilesPane {
     /// to the selection waits for the release, since the press may instead
     /// be the start of dragging the whole selection.
     pressed: Option<usize>,
+    /// The name to put the cursor on when the listing of a directory just
+    /// moved to arrives: the one the pane came up out of.
+    arriving_on: Option<String>,
     /// Kept so the view can ask for a repaint without going through the parent.
     pub scroll: gpui::UniformListScrollHandle,
 }
@@ -82,6 +85,7 @@ impl FilesPane {
             selection: BTreeSet::new(),
             anchor: None,
             pressed: None,
+            arriving_on: None,
             scroll: gpui::UniformListScrollHandle::new(),
         }
     }
@@ -97,8 +101,9 @@ impl FilesPane {
         if dir != self.cwd {
             return false;
         }
+        let arriving_on = self.arriving_on.take();
         let name = |ix: Option<usize>| ix.and_then(|ix| self.name(ix)).map(str::to_owned);
-        let (cursor, anchor) = (name(self.cursor), name(self.anchor));
+        let (cursor, anchor) = (name(self.cursor).or(arriving_on), name(self.anchor));
         let selection: Vec<String> = self
             .selection
             .iter()
@@ -137,8 +142,16 @@ impl FilesPane {
     }
 
     /// Show `dir` in place of the directory in view, nothing picked or
-    /// filtered in it until its listing arrives.
+    /// filtered in it until its listing arrives. Going up, the cursor then
+    /// lands on the directory the pane came out of (from `/a/b/c` to `/a`,
+    /// on `b`); elsewhere, on the first row.
     pub fn set_cwd(&mut self, dir: PathBuf) {
+        self.arriving_on = self
+            .cwd
+            .strip_prefix(&dir)
+            .ok()
+            .and_then(|below| below.components().next())
+            .map(|child| child.as_os_str().to_string_lossy().into_owned());
         self.cwd = dir;
         self.listing = Listing::Empty;
         self.filter.clear();
@@ -656,6 +669,26 @@ mod tests {
         );
         assert_eq!(cursor(&pane), Some("d"));
         assert_eq!(pane.page_rows(), 10, "not drawn yet");
+    }
+
+    #[test]
+    fn going_up_lands_on_the_directory_come_out_of() {
+        let mut pane = FilesPane::new(PathBuf::from("/a/b/c"));
+        pane.set_cwd(PathBuf::from("/a"));
+        pane.set_listing(
+            Path::new("/a"),
+            Ok(vec![entry("alpha"), entry("b"), entry("zeta")]),
+        );
+        assert_eq!(cursor(&pane), Some("b"));
+        assert_eq!(selected(&pane), ["b"]);
+
+        // Going down, or across, starts at the top.
+        pane.set_cwd(PathBuf::from("/a/zeta"));
+        pane.set_listing(Path::new("/a/zeta"), Ok(vec![entry("one"), entry("two")]));
+        assert_eq!(cursor(&pane), Some("one"));
+        pane.set_cwd(PathBuf::from("/elsewhere"));
+        pane.set_listing(Path::new("/elsewhere"), Ok(vec![entry("x"), entry("zeta")]));
+        assert_eq!(cursor(&pane), Some("x"));
     }
 
     #[test]

@@ -1657,6 +1657,20 @@ mod keymap {
         assert_eq!(cwd(&panel, cx), dir.0);
     }
 
+    /// Back up in the parent, the cursor is on the directory just left.
+    #[gpui::test]
+    fn going_up_puts_the_cursor_on_the_directory_left(cx: &mut TestAppContext) {
+        let (panel, dir, cx) = files_in(cx, "up", &["apple/", "inner/", "zebra/", "notes"]);
+        std::fs::write(dir.0.join("inner/file"), "").unwrap();
+        cx.simulate_keystrokes("down enter");
+        cx.run_until_parked();
+        assert_eq!(cwd(&panel, cx), dir.0.join("inner"));
+        cx.simulate_keystrokes("backspace");
+        cx.run_until_parked();
+        assert_eq!(cwd(&panel, cx), dir.0);
+        assert_eq!(selected_name(&panel, cx).as_deref(), Some("inner"));
+    }
+
     /// Ctrl+F opens the bar empty; Escape on the listing closes an open one
     /// before it does anything to the selection.
     #[gpui::test]

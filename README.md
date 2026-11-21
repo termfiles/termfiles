@@ -54,13 +54,15 @@ In a terminal:
 In a file pane: arrow keys move the cursor; Enter or a double click opens a
 row, going into a directory in the pane, and handing a file to the
 application the desktop has for it (`[files] opener`, below). Backspace
-goes to the parent, Home goes to the home directory. A click picks a row;
-Ctrl+click adds a row to the selection or takes it out, Shift+click and
-Shift with the arrows select every row from the last one picked, Ctrl+A
-selects them all, and Escape goes back to the cursor's row alone. The cursor
-is outlined when the selection is more than its row. Right click puts the
-cursor on the row and opens a menu with Open With…, Open Linked Terminal,
-Open Linked File Pane, Split, Send Moves To… and Attach To….
+goes to the parent, the cursor on the directory it came out of (as it is
+whenever a pane goes up, by any way), Home goes to the home directory. A
+click picks a row; Ctrl+click adds a row to the selection or takes it out,
+Shift+click and Shift with the arrows select every row from the last one
+picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
+alone. The cursor is outlined when the selection is more than its row.
+Right click puts the cursor on the row and opens a menu with Open With…,
+Open Linked Terminal, Open Linked File Pane, Split, Send Moves To… and
+Attach To….
 
 Open With… (also `files::OpenWith` in the palette) asks which application to
 open the row under the cursor with: those the desktop has for the file's type
