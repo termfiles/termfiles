@@ -3,8 +3,9 @@
 //!
 //! The applications for the file's type come first, the desktop's default
 //! marked and leading, then every other application that opens a file. The
-//! list is found off the UI thread (it reads every `.desktop` entry, and
-//! asks `xdg-mime`), so the palette opens once it is ready.
+//! applications are drawn with their icons (see [`crate::icons`]). The
+//! list is found off the UI thread (it reads every `.desktop` entry, looks up
+//! their icons, and asks `xdg-mime`), so the palette opens once it is ready.
 
 use std::path::PathBuf;
 
@@ -53,24 +54,25 @@ impl Workspace {
     ) {
         let mut rows = Vec::new();
         for (at, app) in choices.for_type.iter().enumerate() {
-            rows.push(if at == 0 && choices.has_default {
+            let title = if at == 0 && choices.has_default {
                 format!("{} (default)", app.name)
             } else {
                 app.name.clone()
-            });
+            };
+            rows.push((title, app.icon.clone()));
         }
         rows.extend(
             choices
                 .others
                 .iter()
-                .map(|app| format!("Other: {}", app.name)),
+                .map(|app| (format!("Other: {}", app.name), app.icon.clone())),
         );
         if rows.is_empty() {
             let _ = self.show_notice(Err("no application to open it with".into()), cx);
             return;
         }
         let apps = choices.for_type.into_iter().chain(choices.others).collect();
-        self.palette = Some(Palette::pick(
+        self.palette = Some(Palette::pick_with_icons(
             "Open with which application?",
             rows,
             window,

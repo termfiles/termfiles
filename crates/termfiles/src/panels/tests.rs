@@ -4754,6 +4754,12 @@ mod file_drops {
         };
 
         offer(cx);
+        let (titles, icons) = cx.update(|_window, cx| {
+            let palette = workspace.read(cx).palette.as_ref().expect("the palette");
+            (palette.titles(cx), palette.icons(cx))
+        });
+        assert_eq!(titles, ["Missing (default)", "Other: Copy"]);
+        assert_eq!(icons, [Some(None), Some(None)], "an icon column, no icons");
         choose(1, cx);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while !copied.exists() {

@@ -14,9 +14,12 @@
 //! something on the path to that element handles it, so a terminal's
 //! commands appear when a terminal had the keyboard and not otherwise.
 
+use std::path::PathBuf;
+
 use gpui::prelude::*;
 use gpui::{
-    Action, App, Entity, FocusHandle, IntoElement, SharedString, Subscription, Window, div, px, rgb,
+    Action, App, Entity, FocusHandle, IntoElement, SharedString, Subscription, Window, div, img,
+    px, rgb,
 };
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 use gpui_kit::component::kbd::Kbd;
@@ -44,6 +47,9 @@ enum Mode {
     Pick {
         prompt: &'static str,
         choices: Vec<String>,
+        /// An icon for each choice, drawn before it, when the list has them:
+        /// an image's file, or `None` for a choice without one.
+        icons: Option<Vec<Option<PathBuf>>>,
     },
 }
 
@@ -115,7 +121,30 @@ impl Palette {
         cx: &mut App,
     ) -> Self {
         let target = window.focused(cx);
-        Self::with_mode(Mode::Pick { prompt, choices }, target, window, cx)
+        let mode = Mode::Pick {
+            prompt,
+            choices,
+            icons: None,
+        };
+        Self::with_mode(mode, target, window, cx)
+    }
+
+    /// [`Self::pick`], with each choice drawn after its icon: an image file,
+    /// or `None` for a choice that has none (a stand-in is drawn).
+    pub fn pick_with_icons(
+        prompt: &'static str,
+        choices: Vec<(String, Option<PathBuf>)>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let target = window.focused(cx);
+        let (choices, icons) = choices.into_iter().unzip();
+        let mode = Mode::Pick {
+            prompt,
+            choices,
+            icons: Some(icons),
+        };
+        Self::with_mode(mode, target, window, cx)
     }
 
     fn with_mode(
@@ -138,6 +167,12 @@ impl Palette {
     #[cfg(test)]
     pub fn titles(&self, cx: &App) -> Vec<String> {
         self.rows(cx).into_iter().map(|row| row.title).collect()
+    }
+
+    /// Each row's icon, for a pick with icons: `Some(None)` for a row without.
+    #[cfg(test)]
+    pub fn icons(&self, cx: &App) -> Vec<Option<Option<PathBuf>>> {
+        self.rows(cx).into_iter().map(|row| row.icon).collect()
     }
 
     /// Give the keyboard back to what had it before the palette opened.
@@ -185,14 +220,17 @@ impl Palette {
                     title: entry.title.to_string(),
                     key: entry.key.clone(),
                     name: None,
+                    icon: None,
                 })
                 .collect(),
-            Mode::Pick { choices, .. } => choices
+            Mode::Pick { choices, icons, .. } => choices
                 .iter()
-                .map(|choice| Row {
+                .enumerate()
+                .map(|(at, choice)| Row {
                     title: choice.clone(),
                     key: None,
                     name: None,
+                    icon: icons.as_ref().map(|icons| icons.get(at).cloned().flatten()),
                 })
                 .collect(),
             Mode::LayoutName { existing } => {
@@ -201,6 +239,7 @@ impl Palette {
                     title: format!("Replace “{name}”"),
                     key: None,
                     name: Some(name.to_string()),
+                    icon: None,
                 };
                 let mut rows = Vec::new();
                 if !query.is_empty() && !existing.contains(&query) {
@@ -208,6 +247,7 @@ impl Palette {
                         title: format!("Save as “{query}”"),
                         key: None,
                         name: Some(query.clone()),
+                        icon: None,
                     });
                 }
                 // The one typed exactly first, then the rest that match.
@@ -241,9 +281,11 @@ impl Palette {
         Confirm: Fn(usize, &mut Window, &mut App) + 'static,
         Cancel: Fn(&mut Window, &mut App) + 'static,
     {
-        let items = self.rows(cx).into_iter().map(|row| {
+        let muted = rgb(theme.pane_border);
+        let items = self.rows(cx).into_iter().map(move |row| {
             let title = SharedString::from(row.title);
             let key = row.key;
+            let icon = row.icon;
             CommandItem::new()
                 .label(title.clone())
                 .child(move |_window, _cx| {
@@ -254,7 +296,17 @@ impl Palette {
                         .justify_between()
                         .w_full()
                         .gap_4()
-                        .child(title.clone())
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .min_w_0()
+                                .when_some(icon.clone(), |this, icon| {
+                                    this.child(row_icon(icon, muted))
+                                })
+                                .child(title.clone()),
+                        )
                         .children(key.clone())
                 })
         });
@@ -295,4 +347,22 @@ struct Row {
     key: Option<Kbd>,
     /// For a name prompt, the name this row saves under.
     name: Option<String>,
+    /// For a pick with icons, this row's: `Some(None)` for one without.
+    icon: Option<Option<PathBuf>>,
+}
+
+/// A pick row's icon, 20 pixels square: the image, or a faint rounded
+/// square standing in for one the row has not.
+fn row_icon(icon: Option<PathBuf>, muted: gpui::Rgba) -> impl IntoElement {
+    let slot = div().flex_none().size(px(20.0));
+    match icon {
+        Some(path) => slot.child(img(path).size_full()),
+        None => slot.child(
+            div()
+                .size_full()
+                .rounded(px(5.0))
+                .border_1()
+                .border_color(muted),
+        ),
+    }
 }

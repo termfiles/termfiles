@@ -66,6 +66,8 @@ Open With… (also `files::OpenWith` in the palette) asks which application to
 open the row under the cursor with: those the desktop has for the file's type
 (its `.desktop` entries, and the type `xdg-mime` tells), the desktop's default
 first, then every other application that opens a file, marked "Other:".
+Each is shown with its icon, from the icon theme KDE or GTK is set to (and
+the themes it inherits), then `hicolor`.
 
 A file pane narrows its rows to the names in its directory that hold what
 is typed, in order but not necessarily together (`rdm` finds `README.md`),
@@ -653,6 +655,10 @@ message is one line of JSON, a list of strings (`["action",
   run in, and does not remember the choice or make it the default. It reads
   the desktop's entries and asks `xdg-mime`, so it works where those are
   (Linux and the BSDs), not on macOS.
+- An application's icon is looked for only in the theme KDE (`kdeglobals`)
+  or GTK (`settings.ini`) names, those it inherits, `hicolor` and
+  `pixmaps`: a theme set some other way is not seen. An icon only in XPM
+  is not drawn, and a faint square stands in for it.
 - A file is opened by handing its path to the opener, which picks the
   application. A notice shows only what the opener itself reports: an
   opener that hands the file on and returns (as `xdg-open` does for most

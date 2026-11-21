@@ -17,6 +17,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::icons::IconFinder;
+
 /// An application a file can be opened with.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DesktopApp {
@@ -31,6 +33,10 @@ pub struct DesktopApp {
     /// Shown in menus (not `NoDisplay`): offered whether or not it is the
     /// default.
     listed: bool,
+    /// The icon its entry names (`Icon=`).
+    icon_name: Option<String>,
+    /// The file of that icon, once looked up ([`Choices::find_icons`]).
+    pub icon: Option<PathBuf>,
 }
 
 /// The applications to offer for one file.
@@ -89,12 +95,23 @@ pub fn choices_for(path: &Path, sources: &Sources) -> Choices {
     let default = file_type
         .as_deref()
         .and_then(|kind| xdg_mime(&["query", "default"], kind.as_ref()));
-    choices(
+    let mut choices = choices(
         &applications(sources),
         file_type,
         default.as_deref(),
         &type_parents(sources),
-    )
+    );
+    choices.find_icons(&IconFinder::from_env(&sources.data_dirs));
+    choices
+}
+
+impl Choices {
+    /// Look up the icon of every application offered.
+    pub fn find_icons(&mut self, finder: &IconFinder) {
+        for app in self.for_type.iter_mut().chain(&mut self.others) {
+            app.icon = app.icon_name.as_deref().and_then(|name| finder.find(name));
+        }
+    }
 }
 
 /// What `xdg-mime <args> <last>` prints, trimmed, when it succeeds with
@@ -295,6 +312,11 @@ fn parse_entry(id: &str, text: &str, locale: &str) -> Option<DesktopApp> {
         exec,
         types,
         listed: !yes("NoDisplay"),
+        icon_name: keys
+            .get("Icon")
+            .map(|icon| unescape(icon))
+            .filter(|icon| !icon.is_empty()),
+        icon: None,
     })
 }
 
@@ -340,6 +362,8 @@ impl DesktopApp {
             exec: exec.into(),
             types: types.iter().map(|kind| kind.to_string()).collect(),
             listed: true,
+            icon_name: None,
+            icon: None,
         }
     }
 
@@ -428,6 +452,8 @@ mod tests {
             exec: format!("{name} %f"),
             types: types.iter().map(|kind| kind.to_string()).collect(),
             listed: true,
+            icon_name: None,
+            icon: None,
         }
     }
 
