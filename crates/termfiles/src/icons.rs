@@ -8,25 +8,27 @@
 //! ones nearest the size wanted are tried first. Only PNG and SVG are taken,
 //! the two gpui draws.
 
-use std::collections::HashMap;
+use std::cell::OnceCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// The size in pixels icons are looked for at: twice the size they are
 /// drawn at, for a display that doubles.
 const WANTED: u32 = 40;
 
-/// Looks icons up, reading each theme's `index.theme` once.
+/// Looks icons up. Each theme's `index.theme` is read once, when the finder
+/// is made, and with it which of the theme's directories there are; what a
+/// directory holds is read once, the first time an icon is looked for in
+/// it. Looking an icon up is then a few lookups in memory, not a check of
+/// every directory a theme lists in every place it could be.
 pub struct IconFinder {
-    /// The base directories themes are in: `$XDG_DATA_DIRS/icons` and
-    /// `~/.icons`, the nearest first.
-    bases: Vec<PathBuf>,
-    /// Where `pixmaps` are, last of all.
-    pixmaps: Vec<PathBuf>,
-    /// The themes to look in, in order: the user's, those it inherits, and
-    /// `hicolor`.
-    themes: Vec<String>,
-    /// Each theme's directories, nearest the wanted size first.
-    dirs: HashMap<String, Vec<String>>,
+    /// The directories to look in, in order: each theme's (the user's,
+    /// those it inherits, `hicolor`), nearest the wanted size first, in
+    /// each base directory that has the theme; then the `pixmaps`. Only
+    /// those that are there.
+    places: Vec<PathBuf>,
+    /// The icon files in each of `places`, by file name, once read.
+    held: Vec<OnceCell<HashSet<String>>>,
 }
 
 impl IconFinder {
@@ -35,29 +37,47 @@ impl IconFinder {
     pub fn new(data_dirs: &[PathBuf], home: Option<&Path>, theme: Option<String>) -> Self {
         let mut bases: Vec<PathBuf> = home.map(|home| home.join(".icons")).into_iter().collect();
         bases.extend(data_dirs.iter().map(|dir| dir.join("icons")));
-        let pixmaps = data_dirs.iter().map(|dir| dir.join("pixmaps")).collect();
-        let mut finder = Self {
-            bases,
-            pixmaps,
-            themes: Vec::new(),
-            dirs: HashMap::new(),
-        };
+        let mut themes = Vec::new();
         let mut pending: Vec<String> = theme.into_iter().collect();
         while let Some(name) = pending.pop() {
-            if finder.themes.contains(&name) || name == "hicolor" {
+            if themes.contains(&name) || name == "hicolor" {
                 continue;
             }
-            let (dirs, inherits) = finder.read_theme(&name);
-            finder.themes.push(name.clone());
-            finder.dirs.insert(name, dirs);
+            let inherits = read_theme(&bases, &name).1;
+            themes.push(name);
             // Inherited themes in the order given: pushed in reverse, so
             // the first is popped first.
             pending.extend(inherits.into_iter().rev());
         }
-        let (dirs, _) = finder.read_theme("hicolor");
-        finder.themes.push("hicolor".into());
-        finder.dirs.insert("hicolor".into(), dirs);
-        finder
+        themes.push("hicolor".to_owned());
+
+        let mut places = Vec::new();
+        for theme in &themes {
+            let (dirs, _) = read_theme(&bases, theme);
+            // The base directories that have this theme at all: most have
+            // none, and asking each of them for each directory is the cost.
+            let roots: Vec<PathBuf> = bases
+                .iter()
+                .map(|base| base.join(theme))
+                .filter(|root| root.is_dir())
+                .collect();
+            for dir in &dirs {
+                places.extend(
+                    roots
+                        .iter()
+                        .map(|root| root.join(dir))
+                        .filter(|place| place.is_dir()),
+                );
+            }
+        }
+        places.extend(
+            data_dirs
+                .iter()
+                .map(|dir| dir.join("pixmaps"))
+                .filter(|place| place.is_dir()),
+        );
+        let held = places.iter().map(|_| OnceCell::new()).collect();
+        Self { places, held }
     }
 
     /// As the environment says: the XDG data directories, `$HOME`, and the
@@ -84,56 +104,68 @@ impl IconFinder {
             .strip_suffix(".png")
             .or_else(|| name.strip_suffix(".svg"))
             .unwrap_or(name);
-        for theme in &self.themes {
-            for dir in self.dirs.get(theme).into_iter().flatten() {
-                for base in &self.bases {
-                    if let Some(found) = icon_file(&base.join(theme).join(dir), name) {
-                        return Some(found);
-                    }
-                }
-            }
-        }
-        self.pixmaps.iter().find_map(|dir| icon_file(dir, name))
-    }
-
-    /// A theme's directories, nearest the wanted size first, and the themes
-    /// it inherits from, from the first `index.theme` of it found.
-    fn read_theme(&self, theme: &str) -> (Vec<String>, Vec<String>) {
-        let Some(text) = self
-            .bases
+        let files = [format!("{name}.png"), format!("{name}.svg")];
+        self.places
             .iter()
-            .find_map(|base| std::fs::read_to_string(base.join(theme).join("index.theme")).ok())
-        else {
-            return (Vec::new(), Vec::new());
-        };
-        let sections = ini_sections(&text);
-        let main = sections.get("Icon Theme");
-        let list = |key: &str| -> Vec<String> {
-            main.and_then(|keys| keys.get(key))
-                .map(|value| {
-                    value
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|item| !item.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let inherits = list("Inherits");
-        let mut dirs: Vec<(u32, String)> = list("Directories")
-            .into_iter()
-            .chain(list("ScaledDirectories"))
-            .map(|dir| {
-                let distance = sections
-                    .get(dir.as_str())
-                    .map_or(u32::MAX, |keys| distance(keys, WANTED));
-                (distance, dir)
+            .zip(&self.held)
+            .find_map(|(place, held)| {
+                let held = held.get_or_init(|| icon_files(place));
+                files
+                    .iter()
+                    .find(|file| held.contains(file.as_str()))
+                    .map(|file| place.join(file))
             })
-            .collect();
-        dirs.sort();
-        (dirs.into_iter().map(|(_, dir)| dir).collect(), inherits)
     }
+}
+
+/// A theme's directories, nearest the wanted size first, and the themes it
+/// inherits from, from the first `index.theme` of it found in `bases`.
+fn read_theme(bases: &[PathBuf], theme: &str) -> (Vec<String>, Vec<String>) {
+    let Some(text) = bases
+        .iter()
+        .find_map(|base| std::fs::read_to_string(base.join(theme).join("index.theme")).ok())
+    else {
+        return (Vec::new(), Vec::new());
+    };
+    let sections = ini_sections(&text);
+    let main = sections.get("Icon Theme");
+    let list = |key: &str| -> Vec<String> {
+        main.and_then(|keys| keys.get(key))
+            .map(|value| {
+                value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let inherits = list("Inherits");
+    let mut dirs: Vec<(u32, String)> = list("Directories")
+        .into_iter()
+        .chain(list("ScaledDirectories"))
+        .map(|dir| {
+            let distance = sections
+                .get(dir.as_str())
+                .map_or(u32::MAX, |keys| distance(keys, WANTED));
+            (distance, dir)
+        })
+        .collect();
+    dirs.sort();
+    (dirs.into_iter().map(|(_, dir)| dir).collect(), inherits)
+}
+
+/// The PNG and SVG files in `dir`, by name.
+fn icon_files(dir: &Path) -> HashSet<String> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return HashSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| name.ends_with(".png") || name.ends_with(".svg"))
+        .collect()
 }
 
 /// The icon theme the user's desktop is set to, from KDE's `kdeglobals` or
@@ -178,14 +210,6 @@ fn distance(keys: &HashMap<&str, &str>, wanted: u32) -> u32 {
     } else {
         wanted.saturating_sub(max)
     }
-}
-
-/// `dir/name.png` or `dir/name.svg`, whichever is there.
-fn icon_file(dir: &Path, name: &str) -> Option<PathBuf> {
-    ["png", "svg"]
-        .iter()
-        .map(|ext| dir.join(format!("{name}.{ext}")))
-        .find(|path| path.is_file())
 }
 
 /// An INI file's sections, each its keys and values (the first of a key

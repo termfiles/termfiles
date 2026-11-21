@@ -655,6 +655,10 @@ message is one line of JSON, a list of strings (`["action",
   run in, and does not remember the choice or make it the default. It reads
   the desktop's entries and asks `xdg-mime`, so it works where those are
   (Linux and the BSDs), not on macOS.
+- Open With… takes a moment to open, most of a second where `xdg-mime` has
+  no shortcut for the desktop (niri, say): asking it a file's type and the
+  default for that type each runs its shell script through the desktop's
+  settings.
 - An application's icon is looked for only in the theme KDE (`kdeglobals`)
   or GTK (`settings.ini`) names, those it inherits, `hicolor` and
   `pixmaps`: a theme set some other way is not seen. An icon only in XPM
