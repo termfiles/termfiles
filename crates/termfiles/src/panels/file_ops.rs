@@ -1,9 +1,12 @@
 //! Working on the files a file pane shows: copying or cutting them to paste
-//! in another pane, moving them to the trash or deleting them for good,
-//! renaming one, and making a file or a directory.
+//! in another pane, dropping them on one, moving them to the trash or
+//! deleting them for good, renaming one, and making a file or a directory.
 //!
 //! The files are the selection, or the row under the cursor when nothing
-//! is selected (`FilesPane::targets`). The work is the file pane crate's
+//! is selected (`FilesPane::targets`); a drop carries its own, from a
+//! pane's rows or from outside the window (`termfiles_files::DraggedFiles`).
+//! A drop on a terminal types their paths instead
+//! (`TerminalPanel::type_paths`). The work is the file pane crate's
 //! (`termfiles_files::{transfer, trash, delete_for_good, rename, create}`),
 //! done off the UI thread; what can fail says why in a notice, and the
 //! panes on a directory changed are read again.
@@ -15,9 +18,9 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{ClipboardItem, Context, EntityId, Window};
+use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
-use termfiles_files::{Transfer, create, delete_for_good, rename, transfer, trash};
+use termfiles_files::{FileDrop, Transfer, create, delete_for_good, rename, transfer, trash};
 
 use crate::palette::Palette;
 
@@ -94,22 +97,46 @@ impl Workspace {
             let _ = self.show_notice(Err("nothing to paste".into()), cx);
             return;
         }
-        let mut changed = vec![into.clone()];
+        self.transfer_files(paths, into, how, cx);
         if how == Transfer::Move {
-            changed.extend(
-                paths
-                    .iter()
-                    .filter_map(|path| path.parent().map(Path::to_path_buf)),
-            );
-        }
-        let cut = how == Transfer::Move;
-        self.run_file_op(changed, None, cx, move || {
-            transfer(&paths, &into, how).map(|()| None)
-        });
-        if cut {
             // A cut pastes once: what it moved is no longer where it was.
             self.clipboard = None;
         }
+    }
+
+    /// Move or copy what `drop` carries into its directory: copied with
+    /// Ctrl held at the drop, moved otherwise.
+    pub(super) fn drop_files(
+        &mut self,
+        drop: FileDrop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let how = if window.modifiers().control {
+            Transfer::Copy
+        } else {
+            Transfer::Move
+        };
+        self.transfer_files(drop.paths, drop.into, how, cx);
+    }
+
+    /// Move or copy `paths` into `into`, as a paste or a drop does. The
+    /// directories it changes are `into`, and for a move those the files
+    /// came from.
+    fn transfer_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        into: PathBuf,
+        how: Transfer,
+        cx: &mut Context<Self>,
+    ) {
+        let mut changed = vec![into.clone()];
+        if how == Transfer::Move {
+            changed.extend(parents(&paths));
+        }
+        self.run_file_op(changed, None, cx, move || {
+            transfer(&paths, &into, how).map(|()| None)
+        });
     }
 
     /// Move `paths` to the trash.
@@ -241,7 +268,21 @@ impl Workspace {
         }
     }
 
-    /// Do `op` off the UI thread, then say why if it failed, read the panes
+    /// Reread the file panes showing any of `dirs`. A watched pane would
+    /// see the change itself; this is for one whose directory could not be
+    /// watched, and costs a watched one only a second read.
+    fn reload_listings(&self, dirs: &[PathBuf], cx: &mut App) {
+        for panel in self.all_panels(cx) {
+            if let Panel::Files(files) = panel
+                && dirs.contains(&files.read(cx).cwd(cx))
+            {
+                files.update(cx, |files, cx| files.reload(cx));
+            }
+        }
+    }
+
+    /// Do `op` off the UI thread (a copy can be large, and a move across
+    /// filesystems is one), then say why if it failed, read the panes
     /// on `changed` again, and put the cursor of pane `cursor_in` on what
     /// it made or renamed, if it says.
     fn run_file_op(

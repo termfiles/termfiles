@@ -30,11 +30,11 @@
 //! [`empty`] holding a kept one), [`link`] panes following each other,
 //! [`sends`] panes sending their moves one way, [`attach`] panes closing
 //! with others, [`shares`] keeping the window's proportions when a group
-//! goes, [`wide_drop`] dropping a pane beside a whole stack, [`file_drop`]
-//! files dropped on a file pane, [`file_ops`] copying, trashing, renaming
-//! and making them by key, [`notice`] the message in the window's
-//! corner, [`open_with`] choosing the application a file opens with, and
-//! [`saving`] turning what is on screen back into a layout.
+//! goes, [`wide_drop`] dropping a pane beside a whole stack, [`file_ops`]
+//! working on files (copying, dropping, trashing, renaming, making them),
+//! [`notice`] the message in the window's corner, [`open_with`] choosing
+//! the application a file opens with, and [`saving`] turning what is on
+//! screen back into a layout.
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -48,7 +48,6 @@
 mod attach;
 mod chrome;
 mod empty;
-mod file_drop;
 mod file_ops;
 mod files;
 mod filter;
