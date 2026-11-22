@@ -1,0 +1,69 @@
+//! Text in and out of a terminal: copying its selection, selecting it all,
+//! pasting, and typing the paths of files dropped on it.
+
+use super::*;
+
+impl TerminalPanel {
+    /// Put the selected text on the clipboard. Nothing selected, nothing
+    /// copied: the clipboard keeps what it had.
+    pub(super) fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(text) = self.pane.read(cx).selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Select the scrollback and the screen. Like a selection made with the
+    /// mouse, it also becomes the primary selection.
+    pub(super) fn select_all(
+        &mut self,
+        _: &SelectAll,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pane.update(cx, |terminal, _| terminal.select_all());
+        if let Some(text) = self.pane.read(cx).selected_text() {
+            cx.write_to_primary(ClipboardItem::new_string(text));
+        }
+        cx.notify();
+    }
+
+    /// Files dropped on the terminal: type their paths at the prompt, each
+    /// quoted and followed by a space. Typed as a paste, so nothing runs
+    /// until Enter; and the terminal takes the keyboard, for the rest of the
+    /// command.
+    ///
+    /// Quoted for the program in the foreground, not the shell this pane
+    /// started: bash run from nushell gets bash's quoting, and a program
+    /// that is no shell termfiles knows (vim, ssh) gets POSIX quoting. Only
+    /// when the foreground cannot be read is it the started shell's.
+    pub(in crate::panels) fn type_paths(
+        &mut self,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let pane = self.pane.read(cx);
+        if paths.is_empty() || !pane.is_running() {
+            return;
+        }
+        let program = pane
+            .foreground_program()
+            .map_or_else(|| self.shell.clone(), |p| p.display().to_string());
+        let text = typed_paths(&program, paths);
+        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Paste the clipboard's text into the child; see [`TerminalPane::paste`].
+    pub(super) fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        if text.is_empty() || !self.pane.read(cx).is_running() {
+            return;
+        }
+        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        cx.notify();
+    }
+}

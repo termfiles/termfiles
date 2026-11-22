@@ -54,7 +54,7 @@ impl Workspace {
             .position(|floating| floating.id() == panel)
     }
 
-    pub(super) fn floating_panel_mut(&mut self, panel: EntityId) -> Option<&mut FloatingPanel> {
+    fn floating_panel_mut(&mut self, panel: EntityId) -> Option<&mut FloatingPanel> {
         self.floating
             .iter_mut()
             .find(|floating| floating.id() == panel)

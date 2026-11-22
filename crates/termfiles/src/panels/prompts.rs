@@ -45,7 +45,7 @@ pub(super) enum PickFor {
 
 /// One row of a [`PanelPick`].
 #[derive(Clone, Copy, Debug)]
-pub(super) enum PickRow {
+enum PickRow {
     Panel(EntityId),
     /// Whether its moves reach only the pane focused last.
     LastFocusedOnly,
@@ -123,7 +123,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pick = None;
         if let Some(palette) = self.palette.take() {
             palette.restore_focus(window, cx);

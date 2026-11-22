@@ -63,11 +63,7 @@ impl Workspace {
 
     /// The terminal a shell names itself by: its id, from
     /// `TERMFILES_TERMINAL`.
-    pub(super) fn terminal_named(
-        &self,
-        id: &str,
-        cx: &App,
-    ) -> Result<Entity<TerminalPanel>, String> {
+    fn terminal_named(&self, id: &str, cx: &App) -> Result<Entity<TerminalPanel>, String> {
         id.parse::<u64>()
             .ok()
             .and_then(|id| self.panel_view(EntityId::from(id), cx))

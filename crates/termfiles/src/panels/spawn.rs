@@ -85,11 +85,7 @@ impl Workspace {
 
     /// Start a terminal panel's read loop, and subscribe to it: it is
     /// closed when its child ends, wherever it sits, docked or floating.
-    pub(super) fn wire_terminal(
-        panel: &Entity<TerminalPanel>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn wire_terminal(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut Context<Self>) {
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
         cx.subscribe_in(
             panel,
@@ -153,11 +149,7 @@ impl Workspace {
     /// Close what is attached to `panel` once it has closed, however that
     /// came about: it is heard as the panel's entity going, which every way
     /// of closing ends in.
-    pub(super) fn watch_close<T: 'static>(
-        panel: &Entity<T>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn watch_close<T: 'static>(panel: &Entity<T>, window: &Window, cx: &mut Context<Self>) {
         let id = panel.entity_id();
         cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
             workspace.sends.closed(id);
@@ -170,7 +162,7 @@ impl Workspace {
 
     /// Note when `member` gains the keyboard, which decides where the panes
     /// sending to the last focused send, and send its directory on.
-    pub(super) fn watch_focus(
+    fn watch_focus(
         member: Member,
         focus: &FocusHandle,
         window: &mut Window,
@@ -189,7 +181,7 @@ impl Workspace {
 
 /// Whether `program` names something to run: a path to a file, or a name
 /// found on `$PATH`.
-pub(super) fn runnable(program: &str) -> bool {
+fn runnable(program: &str) -> bool {
     if program.contains('/') {
         return Path::new(program).is_file();
     }
