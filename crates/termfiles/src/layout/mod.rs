@@ -1,0 +1,317 @@
+//! Named layouts: which panes a window starts with, and how they are arranged.
+//!
+//! A layout is a TOML file in `$XDG_CONFIG_HOME/termfiles/layouts/`, chosen
+//! by name at startup (`termfiles --layout <name>`):
+//!
+//! ```toml
+//! version = 1
+//! app-id = "termfiles-terminal"            # default "termfiles"
+//! window = { width = "70%", height = 760 }  # pixels, or a share of the screen
+//!
+//! [root]
+//! split = "horizontal"                      # side by side; "vertical" stacks
+//! children = [
+//!   { size = "30%", tabs = [{ files = { dir = "~/src", link = "src" } }] },
+//!   { tabs = [{ terminal = { dir = "~/src", shell = "/bin/bash", link = "src" } }] },
+//! ]
+//! ```
+//!
+//! A node is either a split (`split` and `children`) or a tab group (`tabs`).
+//! A split's child may have a `size`: pixels, or a percentage of that split.
+//! Children without one share what is left. A pane may have a `link`: the
+//! panes with the same name are linked, following each other's directory.
+//! A pane may have a `name`, `attached-to` names the panes it closes with, and
+//! `sends-to` the panes that follow its moves (`send` says all, or the one
+//! focused last).
+//!
+//! The format is termfiles' own, not the dock's serialized state: it is meant
+//! to be written by hand, and it must keep reading the same when the dock's
+//! internals change. Unlike the config file, a layout is checked strictly —
+//! it was asked for by name, so starting with something else would be a
+//! surprise — and any mistake is an error naming where it is.
+//!
+//! This module is the layout itself, as the rest of termfiles builds from it;
+//! [`read`] turns the TOML into one and checks it, [`files`] finds, lists
+//! and writes layout files, and [`serialize`] writes what is on screen back
+//! into one.
+
+use std::path::PathBuf;
+
+use serde::Deserialize;
+use termfiles_files::{expand_user_path, home_dir};
+
+use crate::keymap::Binding;
+use crate::settings;
+
+/// The one format version this build reads.
+const VERSION: u32 = 1;
+
+/// The layout used when none is named and there is no `default.toml`: a file
+/// pane beside a terminal. Kept in the file format itself, so it goes through
+/// the same reader as a user's and cannot drift from it.
+pub const BUILTIN: &str = r#"
+version = 1
+
+[root]
+split = "horizontal"
+children = [
+  { size = 360, tabs = [{ files = {} }] },
+  { tabs = [{ terminal = {} }] },
+]
+"#;
+
+/// A layout, checked and ready to build.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    /// The window's application id, which desktops group windows and pick
+    /// icons by.
+    pub app_id: String,
+    pub width: Option<Length>,
+    pub height: Option<Length>,
+    /// Open as a Wayland layer-shell surface instead of an ordinary window.
+    pub layer_shell: Option<LayerShell>,
+    pub root: Node,
+    /// Key bindings of this layout's own, laid over the built-in keymap and
+    /// the config file's.
+    pub keymap: Vec<Binding>,
+}
+
+/// A size: pixels, or a percentage of what contains it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Length {
+    Pixels(f32),
+    Percent(f32),
+}
+
+impl Length {
+    /// This length in pixels, as a share of `whole` for a percentage.
+    pub fn resolve(self, whole: f32) -> f32 {
+        match self {
+            Self::Pixels(pixels) => pixels,
+            Self::Percent(percent) => whole * percent / 100.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Axis {
+    /// Children side by side.
+    Horizontal,
+    /// Children stacked.
+    Vertical,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Node {
+    Split {
+        axis: Axis,
+        /// Each child with the size it asked for, if any.
+        children: Vec<(Option<Length>, Node)>,
+    },
+    Tabs(Group),
+}
+
+/// A tab group: its tabs, a name a key binding can find it by, and whether
+/// it stays when its last tab goes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Group {
+    pub tabs: Vec<Tab>,
+    pub name: Option<String>,
+    /// Kept when its last tab closes or moves away, showing that it is empty
+    /// until a tab comes back. A kept group may start with no tabs.
+    pub keep: bool,
+    /// Not shown: it gives up its place to the groups beside it, its panes
+    /// going on as they were, until a key shows it again
+    /// (`workspace::ToggleGroup`). Only a named group can be, for the key to
+    /// find it by.
+    pub hidden: bool,
+    /// Hidden whenever it has no tabs, and shown again when one arrives:
+    /// for a kept group, so a place for a pane takes no room while it is
+    /// empty. Needs `keep` and a `name`, for a key to open a tab in it.
+    pub hide_empty: bool,
+}
+
+#[cfg(test)]
+impl Group {
+    /// A group of `tabs`, unnamed and not kept.
+    pub fn of(tabs: Vec<Tab>) -> Self {
+        Self {
+            tabs,
+            name: None,
+            keep: false,
+            hidden: false,
+            hide_empty: false,
+        }
+    }
+}
+
+/// One pane, as a tab: what it is, and how it goes with other panes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tab {
+    pub pane: Pane,
+    /// The link this pane is in: the panes with the same name follow each
+    /// other's directory. A name is only a label within one layout.
+    pub link: Option<String>,
+    /// A name for `attached_to` and `sends_to` to refer to this pane by.
+    pub name: Option<String>,
+    /// The names of the panes this one closes with: when any of them
+    /// closes, so does this.
+    pub attached_to: Vec<String>,
+    /// The names of the panes this one's moves are sent to: they follow it,
+    /// as `send` says.
+    pub sends_to: Vec<String>,
+    pub send: Send,
+}
+
+/// Which of the panes in its `sends-to` a pane's move reaches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Send {
+    /// Every one of them.
+    #[default]
+    All,
+    /// Only the one of them that had the keyboard last.
+    LastFocused,
+}
+
+/// What a tab shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pane {
+    Files {
+        dir: PathBuf,
+    },
+    Terminal {
+        dir: PathBuf,
+        /// `None` is the configured or default shell.
+        shell: Option<String>,
+    },
+}
+
+/// Tabs on their own, for tests to build layouts with.
+#[cfg(test)]
+impl Tab {
+    /// A file pane in `dir`, on its own.
+    pub fn files(dir: impl Into<PathBuf>) -> Self {
+        Self::alone(Pane::Files { dir: dir.into() })
+    }
+
+    /// A terminal in `dir`, running `shell` or the default, on its own.
+    pub fn terminal(dir: impl Into<PathBuf>, shell: Option<&str>) -> Self {
+        Self::alone(Pane::Terminal {
+            dir: dir.into(),
+            shell: shell.map(str::to_owned),
+        })
+    }
+
+    fn alone(pane: Pane) -> Self {
+        Self {
+            pane,
+            link: None,
+            name: None,
+            attached_to: Vec::new(),
+            sends_to: Vec::new(),
+            send: Send::All,
+        }
+    }
+}
+
+impl Tab {
+    /// The key the pane is written under: `files` or `terminal`.
+    fn kind(&self) -> &'static str {
+        match self.pane {
+            Pane::Files { .. } => "files",
+            Pane::Terminal { .. } => "terminal",
+        }
+    }
+}
+
+// ---- the file, as written ----
+
+/// `[window.layer-shell]`: the window as a Wayland layer-shell surface —
+/// pinned to edges of the screen, on a layer above or below ordinary
+/// windows, as a dock, a drop-down terminal or a wallpaper is.
+///
+/// Kept in this module's own terms rather than gpui's, like the rest of the
+/// format, and turned into gpui's options where the window is opened.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct LayerShell {
+    #[serde(default)]
+    pub layer: ShellLayer,
+    /// The edges it is pinned to. Two opposite edges stretch it across the
+    /// screen; none centers it.
+    #[serde(default)]
+    pub anchor: Vec<Edge>,
+    #[serde(default)]
+    pub keyboard: Keyboard,
+    /// Space between it and the edges, in pixels: top, right, bottom, left.
+    #[serde(default)]
+    pub margin: [f32; 4],
+    /// How much of its edge other windows keep clear of, in pixels; `-1`
+    /// asks to be drawn over anything else's zone. Left out, nothing is
+    /// kept clear.
+    pub exclusive_zone: Option<f32>,
+    /// The name compositor rules match it by; left out, the app id.
+    pub namespace: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShellLayer {
+    Background,
+    Bottom,
+    /// Above ordinary windows.
+    #[default]
+    Top,
+    /// Above everything, fullscreen windows included.
+    Overlay,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+/// When the surface gets the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Keyboard {
+    /// Never.
+    None,
+    /// Always, while it is on top.
+    Exclusive,
+    /// When clicked, like an ordinary window.
+    #[default]
+    OnDemand,
+}
+
+// ---- reading and checking ----
+
+// ---- finding layouts ----
+
+// ---- saving ----
+
+/// Where a running layout came from, which is what saving it keeps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    /// The file "Save Layout" writes over: the one that was read, or for the
+    /// built-in layout `default.toml`, which the same command line reads
+    /// next time. `None` with no config directory to put it in.
+    pub path: Option<PathBuf>,
+    /// The text as it was read. A save keeps all of it but the `[root]`.
+    pub text: String,
+}
+
+mod files;
+mod read;
+mod serialize;
+#[cfg(test)]
+mod tests;
+
+pub use files::{layouts_dir, list, path_for_name, resolve, write};
+pub use serialize::replace_root;

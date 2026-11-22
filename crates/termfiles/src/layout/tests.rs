@@ -1,0 +1,696 @@
+use super::{Axis, BUILTIN, Group, Layout, Length, Node, Pane, Tab, list, resolve};
+use std::path::PathBuf;
+
+fn parse(text: &str) -> Layout {
+    Layout::parse(text).unwrap_or_else(|err| panic!("{err}"))
+}
+
+fn error(text: &str) -> String {
+    Layout::parse(text).expect_err("this layout should be refused")
+}
+
+#[test]
+fn the_builtin_layout_is_a_file_pane_beside_a_terminal() {
+    let layout = parse(BUILTIN);
+    assert_eq!(layout.app_id, "termfiles");
+    let Node::Split { axis, children } = layout.root else {
+        panic!("a split at the root");
+    };
+    assert_eq!(axis, Axis::Horizontal);
+    assert_eq!(children.len(), 2);
+    assert_eq!(children[0].0, Some(Length::Pixels(360.0)));
+    assert!(
+        matches!(&children[0].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Files { .. }, .. }]))
+    );
+    assert!(
+        matches!(&children[1].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Terminal { .. }, .. }]))
+    );
+}
+
+#[test]
+fn every_part_is_read() {
+    let layout = parse(
+        r#"
+        version = 1
+        app-id = "termfiles-terminal"
+        window = { width = "70%", height = 760 }
+
+        [root]
+        split = "vertical"
+        children = [
+          { size = "25%", tabs = [{ files = { dir = "/tmp" } }] },
+          { tabs = [
+              { terminal = { dir = "/srv", shell = "/bin/bash" } },
+              { terminal = {} },
+          ] },
+        ]
+        "#,
+    );
+    assert_eq!(layout.app_id, "termfiles-terminal");
+    assert_eq!(layout.width, Some(Length::Percent(70.0)));
+    assert_eq!(layout.height, Some(Length::Pixels(760.0)));
+    let Node::Split { axis, children } = layout.root else {
+        panic!("a split at the root");
+    };
+    assert_eq!(axis, Axis::Vertical);
+    assert_eq!(children[0].0, Some(Length::Percent(25.0)));
+    assert_eq!(children[1].0, None);
+    assert_eq!(
+        children[1].1,
+        Node::Tabs(Group::of(vec![
+            Tab::terminal(PathBuf::from("/srv"), Some("/bin/bash")),
+            Tab::terminal(termfiles_files::home_dir().unwrap(), None),
+        ]))
+    );
+}
+
+#[test]
+fn a_single_pane_layout_needs_no_split() {
+    let layout = parse("version = 1\n[root]\ntabs = [{ terminal = {} }]");
+    assert!(matches!(layout.root, Node::Tabs(Group { tabs, .. }) if tabs.len() == 1));
+}
+
+/// A group can have a name and be kept, a kept one may start with no
+/// tabs, and either says so again when saved.
+#[test]
+fn a_group_is_named_and_kept() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { name = "side", keep = true, tabs = [] },
+          { name = "main", tabs = [{ terminal = {} }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let groups: Vec<(Option<&str>, bool, usize)> = children
+        .iter()
+        .map(|(_, node)| match node {
+            Node::Tabs(group) => (group.name.as_deref(), group.keep, group.tabs.len()),
+            Node::Split { .. } => panic!("groups"),
+        })
+        .collect();
+    assert_eq!(groups, [(Some("side"), true, 0), (Some("main"), false, 1)]);
+
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+}
+
+#[test]
+fn only_a_kept_group_starts_empty_and_names_are_one_each() {
+    let refused = |root: &str, wanted: &str| {
+        let err = Layout::parse(&format!("version = 1\n[root]\n{root}")).expect_err("refused");
+        assert!(err.contains(wanted), "{err}");
+    };
+    refused(
+        "tabs = []",
+        "only a group with `keep = true` can start with none",
+    );
+    refused(
+        "split = \"horizontal\"\nkeep = true\nchildren = [{ tabs = [{ files = {} }] }]",
+        "`root.keep`: only a tab group can be kept",
+    );
+    refused(
+        "split = \"horizontal\"\nchildren = [{ name = \"a\", tabs = [{ files = {} }] }, { name = \"a\", tabs = [{ files = {} }] }]",
+        "`root.children[1].name`: another group is named \"a\"",
+    );
+    refused(
+        "name = \"\"\ntabs = [{ files = {} }]",
+        "`root.name` is empty",
+    );
+    refused(
+        "hidden = true\ntabs = [{ files = {} }]",
+        "`root.hidden`: a hidden group needs a `name`",
+    );
+    refused(
+        "split = \"horizontal\"\nhidden = true\nchildren = [{ tabs = [{ files = {} }] }]",
+        "`root.hidden`: only a tab group can be hidden",
+    );
+    refused(
+        "name = \"a\"\nhide-empty = true\ntabs = [{ files = {} }]",
+        "`root.hide-empty`: only a kept group (`keep = true`) is ever empty",
+    );
+    refused(
+        "keep = true\nhide-empty = true\ntabs = []",
+        "`root.hide-empty`: the group needs a `name`",
+    );
+    refused(
+        "name = \"my side\"\ntabs = [{ files = {} }]",
+        "`root.name`: \"my side\" has to be letters, digits and `_` only",
+    );
+    refused(
+        "name = \"my-side\"\ntabs = [{ files = {} }]",
+        "`root.name`: \"my-side\" has to be letters, digits and `_` only",
+    );
+}
+
+/// A layout's `[[keymap]]` rows are read as the config file's are, and
+/// as strictly as the rest of the layout.
+#[test]
+fn a_layout_has_keymap_rows() {
+    let layout = parse(
+        r#"
+        version = 1
+        [[keymap]]
+        keys = "ctrl-alt-t"
+        action = "workspace::NewTerminalIn"
+        context = "Workspace"
+        args = { group = "side" }
+
+        [root]
+        name = "side"
+        keep = true
+        tabs = []
+        "#,
+    );
+    assert_eq!(layout.keymap.len(), 1);
+    assert_eq!(layout.keymap[0].action, "workspace::NewTerminalIn");
+    let group = layout.keymap[0]
+        .args
+        .as_ref()
+        .and_then(|args| args.get("group"));
+    assert_eq!(group.and_then(|group| group.as_str()), Some("side"));
+
+    let err = Layout::parse(
+        "version = 1\n[[keymap]]\nkeys = \"a\"\naction = \"x\"\ncontext = \"y\"\nwhen = 1\n[root]\ntabs = [{ files = {} }]",
+    )
+    .expect_err("an unknown key in a row");
+    assert!(err.contains("when"), "{err}");
+}
+
+/// A row can run `actions`, each with its own `args` and `context`, in
+/// place of one `action`; it cannot have both, nor `args` of its own.
+#[test]
+fn a_keymap_row_can_run_steps() {
+    let row = |fields: &str| {
+        format!(
+            "version = 1\n[[keymap]]\nkeys = \"ctrl-alt-t\"\ncontext = \"Workspace\"\n{fields}\n[root]\ntabs = [{{ files = {{}} }}]"
+        )
+    };
+    let layout = parse(&row(r#"actions = [
+          { action = "workspace::NewTerminalIn", args = { group = "side" } },
+          { action = "workspace::ToggleGroup", args = { group = "side" }, context = "Workspace && side.hidden" },
+        ]"#));
+    let steps = &layout.keymap[0].steps;
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[0].action, "workspace::NewTerminalIn");
+    assert_eq!(steps[0].context, None);
+    assert_eq!(
+        steps[1].context.as_deref(),
+        Some("Workspace && side.hidden")
+    );
+
+    let refused = |fields: &str, wanted: &str| {
+        let err = Layout::parse(&row(fields)).expect_err("refused");
+        assert!(err.contains(wanted), "{err}");
+    };
+    refused(
+        "action = \"workspace::NewTerminal\"\nactions = [{ action = \"workspace::NewFiles\" }]",
+        "`keymap[0]` has both `action` and `actions`",
+    );
+    refused("actions = []", "`keymap[0].actions` is empty");
+    refused(
+        "actions = [{ action = \"workspace::NewFiles\" }]\nargs = { group = \"a\" }",
+        "`keymap[0].args`: a row of `actions` gives each its own `args`",
+    );
+    refused("", "`keymap[0]` runs nothing");
+}
+
+#[test]
+fn a_percentage_is_a_share_of_its_whole() {
+    assert_eq!(Length::Percent(25.0).resolve(800.0), 200.0);
+    assert_eq!(Length::Pixels(120.0).resolve(800.0), 120.0);
+}
+
+/// Each mistake is refused, and the message says where it is.
+#[test]
+fn mistakes_are_refused_with_where_they_are() {
+    let cases = [
+        (
+            "version = 2\n[root]\ntabs = [{ terminal = {} }]",
+            "version 2",
+        ),
+        (
+            "version = 1\n[root]\ntabs = [{ terminal = {} }]\ncolour = 1",
+            "colour",
+        ),
+        ("version = 1\n[root]\ntabs = []", "root.tabs"),
+        (
+            "version = 1\n[root]\nsize = 10\ntabs = [{ terminal = {} }]",
+            "root.size",
+        ),
+        ("version = 1\n[root]\ntabs = [{}]", "root.tabs[0]"),
+        (
+            "version = 1\n[root]\ntabs = [{ files = {}, terminal = {} }]",
+            "root.tabs[0]",
+        ),
+        (
+            "version = 1\n[root]\ntabs = [{ files = { path = \"/\" } }]",
+            "path",
+        ),
+        (
+            "version = 1\n[root]\nsplit = \"horizontal\"\ntabs = [{ terminal = {} }]",
+            "both",
+        ),
+        (
+            "version = 1\n[root]\nsplit = \"horizontal\"",
+            "no `children`",
+        ),
+        (
+            "version = 1\n[root]\nsplit = \"sideways\"\nchildren = []",
+            "sideways",
+        ),
+        (
+            "version = 1\n[root]\nsplit = \"horizontal\"\nchildren = [{ size = \"60%\", tabs = [{ terminal = {} }] }, { size = \"50%\", tabs = [{ files = {} }] }]",
+            "110%",
+        ),
+        (
+            "version = 1\n[root]\nsplit = \"horizontal\"\nchildren = [{ size = \"wide\", tabs = [{ terminal = {} }] }]",
+            "root.children[0].size",
+        ),
+        (
+            "version = 1\nwindow = { width = -5 }\n[root]\ntabs = [{ terminal = {} }]",
+            "window.width",
+        ),
+        (
+            "version = 1\napp-id = \"\"\n[root]\ntabs = [{ terminal = {} }]",
+            "app-id",
+        ),
+    ];
+    for (text, needle) in cases {
+        let message = error(text);
+        assert!(
+            message.contains(needle),
+            "for {text:?}, expected the error to mention {needle:?}, got: {message}"
+        );
+    }
+}
+
+fn scratch_dir(name: &str) -> crate::scratch::TempDir {
+    crate::scratch::TempDir::new(&format!("layout-test-{name}"))
+}
+
+#[test]
+fn a_named_layout_is_read_from_the_directory() {
+    let dir = scratch_dir("named");
+    std::fs::write(
+        dir.join("terminal.toml"),
+        "version = 1\napp-id = \"tt\"\n[root]\ntabs = [{ terminal = {} }]",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve(Some("terminal"), Some(&dir)).unwrap().0.app_id,
+        "tt"
+    );
+    assert_eq!(list(&dir).unwrap(), vec!["terminal".to_string()]);
+}
+
+#[test]
+fn a_missing_or_unusable_name_is_an_error() {
+    let dir = scratch_dir("missing");
+    assert!(
+        resolve(Some("nope"), Some(&dir))
+            .unwrap_err()
+            .contains("no layout named")
+    );
+    assert!(
+        resolve(Some(".hidden"), Some(&dir))
+            .unwrap_err()
+            .contains("not a layout name")
+    );
+}
+
+/// Anything with a `/` in it is a path to a layout file, wherever it is,
+/// rather than a name looked up in the layouts directory.
+#[test]
+fn a_path_is_read_as_a_layout_file() {
+    let dir = scratch_dir("path");
+    let elsewhere = scratch_dir("path-elsewhere");
+    std::fs::write(
+        elsewhere.join("mine.toml"),
+        "version = 1\napp-id = \"from-path\"\n[root]\ntabs = [{ files = {} }]",
+    )
+    .unwrap();
+    let path = elsewhere.join("mine.toml");
+    assert_eq!(
+        resolve(Some(path.to_str().unwrap()), Some(&dir))
+            .unwrap()
+            .0
+            .app_id,
+        "from-path"
+    );
+    let missing = elsewhere.join("nope.toml");
+    assert!(
+        resolve(Some(missing.to_str().unwrap()), Some(&dir))
+            .unwrap_err()
+            .contains("no layout file at")
+    );
+}
+
+#[test]
+fn with_no_name_default_toml_wins_over_the_builtin() {
+    let dir = scratch_dir("default");
+    assert_eq!(
+        resolve(None, Some(&dir)).unwrap().0,
+        Layout::parse(BUILTIN).unwrap(),
+        "no default.toml: the built-in layout"
+    );
+    std::fs::write(
+        dir.join("default.toml"),
+        "version = 1\napp-id = \"mine\"\n[root]\ntabs = [{ files = {} }]",
+    )
+    .unwrap();
+    assert_eq!(resolve(None, Some(&dir)).unwrap().0.app_id, "mine");
+    std::fs::write(dir.join("default.toml"), "version = 1\n[root]\ntabs = []").unwrap();
+    assert!(
+        resolve(None, Some(&dir)).is_err(),
+        "a broken default.toml is an error, not a silent fallback"
+    );
+}
+
+// ---- [window.layer-shell] ----
+
+const TERMINAL_ROOT: &str = "[root]\ntabs = [{ terminal = {} }]\n";
+
+#[test]
+fn a_layer_shell_window_is_read() {
+    use super::{Edge, Keyboard, LayerShell, ShellLayer};
+
+    let layout = parse(&format!(
+        r#"
+        version = 1
+        [window]
+        height = "40%"
+        [window.layer-shell]
+        layer = "overlay"
+        anchor = ["top", "left", "right"]
+        keyboard = "exclusive"
+        margin = [8, 0, 0, 0]
+        exclusive-zone = 32
+        namespace = "dropdown"
+        {TERMINAL_ROOT}"#
+    ));
+    assert_eq!(layout.height, Some(Length::Percent(40.0)));
+    assert_eq!(
+        layout.layer_shell,
+        Some(LayerShell {
+            layer: ShellLayer::Overlay,
+            anchor: vec![Edge::Top, Edge::Left, Edge::Right],
+            keyboard: Keyboard::Exclusive,
+            margin: [8.0, 0.0, 0.0, 0.0],
+            exclusive_zone: Some(32.0),
+            namespace: Some("dropdown".into()),
+        })
+    );
+}
+
+/// An empty `[window.layer-shell]` is a layer surface with every default.
+#[test]
+fn layer_shell_fields_have_defaults() {
+    use super::{Keyboard, LayerShell, ShellLayer};
+
+    let layout = parse(&format!(
+        "version = 1\n[window.layer-shell]\n{TERMINAL_ROOT}"
+    ));
+    assert_eq!(
+        layout.layer_shell,
+        Some(LayerShell {
+            layer: ShellLayer::Top,
+            anchor: Vec::new(),
+            keyboard: Keyboard::OnDemand,
+            margin: [0.0; 4],
+            exclusive_zone: None,
+            namespace: None,
+        })
+    );
+    assert_eq!(
+        parse(BUILTIN).layer_shell,
+        None,
+        "an ordinary window by default"
+    );
+}
+
+#[test]
+fn layer_shell_mistakes_are_refused() {
+    let cases = [
+        ("layer = \"middle\"", "middle"),
+        ("anchor = [\"top\", \"top\"]", "twice"),
+        ("anchor = [\"up\"]", "up"),
+        ("keyboard = \"sometimes\"", "sometimes"),
+        ("margin = [1, 2, 3]", "margin"),
+        ("exclusive-zone = -2", "exclusive-zone"),
+        ("namespace = \" \"", "namespace"),
+        ("anchors = [\"top\"]", "anchors"),
+    ];
+    for (line, needle) in cases {
+        let text = format!("version = 1\n[window.layer-shell]\n{line}\n{TERMINAL_ROOT}");
+        let message = error(&text);
+        assert!(
+            message.contains(needle),
+            "for {line:?}, expected the error to mention {needle:?}, got: {message}"
+        );
+    }
+}
+
+// ---- saving ----
+
+use super::{path_for_name, replace_root, write};
+
+fn nested_root() -> Node {
+    let home = termfiles_files::home_dir().unwrap();
+    Node::Split {
+        axis: Axis::Horizontal,
+        children: vec![
+            (
+                Some(Length::Percent(30.5)),
+                Node::Tabs(Group::of(vec![Tab::files(home.clone())])),
+            ),
+            (
+                None,
+                Node::Split {
+                    axis: Axis::Vertical,
+                    children: vec![
+                        (
+                            Some(Length::Pixels(240.0)),
+                            Node::Tabs(Group::of(vec![
+                                Tab::terminal(home.join("src"), Some("/bin/bash")),
+                                Tab::terminal(PathBuf::from("/tmp/a \"quoted\" dir"), None),
+                            ])),
+                        ),
+                        (None, Node::Tabs(Group::of(vec![Tab::files("/")]))),
+                    ],
+                },
+            ),
+        ],
+    }
+}
+
+/// What is saved reads back as the same arrangement.
+#[test]
+fn a_saved_root_reads_back_the_same() {
+    let text = replace_root(BUILTIN, &nested_root()).unwrap();
+    assert_eq!(parse(&text).root, nested_root(), "saved as:\n{text}");
+    assert!(
+        text.contains("dir = \"~/src\""),
+        "a directory under home is spelled with `~`:\n{text}"
+    );
+    let single = Node::Tabs(Group::of(vec![Tab::files("/")]));
+    assert_eq!(parse(&replace_root(BUILTIN, &single).unwrap()).root, single);
+
+    let linked = Node::Tabs(Group::of(vec![
+        Tab {
+            link: Some("1".into()),
+            ..Tab::files("/")
+        },
+        Tab {
+            link: Some("1".into()),
+            ..Tab::terminal("/", None)
+        },
+    ]));
+    let text = replace_root(BUILTIN, &linked).unwrap();
+    assert_eq!(parse(&text).root, linked, "saved as:\n{text}");
+}
+
+/// A link name is read on either kind of pane, and has to be on two or
+/// more; the error says where the lone one is.
+#[test]
+fn a_link_joins_two_panes_or_more() {
+    let layout = |a: &str, b: &str| {
+        format!(
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              {{ tabs = [{{ files = {{ {a} }} }}] }},
+              {{ tabs = [{{ terminal = {{ {b} }} }}] }},
+            ]
+            "#
+        )
+    };
+    let Node::Split { children, .. } = Layout::parse(&layout(r#"link = "x""#, r#"link = "x""#))
+        .unwrap()
+        .root
+    else {
+        panic!("a split");
+    };
+    let links: Vec<_> = children
+        .iter()
+        .map(|(_, node)| match node {
+            Node::Tabs(Group { tabs, .. }) => tabs[0].link.clone(),
+            Node::Split { .. } => None,
+        })
+        .collect();
+    assert_eq!(links, [Some("x".to_string()), Some("x".to_string())]);
+
+    let err = Layout::parse(&layout(r#"link = "x""#, r#"link = "y""#)).unwrap_err();
+    assert!(
+        err.contains("`root.children[0].tabs[0].files.link`") && err.contains("\"x\""),
+        "{err}"
+    );
+    let err = Layout::parse(&layout(r#"link = " ""#, "")).unwrap_err();
+    assert!(
+        err.contains("`root.children[0].tabs[0].files.link` is empty"),
+        "{err}"
+    );
+}
+
+/// `attached-to` and `sends-to` name a pane by its `name`: one that is
+/// there, not the pane itself, and no two panes share a name. A file pane
+/// has no shell, and `send` needs a `sends-to`.
+#[test]
+fn attachments_and_sends_name_other_panes() {
+    let layout = |a: &str, b: &str| {
+        format!(
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              {{ tabs = [{{ files = {{ {a} }} }}] }},
+              {{ tabs = [{{ terminal = {{ {b} }} }}] }},
+            ]
+            "#
+        )
+    };
+    let read = Layout::parse(&layout(r#"attached-to = ["t"]"#, r#"name = "t""#)).unwrap();
+    let Node::Split { children, .. } = read.root else {
+        panic!("a split");
+    };
+    let tabs: Vec<_> = children
+        .iter()
+        .filter_map(|(_, node)| match node {
+            Node::Tabs(Group { tabs, .. }) => {
+                Some((tabs[0].name.clone(), tabs[0].attached_to.clone()))
+            }
+            Node::Split { .. } => None,
+        })
+        .collect();
+    assert_eq!(
+        tabs,
+        [
+            (None, vec!["t".to_string()]),
+            (Some("t".to_string()), vec![])
+        ]
+    );
+
+    let refused = |a: &str, b: &str, wanted: &str| {
+        let err = Layout::parse(&layout(a, b)).expect_err("refused");
+        assert!(err.contains(wanted), "{err}");
+    };
+    refused(
+        r#"attached-to = ["x"]"#,
+        r#"name = "t""#,
+        "`root.children[0].tabs[0].files.attached-to[0]`: no pane is named \"x\"",
+    );
+    refused(
+        r#"name = "t""#,
+        r#"name = "t""#,
+        "`root.children[1].tabs[0].terminal.name`: another pane is named \"t\"",
+    );
+    refused(r#"name = "f", attached-to = ["f"]"#, "", "is this pane");
+    refused(
+        r#"attached-to = [""]"#,
+        "",
+        "`root.children[0].tabs[0].files.attached-to[0]` is empty",
+    );
+    refused(r#"shell = "/bin/sh""#, "", "a file pane runs no shell");
+    refused(
+        r#"sends-to = ["x"]"#,
+        r#"name = "t""#,
+        "`root.children[0].tabs[0].files.sends-to[0]`: no pane is named \"x\"",
+    );
+    refused(
+        r#"send = "last-focused""#,
+        "",
+        "`root.children[0].tabs[0].files.send` says which panes a move reaches",
+    );
+    refused(r#"send = "some""#, "", "unknown variant");
+
+    let root = Node::Tabs(Group::of(vec![
+        Tab {
+            attached_to: vec!["1".into()],
+            ..Tab::files("/")
+        },
+        Tab {
+            name: Some("1".into()),
+            ..Tab::terminal("/", None)
+        },
+    ]));
+    let text = super::replace_root(BUILTIN, &root).unwrap();
+    assert_eq!(parse(&text).root, root, "saved as:\n{text}");
+}
+
+/// Only `[root]` is rewritten: the rest of the file, comments included,
+/// stays as the user wrote it.
+#[test]
+fn saving_keeps_the_rest_of_the_file() {
+    let base = "# my dropdown\nversion = 1\napp-id = \"drop\" # its own app\n\n[root]\n# old arrangement\ntabs = [{ files = {} }]\n\n[window.layer-shell]\nlayer = \"overlay\"\n";
+    let text = replace_root(base, &nested_root()).unwrap();
+    let layout = parse(&text);
+    assert_eq!(layout.app_id, "drop");
+    assert!(layout.layer_shell.is_some());
+    assert_eq!(layout.root, nested_root());
+    assert!(text.starts_with("# my dropdown\n"), "saved as:\n{text}");
+    assert!(text.contains("# its own app"), "saved as:\n{text}");
+    assert!(!text.contains("old arrangement"), "saved as:\n{text}");
+}
+
+#[test]
+fn a_layout_is_saved_by_name_and_replaced_whole() {
+    let dir = scratch_dir("save");
+    assert!(path_for_name(&dir, "../escape").is_err());
+    let path = path_for_name(&dir.join("layouts"), "mine").unwrap();
+    write(&path, "version = 1\n[root]\ntabs = [{ files = {} }]\n").unwrap();
+    write(
+        &path,
+        "version = 1\napp-id = \"second\"\n[root]\ntabs = [{ files = {} }]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve(Some("mine"), Some(&dir.join("layouts")))
+            .unwrap()
+            .0
+            .app_id,
+        "second"
+    );
+    assert_eq!(
+        list(&dir.join("layouts")).unwrap(),
+        vec!["mine".to_string()]
+    );
+}
+
+/// With nothing named and no `default.toml`, saving goes to
+/// `default.toml`: the file the same command line reads next time.
+#[test]
+fn the_builtin_layout_saves_to_default_toml() {
+    let dir = scratch_dir("builtin-source");
+    let (_, source) = resolve(None, Some(&dir)).unwrap();
+    assert_eq!(source.path, Some(dir.join("default.toml")));
+    assert_eq!(parse(&source.text), parse(BUILTIN));
+}

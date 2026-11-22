@@ -1,0 +1,164 @@
+//! A layout back to text: the `[root]` of what is on screen, written into
+//! the file it came from in place of the old one.
+
+use std::path::Path;
+
+use super::*;
+
+/// `base` with its `[root]` replaced by `root`, and everything else — the
+/// version, `app-id`, `[window]`, comments — left as it was written.
+///
+/// The result is read back before it is handed out, so a save can never
+/// write a file that would refuse to start.
+pub fn replace_root(base: &str, root: &Node) -> Result<String, String> {
+    let mut doc: toml_edit::DocumentMut = base
+        .parse()
+        .map_err(|err: toml_edit::TomlError| err.to_string())?;
+    doc.remove("root");
+    let mut text = doc.to_string();
+    let trimmed = text.trim_end().len();
+    text.truncate(trimmed);
+    if !text.is_empty() {
+        text.push_str("\n\n");
+    }
+    text.push_str("[root]\n");
+    text.push_str(&root_fields(root));
+    Layout::parse(&text)?;
+    Ok(text)
+}
+
+/// The root's own keys, one per line, as `[root]` holds them.
+fn root_fields(root: &Node) -> String {
+    match root {
+        Node::Tabs(group) => group_fields(group)
+            .into_iter()
+            .map(|field| format!("{field}\n"))
+            .collect(),
+        Node::Split { axis, children } => {
+            format!(
+                "split = {}\nchildren = {}\n",
+                axis_value(*axis),
+                children_value(children, "")
+            )
+        }
+    }
+}
+
+/// A split's children, one per line, nested splits indented under them.
+fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
+    let inner = format!("{indent}  ");
+    let mut text = String::from("[\n");
+    for (size, node) in children {
+        let mut fields = Vec::new();
+        if let Some(size) = size {
+            fields.push(format!("size = {}", length_value(*size)));
+        }
+        match node {
+            Node::Tabs(group) => fields.extend(group_fields(group)),
+            Node::Split { axis, children } => {
+                fields.push(format!("split = {}", axis_value(*axis)));
+                fields.push(format!("children = {}", children_value(children, &inner)));
+            }
+        }
+        text.push_str(&format!("{inner}{{ {} }},\n", fields.join(", ")));
+    }
+    text.push_str(indent);
+    text.push(']');
+    text
+}
+
+/// A tab group's keys: its name and whether it is kept, when it says so,
+/// then its tabs.
+fn group_fields(group: &Group) -> Vec<String> {
+    let mut fields = Vec::new();
+    if let Some(name) = &group.name {
+        fields.push(format!("name = {}", string_value(name)));
+    }
+    if group.keep {
+        fields.push("keep = true".to_string());
+    }
+    if group.hidden {
+        fields.push("hidden = true".to_string());
+    }
+    if group.hide_empty {
+        fields.push("hide-empty = true".to_string());
+    }
+    fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
+    fields
+}
+
+fn tabs_value(tabs: &[Tab]) -> String {
+    let tabs: Vec<String> = tabs
+        .iter()
+        .map(|tab| {
+            let (dir, shell) = match &tab.pane {
+                Pane::Files { dir } => (dir, None),
+                Pane::Terminal { dir, shell } => (dir, shell.as_deref()),
+            };
+            let mut fields = vec![format!("dir = {}", dir_value(dir))];
+            if let Some(shell) = shell {
+                fields.push(format!("shell = {}", string_value(shell)));
+            }
+            if let Some(link) = &tab.link {
+                fields.push(format!("link = {}", string_value(link)));
+            }
+            if let Some(name) = &tab.name {
+                fields.push(format!("name = {}", string_value(name)));
+            }
+            for (key, names) in [
+                ("attached-to", &tab.attached_to),
+                ("sends-to", &tab.sends_to),
+            ] {
+                if !names.is_empty() {
+                    let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
+                    fields.push(format!("{key} = [{}]", names.join(", ")));
+                }
+            }
+            if tab.send == Send::LastFocused && !tab.sends_to.is_empty() {
+                fields.push("send = \"last-focused\"".to_string());
+            }
+            format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
+        })
+        .collect();
+    format!("[{}]", tabs.join(", "))
+}
+
+fn axis_value(axis: Axis) -> &'static str {
+    match axis {
+        Axis::Horizontal => "\"horizontal\"",
+        Axis::Vertical => "\"vertical\"",
+    }
+}
+
+fn length_value(length: Length) -> String {
+    match length {
+        Length::Pixels(pixels) => format_number(pixels),
+        Length::Percent(percent) => format!("\"{}%\"", format_number(percent)),
+    }
+}
+
+/// A number with no more than one decimal, and none when it is whole.
+fn format_number(value: f32) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    if rounded.fract() == 0.0 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{rounded:.1}")
+    }
+}
+
+/// A directory as a layout spells it: under the home directory with `~`, so
+/// the file still works for another user or a moved home.
+fn dir_value(dir: &Path) -> String {
+    let spelled = match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned))
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
+    };
+    string_value(&spelled)
+}
+
+fn string_value(text: &str) -> String {
+    toml_edit::Value::from(text).to_string().trim().to_string()
+}
