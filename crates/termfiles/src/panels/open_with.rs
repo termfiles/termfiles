@@ -16,7 +16,8 @@ use crate::opener::launch;
 use crate::palette::Palette;
 
 use super::panel::Panel;
-use super::workspace::{Pick, Workspace};
+use super::prompts::Pick;
+use super::workspace::Workspace;
 
 /// The applications the palette is offering for a file, in its order.
 pub(super) struct AppPick {

@@ -9,13 +9,12 @@ use super::chrome::{
     floating_title_suffix,
 };
 use super::files::FilesPanel;
+use super::floating::FloatingPanel;
 use super::saving::Saving;
 use super::shares::Shares;
 use super::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
 use super::wide_drop::DropZones;
-use super::workspace::{
-    DropLanding, FloatingPanel, Workspace, active_panel_of, insert_panel, tab_groups,
-};
+use super::workspace::{DropLanding, Workspace, active_panel_of, insert_panel, tab_groups};
 use crate::actions::terminal::{Copy, SelectAll};
 use crate::actions::workspace::{ClosePanel, FloatPanel};
 use crate::settings::Theme;

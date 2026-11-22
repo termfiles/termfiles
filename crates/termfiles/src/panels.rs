@@ -22,19 +22,26 @@
 //! not track which panels exist: the dock owns the docked ones, and the
 //! workspace only the floating.
 //!
-//! The code is split by what it is about: [`terminal`] and [`files`] are the
-//! two panels (with [`filter`] a file pane's name filter), [`chrome`] the
-//! dock's look and the panels' title-bar controls, [`workspace`] the window
-//! holding them, [`panel`] any panel of the window
-//! as one type, [`groups`] the tab groups a layout names or keeps (with
-//! [`empty`] holding a kept one), [`link`] panes following each other,
-//! [`sends`] panes sending their moves one way, [`attach`] panes closing
-//! with others, [`shares`] keeping the window's proportions when a group
-//! goes, [`wide_drop`] dropping a pane beside a whole stack, [`file_ops`]
-//! working on files (copying, dropping, trashing, renaming, making them),
-//! [`notice`] the message in the window's corner, [`open_with`] choosing
-//! the application a file opens with, and [`saving`] turning what is on
-//! screen back into a layout.
+//! The code is split by what it is about:
+//!
+//! - the two panels, [`terminal`] and [`files`] (with [`filter`] a file
+//!   pane's name filter), and [`panel`] any panel of the window as one type;
+//! - [`workspace`] the window holding them, with [`spawn`] building them,
+//!   [`floating`] the ones floating over the dock, [`prompts`] what it asks
+//!   through the palette, [`notice`] the message in its corner, and
+//!   [`messages`] its answers to `termfiles msg`;
+//! - [`chrome`] the dock's look and the panels' title-bar controls,
+//!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
+//!   holding a kept one), [`shares`] keeping the window's proportions (and
+//!   who takes the keyboard) when a group goes, and [`wide_drop`] dropping a
+//!   pane beside a whole stack;
+//! - how panes go together: [`link`] following each other, [`sends`] sending
+//!   their moves one way, [`attach`] closing with others;
+//! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
+//!   making them), and [`open_with`] choosing the application a file opens
+//!   with;
+//! - [`saving`] turning what is on screen back into a layout.
+//!
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
@@ -51,14 +58,18 @@ mod empty;
 mod file_ops;
 mod files;
 mod filter;
+mod floating;
 mod groups;
 mod link;
+mod messages;
 mod notice;
 mod open_with;
 mod panel;
+mod prompts;
 mod saving;
 mod sends;
 mod shares;
+mod spawn;
 mod terminal;
 mod wide_drop;
 mod workspace;

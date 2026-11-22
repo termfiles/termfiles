@@ -1,0 +1,206 @@
+//! What the workspace asks through the palette: the commands, a name to
+//! save the layout under, and a choice from a list (the panes to attach to
+//! or send to, an application to open a file with, a name for a file, and
+//! whether to go ahead). The palette itself is [`crate::palette`]; this is
+//! what opens it, and what is done with the row chosen.
+
+use gpui::prelude::*;
+use gpui::{App, Context, EntityId, IntoElement, MouseButton, MouseDownEvent, Window, div, px};
+
+use crate::palette::{Chosen, Palette};
+use crate::settings::Settings;
+
+use super::file_ops::{ConfirmFor, NameFor};
+use super::open_with::AppPick;
+use super::workspace::Workspace;
+
+/// What the palette is choosing, when it is asking to pick one of a list.
+pub(super) enum Pick {
+    /// Panes for a pane to attach to or send to.
+    Panels(PanelPick),
+    /// The application to open a file with. See [`super::open_with`].
+    App(AppPick),
+    /// A name for a file. See [`super::file_ops`].
+    Name(NameFor),
+    /// Whether to go ahead. See [`super::file_ops`].
+    Confirm(ConfirmFor),
+}
+
+/// What the palette is choosing for a pane: the pane, what for, and what
+/// each row it lists stands for, in its order.
+pub(super) struct PanelPick {
+    purpose: PickFor,
+    panel: EntityId,
+    rows: Vec<PickRow>,
+}
+
+/// What a [`PanelPick`] is choosing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PickFor {
+    /// The panes it closes with ([`super::attach`]).
+    Attach,
+    /// The panes its moves are sent to ([`super::sends`]).
+    Send,
+}
+
+/// One row of a [`PanelPick`].
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PickRow {
+    Panel(EntityId),
+    /// Whether its moves reach only the pane focused last.
+    LastFocusedOnly,
+}
+
+impl Workspace {
+    /// Offer the other panes for `pane` to attach to, or to send its moves
+    /// to, each marked when it is already; choosing one adds or removes it.
+    /// Sending has one more row first, choosing between all the panes it
+    /// sends to and the one of them focused last.
+    pub(super) fn ask_panel_pick(
+        &mut self,
+        purpose: PickFor,
+        panel: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mark = |on: bool| if on { "✓" } else { "  " };
+        let mut rows = Vec::new();
+        let mut choices = Vec::new();
+        if purpose == PickFor::Send {
+            rows.push(PickRow::LastFocusedOnly);
+            choices.push(format!(
+                "{} Only to the one of them focused last",
+                mark(self.sends.is_last_focused_only(panel))
+            ));
+        }
+        for each in self.all_panels(cx) {
+            let other = each.id();
+            if other == panel {
+                continue;
+            }
+            let on = match purpose {
+                PickFor::Attach => self.attachments.is_attached(panel, other),
+                PickFor::Send => self.sends.sends_to(panel, other),
+            };
+            rows.push(PickRow::Panel(other));
+            choices.push(format!("{} {}", mark(on), each.description(cx)));
+        }
+        let prompt = match purpose {
+            PickFor::Attach => "Close with which pane?",
+            PickFor::Send => "Send moves to which pane?",
+        };
+        self.palette = Some(Palette::pick(prompt, choices, window, cx));
+        self.pick = Some(Pick::Panels(PanelPick {
+            purpose,
+            panel,
+            rows,
+        }));
+        cx.notify();
+    }
+
+    /// Act on a row of [`Self::ask_panel_pick`]'s.
+    pub(super) fn picked(&mut self, pick: PanelPick, ix: usize) {
+        let panel = pick.panel;
+        match (pick.purpose, pick.rows.get(ix)) {
+            (PickFor::Attach, Some(PickRow::Panel(to))) => self.attachments.toggle(panel, *to),
+            (PickFor::Send, Some(PickRow::Panel(to))) => self.sends.toggle(panel, *to),
+            (_, Some(PickRow::LastFocusedOnly)) => {
+                let only = self.sends.is_last_focused_only(panel);
+                self.sends.set_last_focused_only(panel, !only);
+            }
+            (_, None) => {}
+        }
+    }
+
+    /// Open the command palette over whatever has the keyboard; the same key
+    /// again closes it.
+    pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.is_some() {
+            self.close_palette(window, cx);
+        } else {
+            self.palette = Some(Palette::open(window, cx));
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pick = None;
+        if let Some(palette) = self.palette.take() {
+            palette.restore_focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let pick = self.pick.take();
+        let Some(palette) = self.palette.take() else {
+            return;
+        };
+        match palette.confirm(row, window, cx) {
+            Some(Chosen::LayoutName(name)) => {
+                let _ = self.save_layout_as(&name, cx);
+            }
+            Some(Chosen::Picked(ix)) => match pick {
+                Some(Pick::Panels(pick)) => self.picked(pick, ix),
+                Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
+                Some(Pick::Confirm(what)) => self.confirmed(what, ix, cx),
+                Some(Pick::Name(_)) => {}
+                None => {}
+            },
+            Some(Chosen::Text(text)) => {
+                if let Some(Pick::Name(what)) = pick {
+                    self.named(what, text, cx);
+                }
+            }
+            Some(Chosen::Ran) | None => {}
+        }
+        cx.notify();
+    }
+
+    /// The open palette, over everything else, and a backdrop whose click
+    /// closes it.
+    pub(super) fn render_palette(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let palette = self.palette.as_ref()?;
+        let this = cx.entity().downgrade();
+        let confirm = {
+            let this = this.clone();
+            move |row, window: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |workspace, cx| workspace.run_palette(row, window, cx));
+            }
+        };
+        let cancel = move |window: &mut Window, cx: &mut App| {
+            let _ = this.update(cx, |workspace, cx| workspace.close_palette(window, cx));
+        };
+        let palette = palette.render(&Settings::get(cx).theme, confirm, cancel, cx);
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt(px(64.0))
+                // Over the panes: nothing behind it is hovered, clicked or
+                // scrolled while the palette is open, a wheel over it included.
+                .occlude()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|workspace, _: &MouseDownEvent, window, cx| {
+                        workspace.close_palette(window, cx);
+                    }),
+                )
+                // A click inside the palette is the palette's, not the
+                // backdrop's.
+                .child(
+                    div()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(palette),
+                ),
+        )
+    }
+}

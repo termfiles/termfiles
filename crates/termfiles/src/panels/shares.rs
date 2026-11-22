@@ -218,3 +218,73 @@ fn groups_in(node: &PaneNode) -> Vec<NodeId> {
     });
     groups
 }
+
+/// The tab group that takes the place of `group` when it goes, as
+/// [`Shares`] gives it the space: in the split `group` is in, the child
+/// just before it (just after, for a first child), and in that child the
+/// group nearest the one going: its last, or its first. A group `usable`
+/// turns down (hidden, or showing only a kept group's stand-in) is passed
+/// over, for the next nearest in that child, then the split around, and on
+/// up.
+pub(super) fn heir_of(
+    root: &PaneNode,
+    group: NodeId,
+    usable: &dyn Fn(NodeId) -> bool,
+) -> Option<NodeId> {
+    /// The splits from `node` down to `target`, each with the child taken.
+    fn path<'a>(node: &'a PaneNode, target: NodeId, out: &mut Vec<(&'a PaneNode, usize)>) -> bool {
+        if node.id() == target {
+            return true;
+        }
+        let PaneRef::Split { children, .. } = node.kind() else {
+            return false;
+        };
+        for (ix, child) in children.iter().enumerate() {
+            out.push((node, ix));
+            if path(child, target, out) {
+                return true;
+            }
+            out.pop();
+        }
+        false
+    }
+
+    fn groups(node: &PaneNode) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        node.walk(&mut |node| {
+            if matches!(node.kind(), PaneRef::Tabs { .. }) {
+                found.push(node.id());
+            }
+        });
+        found
+    }
+
+    let mut splits = Vec::new();
+    if !path(root, group, &mut splits) {
+        return None;
+    }
+    for (split, ix) in splits.into_iter().rev() {
+        let PaneRef::Split { children, .. } = split.kind() else {
+            continue;
+        };
+        // The one that takes the space first, then the rest of the split
+        // outward from the gap.
+        let before = children[..ix].iter().rev().map(|child| (child, true));
+        let after = children[ix + 1..].iter().map(|child| (child, false));
+        let order: Vec<_> = if ix > 0 {
+            before.chain(after).collect()
+        } else {
+            after.chain(before).collect()
+        };
+        for (child, is_before) in order {
+            let mut candidates = groups(child);
+            if is_before {
+                candidates.reverse();
+            }
+            if let Some(found) = candidates.into_iter().find(|node| usable(*node)) {
+                return Some(found);
+            }
+        }
+    }
+    None
+}

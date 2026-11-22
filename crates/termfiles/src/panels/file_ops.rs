@@ -25,7 +25,8 @@ use termfiles_files::{FileDrop, Transfer, create, delete_for_good, rename, trans
 use crate::palette::Palette;
 
 use super::panel::Panel;
-use super::workspace::{Pick, Workspace};
+use super::prompts::Pick;
+use super::workspace::Workspace;
 
 /// Files copied or cut, to paste.
 pub(super) struct FileClipboard {
