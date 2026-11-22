@@ -137,7 +137,7 @@ impl Workspace {
 
     /// How many tabs the group `node` has, its empty panel not counted;
     /// `None` once the dock no longer has it.
-    fn tab_count(&self, node: NodeId, cx: &App) -> Option<usize> {
+    pub(super) fn tab_count(&self, node: NodeId, cx: &App) -> Option<usize> {
         let panels = self.group_contents(node, cx)?;
         Some(
             panels

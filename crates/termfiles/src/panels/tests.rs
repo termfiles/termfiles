@@ -5377,3 +5377,123 @@ mod palette_backdrop {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+mod closing_focus {
+    //! Where the keyboard goes when the group that had it closes: to the
+    //! group that takes its space.
+
+    use super::layouts::workspace_from;
+    use super::*;
+    use std::fs;
+    use std::path::Path;
+
+    /// A, B side by side above C, each a file pane on a directory of its
+    /// name; the workspace, and the directories.
+    fn three<'a>(
+        cx: &'a mut TestAppContext,
+        test: &str,
+    ) -> (Entity<Workspace>, PathBuf, &'a mut VisualTestContext) {
+        let dir =
+            std::env::temp_dir().join(format!("termfiles-closing-{test}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        for name in ["A", "B", "C"] {
+            fs::create_dir_all(dir.join(name)).unwrap();
+        }
+        let pane = |name: &str| {
+            format!(
+                "{{ tabs = [{{ files = {{ dir = \"{}\" }} }}] }}",
+                dir.join(name).display()
+            )
+        };
+        let layout = format!(
+            "version = 1\n[root]\nsplit = \"vertical\"\nchildren = [\n  {{ split = \"horizontal\", children = [{}, {}] }},\n  {},\n]\n",
+            pane("A"),
+            pane("B"),
+            pane("C"),
+        );
+        let (workspace, _, cx) = workspace_from(cx, &layout);
+        (workspace, dir, cx)
+    }
+
+    fn pane_on(
+        workspace: &Entity<Workspace>,
+        dir: &Path,
+        cx: &mut VisualTestContext,
+    ) -> Entity<FilesPanel> {
+        cx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                        Some(files)
+                    }
+                    _ => None,
+                })
+                .expect("a pane on the directory")
+        })
+    }
+
+    /// Close the pane on `name`, having given it the keyboard; the name of
+    /// the directory of the pane that has the keyboard after.
+    fn close(
+        workspace: &Entity<Workspace>,
+        dir: &Path,
+        name: &str,
+        cx: &mut VisualTestContext,
+    ) -> Option<String> {
+        let pane = pane_on(workspace, &dir.join(name), cx);
+        cx.update(|window, cx| {
+            let focus = pane.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.remove_panel(pane.entity_id(), window, cx)
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files)
+                        if files.read(cx).focus.is_focused(window) =>
+                    {
+                        files
+                            .read(cx)
+                            .cwd(cx)
+                            .file_name()
+                            .map(|name| name.to_string_lossy().into_owned())
+                    }
+                    _ => None,
+                })
+        })
+    }
+
+    #[gpui::test]
+    fn the_group_before_takes_the_keyboard_as_it_takes_the_space(cx: &mut TestAppContext) {
+        let (workspace, dir, cx) = three(cx, "before");
+        assert_eq!(close(&workspace, &dir, "B", cx).as_deref(), Some("A"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[gpui::test]
+    fn a_first_group_hands_the_keyboard_to_the_one_after(cx: &mut TestAppContext) {
+        let (workspace, dir, cx) = three(cx, "first");
+        assert_eq!(close(&workspace, &dir, "A", cx).as_deref(), Some("B"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Below a split, the group nearest the gap: the last of the row above.
+    #[gpui::test]
+    fn the_nearest_group_of_a_split_takes_it(cx: &mut TestAppContext) {
+        let (workspace, dir, cx) = three(cx, "split");
+        assert_eq!(close(&workspace, &dir, "C", cx).as_deref(), Some("B"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

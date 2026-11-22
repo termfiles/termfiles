@@ -33,7 +33,7 @@ cargo run
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
 | `+` on a pane's title bar | Open a terminal or file pane as a tab beside it |
-| ⇱ / × on a title bar | Float the pane / close it |
+| ⇱ / × on a title bar | Float the pane / close it (the last of its group: the keyboard goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole stack the group is in |
 

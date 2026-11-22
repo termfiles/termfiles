@@ -15,7 +15,7 @@ use gpui_kit::base::Placement;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{
     AnyDrag, BasePanelView, DockArea, DockEvent, DockLayout, DockPlacement, DragPanel,
-    InsertTarget, NodeId, PaneRef, PanelId, panel_handle,
+    InsertTarget, NodeId, PaneNode, PaneRef, PanelId, panel_handle,
 };
 
 use termfiles_files::home_dir;
@@ -982,10 +982,41 @@ impl Workspace {
             cx.notify();
             return;
         }
+        let heir = self.heir_if_focused(PanelId::from(panel), window, cx);
         self.hold_group(PanelId::from(panel), window, cx);
         self.dock.update(cx, |dock, cx| {
             remove_from_dock(dock, panel, window, cx);
         });
+        // After the dock's own handoff, which goes by the order groups are
+        // listed in rather than by where they are.
+        let shown = heir
+            .and_then(|node| active_panel_of(self.dock.read(cx), node))
+            .and_then(|panel| self.docked_pane(panel, cx));
+        if let Some(pane) = shown {
+            pane.focus(cx).focus(window, cx);
+        }
+    }
+
+    /// Where the keyboard goes when `panel` closes, if it has the keyboard
+    /// and is the last tab of its group: to the group that takes the space
+    /// the group leaves (see [`Shares`]). `None` leaves it to the dock: the
+    /// group keeps other tabs, one of which it shows, or nothing else has the
+    /// keyboard to lose.
+    fn heir_if_focused(&self, panel: PanelId, window: &Window, cx: &App) -> Option<NodeId> {
+        let focused = self
+            .docked_pane(panel, cx)
+            .is_some_and(|pane| pane.focus(cx).contains_focused(window, cx));
+        let group = self.group_of(panel, cx)?;
+        if !focused || self.tab_count(group, cx) != Some(1) {
+            return None;
+        }
+        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+        let usable = |node: NodeId| {
+            active_panel_of(self.dock.read(cx), node)
+                .and_then(|panel| self.docked_pane(panel, cx))
+                .is_some_and(|pane| !pane.is_empty() && !pane.hidden(cx))
+        };
+        heir_of(tree.root(), group, &usable)
     }
 
     /// Lift a panel out of the dock so it floats over the rest.
@@ -1651,4 +1682,70 @@ fn runnable(program: &str) -> bool {
     }
     std::env::var_os("PATH")
         .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}
+
+/// The tab group that takes the place of `group` when it goes, as
+/// [`Shares`] gives it the space: in the split `group` is in, the child
+/// just before it (just after, for a first child), and in that child the
+/// group nearest the one going: its last, or its first. A group `usable`
+/// turns down (hidden, or showing only a kept group's stand-in) is passed
+/// over, for the next nearest in that child, then the split around, and on
+/// up.
+fn heir_of(root: &PaneNode, group: NodeId, usable: &dyn Fn(NodeId) -> bool) -> Option<NodeId> {
+    /// The splits from `node` down to `target`, each with the child taken.
+    fn path<'a>(node: &'a PaneNode, target: NodeId, out: &mut Vec<(&'a PaneNode, usize)>) -> bool {
+        if node.id() == target {
+            return true;
+        }
+        let PaneRef::Split { children, .. } = node.kind() else {
+            return false;
+        };
+        for (ix, child) in children.iter().enumerate() {
+            out.push((node, ix));
+            if path(child, target, out) {
+                return true;
+            }
+            out.pop();
+        }
+        false
+    }
+
+    fn groups(node: &PaneNode) -> Vec<NodeId> {
+        let mut found = Vec::new();
+        node.walk(&mut |node| {
+            if matches!(node.kind(), PaneRef::Tabs { .. }) {
+                found.push(node.id());
+            }
+        });
+        found
+    }
+
+    let mut splits = Vec::new();
+    if !path(root, group, &mut splits) {
+        return None;
+    }
+    for (split, ix) in splits.into_iter().rev() {
+        let PaneRef::Split { children, .. } = split.kind() else {
+            continue;
+        };
+        // The one that takes the space first, then the rest of the split
+        // outward from the gap.
+        let before = children[..ix].iter().rev().map(|child| (child, true));
+        let after = children[ix + 1..].iter().map(|child| (child, false));
+        let order: Vec<_> = if ix > 0 {
+            before.chain(after).collect()
+        } else {
+            after.chain(before).collect()
+        };
+        for (child, is_before) in order {
+            let mut candidates = groups(child);
+            if is_before {
+                candidates.reverse();
+            }
+            if let Some(found) = candidates.into_iter().find(|node| usable(*node)) {
+                return Some(found);
+            }
+        }
+    }
+    None
 }
