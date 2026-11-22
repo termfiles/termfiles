@@ -25,11 +25,13 @@ use crate::actions::files::{
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
 };
+use crate::layout;
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
 use super::filter::SearchField;
-use super::link::Link;
+use super::link::{Link, Member};
+use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
 /// The file pane's colors, from the theme.
@@ -608,5 +610,35 @@ impl Render for FilesPanel {
                     .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))
             })
+    }
+}
+
+impl WindowPanel for FilesPanel {
+    fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    fn kind_label(&self, _cx: &App) -> String {
+        "File pane".to_string()
+    }
+
+    fn floating_title(&self, _cx: &App) -> String {
+        "files".to_string()
+    }
+
+    fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
+        Some(layout::Pane::Files { dir: self.cwd(cx) })
+    }
+
+    fn link(&self) -> Option<&Link> {
+        self.link.as_ref()
+    }
+
+    fn member(this: &Entity<Self>) -> Option<Member> {
+        Some(Member::from(this))
     }
 }

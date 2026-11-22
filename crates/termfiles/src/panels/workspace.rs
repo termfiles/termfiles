@@ -836,10 +836,8 @@ pub(super) fn remove_from_dock(
 ) -> Option<Arc<dyn BasePanelView>> {
     let handle = dock.panel(PanelId::from(panel))?.clone();
     let before = Shares::measure(dock, cx);
-    match Panel::of(handle.view())? {
-        Panel::Terminal(terminal) => dock.remove_panel(terminal, window, cx),
-        Panel::Files(files) => dock.remove_panel(files, window, cx),
-        Panel::Empty(_) => return None,
+    if !Panel::of(handle.view())?.remove_from(dock, window, cx) {
+        return None;
     }
     before.restore(dock, window, cx);
     Some(handle)

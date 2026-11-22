@@ -19,7 +19,7 @@ use gpui::{
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
-use termfiles_files::DraggedFiles;
+use termfiles_files::{DraggedFiles, home_dir};
 use termfiles_terminal::metrics::CellMetrics;
 use termfiles_terminal::pane::TerminalPane;
 use termfiles_terminal::view::TerminalElement;
@@ -33,11 +33,13 @@ use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
 };
+use crate::layout;
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::{Start, typed_paths};
 
 use super::chrome::docked_title_suffix;
-use super::link::{Link, ShellCd};
+use super::link::{Link, Member, ShellCd};
+use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
 mod mouse;
@@ -466,5 +468,46 @@ impl Render for TerminalPanel {
                     .menu("Attach To…", Box::new(AttachTo(this)))
             })
             .into_any_element()
+    }
+}
+
+impl WindowPanel for TerminalPanel {
+    fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    fn kind_label(&self, cx: &App) -> String {
+        format!("Terminal “{}”", self.label(cx))
+    }
+
+    fn floating_title(&self, cx: &App) -> String {
+        self.label(cx)
+    }
+
+    /// Where the shell is now, or failing that where it started, with the
+    /// shell a layout asked for.
+    fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
+        let dir = self
+            .pane
+            .read(cx)
+            .cwd()
+            .or_else(|| self.start_dir.clone())
+            .or_else(home_dir)?;
+        Some(layout::Pane::Terminal {
+            dir,
+            shell: self.layout_shell.clone(),
+        })
+    }
+
+    fn link(&self) -> Option<&Link> {
+        self.link.as_ref()
+    }
+
+    fn member(this: &Entity<Self>) -> Option<Member> {
+        Some(Member::from(this))
     }
 }

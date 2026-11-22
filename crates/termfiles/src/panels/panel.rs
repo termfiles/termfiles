@@ -1,8 +1,15 @@
-//! The panels the window holds, docked or floating, as one type.
+//! The panels the window holds, docked or floating, as one type, and what
+//! the window asks of every kind of them.
 //!
-//! The dock hands out a panel as an `AnyView`, and most of what the workspace
-//! asks of one depends on its kind. [`Panel`] does that downcast once, so the
-//! rest asks the panel itself.
+//! The dock hands out a panel as an `AnyView`. [`Panel`] does the downcast
+//! once, in [`Panel::of`], and the rest asks the panel itself; what a panel
+//! answers is its kind's, by [`WindowPanel`], which each kind implements.
+//!
+//! A new kind of panel is a type that implements [`WindowPanel`] (and the
+//! dock's `Panel`), a variant of [`Panel`], and an arm in `each_kind!` and
+//! in [`Panel::of`]: everything the window asks then reaches it. Opening
+//! one by a key or a layout is the further step of a [`PanelKind`] and a
+//! `layout::Pane`, which the compiler leads through.
 //!
 //! A panel, not a pane: in this code a pane is what a panel shows
 //! (`TerminalPane`, `FilesPane`; see `super`), though the UI says "pane" for
@@ -11,14 +18,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{AnyView, App, Entity, EntityId, FocusHandle, Focusable};
-use gpui_kit::component::dock::{BasePanelView, panel_handle};
+use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Focusable, Window};
+use gpui_kit::component::dock::{BasePanelView, DockArea, panel_handle};
 
 use termfiles_files::home_dir;
 
+use crate::layout;
+
 use super::empty::EmptyPanel;
 use super::files::FilesPanel;
-use super::link::Member;
+use super::link::{Link, Member};
 use super::terminal::TerminalPanel;
 
 /// The kinds of panel a user opens (a terminal pane, a file pane, as the UI
@@ -29,6 +38,38 @@ pub(super) enum PanelKind {
     Files,
 }
 
+/// What the window asks of a panel, whatever its kind.
+pub(super) trait WindowPanel: Focusable + Sized + 'static {
+    /// In a hidden group, and so not drawn.
+    fn hidden(&self) -> bool;
+
+    /// Put it in a hidden group, or take it out; the dock asks before it
+    /// draws the group.
+    fn set_hidden(&mut self, hidden: bool);
+
+    /// What it is, as a list of panes names it: "File pane", or a
+    /// terminal's title.
+    fn kind_label(&self, cx: &App) -> String;
+
+    /// Its title bar's text while it floats.
+    fn floating_title(&self, cx: &App) -> String;
+
+    /// What a saved layout keeps of it; `None` for a panel a layout does
+    /// not keep.
+    fn layout_pane(&self, cx: &App) -> Option<layout::Pane>;
+
+    /// The link it is in, if any.
+    fn link(&self) -> Option<&Link> {
+        None
+    }
+
+    /// It as a link member, for a kind that follows directories; `None`
+    /// for one that does not.
+    fn member(_this: &Entity<Self>) -> Option<Member> {
+        None
+    }
+}
+
 /// A panel in the window, docked or floating.
 #[derive(Clone)]
 pub(super) enum Panel {
@@ -37,6 +78,18 @@ pub(super) enum Panel {
     /// What a kept group holds while it has no tabs: a panel only to the
     /// dock (see [`super::empty`]).
     Empty(Entity<EmptyPanel>),
+}
+
+/// Run `$body` on the entity of whichever kind `$panel` is, bound as
+/// `$entity`: the one place, beside [`Panel::of`], that lists the kinds.
+macro_rules! each_kind {
+    ($panel:expr, $entity:ident => $body:expr) => {
+        match $panel {
+            Panel::Terminal($entity) => $body,
+            Panel::Files($entity) => $body,
+            Panel::Empty($entity) => $body,
+        }
+    };
 }
 
 impl Panel {
@@ -54,20 +107,27 @@ impl Panel {
     }
 
     pub(super) fn id(&self) -> EntityId {
-        match self {
-            Self::Terminal(terminal) => terminal.entity_id(),
-            Self::Files(files) => files.entity_id(),
-            Self::Empty(empty) => empty.entity_id(),
-        }
+        each_kind!(self, panel => panel.entity_id())
     }
 
     /// The handle the dock keeps the panel by.
     pub(super) fn handle(&self) -> Arc<dyn BasePanelView> {
-        match self {
-            Self::Terminal(terminal) => panel_handle(terminal.clone()),
-            Self::Files(files) => panel_handle(files.clone()),
-            Self::Empty(empty) => panel_handle(empty.clone()),
+        each_kind!(self, panel => panel_handle(panel.clone()))
+    }
+
+    /// Take the panel out of `dock`: a kept group's stand-in is the
+    /// workspace's to take, not a removal's. Whether it was taken.
+    pub(super) fn remove_from(
+        &self,
+        dock: &mut DockArea,
+        window: &mut Window,
+        cx: &mut Context<DockArea>,
+    ) -> bool {
+        if self.is_empty() {
+            return false;
         }
+        each_kind!(self, panel => dock.remove_panel(panel.clone(), window, cx));
+        true
     }
 
     pub(super) fn is_empty(&self) -> bool {
@@ -76,48 +136,34 @@ impl Panel {
 
     /// What gives the panel the keyboard.
     pub(super) fn focus(&self, cx: &App) -> FocusHandle {
-        match self {
-            Self::Terminal(terminal) => terminal.read(cx).focus_handle(cx),
-            Self::Files(files) => files.read(cx).focus_handle(cx),
-            Self::Empty(empty) => empty.read(cx).focus_handle(cx),
-        }
+        each_kind!(self, panel => panel.read(cx).focus_handle(cx))
     }
 
     /// Whether the panel is in a hidden group.
     pub(super) fn hidden(&self, cx: &App) -> bool {
-        match self {
-            Self::Terminal(terminal) => terminal.read(cx).hidden,
-            Self::Files(files) => files.read(cx).hidden,
-            Self::Empty(empty) => empty.read(cx).hidden,
-        }
+        each_kind!(self, panel => panel.read(cx).hidden())
     }
 
     /// Mark the panel hidden or shown, which the dock asks it before drawing
     /// its group.
     pub(super) fn set_hidden(&self, hidden: bool, cx: &mut App) {
-        match self {
-            Self::Terminal(terminal) => terminal.update(cx, |terminal, cx| {
-                terminal.hidden = hidden;
-                cx.notify();
-            }),
-            Self::Files(files) => files.update(cx, |files, cx| {
-                files.hidden = hidden;
-                cx.notify();
-            }),
-            Self::Empty(empty) => empty.update(cx, |empty, cx| {
-                empty.hidden = hidden;
-                cx.notify();
-            }),
-        }
+        each_kind!(self, panel => panel.update(cx, |panel, cx| {
+            panel.set_hidden(hidden);
+            cx.notify();
+        }))
     }
 
     /// The panel as a link member, for the kinds that follow directories.
     pub(super) fn member(&self) -> Option<Member> {
-        match self {
-            Self::Terminal(terminal) => Some(Member::from(terminal)),
-            Self::Files(files) => Some(Member::from(files)),
-            Self::Empty(_) => None,
+        fn member_of<T: WindowPanel>(panel: &Entity<T>) -> Option<Member> {
+            T::member(panel)
         }
+        each_kind!(self, panel => member_of(panel))
+    }
+
+    /// The link the panel is in, if any.
+    pub(super) fn link(&self, cx: &App) -> Option<Link> {
+        each_kind!(self, panel => panel.read(cx).link().cloned())
     }
 
     /// Where the panel is: see [`Member::dir`].
@@ -125,14 +171,19 @@ impl Panel {
         self.member()?.dir(cx)
     }
 
-    /// The panel as a list of panes names it: its kind, its title for a
-    /// terminal, and where it is.
+    /// Its title bar's text while it floats.
+    pub(super) fn floating_title(&self, cx: &App) -> String {
+        each_kind!(self, panel => panel.read(cx).floating_title(cx))
+    }
+
+    /// What a saved layout keeps of the panel; `None` for one it does not.
+    pub(super) fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
+        each_kind!(self, panel => panel.read(cx).layout_pane(cx))
+    }
+
+    /// The panel as a list of panes names it: its kind, and where it is.
     pub(super) fn description(&self, cx: &App) -> String {
-        let kind = match self {
-            Self::Terminal(terminal) => format!("Terminal “{}”", terminal.read(cx).label(cx)),
-            Self::Files(_) => "File pane".to_string(),
-            Self::Empty(_) => "Pane".to_string(),
-        };
+        let kind = each_kind!(self, panel => panel.read(cx).kind_label(cx));
         match self.dir(cx) {
             Some(dir) => format!("{kind} in {}", home_relative(&dir)),
             None => kind,

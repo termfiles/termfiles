@@ -7,17 +7,14 @@ use gpui_kit::component::dock::{
     DockArea, DockPlacement, PaneNode, PaneRef, PanelInfo, PanelState,
 };
 
-use termfiles_files::home_dir;
-
 use crate::layout;
 use crate::palette::Palette;
 
 use super::attach::Attachments;
-use super::files::FilesPanel;
 use super::groups::Groups;
 use super::link::Link;
+use super::panel::Panel;
 use super::sends::Sends;
-use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
 /// What saving the layout needs.
@@ -128,28 +125,9 @@ fn name_tabs(root: &mut layout::Node) {
 /// [`name_tabs`] turns into names once the whole layout is known.
 fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::Tab> {
     let id = view.entity_id();
-    let (pane, link) = match view.downcast::<TerminalPanel>() {
-        Ok(terminal) => {
-            let terminal = terminal.read(cx);
-            let dir = terminal
-                .pane
-                .read(cx)
-                .cwd()
-                .or_else(|| terminal.start_dir.clone())
-                .or_else(home_dir)?;
-            let pane = layout::Pane::Terminal {
-                dir,
-                shell: terminal.layout_shell.clone(),
-            };
-            (pane, link_id(terminal.link.as_ref(), id))
-        }
-        Err(view) => {
-            let files = view.downcast::<FilesPanel>().ok()?;
-            let files = files.read(cx);
-            let pane = layout::Pane::Files { dir: files.cwd(cx) };
-            (pane, link_id(files.link.as_ref(), id))
-        }
-    };
+    let panel = Panel::of(view)?;
+    let pane = panel.layout_pane(cx)?;
+    let link = link_id(panel.link(cx).as_ref(), id);
     Some(layout::Tab {
         pane,
         link,

@@ -15,9 +15,11 @@ use gpui::{
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 
+use crate::layout;
 use crate::settings::Settings;
 
 use super::chrome::empty_title_suffix;
+use super::panel::WindowPanel;
 
 pub struct EmptyPanel {
     focus: FocusHandle,
@@ -92,5 +94,29 @@ impl Render for EmptyPanel {
             .bg(rgb(theme.pane_background))
             .text_color(rgb(theme.files_text_muted))
             .child("No tabs here. The + above opens one.")
+    }
+}
+
+/// A stand-in to the dock and nothing to the user: no layout keeps it (the
+/// group it holds is what is kept), and it never floats.
+impl WindowPanel for EmptyPanel {
+    fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    fn kind_label(&self, _cx: &App) -> String {
+        "Pane".to_string()
+    }
+
+    fn floating_title(&self, _cx: &App) -> String {
+        String::new()
+    }
+
+    fn layout_pane(&self, _cx: &App) -> Option<layout::Pane> {
+        None
     }
 }

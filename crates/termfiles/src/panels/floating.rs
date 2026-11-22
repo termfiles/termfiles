@@ -14,7 +14,7 @@ use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 use crate::settings::Settings;
 
 use super::chrome::floating_title_suffix;
-use super::terminal::TerminalPanel;
+use super::panel::Panel;
 use super::workspace::{DropLanding, Workspace, insert_panel, remove_from_dock};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
@@ -127,10 +127,9 @@ pub(super) fn floating_panel(
 ) -> impl IntoElement + use<> {
     let id = floating.id();
     let view = floating.handle.view();
-    let title = match view.clone().downcast::<TerminalPanel>() {
-        Ok(terminal) => terminal.read(cx).label(cx),
-        Err(_) => "files".to_string(),
-    };
+    let title = Panel::of(view.clone())
+        .map(|panel| panel.floating_title(cx))
+        .unwrap_or_default();
     let theme = Settings::get(cx).theme.clone();
     div()
         .id(("floating-floating", id))
