@@ -114,6 +114,9 @@ The keys above keep working beside these.
 | `Ctrl+f` / `Ctrl+b` | Down / up a page (in place of Ctrl+F's search) |
 | `Space` | Select the row, or take it out of the selection, and go down |
 | `gh` | The home directory |
+| `y` / `x` / `p` | Copy / cut / paste (see [Working on files](#working-on-files)) |
+| `d` / `D` | Move to the trash / delete for good |
+| `r` / `a` | Rename / make a file or folder |
 | `/`, `f` | Search |
 
 In the search bar, Enter goes back to the listing with the rows it found
@@ -122,6 +125,27 @@ there, or on the listing, closes the bar.
 
 They are bindings in the `Files && vim` context, which a keymap can change
 or add to.
+
+### Working on files
+
+What these work on is the selection, or the row under the cursor when
+nothing is selected; they are also in the right-click menu.
+
+| Key | Does |
+|---|---|
+| Ctrl+C / Ctrl+X | Copy / cut, to paste in this pane or another |
+| Ctrl+V | Paste into the directory listed: what was copied moves if it was cut, once |
+| Delete | Move to the trash |
+| Shift+Delete | Delete for good, once asked |
+| F2 | Rename the row under the cursor, starting from its name |
+| Ctrl+N | Make a file, or a folder for a name ending in `/` (`src/lib.rs` makes `src` too) |
+
+A copy also puts the paths, a line each, on the system clipboard as text,
+to paste in a terminal; and paths another application put there, as text or
+`file://` URIs, paste as a copy. Nothing is written over: a name taken
+stops the paste, rename or make, and a notice says why. After a rename or a
+make, the cursor is on the new name. The trash is the desktop's
+(freedesktop.org): what goes there can be put back from Dolphin or Files.
 
 ### Dragging files
 
@@ -211,7 +235,7 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::EnterDirectory`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
@@ -691,10 +715,17 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
-- vim's keys cover moving about, opening, selecting and searching, not the
-  rest of yazi's: there is no copying, cutting, pasting, deleting or renaming
-  of files by key yet, no visual mode, no `n`/`N` through the matches, and
-  no history to go back and forth in.
+- vim's keys cover moving about, opening, selecting, searching and working
+  on files, not the rest of yazi's: no visual mode, no `n`/`N` through the
+  matches, and no history to go back and forth in.
+- Nothing done to a file can be undone in termfiles: what went to the trash
+  is put back from another file manager, and a paste, rename or deletion
+  stays done.
+- The system clipboard gets the paths as text only, so another file
+  manager pastes them as text, not as files.
+- A file on another filesystem goes to the trash at that filesystem's top
+  (`.Trash-`); where that cannot be made (a read-only top, say), it
+  cannot be trashed, only deleted for good.
 - Open With… offers no application that runs in a terminal
   (`Terminal=true`, such as vim), since it would start with no terminal to
   run in, and does not remember the choice or make it the default. It reads

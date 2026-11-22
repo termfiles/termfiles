@@ -43,6 +43,11 @@ enum Mode {
     Commands(Vec<Entry>),
     /// A layout name to save under, typed or picked from these.
     LayoutName { existing: Vec<String> },
+    /// A line of text, typed: one row, `label` and the text, confirms it.
+    Text {
+        prompt: &'static str,
+        label: &'static str,
+    },
     /// One of these, by its place in the list.
     Pick {
         prompt: &'static str,
@@ -66,6 +71,8 @@ pub enum Chosen {
     Ran,
     /// A layout name; nothing is saved yet.
     LayoutName(String),
+    /// The text typed for an `ask_text`.
+    Text(String),
     /// The choice at this place in the list a pick was opened with.
     Picked(usize),
 }
@@ -108,6 +115,27 @@ impl Palette {
     ) -> Self {
         let target = window.focused(cx);
         let mut palette = Self::with_mode(Mode::LayoutName { existing }, target, window, cx);
+        palette._query = Some(cx.observe(&palette.state, move |_, cx| on_query(cx)));
+        palette
+    }
+
+    /// Open asking for a line of text under `prompt`, `initial` in the field
+    /// to start from. The one row is `label` and what is typed; `on_query`
+    /// runs on each change to it, since the row is made from it.
+    pub fn ask_text(
+        prompt: &'static str,
+        label: &'static str,
+        initial: &str,
+        on_query: impl Fn(&mut App) + 'static,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let target = window.focused(cx);
+        let mut palette = Self::with_mode(Mode::Text { prompt, label }, target, window, cx);
+        let initial = initial.to_owned();
+        palette
+            .state
+            .update(cx, |state, cx| state.set_query(initial, window, cx));
         palette._query = Some(cx.observe(&palette.state, move |_, cx| on_query(cx)));
         palette
     }
@@ -200,6 +228,11 @@ impl Palette {
                 self.restore_focus(window, cx);
                 Chosen::LayoutName(name)
             }
+            Mode::Text { .. } => {
+                let text = self.rows(cx).into_iter().nth(row)?.name?;
+                self.restore_focus(window, cx);
+                Chosen::Text(text)
+            }
             Mode::Pick { choices, .. } => {
                 if row >= choices.len() {
                     return None;
@@ -233,6 +266,18 @@ impl Palette {
                     icon: icons.as_ref().map(|icons| icons.get(at).cloned().flatten()),
                 })
                 .collect(),
+            Mode::Text { label, .. } => {
+                let query = self.state.read(cx).query(cx).trim().to_string();
+                if query.is_empty() {
+                    return Vec::new();
+                }
+                vec![Row {
+                    title: format!("{label} “{query}”"),
+                    key: None,
+                    name: Some(query),
+                    icon: None,
+                }]
+            }
             Mode::LayoutName { existing } => {
                 let query = self.state.read(cx).query(cx).trim().to_string();
                 let replace = |name: &str| Row {
@@ -314,6 +359,7 @@ impl Palette {
             Mode::Commands(_) => ("Run a command", true),
             // The rows are made from the query already.
             Mode::LayoutName { .. } => ("Name the layout to save", false),
+            Mode::Text { prompt, .. } => (prompt, false),
             Mode::Pick { prompt, .. } => (prompt, true),
         };
         let command = Command::new(&self.state)

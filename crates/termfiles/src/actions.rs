@@ -195,6 +195,21 @@ pub mod files {
             OpenWith,
             /// Go to the parent directory.
             GoToParent,
+            /// Copy the selected entries (the one under the cursor, if none
+            /// is), to paste in a pane.
+            Copy,
+            /// Cut the selected entries, to move them by pasting.
+            Cut,
+            /// Paste what was copied or cut into the directory in view.
+            Paste,
+            /// Move the selected entries to the trash.
+            Trash,
+            /// Delete the selected entries for good, once asked.
+            DeleteForGood,
+            /// Give the entry under the cursor a new name.
+            Rename,
+            /// Make a file, or a folder with a name ending in `/`.
+            Create,
             /// Go to the home directory.
             GoHome,
         ]
@@ -260,6 +275,13 @@ pub const COMMANDS: &[Command] = &[
     command("files::Open", "Files: Open"),
     command("files::OpenWith", "Files: Open With…"),
     command("files::EnterDirectory", "Files: Enter Directory"),
+    command("files::Copy", "Files: Copy"),
+    command("files::Cut", "Files: Cut"),
+    command("files::Paste", "Files: Paste"),
+    command("files::Trash", "Files: Move to Trash"),
+    command("files::DeleteForGood", "Files: Delete for Good"),
+    command("files::Rename", "Files: Rename"),
+    command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),
 ];

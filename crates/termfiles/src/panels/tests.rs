@@ -648,6 +648,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             attachments: Default::default(),
             sends: Default::default(),
             pick: None,
+            clipboard: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -725,6 +726,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             attachments: Default::default(),
             sends: Default::default(),
             pick: None,
+            clipboard: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -877,6 +879,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             attachments: Default::default(),
             sends: Default::default(),
             pick: None,
+            clipboard: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -967,6 +970,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             attachments: Default::default(),
             sends: Default::default(),
             pick: None,
+            clipboard: None,
             groups: Default::default(),
             dragging: None,
             leaving: None,
@@ -4889,6 +4893,145 @@ mod file_drops {
             said.starts_with("cannot open note: termfiles-no-such-app:"),
             "{said}"
         );
+    }
+
+    /// Give the keyboard to the file pane on `dir`.
+    fn focus_pane(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            let files = workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                        Some(files)
+                    }
+                    _ => None,
+                })
+                .expect("a pane on the directory");
+            let focus = files.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.run_until_parked();
+    }
+
+    /// The name under the cursor of the file pane on `dir`.
+    fn cursor_in(
+        workspace: &Entity<Workspace>,
+        dir: &Path,
+        cx: &mut VisualTestContext,
+    ) -> Option<String> {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                        Some(files)
+                    }
+                    _ => None,
+                })
+                .and_then(|files| {
+                    files
+                        .read(cx)
+                        .pane
+                        .read(cx)
+                        .cursor_entry()
+                        .map(|entry| entry.name.clone())
+                })
+        })
+    }
+
+    /// Ctrl+C in one pane and Ctrl+V in another copies; Ctrl+X moves, and
+    /// only the once.
+    #[gpui::test]
+    fn copy_and_cut_paste_into_another_pane(cx: &mut TestAppContext) {
+        let dir = Scratch::new("clipboard");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+
+        focus_pane(&workspace, &dir.path("a"), cx);
+        cx.simulate_keystrokes("ctrl-c");
+        let copied = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied, Some(dir.path("a/note").display().to_string()));
+        focus_pane(&workspace, &dir.path("b"), cx);
+        cx.simulate_keystrokes("ctrl-v");
+        cx.run_until_parked();
+        assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
+        assert!(dir.path("a/note").exists(), "a copy leaves the original");
+
+        // Pasting the same again is refused: the name is taken.
+        cx.simulate_keystrokes("ctrl-v");
+        cx.run_until_parked();
+        assert!(notice(&workspace, cx).unwrap().contains("already has note"));
+
+        fs::remove_file(dir.path("b/note")).unwrap();
+        focus_pane(&workspace, &dir.path("a"), cx);
+        cx.simulate_keystrokes("ctrl-x");
+        focus_pane(&workspace, &dir.path("b"), cx);
+        cx.simulate_keystrokes("ctrl-v");
+        cx.run_until_parked();
+        assert!(dir.path("b/note").exists());
+        assert!(!dir.path("a/note").exists(), "a cut moves it");
+        assert_eq!(listed(&workspace, &dir.path("b"), cx), ["sub", "note"]);
+        cx.simulate_keystrokes("ctrl-v");
+        cx.run_until_parked();
+        assert_eq!(notice(&workspace, cx).as_deref(), Some("nothing to paste"));
+    }
+
+    /// F2 asks a new name, starting from the old; Ctrl+N makes a file, or a
+    /// folder for a name ending in `/`; the cursor goes to what was made.
+    #[gpui::test]
+    fn rename_and_create_ask_a_name_and_go_to_it(cx: &mut TestAppContext) {
+        let dir = Scratch::new("names");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        focus_pane(&workspace, &dir.path("a"), cx);
+
+        cx.simulate_keystrokes("f2");
+        let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
+        assert_eq!(titles, ["Rename to “note”"], "it starts from the old name");
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input("renamed.txt");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(dir.path("a/renamed.txt").exists());
+        assert!(!dir.path("a/note").exists());
+        assert_eq!(
+            cursor_in(&workspace, &dir.path("a"), cx).as_deref(),
+            Some("renamed.txt")
+        );
+
+        cx.simulate_keystrokes("ctrl-n");
+        cx.simulate_input("made/");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert!(dir.path("a/made").is_dir());
+        assert_eq!(
+            cursor_in(&workspace, &dir.path("a"), cx).as_deref(),
+            Some("made")
+        );
+    }
+
+    /// Shift+Delete asks first; only going ahead deletes.
+    #[gpui::test]
+    fn delete_for_good_asks_first(cx: &mut TestAppContext) {
+        let dir = Scratch::new("delete");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        focus_pane(&workspace, &dir.path("a"), cx);
+
+        cx.simulate_keystrokes("shift-delete");
+        let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
+        assert_eq!(titles[1], "Cancel");
+        assert!(titles[0].starts_with("Delete note for good"), "{titles:?}");
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(1, window, cx)));
+        cx.run_until_parked();
+        assert!(dir.path("a/note").exists(), "cancelled");
+
+        cx.simulate_keystrokes("shift-delete");
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(0, window, cx)));
+        cx.run_until_parked();
+        assert!(!dir.path("a/note").exists());
+        assert_eq!(listed(&workspace, &dir.path("a"), cx), Vec::<String>::new());
     }
 
     #[gpui::test]

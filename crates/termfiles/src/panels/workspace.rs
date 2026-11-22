@@ -33,6 +33,7 @@ use crate::shells::Start;
 
 use super::attach::Attachments;
 use super::chrome::{dock_area, floating_title_suffix};
+use super::file_ops::{ConfirmFor, FileClipboard, NameFor};
 use super::files::{FilesMoved, FilesPanel};
 use super::groups::{Groups, PlannedGroup};
 use super::link::{Member, join};
@@ -138,6 +139,8 @@ pub struct Workspace {
     pub(super) sends: Sends,
     /// What the palette is choosing, while it is.
     pub(super) pick: Option<Pick>,
+    /// The files copied or cut, to paste. See [`super::file_ops`].
+    pub(super) clipboard: Option<FileClipboard>,
     /// The tab groups a layout named or keeps. See [`super::groups`].
     pub(super) groups: Groups,
     /// The docked panel being dragged by its tab, while one is.
@@ -154,6 +157,10 @@ pub(super) enum Pick {
     Panes(PanePick),
     /// The application to open a file with. See [`super::open_with`].
     App(AppPick),
+    /// A name for a file. See [`super::file_ops`].
+    Name(NameFor),
+    /// Whether to go ahead. See [`super::file_ops`].
+    Confirm(ConfirmFor),
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -236,6 +243,7 @@ impl Workspace {
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pick: None,
+            clipboard: None,
             groups,
             dragging: None,
             leaving: None,
@@ -1231,8 +1239,15 @@ impl Workspace {
             Some(Chosen::Picked(ix)) => match pick {
                 Some(Pick::Panes(pick)) => self.picked(pick, ix),
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, cx),
+                Some(Pick::Confirm(what)) => self.confirmed(what, ix, cx),
+                Some(Pick::Name(_)) => {}
                 None => {}
             },
+            Some(Chosen::Text(text)) => {
+                if let Some(Pick::Name(what)) = pick {
+                    self.named(what, text, cx);
+                }
+            }
             Some(Chosen::Ran) | None => {}
         }
         cx.notify();

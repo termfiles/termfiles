@@ -17,9 +17,10 @@ use termfiles_files::{
 
 use crate::actions::context;
 use crate::actions::files::{
-    ClearSelection, EnterDirectory, ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToBottom,
-    GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenWith, PageDown, PageUp, SelectAll,
-    SelectNext, SelectPrevious, ToggleSelected,
+    ClearSelection, Copy, Create, Cut, DeleteForGood, EnterDirectory, ExtendSelectionDown,
+    ExtendSelectionUp, GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open,
+    OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectNext, SelectPrevious,
+    ToggleSelected, Trash,
 };
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
@@ -365,6 +366,70 @@ impl FilesPanel {
     /// Backspace. From the search field it reaches here only when the field
     /// is empty (the field passes the key on then), and means nothing: the
     /// bar stays as it is.
+    /// The paths of the entries an operation takes: the selection, or the
+    /// row under the cursor.
+    fn target_paths(&self, cx: &App) -> Vec<PathBuf> {
+        self.pane
+            .read(cx)
+            .targets()
+            .into_iter()
+            .map(|entry| entry.path.clone())
+            .collect()
+    }
+
+    fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.target_paths(cx);
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.copy_files(paths, false, cx));
+    }
+
+    fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.target_paths(cx);
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.copy_files(paths, true, cx));
+    }
+
+    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let into = self.cwd(cx);
+        let _ = self.workspace.update(cx, |w, cx| w.paste_files(into, cx));
+    }
+
+    fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.target_paths(cx);
+        let _ = self.workspace.update(cx, |w, cx| w.trash_files(paths, cx));
+    }
+
+    fn delete_for_good(&mut self, _: &DeleteForGood, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = self.target_paths(cx);
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.ask_delete_for_good(paths, window, cx));
+    }
+
+    fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| entry.path.clone())
+        else {
+            return;
+        };
+        let me = cx.entity_id();
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.ask_rename(me, path, window, cx));
+    }
+
+    fn create(&mut self, _: &Create, window: &mut Window, cx: &mut Context<Self>) {
+        let (me, dir) = (cx.entity_id(), self.cwd(cx));
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.ask_create(me, dir, window, cx));
+    }
+
     /// Offer the applications the entry under the cursor can be opened with.
     fn open_with(&mut self, _: &OpenWith, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self
@@ -489,6 +554,13 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::open_with))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::cut))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::trash))
+            .on_action(cx.listener(Self::delete_for_good))
+            .on_action(cx.listener(Self::rename))
+            .on_action(cx.listener(Self::create))
             .on_action(cx.listener(Self::go_to_parent))
             .on_action(cx.listener(Self::go_home))
             .child(
@@ -519,6 +591,14 @@ impl Render for FilesPanel {
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
                 menu.action_context(focus.clone())
                     .menu("Open With…", Box::new(OpenWith))
+                    .separator()
+                    .menu("Copy", Box::new(Copy))
+                    .menu("Cut", Box::new(Cut))
+                    .menu("Paste", Box::new(Paste))
+                    .menu("Rename…", Box::new(Rename))
+                    .menu("New File or Folder…", Box::new(Create))
+                    .menu("Move to Trash", Box::new(Trash))
+                    .menu("Delete for Good…", Box::new(DeleteForGood))
                     .separator()
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))

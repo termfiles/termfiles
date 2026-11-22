@@ -74,6 +74,9 @@ pub struct FilesPane {
     /// The name to put the cursor on when the listing of a directory just
     /// moved to arrives: the next step along the trail, if it goes on below.
     arriving_on: Option<String>,
+    /// A name the cursor is to go to once the next listing has it: one just
+    /// made or renamed. See [`Self::put_cursor_on`].
+    wanted: Option<String>,
     /// Kept so the view can ask for a repaint without going through the parent.
     pub scroll: gpui::UniformListScrollHandle,
 }
@@ -91,6 +94,7 @@ impl FilesPane {
             anchor: None,
             pressed: None,
             arriving_on: None,
+            wanted: None,
             scroll: gpui::UniformListScrollHandle::new(),
         }
     }
@@ -107,8 +111,13 @@ impl FilesPane {
             return false;
         }
         let arriving_on = self.arriving_on.take();
+        let wanted = self.wanted.take();
+        let wanted_name = wanted.clone();
         let name = |ix: Option<usize>| ix.and_then(|ix| self.name(ix)).map(str::to_owned);
-        let (cursor, anchor) = (name(self.cursor).or(arriving_on), name(self.anchor));
+        let (cursor, anchor) = (
+            wanted.or_else(|| name(self.cursor)).or(arriving_on),
+            name(self.anchor),
+        );
         let selection: Vec<String> = self
             .selection
             .iter()
@@ -138,6 +147,13 @@ impl FilesPane {
         self.cursor = new_cursor;
         self.anchor = new_anchor;
         self.selection = new_selection;
+        // A name wanted and found is picked alone, as a click would.
+        if wanted_name.is_some()
+            && wanted_name.as_deref() == self.cursor.and_then(|ix| self.name(ix))
+        {
+            self.selection = self.cursor.into_iter().collect();
+            self.anchor = self.cursor;
+        }
         // With nothing it held left, the selection is the cursor's row, as it
         // is when a listing is first shown.
         if self.selection.is_empty() {
@@ -168,6 +184,35 @@ impl FilesPane {
         self.anchor = None;
         self.pressed = None;
         self.selection.clear();
+    }
+
+    /// Put the cursor on the row named `name`, picking it alone: now if it is
+    /// shown, else when a listing next has it (a file just made, which the
+    /// listing has not been read again with yet).
+    pub fn put_cursor_on(&mut self, name: &str) {
+        let found = self
+            .rows
+            .iter()
+            .map(|row| row.entry)
+            .find(|&ix| self.name(ix) == Some(name));
+        match found {
+            Some(ix) => {
+                self.pick(ix);
+                self.scroll_to_cursor();
+            }
+            None => self.wanted = Some(name.to_owned()),
+        }
+    }
+
+    /// What an operation on "these files" takes: the selection, or the row
+    /// under the cursor when nothing is selected.
+    pub fn targets(&self) -> Vec<&Entry> {
+        let selected = self.selected_entries();
+        if selected.is_empty() {
+            self.cursor_entry().into_iter().collect()
+        } else {
+            selected
+        }
     }
 
     /// What the rows are narrowed to; empty when they are not.
@@ -710,6 +755,23 @@ mod tests {
         pane.set_cwd(PathBuf::from("/elsewhere"));
         pane.set_listing(Path::new("/elsewhere"), Ok(vec![entry("x"), entry("zeta")]));
         assert_eq!(cursor(&pane), Some("x"));
+    }
+
+    #[test]
+    fn the_cursor_goes_to_a_name_wanted_once_a_listing_has_it() {
+        let mut pane = pane(&["a", "b"]);
+        pane.put_cursor_on("b");
+        assert_eq!(cursor(&pane), Some("b"));
+        pane.put_cursor_on("new");
+        assert_eq!(cursor(&pane), Some("b"), "not there yet");
+        pane.set_listing(
+            Path::new("/tmp"),
+            Ok(vec![entry("a"), entry("b"), entry("new")]),
+        );
+        assert_eq!(cursor(&pane), Some("new"));
+        assert_eq!(selected(&pane), ["new"]);
+        let targets: Vec<&str> = pane.targets().iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(targets, ["new"]);
     }
 
     #[test]
