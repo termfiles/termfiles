@@ -1,0 +1,275 @@
+//! What the panel tests share: setting the app up, a terminal in a window,
+//! a workspace from a layout, and the gestures and readings several of them
+//! make.
+
+use super::*;
+
+/// Set the app up the way it starts: gpui-kit's globals (its chrome reads
+/// them while it lays itself out, and the draw panics without them) and
+/// the built-in keymap, so a simulated keystroke resolves as a real one.
+pub(super) fn init_kit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+        crate::keymap::install(&[], cx).expect("no layout rows to fail");
+    });
+}
+
+/// A terminal panel in its own window, showing `text`.
+///
+/// The child is `cat`, which waits quietly; the text is fed straight into
+/// the emulator, since the read loop that would carry real output is not
+/// started under the test scheduler.
+pub(super) fn terminal_showing<'a>(
+    cx: &'a mut TestAppContext,
+    text: &'static [u8],
+) -> (Entity<TerminalPanel>, &'a mut VisualTestContext) {
+    init_kit(cx);
+    let (panel, cx) = cx.add_window_view(|window, cx| {
+        let start = crate::shells::Start {
+            args: vec!["-c".into(), "cat".into()],
+            env: Vec::new(),
+        };
+        TerminalPanel::new("/bin/sh", &start, None, window, cx).expect("spawn cat")
+    });
+    cx.update(|_window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.pane.update(cx, |terminal, _| terminal.feed(text));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    (panel, cx)
+}
+
+/// The window point a fraction of the way into a cell of the first row.
+pub(super) fn cell_point(
+    panel: &Entity<TerminalPanel>,
+    col: f32,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    cx.update(|_window, cx| {
+        let panel = panel.read(cx);
+        let area = panel.area.get().expect("the grid was laid out");
+        gpui::Point::new(
+            area.origin.x + panel.metrics.advance * col,
+            area.origin.y + panel.metrics.line_height * 0.5,
+        )
+    })
+}
+
+/// Wait for `needle` on the panel's screen, pumping the child's output by
+/// hand: the read loop is not running under the test scheduler.
+///
+/// The child is `cat` in a canonical-mode tty, so whatever reached it is
+/// echoed back — an escape shows as `^[` — which is the evidence that a
+/// report was really written to the child.
+pub(super) fn wait_for_screen(
+    panel: &Entity<TerminalPanel>,
+    needle: &str,
+    cx: &mut VisualTestContext,
+) -> Result<String, String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let text = cx.update(|_window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.pane.update(cx, |terminal, _| {
+                    terminal.pump();
+                    let screen = terminal.screen();
+                    let screen = screen.lock().expect("screen lock");
+                    (0..screen.rows)
+                        .map(|row| {
+                            screen
+                                .row(row)
+                                .iter()
+                                .map(|cell| cell.text_or_space())
+                                .collect::<String>()
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                })
+            })
+        });
+        if text.contains(needle) {
+            return Ok(text);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err(text);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+pub(super) fn selected_text(
+    panel: &Entity<TerminalPanel>,
+    cx: &mut VisualTestContext,
+) -> Option<String> {
+    cx.update(|_window, cx| panel.read(cx).pane.read(cx).selected_text())
+}
+
+/// How many tabs each group holds, in tree order.
+///
+/// The measure a drop is judged by: a merge grows one group's count, and a
+/// split adds a group. Counting is insensitive to the pane kinds the tests
+/// use, unlike naming a group's panel.
+pub(super) fn group_sizes(dock: &DockArea) -> Vec<usize> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut counts = Vec::new();
+    tree.root().walk(&mut |node| {
+        if let PaneRef::Tabs { panels, .. } = node.kind() {
+            counts.push(panels.len());
+        }
+    });
+    counts
+}
+
+/// Press on `from`, drag across to `to`, release there, all with the same
+/// modifiers.
+///
+/// The moves are stepped because the drag starts on the second one: the
+/// first only records that the pointer left the press. The modifiers ride
+/// on every event, including the release — that is the one the drop reads.
+pub(super) fn drag_and_release(
+    cx: &mut VisualTestContext,
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    modifiers: Modifiers,
+) {
+    cx.simulate_mouse_down(from, MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    for step in 1..=6 {
+        let t = step as f32 / 6.0;
+        let at = gpui::Point::new(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t);
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), modifiers);
+        cx.run_until_parked();
+    }
+    cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
+    cx.run_until_parked();
+}
+
+/// A window root that just shows a dock — the smallest `Render` view that
+/// can host one, so a test can drive the real `DockArea` in a real window.
+pub(super) struct DockHost {
+    pub(super) dock: Entity<DockArea>,
+}
+
+impl Render for DockHost {
+    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        self.dock.clone()
+    }
+}
+
+/// A workspace built from `text`, and the viewport it was built in.
+pub(super) fn workspace_from<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
+    init_kit(cx);
+    let layout = crate::layout::Layout::parse(text).unwrap_or_else(|err| panic!("{err}"));
+    let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
+    let (workspace, cx) = cx.add_window_view({
+        let viewport = viewport.clone();
+        move |window, cx| {
+            let size = window.viewport_size();
+            viewport.set((f32::from(size.width), f32::from(size.height)));
+            Workspace::new(&layout.root, window, cx)
+        }
+    });
+    cx.run_until_parked();
+    (workspace, viewport.get(), cx)
+}
+
+/// The first panel of each tab group, left to right.
+pub(super) fn group_panels(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<EntityId> {
+    cx.update(|_window, cx| {
+        let dock = workspace.read(cx).dock.read(cx);
+        tab_groups(dock)
+            .into_iter()
+            .filter_map(|group| active_panel_of(dock, group))
+            .filter_map(|panel| Some(dock.panel(panel)?.view().entity_id()))
+            .collect()
+    })
+}
+
+/// A fresh directory for one test, under the system's temporary directory
+/// and named for the test and the process, gone again when the test ends.
+/// Its path is the canonical one, as a pane that went there would show it.
+/// It derefs to that path.
+pub(super) struct TempDir(PathBuf);
+
+impl TempDir {
+    pub(super) fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("termfiles-{label}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir.canonicalize().unwrap())
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The workspace's file panes, in the order it lists its panels.
+pub(super) fn file_panels(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<Entity<FilesPanel>> {
+    cx.update(|_window, cx| {
+        workspace
+            .read(cx)
+            .all_panels(cx)
+            .into_iter()
+            .filter_map(|panel| match panel {
+                super::super::panel::Panel::Files(files) => Some(files),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// The file pane showing `dir`; panics if there is none.
+pub(super) fn files_on(
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    cx: &mut VisualTestContext,
+) -> Entity<FilesPanel> {
+    let panels = file_panels(workspace, cx);
+    cx.update(|_window, cx| {
+        panels
+            .into_iter()
+            .find(|files| files.read(cx).cwd(cx) == dir)
+            .unwrap_or_else(|| panic!("no file pane on {}", dir.display()))
+    })
+}
+
+/// The directory a file pane shows.
+pub(super) fn cwd_of(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> PathBuf {
+    cx.update(|_, cx| files.read(cx).cwd(cx))
+}
+
+/// The names a file pane lists, in the order it shows them.
+pub(super) fn listed_names(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_window, cx| {
+        let pane = files.read(cx).pane.read(cx);
+        pane.rows()
+            .iter()
+            .map(|row| pane.entries()[row.entry].name.clone())
+            .collect()
+    })
+}

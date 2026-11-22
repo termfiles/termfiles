@@ -1,0 +1,67 @@
+//! The panels' tests, a file to each part of the window they try, with
+//! what several share (setting the app up, a terminal in a window, a
+//! workspace from a layout, a scratch directory, finding a file pane) in
+//! [`support`]. Each file starts from `use super::*`, which brings the
+//! imports here and everything [`support`] has.
+
+use super::chrome::{
+    HOST_DRAG_SESSION, dock_area, docked_title_suffix, drop_indicator_visible,
+    floating_title_suffix,
+};
+use super::files::FilesPanel;
+use super::saving::Saving;
+use super::shares::Shares;
+use super::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
+use super::wide_drop::DropZones;
+use super::workspace::{
+    DropLanding, FloatingPanel, Workspace, active_panel_of, insert_panel, tab_groups,
+};
+use crate::actions::terminal::{Copy, SelectAll};
+use crate::actions::workspace::{ClosePanel, FloatPanel};
+use crate::settings::Theme;
+use gpui::{
+    App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, px, size,
+};
+use gpui_kit::base::Placement;
+use gpui_kit::component::dock::{
+    BasePanel, DockArea, DockLayout, DockPlacement, InsertTarget, NodeId, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
+};
+use std::path::{Path, PathBuf};
+use termfiles_terminal::metrics::CellMetrics;
+
+mod support;
+use support::*;
+
+mod chrome;
+mod dock;
+mod floating;
+mod terminal;
+
+mod keymap;
+
+mod settings;
+
+mod layouts;
+
+mod palette;
+
+mod links;
+
+mod attachments;
+
+mod sends;
+
+mod kept_groups;
+
+mod hidden_groups;
+
+mod file_drops;
+
+mod watching;
+
+mod palette_backdrop;
+
+mod closing_focus;

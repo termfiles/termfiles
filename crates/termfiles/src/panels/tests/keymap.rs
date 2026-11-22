@@ -1,0 +1,317 @@
+//! The keymap's contexts, through real keystrokes: a binding fires in
+//! the pane whose context it names, and nowhere else.
+
+use super::*;
+use termfiles_files::{Entry, Kind};
+
+fn entry(name: &str) -> Entry {
+    Entry {
+        name: name.to_string(),
+        path: PathBuf::from("/").join(name),
+        kind: Kind::File,
+        len: 0,
+        ok: true,
+    }
+}
+
+/// A file pane, focused, listing `names` under `/`.
+fn files_showing<'a>(
+    cx: &'a mut TestAppContext,
+    names: &[&str],
+) -> (Entity<FilesPanel>, &'a mut VisualTestContext) {
+    init_kit(cx);
+    let entries: Vec<Entry> = names.iter().map(|name| entry(name)).collect();
+    let (panel, cx) = cx.add_window_view(|window, cx| {
+        let panel = FilesPanel::new(PathBuf::from("/"), cx);
+        panel.pane.update(cx, |files, _| {
+            files.set_listing(&PathBuf::from("/"), Ok(entries))
+        });
+        panel.focus.focus(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+    (panel, cx)
+}
+
+fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_window, cx| {
+        panel
+            .read(cx)
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| entry.name.clone())
+    })
+}
+
+/// The file pane's keys are bindings now, in its own context.
+#[gpui::test]
+fn the_arrow_keys_move_the_file_selection(cx: &mut TestAppContext) {
+    let (panel, cx) = files_showing(cx, &["a", "b", "c"]);
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("a"));
+
+    cx.simulate_keystrokes("down down");
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("c"));
+    cx.simulate_keystrokes("up");
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("b"));
+}
+
+/// The names the pane shows, in the order shown, and whether its search
+/// bar is open.
+fn shown(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> (Vec<String>, bool) {
+    cx.update(|_window, cx| {
+        let panel = panel.read(cx);
+        let pane = panel.pane.read(cx);
+        let names = pane
+            .rows()
+            .iter()
+            .map(|row| pane.entries()[row.entry].name.clone())
+            .collect();
+        (names, panel.searching())
+    })
+}
+
+/// A file pane on a fresh directory holding `names` (a name ending in
+/// `/` a directory), focused.
+fn files_in<'a>(
+    cx: &'a mut TestAppContext,
+    test: &str,
+    names: &[&str],
+) -> (Entity<FilesPanel>, TempDir, &'a mut VisualTestContext) {
+    init_kit(cx);
+    let dir = TempDir::new(&format!("search-{test}"));
+    for name in names {
+        match name.strip_suffix('/') {
+            Some(sub) => std::fs::create_dir_all(dir.join(sub)).unwrap(),
+            None => std::fs::write(dir.join(name), "").unwrap(),
+        }
+    }
+    let start = dir.to_path_buf();
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        let mut panel = FilesPanel::new(start, cx);
+        panel.reload(cx);
+        panel.focus.focus(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+    (panel, dir, cx)
+}
+
+fn listing_has_keys(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| panel.read(cx).focus.is_focused(window))
+}
+
+fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| name.to_string()).collect()
+}
+
+/// A character typed on the listing opens the search bar with it; the
+/// field then takes the rest and edits it, the arrows still move the
+/// cursor, emptying it leaves it open (Backspace on nothing going
+/// nowhere), and Escape closes it, giving the listing the keyboard back.
+#[gpui::test]
+fn typing_on_the_listing_opens_the_search_bar(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "typed", &["alpha", "beta", "bravo", "lab"]);
+
+    cx.simulate_keystrokes("b");
+    assert_eq!(shown(&panel, cx), (names(&["beta", "bravo", "lab"]), true));
+    cx.simulate_keystrokes("r");
+    assert_eq!(shown(&panel, cx), (names(&["bravo"]), true));
+    cx.simulate_keystrokes("backspace down");
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("bravo"));
+
+    cx.simulate_keystrokes("backspace backspace");
+    let all = names(&["alpha", "beta", "bravo", "lab"]);
+    assert_eq!(
+        shown(&panel, cx),
+        (all.clone(), true),
+        "emptied, still open"
+    );
+    assert_eq!(
+        cwd_of(&panel, cx),
+        *dir,
+        "Backspace on nothing went nowhere"
+    );
+
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&panel, cx), (all, false));
+    assert!(listing_has_keys(&panel, cx));
+    cx.simulate_keystrokes("down");
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("lab"));
+}
+
+/// Enter in the field opens the row under the cursor; going into a
+/// directory closes the bar, and the listing has the keyboard.
+#[gpui::test]
+fn enter_in_the_search_bar_goes_into_the_directory(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "enter", &["inner/", "notes"]);
+    std::fs::write(dir.join("inner/file"), "").unwrap();
+
+    cx.simulate_keystrokes("i n enter");
+    cx.run_until_parked();
+    assert_eq!(cwd_of(&panel, cx), dir.join("inner"));
+    assert_eq!(shown(&panel, cx), (names(&["file"]), false));
+    assert!(listing_has_keys(&panel, cx));
+}
+
+/// With `[files] vim-keys`, the listing moves by vim's keys and a
+/// character no longer opens the search bar; `/` does, and in it the same
+/// characters are text.
+#[gpui::test]
+fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
+    let mut settings = crate::settings::Settings::default();
+    settings.files.vim_keys = true;
+    cx.update(|cx| cx.set_global(settings));
+    let (panel, dir, cx) = files_in(cx, "vim", &["inner/", "alpha", "beta", "gamma"]);
+    let cursor = |cx: &mut VisualTestContext| selected_name(&panel, cx);
+
+    cx.simulate_keystrokes("j j");
+    assert_eq!(cursor(cx).as_deref(), Some("beta"));
+    assert!(
+        !shown(&panel, cx).1,
+        "a character is a command, not a search"
+    );
+    cx.simulate_keystrokes("k");
+    assert_eq!(cursor(cx).as_deref(), Some("alpha"));
+    cx.simulate_keystrokes("shift-g");
+    assert_eq!(cursor(cx).as_deref(), Some("gamma"));
+    cx.simulate_keystrokes("g g");
+    assert_eq!(cursor(cx).as_deref(), Some("inner"));
+
+    // Space takes the cursor's row out of the selection, or puts it in,
+    // and steps down.
+    cx.simulate_keystrokes("space space");
+    let selected = cx.update(|_, cx| {
+        let pane = panel.read(cx).pane.read(cx);
+        pane.selected_entries()
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(selected, ["alpha"]);
+    assert_eq!(cursor(cx).as_deref(), Some("beta"));
+
+    cx.simulate_keystrokes("/ a l");
+    assert!(shown(&panel, cx).1);
+    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+    assert_eq!(typed, "al", "in the field, characters are text");
+    // Enter leaves the field for the listing, the rows still narrowed,
+    // and the listing's keys work on them.
+    cx.simulate_keystrokes("backspace enter");
+    assert_eq!(
+        shown(&panel, cx),
+        (names(&["alpha", "beta", "gamma"]), true)
+    );
+    assert!(listing_has_keys(&panel, cx));
+    assert_eq!(cwd_of(&panel, cx), *dir, "nothing was opened");
+    cx.simulate_keystrokes("j");
+    assert_eq!(cursor(cx).as_deref(), Some("beta"));
+    // On the listing, Escape closes the bar.
+    cx.simulate_keystrokes("escape");
+    assert!(!shown(&panel, cx).1);
+    cx.simulate_keystrokes("f f");
+    assert!(shown(&panel, cx).1, "f opens it too");
+    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+    assert_eq!(typed, "f", "and the next f is text");
+    cx.simulate_keystrokes("escape");
+    assert!(!shown(&panel, cx).1);
+
+    // On a file, `l` does nothing: opening is `o` and Enter. Were it
+    // opened, the opener would leave a mark.
+    let mark = dir.join("opened");
+    let script = dir.join("opener.sh");
+    std::fs::write(&script, format!("touch '{}'\n", mark.display())).unwrap();
+    cx.update(|_, cx| {
+        let mut settings = crate::settings::Settings::get(cx).clone();
+        settings.files.opener = format!("sh {}", script.display());
+        cx.set_global(settings);
+    });
+    cx.simulate_keystrokes("g g j l");
+    cx.run_until_parked();
+    assert_eq!(cursor(cx).as_deref(), Some("alpha"));
+    assert_eq!(cwd_of(&panel, cx), *dir);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    assert!(!mark.exists(), "l opened a file");
+
+    cx.simulate_keystrokes("g g l");
+    cx.run_until_parked();
+    assert_eq!(cwd_of(&panel, cx), dir.join("inner"));
+    cx.simulate_keystrokes("h");
+    cx.run_until_parked();
+    assert_eq!(cwd_of(&panel, cx), *dir);
+}
+
+/// Back up in the parent, the cursor is on the directory just left.
+#[gpui::test]
+fn going_up_puts_the_cursor_on_the_directory_left(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "up", &["apple/", "inner/", "zebra/", "notes"]);
+    std::fs::create_dir_all(dir.join("inner/before")).unwrap();
+    std::fs::create_dir_all(dir.join("inner/deep")).unwrap();
+    let step = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    // Down two: inner, then deep (the second row there).
+    step("down enter", cx);
+    step("down enter", cx);
+    assert_eq!(cwd_of(&panel, cx), dir.join("inner/deep"));
+    step("backspace", cx);
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("deep"));
+    step("backspace", cx);
+    assert_eq!(cwd_of(&panel, cx), *dir);
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("inner"));
+    // Back down the way it came.
+    step("enter", cx);
+    assert_eq!(selected_name(&panel, cx).as_deref(), Some("deep"));
+}
+
+/// Ctrl+F opens the bar empty; Escape on the listing closes an open one
+/// before it does anything to the selection.
+#[gpui::test]
+fn ctrl_f_opens_the_search_bar_and_escape_closes_it(cx: &mut TestAppContext) {
+    let (panel, _dir, cx) = files_in(cx, "ctrlf", &["one", "two"]);
+    cx.simulate_keystrokes("ctrl-f");
+    assert_eq!(shown(&panel, cx), (names(&["one", "two"]), true));
+    cx.simulate_keystrokes("t w");
+    assert_eq!(shown(&panel, cx), (names(&["two"]), true));
+
+    cx.update(|window, cx| panel.update(cx, |panel, cx| panel.focus.focus(window, cx)));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&panel, cx), (names(&["one", "two"]), false));
+}
+
+/// Ctrl+Shift+C is bound in the terminal's context, and copies there.
+#[gpui::test]
+fn the_copy_chord_copies_in_a_terminal(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let to = cell_point(&panel, 10.9, cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("ctrl-shift-c");
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("world".to_string()),
+    );
+}
+
+/// A key the file pane binds still reaches the program in a terminal:
+/// the binding lives in the `Files` context, which a terminal is not in.
+/// Home in a terminal is the program's own key, `ESC [ H`.
+#[gpui::test]
+fn a_file_pane_binding_does_not_take_a_terminal_key(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"");
+    let at = cell_point(&panel, 0.5, cx);
+    // Focus the terminal, as a click on it does.
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("home");
+    cx.run_until_parked();
+    wait_for_screen(&panel, "^[[H", cx)
+        .unwrap_or_else(|screen| panic!("Home never reached the program:\n{screen}"));
+}

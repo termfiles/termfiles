@@ -1,0 +1,337 @@
+//! A terminal pane: its grid and cells, selecting and copying its text, and
+//! handing the mouse to a child that asked for it.
+
+use super::*;
+
+/// A tab shows the program's own name, not the path it was found at.
+#[test]
+fn a_shell_is_labelled_by_its_program_name() {
+    assert_eq!(shell_label("/bin/bash"), "bash");
+    assert_eq!(shell_label("/run/current-system/sw/bin/fish"), "fish");
+    // A bare name has no directory to strip, and no name to fall back to.
+    assert_eq!(shell_label("bash"), "bash");
+    assert_eq!(shell_label("/"), "/");
+}
+
+/// A cell grid derived from an area is the floor of the area over the cell
+/// size, and never zero: the child is asked for at least one cell even in a
+/// pane narrower than one.
+#[test]
+fn the_grid_is_the_area_over_the_cell() {
+    let metrics = CellMetrics {
+        advance: px(8.0),
+        line_height: px(16.0),
+    };
+    let grid = grid_for(
+        &metrics,
+        gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(800.0), px(400.0)),
+        },
+    );
+    assert_eq!((grid.cols, grid.rows), (100, 25));
+}
+
+/// A partial cell is not a cell: the emulator would draw past the pane if the
+/// remainder were kept.
+#[test]
+fn a_partial_cell_is_dropped() {
+    let metrics = CellMetrics {
+        advance: px(8.0),
+        line_height: px(16.0),
+    };
+    let grid = grid_for(
+        &metrics,
+        gpui::Bounds {
+            origin: gpui::Point::default(),
+            size: size(px(805.0), px(407.0)),
+        },
+    );
+    assert_eq!((grid.cols, grid.rows), (100, 25));
+}
+
+/// The pixel cell the PTY is told is whole pixels, so the child's own idea
+/// of the pane matches the one it is painted into.
+#[test]
+fn the_cell_size_is_whole_pixels() {
+    let metrics = CellMetrics {
+        advance: px(8.4),
+        line_height: px(15.6),
+    };
+    let grid = grid_for(&metrics, gpui::Bounds::default());
+    assert_eq!((grid.cell_width, grid.cell_height), (8, 16));
+}
+
+/// The whole gesture through the real pointer: a drag across a word, then
+/// Ctrl+Shift+C's action, puts exactly that word on the clipboard.
+///
+/// This is what covers the seam the emulator's own tests cannot: turning a
+/// window position into the right cell, the handlers being on the panel,
+/// and the copy action reaching the focused terminal.
+#[gpui::test]
+fn dragging_over_a_terminal_and_copying_puts_the_text_on_the_clipboard(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let to = cell_point(&panel, 10.9, cx);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("world".to_string()),
+    );
+}
+
+/// A drag that leaves the pane goes on selecting from its edge: dragged
+/// past the window's right side, the selection reaches the end of the row.
+#[gpui::test]
+fn a_drag_past_the_pane_selects_to_its_edge(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let past = gpui::Point::new(from.x + px(10_000.0), from.y);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(past, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+
+    cx.simulate_mouse_up(past, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+}
+
+/// Held above the pane, a selection scrolls back into the history and
+/// takes in the lines it brings into view.
+#[gpui::test]
+fn a_selection_held_above_the_pane_scrolls_back(cx: &mut TestAppContext) {
+    let text: &'static [u8] = Box::leak(
+        (1..=200)
+            .map(|n| format!("line {n}\r\n"))
+            .collect::<String>()
+            .into_bytes()
+            .into_boxed_slice(),
+    );
+    let (panel, cx) = terminal_showing(cx, text);
+    let top = visible_rows(&panel, cx)[0].trim().to_string();
+    let first: u32 = top["line ".len()..].parse().expect("a line number");
+
+    let from = cell_point(&panel, 3.0, cx);
+    let above = gpui::Point::new(
+        from.x,
+        from.y - cx.update(|_w, cx| panel.read(cx).metrics.line_height) * 3.0,
+    );
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(above, Some(MouseButton::Left), Modifiers::none());
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    cx.simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    let selected = selected_text(&panel, cx).expect("a selection");
+    let earlier = format!("line {}\n", first - 10);
+    assert!(
+        selected.contains(&earlier),
+        "the view scrolled back past {earlier:?}; selected {selected:?}"
+    );
+    let before_top = format!("line {}\n", first - 1);
+    assert!(
+        selected.ends_with(&format!("{before_top}lin")),
+        "it runs down to where the press was, three cells into {top:?}; selected {selected:?}"
+    );
+
+    // Let go, the scrolling stops.
+    let now = visible_rows(&panel, cx)[0].clone();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    assert_eq!(visible_rows(&panel, cx)[0], now);
+}
+
+/// The rows on screen, as text.
+fn visible_rows(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_window, cx| {
+        let screen = panel.read(cx).pane.read(cx).screen();
+        let screen = screen.lock().expect("screen lock");
+        (0..screen.rows)
+            .map(|row| {
+                screen
+                    .row(row)
+                    .iter()
+                    .map(|cell| cell.text_or_space())
+                    .collect::<String>()
+            })
+            .collect()
+    })
+}
+
+/// With nothing selected, a copy leaves the clipboard as it was rather than
+/// emptying it.
+#[gpui::test]
+fn copying_with_nothing_selected_keeps_the_clipboard(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    cx.update(|_window, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("kept".into()));
+    });
+
+    // A plain click: focuses the terminal, selects nothing.
+    let at = cell_point(&panel, 2.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("kept".to_string()),
+    );
+}
+
+// ---- reporting the mouse to a child that asked for it ----
+
+/// Normal mouse tracking with SGR reports, the way vim or htop asks.
+const TRACK_MOUSE: &[u8] = b"\x1b[?1000h\x1b[?1006h";
+
+/// With the child tracking the mouse, a click goes to it as a press and a
+/// release, and selects nothing.
+#[gpui::test]
+fn a_click_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    // Column 3, row 1, as 1-based cells; `M` is the press, `m` the release.
+    let screen = wait_for_screen(&panel, "^[[<0;3;1M^[[<0;3;1m", cx)
+        .unwrap_or_else(|screen| panic!("the click never reached the child:\n{screen}"));
+    assert!(!screen.is_empty());
+    assert_eq!(
+        selected_text(&panel, cx),
+        None,
+        "a reported click selects nothing"
+    );
+}
+
+/// The wheel goes to a tracking child as button 4/5 presses, instead of
+/// scrolling the scrollback.
+#[gpui::test]
+fn the_wheel_is_reported_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 0.5, cx);
+
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+
+    wait_for_screen(&panel, "^[[<64;1;1M", cx)
+        .unwrap_or_else(|screen| panic!("the wheel never reached the child:\n{screen}"));
+}
+
+/// Shift keeps the mouse for the terminal: a Shift-drag selects text even
+/// while the child tracks the mouse, and nothing is reported.
+#[gpui::test]
+fn shift_selects_in_spite_of_a_tracking_child(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"\x1b[?1000h\x1b[?1006hhello world");
+    let from = cell_point(&panel, 6.1, cx);
+    let to = cell_point(&panel, 10.9, cx);
+
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::shift());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::shift());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::shift());
+    cx.run_until_parked();
+
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("world"));
+    assert!(
+        wait_for_screen(&panel, "^[[<", cx).is_err(),
+        "a Shift gesture is not reported to the child"
+    );
+}
+
+// ---- the terminal's context menu ----
+
+fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| panel.read(cx).focus.is_focused(window))
+}
+
+/// A right click opens the menu, and its items act on this terminal.
+///
+/// The menu's items have no selector to click, so it is driven the way a
+/// keyboard user would: it takes the focus when it opens, Up wraps to its
+/// last item (Attach To…), and four more Ups reach Select All (Split, off
+/// for a terminal no workspace made, is passed over), and
+/// Enter runs it — which can only select the
+/// terminal's text if the menu dispatched to the terminal it was opened on.
+#[gpui::test]
+fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"hello world");
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        !terminal_has_focus(&panel, cx),
+        "the menu opened and took the keyboard"
+    );
+
+    cx.simulate_keystrokes("up up up up up enter");
+    cx.run_until_parked();
+
+    assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
+    assert!(
+        terminal_has_focus(&panel, cx),
+        "the keyboard goes back to the terminal once the menu is done"
+    );
+}
+
+/// While the child tracks the mouse the right button is its, so a right
+/// click is reported and no menu opens.
+#[gpui::test]
+fn a_right_click_goes_to_a_child_that_tracks_the_mouse(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, TRACK_MOUSE);
+    let at = cell_point(&panel, 2.5, cx);
+
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+
+    // Button 2 is the right one.
+    wait_for_screen(&panel, "^[[<2;3;1M^[[<2;3;1m", cx)
+        .unwrap_or_else(|screen| panic!("the right click never reached the child:\n{screen}"));
+    assert!(terminal_has_focus(&panel, cx), "and no menu took the focus");
+}
+
+/// Select All's binding selects the whole terminal, and the selection is
+/// what a copy then takes.
+#[gpui::test]
+fn select_all_then_copy_copies_everything(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(cx, b"first\r\nsecond");
+    // Focus the terminal, as a click on it does.
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(SelectAll);
+    cx.dispatch_action(Copy);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("first\nsecond".to_string()),
+    );
+}
