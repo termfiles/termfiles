@@ -1,8 +1,12 @@
-//! The panes the dock holds, as one type.
+//! The panels the window holds, docked or floating, as one type.
 //!
-//! The dock hands out a pane as an `AnyView`, and most of what the workspace
-//! asks of one depends on its kind. [`Pane`] does that downcast once, so the
-//! rest asks the pane itself.
+//! The dock hands out a panel as an `AnyView`, and most of what the workspace
+//! asks of one depends on its kind. [`Panel`] does that downcast once, so the
+//! rest asks the panel itself.
+//!
+//! A panel, not a pane: in this code a pane is what a panel shows
+//! (`TerminalPane`, `FilesPane`; see `super`), though the UI says "pane" for
+//! both.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,25 +21,26 @@ use super::files::FilesPanel;
 use super::link::Member;
 use super::terminal::TerminalPanel;
 
-/// The kinds of pane a user opens.
+/// The kinds of panel a user opens (a terminal pane, a file pane, as the UI
+/// says).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PaneKind {
+pub(super) enum PanelKind {
     Terminal,
     Files,
 }
 
-/// A pane in the window, docked or floating.
+/// A panel in the window, docked or floating.
 #[derive(Clone)]
-pub(super) enum Pane {
+pub(super) enum Panel {
     Terminal(Entity<TerminalPanel>),
     Files(Entity<FilesPanel>),
-    /// What a kept group holds while it has no tabs: a pane only to the
+    /// What a kept group holds while it has no tabs: a panel only to the
     /// dock (see [`super::empty`]).
     Empty(Entity<EmptyPanel>),
 }
 
-impl Pane {
-    /// The pane `view` shows, if it is one of termfiles'.
+impl Panel {
+    /// The panel `view` is, if it is one of termfiles'.
     pub(super) fn of(view: AnyView) -> Option<Self> {
         let view = match view.downcast::<TerminalPanel>() {
             Ok(terminal) => return Some(Self::Terminal(terminal)),
@@ -56,7 +61,7 @@ impl Pane {
         }
     }
 
-    /// The handle the dock keeps the pane by.
+    /// The handle the dock keeps the panel by.
     pub(super) fn handle(&self) -> Arc<dyn BasePanelView> {
         match self {
             Self::Terminal(terminal) => panel_handle(terminal.clone()),
@@ -69,7 +74,7 @@ impl Pane {
         matches!(self, Self::Empty(_))
     }
 
-    /// What gives the pane the keyboard.
+    /// What gives the panel the keyboard.
     pub(super) fn focus(&self, cx: &App) -> FocusHandle {
         match self {
             Self::Terminal(terminal) => terminal.read(cx).focus_handle(cx),
@@ -78,7 +83,7 @@ impl Pane {
         }
     }
 
-    /// Whether the pane is in a hidden group.
+    /// Whether the panel is in a hidden group.
     pub(super) fn hidden(&self, cx: &App) -> bool {
         match self {
             Self::Terminal(terminal) => terminal.read(cx).hidden,
@@ -87,7 +92,7 @@ impl Pane {
         }
     }
 
-    /// Mark the pane hidden or shown, which the dock asks it before drawing
+    /// Mark the panel hidden or shown, which the dock asks it before drawing
     /// its group.
     pub(super) fn set_hidden(&self, hidden: bool, cx: &mut App) {
         match self {
@@ -106,7 +111,7 @@ impl Pane {
         }
     }
 
-    /// The pane as a link member, for the kinds that follow directories.
+    /// The panel as a link member, for the kinds that follow directories.
     pub(super) fn member(&self) -> Option<Member> {
         match self {
             Self::Terminal(terminal) => Some(Member::from(terminal)),
@@ -115,12 +120,12 @@ impl Pane {
         }
     }
 
-    /// Where the pane is: see [`Member::dir`].
+    /// Where the panel is: see [`Member::dir`].
     pub(super) fn dir(&self, cx: &App) -> Option<PathBuf> {
         self.member()?.dir(cx)
     }
 
-    /// The pane as a list of panes names it: its kind, its title for a
+    /// The panel as a list of panes names it: its kind, its title for a
     /// terminal, and where it is.
     pub(super) fn description(&self, cx: &App) -> String {
         let kind = match self {

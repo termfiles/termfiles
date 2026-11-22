@@ -25,7 +25,7 @@
 //! The code is split by what it is about: [`terminal`] and [`files`] are the
 //! two panels (with [`filter`] a file pane's name filter), [`chrome`] the
 //! dock's look and the panels' title-bar controls, [`workspace`] the window
-//! holding them, [`pane`] any pane of the window
+//! holding them, [`panel`] any panel of the window
 //! as one type, [`groups`] the tab groups a layout names or keeps (with
 //! [`empty`] holding a kept one), [`link`] panes following each other,
 //! [`sends`] panes sending their moves one way, [`attach`] panes closing
@@ -56,7 +56,7 @@ mod groups;
 mod link;
 mod notice;
 mod open_with;
-mod pane;
+mod panel;
 mod saving;
 mod sends;
 mod shares;

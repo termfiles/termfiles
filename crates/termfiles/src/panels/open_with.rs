@@ -15,7 +15,7 @@ use crate::apps::{Choices, DesktopApp, Sources, choices_for};
 use crate::opener::launch;
 use crate::palette::Palette;
 
-use super::pane::Pane;
+use super::panel::Panel;
 use super::workspace::{Pick, Workspace};
 
 /// The applications the palette is offering for a file, in its order.
@@ -128,7 +128,7 @@ impl Workspace {
                         .map_or_else(|| pick.path.clone(), PathBuf::from)
                 };
                 Self::spawn_program(&argv, &dir, window, cx).map(|panel| {
-                    let handle = Pane::Terminal(panel.clone()).handle();
+                    let handle = Panel::Terminal(panel.clone()).handle();
                     self.open_beside(handle, pick.from, window, cx);
                     let focus = panel.read(cx).focus.clone();
                     focus.focus(window, cx);

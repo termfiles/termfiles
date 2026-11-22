@@ -4680,10 +4680,10 @@ mod file_drops {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) if files.read(cx).cwd(cx) == dir => {
                         Some(files)
                     }
                     _ => None,
@@ -4901,10 +4901,10 @@ mod file_drops {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) if files.read(cx).cwd(cx) == dir => {
                         Some(files.entity_id())
                     }
                     _ => None,
@@ -4948,10 +4948,10 @@ mod file_drops {
         let terminal = cx.update(|window, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Terminal(terminal) => Some(terminal),
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Terminal(terminal) => Some(terminal),
                     _ => None,
                 })
                 .map(|terminal| {
@@ -4993,9 +4993,9 @@ mod file_drops {
         let terminals = cx.update(|_, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .filter(|pane| matches!(pane, super::super::pane::Pane::Terminal(_)))
+                .filter(|pane| matches!(pane, super::super::panel::Panel::Terminal(_)))
                 .count()
         });
         assert_eq!(terminals, 1);
@@ -5006,10 +5006,10 @@ mod file_drops {
         cx.update(|window, cx| {
             let files = workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) if files.read(cx).cwd(cx) == dir => {
                         Some(files)
                     }
                     _ => None,
@@ -5030,10 +5030,10 @@ mod file_drops {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) if files.read(cx).cwd(cx) == dir => {
                         Some(files)
                     }
                     _ => None,
@@ -5183,10 +5183,10 @@ mod watching {
         cx.update(|_window, cx| {
             let files = workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) => Some(files),
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) => Some(files),
                     _ => None,
                 })
                 .expect("a file pane");
@@ -5317,10 +5317,10 @@ mod palette_backdrop {
         cx.update(|_window, cx| {
             let files = workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) => Some(files),
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) => Some(files),
                     _ => None,
                 })
                 .expect("a file pane");
@@ -5423,10 +5423,10 @@ mod closing_focus {
         cx.update(|_, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files) if files.read(cx).cwd(cx) == dir => {
                         Some(files)
                     }
                     _ => None,
@@ -5458,10 +5458,10 @@ mod closing_focus {
         cx.update(|window, cx| {
             workspace
                 .read(cx)
-                .all_panes(cx)
+                .all_panels(cx)
                 .into_iter()
-                .find_map(|pane| match pane {
-                    super::super::pane::Pane::Files(files)
+                .find_map(|panel| match panel {
+                    super::super::panel::Panel::Files(files)
                         if files.read(cx).focus.is_focused(window) =>
                     {
                         files

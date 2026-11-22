@@ -12,7 +12,7 @@ use gpui::{App, Context, Window};
 
 use termfiles_files::{FileDrop, Transfer, transfer};
 
-use super::pane::Pane;
+use super::panel::Panel;
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -58,8 +58,8 @@ impl Workspace {
     /// see the change itself; this is for one whose directory could not be
     /// watched, and costs a watched one only a second read.
     pub(super) fn reload_listings(&self, dirs: &[PathBuf], cx: &mut App) {
-        for pane in self.all_panes(cx) {
-            if let Pane::Files(files) = pane
+        for panel in self.all_panels(cx) {
+            if let Panel::Files(files) = panel
                 && dirs.contains(&files.read(cx).cwd(cx))
             {
                 files.update(cx, |files, cx| files.reload(cx));

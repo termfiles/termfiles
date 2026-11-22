@@ -21,31 +21,31 @@ pub(super) struct Attachments {
 }
 
 impl Attachments {
-    pub(super) fn is_attached(&self, pane: EntityId, to: EntityId) -> bool {
-        self.edges.contains(&(pane, to))
+    pub(super) fn is_attached(&self, panel: EntityId, to: EntityId) -> bool {
+        self.edges.contains(&(panel, to))
     }
 
     /// Make `pane` close with `to`. A pane is not attached to itself.
-    pub(super) fn attach(&mut self, pane: EntityId, to: EntityId) {
-        if pane != to && !self.is_attached(pane, to) {
-            self.edges.push((pane, to));
+    pub(super) fn attach(&mut self, panel: EntityId, to: EntityId) {
+        if panel != to && !self.is_attached(panel, to) {
+            self.edges.push((panel, to));
         }
     }
 
     /// Attach `pane` to `to`, or undo it if it was.
-    pub(super) fn toggle(&mut self, pane: EntityId, to: EntityId) {
-        if self.is_attached(pane, to) {
-            self.edges.retain(|edge| *edge != (pane, to));
+    pub(super) fn toggle(&mut self, panel: EntityId, to: EntityId) {
+        if self.is_attached(panel, to) {
+            self.edges.retain(|edge| *edge != (panel, to));
         } else {
-            self.attach(pane, to);
+            self.attach(panel, to);
         }
     }
 
     /// The panes `pane` closes with.
-    pub(super) fn attached_to(&self, pane: EntityId) -> impl Iterator<Item = EntityId> + '_ {
+    pub(super) fn attached_to(&self, panel: EntityId) -> impl Iterator<Item = EntityId> + '_ {
         self.edges
             .iter()
-            .filter(move |(each, _)| *each == pane)
+            .filter(move |(each, _)| *each == panel)
             .map(|(_, to)| *to)
     }
 
@@ -58,10 +58,10 @@ impl Attachments {
             .edges
             .iter()
             .filter(|(_, to)| *to == closed)
-            .map(|(pane, _)| *pane)
+            .map(|(panel, _)| *panel)
             .collect();
         self.edges
-            .retain(|(pane, to)| *pane != closed && *to != closed);
+            .retain(|(panel, to)| *panel != closed && *to != closed);
         going
     }
 }

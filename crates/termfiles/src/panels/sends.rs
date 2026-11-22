@@ -74,25 +74,25 @@ impl Sends {
     /// to it alone, so turning it to the last focused changes nothing it
     /// meant. A pane sending to two or more at once wants them all to
     /// follow, which a split would undo.
-    pub(super) fn can_split(&self, pane: EntityId) -> bool {
-        self.senders(pane)
+    pub(super) fn can_split(&self, panel: EntityId) -> bool {
+        self.senders(panel)
             .all(|from| self.is_last_focused_only(from) || self.targets(from).count() < 2)
     }
 
     /// `pane` was split into `new`, which takes its place in the sends both
     /// ways: whatever sends to `pane` sends to `new` too, only to the one of
     /// the two focused last, and `new` sends where `pane` does, the same way.
-    pub(super) fn split(&mut self, pane: EntityId, new: EntityId) {
-        let senders: Vec<EntityId> = self.senders(pane).collect();
+    pub(super) fn split(&mut self, panel: EntityId, new: EntityId) {
+        let senders: Vec<EntityId> = self.senders(panel).collect();
         for from in senders {
             self.add(from, new);
             self.set_last_focused_only(from, true);
         }
-        let targets: Vec<EntityId> = self.targets(pane).collect();
+        let targets: Vec<EntityId> = self.targets(panel).collect();
         for to in targets {
             self.add(new, to);
         }
-        let only = self.is_last_focused_only(pane);
+        let only = self.is_last_focused_only(panel);
         self.set_last_focused_only(new, only);
     }
 
@@ -110,13 +110,17 @@ impl Sends {
     /// Of the panes `among` allows, the one that had the keyboard most
     /// recently, if any has.
     pub(super) fn most_recent(&self, among: impl Fn(EntityId) -> bool) -> Option<EntityId> {
-        self.focused.iter().rev().copied().find(|pane| among(*pane))
+        self.focused
+            .iter()
+            .rev()
+            .copied()
+            .find(|panel| among(*panel))
     }
 
     /// `pane` has just gained the keyboard.
-    pub(super) fn focused(&mut self, pane: EntityId) {
-        self.focused.retain(|each| *each != pane);
-        self.focused.push(pane);
+    pub(super) fn focused(&mut self, panel: EntityId) {
+        self.focused.retain(|each| *each != panel);
+        self.focused.push(panel);
     }
 
     /// The panes a move of `from`'s reaches: every one it sends to, or for a
@@ -131,7 +135,7 @@ impl Sends {
             .focused
             .iter()
             .rev()
-            .find(|pane| targets.contains(pane))
+            .find(|panel| targets.contains(panel))
             .or(targets.first());
         latest.into_iter().copied().collect()
     }

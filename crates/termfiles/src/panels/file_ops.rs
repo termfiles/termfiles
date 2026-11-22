@@ -21,7 +21,7 @@ use termfiles_files::{Transfer, create, delete_for_good, rename, transfer, trash
 
 use crate::palette::Palette;
 
-use super::pane::Pane;
+use super::panel::Panel;
 use super::workspace::{Pick, Workspace};
 
 /// Files copied or cut, to paste.
@@ -37,9 +37,9 @@ pub(super) struct FileClipboard {
 /// What the palette is asking a name for.
 pub(super) enum NameFor {
     /// A new name for the file at `path`, in pane `pane`.
-    Rename { pane: EntityId, path: PathBuf },
+    Rename { panel: EntityId, path: PathBuf },
     /// A file or directory to make in `dir`, shown in pane `pane`.
-    Create { pane: EntityId, dir: PathBuf },
+    Create { panel: EntityId, dir: PathBuf },
 }
 
 /// What the palette is asking to go ahead with.
@@ -150,7 +150,7 @@ impl Workspace {
     /// Ask a new name for the file at `path`, shown in `pane`.
     pub(super) fn ask_rename(
         &mut self,
-        pane: EntityId,
+        panel: EntityId,
         path: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -163,7 +163,7 @@ impl Workspace {
             "New name",
             "Rename to",
             &name,
-            NameFor::Rename { pane, path },
+            NameFor::Rename { panel, path },
             window,
             cx,
         );
@@ -173,7 +173,7 @@ impl Workspace {
     /// shown in `pane`.
     pub(super) fn ask_create(
         &mut self,
-        pane: EntityId,
+        panel: EntityId,
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -182,7 +182,7 @@ impl Workspace {
             "Name to make (end it with / for a folder)",
             "Make",
             "",
-            NameFor::Create { pane, dir },
+            NameFor::Create { panel, dir },
             window,
             cx,
         );
@@ -211,15 +211,15 @@ impl Workspace {
     /// The name typed for `what`.
     pub(super) fn named(&mut self, what: NameFor, name: String, cx: &mut Context<Self>) {
         match what {
-            NameFor::Rename { pane, path } => {
+            NameFor::Rename { panel, path } => {
                 let changed = parents(std::slice::from_ref(&path));
-                self.run_file_op(changed, Some(pane), cx, move || {
+                self.run_file_op(changed, Some(panel), cx, move || {
                     rename(&path, &name).map(Some)
                 });
             }
-            NameFor::Create { pane, dir } => {
+            NameFor::Create { panel, dir } => {
                 let changed = vec![dir.clone()];
-                self.run_file_op(changed, Some(pane), cx, move || {
+                self.run_file_op(changed, Some(panel), cx, move || {
                     create(&dir, &name).map(Some)
                 });
             }
@@ -260,8 +260,8 @@ impl Workspace {
                         let _ = workspace.show_notice(Err(err.clone()), cx);
                     }
                     Ok(Some(made)) => {
-                        let pane = cursor_in.and_then(|id| workspace.pane(id, cx));
-                        if let (Some(Pane::Files(files)), Some(name)) = (pane, made.file_name()) {
+                        let panel = cursor_in.and_then(|id| workspace.panel(id, cx));
+                        if let (Some(Panel::Files(files)), Some(name)) = (panel, made.file_name()) {
                             let name = name.to_string_lossy().into_owned();
                             files.update(cx, |files, cx| {
                                 files.pane.update(cx, |pane, _| pane.put_cursor_on(&name));

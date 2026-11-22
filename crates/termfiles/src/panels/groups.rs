@@ -12,7 +12,7 @@ use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelI
 use crate::actions::context;
 
 use super::empty::EmptyPanel;
-use super::pane::{Pane, PaneKind};
+use super::panel::{Panel, PanelKind};
 use super::workspace::{DropLanding, Workspace, active_panel_of, insert_panel};
 
 /// A tab group a layout named, or keeps when its tabs are gone.
@@ -131,8 +131,8 @@ impl Workspace {
     }
 
     pub(super) fn is_empty_panel(&self, panel: PanelId, cx: &App) -> bool {
-        self.docked_pane(panel, cx)
-            .is_some_and(|pane| pane.is_empty())
+        self.docked_panel(panel, cx)
+            .is_some_and(|panel| panel.is_empty())
     }
 
     /// How many tabs the group `node` has, its empty panel not counted;
@@ -190,7 +190,13 @@ impl Workspace {
             placement: None,
         };
         self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, Pane::Empty(empty).handle(), Some(landing), window, cx);
+            insert_panel(
+                dock,
+                Panel::Empty(empty).handle(),
+                Some(landing),
+                window,
+                cx,
+            );
         });
     }
 
@@ -215,7 +221,7 @@ impl Workspace {
         }
         self.groups.forget(&gone);
         for panel in spare {
-            if let Some(Pane::Empty(empty)) = self.docked_pane(panel, cx) {
+            if let Some(Panel::Empty(empty)) = self.docked_panel(panel, cx) {
                 self.dock
                     .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
             }
@@ -259,48 +265,48 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(panels) = self.group_contents(node, cx) else {
+        let Some(ids) = self.group_contents(node, cx) else {
             return;
         };
-        let panes: Vec<Pane> = panels
+        let panels: Vec<Panel> = ids
             .iter()
-            .filter_map(|panel| self.docked_pane(*panel, cx))
+            .filter_map(|panel| self.docked_panel(*panel, cx))
             .collect();
-        let had_focus = panes
+        let had_focus = panels
             .iter()
-            .any(|pane| pane.focus(cx).contains_focused(window, cx));
-        for pane in &panes {
-            pane.set_hidden(hidden, cx);
+            .any(|panel| panel.focus(cx).contains_focused(window, cx));
+        for panel in &panels {
+            panel.set_hidden(hidden, cx);
         }
         self.groups.set_hidden(node, hidden);
         self.dock.update(cx, |_, cx| cx.notify());
 
         if !hidden {
             let shown = active_panel_of(self.dock.read(cx), node)
-                .and_then(|panel| self.docked_pane(panel, cx));
+                .and_then(|panel| self.docked_panel(panel, cx));
             if let Some(shown) = shown {
                 shown.focus(cx).focus(window, cx);
             }
         } else if had_focus || window.focused(cx).is_none() {
-            self.focus_a_shown_pane(&panels, window, cx);
+            self.focus_a_shown_panel(&ids, window, cx);
         }
         cx.notify();
     }
 
     /// Give the keyboard to the pane focused most recently that is still
     /// shown and not one of `leaving`, or failing that, any shown pane.
-    fn focus_a_shown_pane(&mut self, leaving: &[PanelId], window: &mut Window, cx: &mut App) {
-        let shown: Vec<Pane> = self
-            .all_panes(cx)
+    fn focus_a_shown_panel(&mut self, leaving: &[PanelId], window: &mut Window, cx: &mut App) {
+        let shown: Vec<Panel> = self
+            .all_panels(cx)
             .into_iter()
-            .filter(|pane| !leaving.contains(&PanelId::from(pane.id())))
-            .filter(|pane| !pane.hidden(cx))
+            .filter(|panel| !leaving.contains(&PanelId::from(panel.id())))
+            .filter(|panel| !panel.hidden(cx))
             .collect();
         let previous = self
             .sends
-            .most_recent(|id| shown.iter().any(|pane| pane.id() == id));
+            .most_recent(|id| shown.iter().any(|panel| panel.id() == id));
         let target = previous
-            .and_then(|id| shown.iter().find(|pane| pane.id() == id))
+            .and_then(|id| shown.iter().find(|panel| panel.id() == id))
             .or(shown.first());
         if let Some(target) = target {
             target.focus(cx).focus(window, cx);
@@ -331,7 +337,7 @@ impl Workspace {
     pub(super) fn open_in_group(
         &mut self,
         name: &str,
-        kind: PaneKind,
+        kind: PanelKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -339,18 +345,18 @@ impl Workspace {
             log::warn!("no tab group is named {name:?}");
             return;
         };
-        let pane = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
+        let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
         // The dock draws a group while any pane in it is visible.
-        pane.set_hidden(group.hidden, cx);
+        panel.set_hidden(group.hidden, cx);
         let landing = DropLanding {
             node: group.node,
             placement: None,
         };
         self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, pane.handle(), Some(landing), window, cx);
+            insert_panel(dock, panel.handle(), Some(landing), window, cx);
         });
         if !group.hidden {
-            pane.focus(cx).focus(window, cx);
+            panel.focus(cx).focus(window, cx);
         }
     }
 

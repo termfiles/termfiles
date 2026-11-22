@@ -39,7 +39,7 @@ use super::groups::{Groups, PlannedGroup};
 use super::link::{Member, join};
 use super::notice::Notice;
 use super::open_with::AppPick;
-use super::pane::{Pane, PaneKind};
+use super::panel::{Panel, PanelKind};
 use super::saving::Saving;
 use super::sends::Sends;
 use super::shares::Shares;
@@ -154,7 +154,7 @@ pub struct Workspace {
 /// What the palette is choosing, when it is asking to pick one of a list.
 pub(super) enum Pick {
     /// Panes for a pane to attach to or send to.
-    Panes(PanePick),
+    Panels(PanelPick),
     /// The application to open a file with. See [`super::open_with`].
     App(AppPick),
     /// A name for a file. See [`super::file_ops`].
@@ -165,13 +165,13 @@ pub(super) enum Pick {
 
 /// What the palette is choosing for a pane: the pane, what for, and what
 /// each row it lists stands for, in its order.
-pub(super) struct PanePick {
+pub(super) struct PanelPick {
     purpose: PickFor,
-    pane: EntityId,
+    panel: EntityId,
     rows: Vec<PickRow>,
 }
 
-/// What a [`PanePick`] is choosing.
+/// What a [`PanelPick`] is choosing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PickFor {
     /// The panes it closes with ([`super::attach`]).
@@ -180,10 +180,10 @@ pub(super) enum PickFor {
     Send,
 }
 
-/// One row of a [`PanePick`].
+/// One row of a [`PanelPick`].
 #[derive(Clone, Copy, Debug)]
 enum PickRow {
-    Pane(EntityId),
+    Panel(EntityId),
     /// Whether its moves reach only the pane focused last.
     LastFocusedOnly,
 }
@@ -299,21 +299,21 @@ impl Workspace {
                     // `panel_view` + `panel_handle`, not `panel`: the dock
                     // needs the skin's own presentation handle to draw a
                     // panel's title.
-                    let pane = match &tab.pane {
+                    let panel = match &tab.pane {
                         layout::Pane::Files { dir } => {
                             let files = Self::spawn_files(dir.clone(), window, cx);
                             built.files.get_or_insert_with(|| files.clone());
-                            Pane::Files(files)
+                            Panel::Files(files)
                         }
                         layout::Pane::Terminal { dir, shell } => {
                             let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
                             built.terminal.get_or_insert_with(|| terminal.clone());
-                            Pane::Terminal(terminal)
+                            Panel::Terminal(terminal)
                         }
                     };
-                    let id = pane.id();
+                    let id = panel.id();
                     first.get_or_insert(id);
-                    if let (Some(name), Some(member)) = (&tab.link, pane.member()) {
+                    if let (Some(name), Some(member)) = (&tab.link, panel.member()) {
                         built.links.push((name.clone(), member));
                     }
                     if let Some(name) = &tab.name {
@@ -328,7 +328,7 @@ impl Workspace {
                     if tab.send == layout::Send::LastFocused {
                         built.last_focused_only.push(id);
                     }
-                    group = group.panel_view(pane.handle(), cx);
+                    group = group.panel_view(panel.handle(), cx);
                 }
                 if (name.is_some() || *keep)
                     && let Some(first) = first
@@ -486,14 +486,14 @@ impl Workspace {
 
     /// Build a pane of `kind` in `dir`: a terminal runs the user's shell.
     pub(super) fn spawn(
-        kind: PaneKind,
+        kind: PanelKind,
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Pane {
+    ) -> Panel {
         match kind {
-            PaneKind::Terminal => Pane::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
-            PaneKind::Files => Pane::Files(Self::spawn_files(dir, window, cx)),
+            PanelKind::Terminal => Panel::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
+            PanelKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
         }
     }
 
@@ -502,15 +502,15 @@ impl Workspace {
     /// was closed between the click and the action).
     fn open_new(
         &mut self,
-        kind: PaneKind,
+        kind: PanelKind,
         beside: Option<EntityId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let pane = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
+        let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
         let landing = beside.and_then(|beside| self.landing_at(beside, None, cx));
         self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, pane.handle(), landing, window, cx);
+            insert_panel(dock, panel.handle(), landing, window, cx);
         });
     }
 
@@ -550,8 +550,8 @@ impl Workspace {
         let id = panel.entity_id();
         cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
             workspace.sends.closed(id);
-            for pane in workspace.attachments.closed(id) {
-                workspace.remove_panel(pane, window, cx);
+            for panel in workspace.attachments.closed(id) {
+                workspace.remove_panel(panel, window, cx);
             }
         })
         .detach();
@@ -559,7 +559,7 @@ impl Workspace {
 
     /// Every pane in the window, docked (each tab of each group, in reading
     /// order) and then floating.
-    pub(super) fn all_panes(&self, cx: &App) -> Vec<Pane> {
+    pub(super) fn all_panels(&self, cx: &App) -> Vec<Panel> {
         let dock = self.dock.read(cx);
         let mut views = Vec::new();
         if let Some(tree) = dock.layout(DockPlacement::Center) {
@@ -576,9 +576,9 @@ impl Workspace {
         views.extend(self.floating.iter().map(|floating| floating.handle.view()));
         views
             .into_iter()
-            .filter_map(Pane::of)
+            .filter_map(Panel::of)
             // An empty group's stand-in is no pane to the user.
-            .filter(|pane| !pane.is_empty())
+            .filter(|panel| !panel.is_empty())
             .collect()
     }
 
@@ -586,10 +586,10 @@ impl Workspace {
     /// to, each marked when it is already; choosing one adds or removes it.
     /// Sending has one more row first, choosing between all the panes it
     /// sends to and the one of them focused last.
-    fn ask_pane_pick(
+    fn ask_panel_pick(
         &mut self,
         purpose: PickFor,
-        pane: EntityId,
+        panel: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -600,19 +600,19 @@ impl Workspace {
             rows.push(PickRow::LastFocusedOnly);
             choices.push(format!(
                 "{} Only to the one of them focused last",
-                mark(self.sends.is_last_focused_only(pane))
+                mark(self.sends.is_last_focused_only(panel))
             ));
         }
-        for each in self.all_panes(cx) {
+        for each in self.all_panels(cx) {
             let other = each.id();
-            if other == pane {
+            if other == panel {
                 continue;
             }
             let on = match purpose {
-                PickFor::Attach => self.attachments.is_attached(pane, other),
-                PickFor::Send => self.sends.sends_to(pane, other),
+                PickFor::Attach => self.attachments.is_attached(panel, other),
+                PickFor::Send => self.sends.sends_to(panel, other),
             };
-            rows.push(PickRow::Pane(other));
+            rows.push(PickRow::Panel(other));
             choices.push(format!("{} {}", mark(on), each.description(cx)));
         }
         let prompt = match purpose {
@@ -620,23 +620,23 @@ impl Workspace {
             PickFor::Send => "Send moves to which pane?",
         };
         self.palette = Some(Palette::pick(prompt, choices, window, cx));
-        self.pick = Some(Pick::Panes(PanePick {
+        self.pick = Some(Pick::Panels(PanelPick {
             purpose,
-            pane,
+            panel,
             rows,
         }));
         cx.notify();
     }
 
-    /// Act on a row of [`Self::ask_pane_pick`]'s.
-    fn picked(&mut self, pick: PanePick, ix: usize) {
-        let pane = pick.pane;
+    /// Act on a row of [`Self::ask_panel_pick`]'s.
+    fn picked(&mut self, pick: PanelPick, ix: usize) {
+        let panel = pick.panel;
         match (pick.purpose, pick.rows.get(ix)) {
-            (PickFor::Attach, Some(PickRow::Pane(to))) => self.attachments.toggle(pane, *to),
-            (PickFor::Send, Some(PickRow::Pane(to))) => self.sends.toggle(pane, *to),
+            (PickFor::Attach, Some(PickRow::Panel(to))) => self.attachments.toggle(panel, *to),
+            (PickFor::Send, Some(PickRow::Panel(to))) => self.sends.toggle(panel, *to),
             (_, Some(PickRow::LastFocusedOnly)) => {
-                let only = self.sends.is_last_focused_only(pane);
-                self.sends.set_last_focused_only(pane, !only);
+                let only = self.sends.is_last_focused_only(panel);
+                self.sends.set_last_focused_only(panel, !only);
             }
             (_, None) => {}
         }
@@ -646,7 +646,7 @@ impl Workspace {
     /// it sends to follow, as it says (see [`super::sends`]).
     fn send_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
         for to in self.sends.receivers(from) {
-            if let Some(member) = self.pane(to, cx).and_then(|pane| pane.member()) {
+            if let Some(member) = self.panel(to, cx).and_then(|panel| panel.member()) {
                 member.follow(dir, cx);
             }
         }
@@ -703,25 +703,25 @@ impl Workspace {
     /// beside it.
     fn open_linked(
         &mut self,
-        kind: PaneKind,
+        kind: PanelKind,
         source: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(with) = self.pane(source, cx).and_then(|pane| pane.member()) else {
+        let Some(with) = self.panel(source, cx).and_then(|panel| panel.member()) else {
             return;
         };
         let dir = with.dir(cx).unwrap_or_else(|| self.new_panel_dir(cx));
-        let pane = Self::spawn(kind, dir, window, cx);
-        if let Some(member) = pane.member() {
+        let panel = Self::spawn(kind, dir, window, cx);
+        if let Some(member) = panel.member() {
             join(with, member, cx);
         }
-        self.open_beside(pane.handle(), source, window, cx);
+        self.open_beside(panel.handle(), source, window, cx);
     }
 
     /// Whether `pane` can be split: see [`Sends::can_split`].
-    pub(super) fn can_split(&self, pane: EntityId) -> bool {
-        self.sends.can_split(pane)
+    pub(super) fn can_split(&self, panel: EntityId) -> bool {
+        self.sends.can_split(panel)
     }
 
     /// Open a pane like `pane`, in its directory, beside it, and have every
@@ -729,24 +729,24 @@ impl Workspace {
     /// two focused last, and the new one send where `pane` does (see
     /// [`Sends::split`]). A terminal starts the shell `pane`'s layout named,
     /// if any. Nothing happens when it cannot be split.
-    fn split(&mut self, pane: EntityId, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_split(pane) {
+    fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_split(panel) {
             return;
         }
-        let Some(source) = self.pane(pane, cx) else {
+        let Some(source) = self.panel(panel, cx) else {
             return;
         };
         let dir = source.dir(cx).unwrap_or_else(|| self.new_panel_dir(cx));
         let new = match &source {
-            Pane::Terminal(terminal) => {
+            Panel::Terminal(terminal) => {
                 let shell = terminal.read(cx).layout_shell.clone();
-                Pane::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
+                Panel::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
             }
-            Pane::Files(_) => Self::spawn(PaneKind::Files, dir, window, cx),
-            Pane::Empty(_) => return,
+            Panel::Files(_) => Self::spawn(PanelKind::Files, dir, window, cx),
+            Panel::Empty(_) => return,
         };
-        self.sends.split(pane, new.id());
-        self.open_beside(new.handle(), pane, window, cx);
+        self.sends.split(panel, new.id());
+        self.open_beside(new.handle(), panel, window, cx);
     }
 
     /// The view of a panel, docked or floating.
@@ -761,13 +761,13 @@ impl Workspace {
     }
 
     /// A pane, docked or floating.
-    pub(super) fn pane(&self, pane: EntityId, cx: &App) -> Option<Pane> {
-        self.panel_view(pane, cx).and_then(Pane::of)
+    pub(super) fn panel(&self, panel: EntityId, cx: &App) -> Option<Panel> {
+        self.panel_view(panel, cx).and_then(Panel::of)
     }
 
     /// A docked pane.
-    pub(super) fn docked_pane(&self, panel: PanelId, cx: &App) -> Option<Pane> {
-        Pane::of(self.dock.read(cx).panel(panel)?.view())
+    pub(super) fn docked_panel(&self, panel: PanelId, cx: &App) -> Option<Panel> {
+        Panel::of(self.dock.read(cx).panel(panel)?.view())
     }
 
     /// Where a panel lands at `panel`: as a tab in its group with no
@@ -991,9 +991,9 @@ impl Workspace {
         // listed in rather than by where they are.
         let shown = heir
             .and_then(|node| active_panel_of(self.dock.read(cx), node))
-            .and_then(|panel| self.docked_pane(panel, cx));
-        if let Some(pane) = shown {
-            pane.focus(cx).focus(window, cx);
+            .and_then(|panel| self.docked_panel(panel, cx));
+        if let Some(panel) = shown {
+            panel.focus(cx).focus(window, cx);
         }
     }
 
@@ -1004,8 +1004,8 @@ impl Workspace {
     /// keyboard to lose.
     fn heir_if_focused(&self, panel: PanelId, window: &Window, cx: &App) -> Option<NodeId> {
         let focused = self
-            .docked_pane(panel, cx)
-            .is_some_and(|pane| pane.focus(cx).contains_focused(window, cx));
+            .docked_panel(panel, cx)
+            .is_some_and(|panel| panel.focus(cx).contains_focused(window, cx));
         let group = self.group_of(panel, cx)?;
         if !focused || self.tab_count(group, cx) != Some(1) {
             return None;
@@ -1013,8 +1013,8 @@ impl Workspace {
         let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
         let usable = |node: NodeId| {
             active_panel_of(self.dock.read(cx), node)
-                .and_then(|panel| self.docked_pane(panel, cx))
-                .is_some_and(|pane| !pane.is_empty() && !pane.hidden(cx))
+                .and_then(|panel| self.docked_panel(panel, cx))
+                .is_some_and(|panel| !panel.is_empty() && !panel.hidden(cx))
         };
         heir_of(tree.root(), group, &usable)
     }
@@ -1128,9 +1128,9 @@ fn attachments_by_name(
     attached: &[(EntityId, String)],
 ) -> Attachments {
     let mut attachments = Attachments::default();
-    for (pane, to) in attached {
+    for (panel, to) in attached {
         if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
-            attachments.attach(*pane, *to);
+            attachments.attach(*panel, *to);
         }
     }
     attachments
@@ -1184,10 +1184,10 @@ fn remove_from_dock(
 ) -> Option<Arc<dyn BasePanelView>> {
     let handle = dock.panel(PanelId::from(panel))?.clone();
     let before = Shares::measure(dock, cx);
-    match Pane::of(handle.view())? {
-        Pane::Terminal(terminal) => dock.remove_panel(terminal, window, cx),
-        Pane::Files(files) => dock.remove_panel(files, window, cx),
-        Pane::Empty(_) => return None,
+    match Panel::of(handle.view())? {
+        Panel::Terminal(terminal) => dock.remove_panel(terminal, window, cx),
+        Panel::Files(files) => dock.remove_panel(files, window, cx),
+        Panel::Empty(_) => return None,
     }
     before.restore(dock, window, cx);
     Some(handle)
@@ -1311,7 +1311,7 @@ impl Workspace {
                 let _ = self.save_layout_as(&name, cx);
             }
             Some(Chosen::Picked(ix)) => match pick {
-                Some(Pick::Panes(pick)) => self.picked(pick, ix),
+                Some(Pick::Panels(pick)) => self.picked(pick, ix),
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, cx),
                 Some(Pick::Name(_)) => {}
@@ -1486,7 +1486,7 @@ impl Render for Workspace {
                 }),
             )
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
-                workspace.open_new(PaneKind::Terminal, None, window, cx);
+                workspace.open_new(PanelKind::Terminal, None, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &SaveLayout, _window, cx| {
                 let _ = workspace.save_layout(cx);
@@ -1495,15 +1495,15 @@ impl Render for Workspace {
                 workspace.ask_layout_name(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
-                workspace.open_new(PaneKind::Files, None, window, cx);
+                workspace.open_new(PanelKind::Files, None, window, cx);
             }))
             .on_action(
                 cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
-                    workspace.open_new(PaneKind::Terminal, Some(action.0), window, cx);
+                    workspace.open_new(PanelKind::Terminal, Some(action.0), window, cx);
                 }),
             )
             .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
-                workspace.open_new(PaneKind::Files, Some(action.0), window, cx);
+                workspace.open_new(PanelKind::Files, Some(action.0), window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
                 workspace.remove_panel(action.0, window, cx);
@@ -1513,27 +1513,27 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|workspace, action: &OpenLinkedFiles, window, cx| {
-                    workspace.open_linked(PaneKind::Files, action.0, window, cx);
+                    workspace.open_linked(PanelKind::Files, action.0, window, cx);
                 }),
             )
             .on_action(
                 cx.listener(|workspace, action: &OpenLinkedTerminal, window, cx| {
-                    workspace.open_linked(PaneKind::Terminal, action.0, window, cx);
+                    workspace.open_linked(PanelKind::Terminal, action.0, window, cx);
                 }),
             )
             .on_action(cx.listener(|workspace, action: &AttachTo, window, cx| {
-                workspace.ask_pane_pick(PickFor::Attach, action.0, window, cx);
+                workspace.ask_panel_pick(PickFor::Attach, action.0, window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
-                workspace.ask_pane_pick(PickFor::Send, action.0, window, cx);
+                workspace.ask_panel_pick(PickFor::Send, action.0, window, cx);
             }))
             .on_action(
                 cx.listener(|workspace, action: &NewTerminalIn, window, cx| {
-                    workspace.open_in_group(&action.group, PaneKind::Terminal, window, cx);
+                    workspace.open_in_group(&action.group, PanelKind::Terminal, window, cx);
                 }),
             )
             .on_action(cx.listener(|workspace, action: &NewFilesIn, window, cx| {
-                workspace.open_in_group(&action.group, PaneKind::Files, window, cx);
+                workspace.open_in_group(&action.group, PanelKind::Files, window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &ToggleGroup, window, cx| {
                 workspace.toggle_group(&action.group, window, cx);
