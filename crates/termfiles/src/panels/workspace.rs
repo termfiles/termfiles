@@ -422,23 +422,66 @@ impl Workspace {
             panel.layout_shell = layout_shell;
             panel
         });
+        Self::wire_terminal(&panel, window, cx);
+        panel
+    }
+
+    /// Build a terminal panel running `argv` (a program and its arguments)
+    /// in `cwd`, in place of a shell: it closes when the program ends. For an
+    /// application that runs in a terminal (see `super::open_with`).
+    pub(super) fn spawn_program(
+        argv: &[String],
+        cwd: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<TerminalPanel>, String> {
+        let (program, args) = argv.split_first().ok_or("no command to run")?;
+        // The usual failure, found before a panel is made for it.
+        if !runnable(program) {
+            return Err(format!("cannot run {program}: there is no such program"));
+        }
+        let start = Start {
+            args: args.to_vec(),
+            env: Vec::new(),
+        };
+        let made = std::cell::RefCell::new(None);
+        let panel = cx.new(|cx| {
+            match TerminalPanel::new(program, &start, Some(cwd), window, cx) {
+                Ok(panel) => panel,
+                Err(err) => {
+                    *made.borrow_mut() = Some(format!("cannot run {program}: {err:#}"));
+                    // An entity has to be made; this one is dropped at once.
+                    TerminalPanel::new("/bin/sh", &Start::default(), Some(cwd), window, cx)
+                        .expect("a shell must exist")
+                }
+            }
+        });
+        if let Some(err) = made.into_inner() {
+            return Err(err);
+        }
+        Self::wire_terminal(&panel, window, cx);
+        Ok(panel)
+    }
+
+    /// Start a terminal panel's read loop, and subscribe to it: it is
+    /// closed when its child ends, wherever it sits, docked or floating.
+    fn wire_terminal(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut Context<Self>) {
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
         cx.subscribe_in(
-            &panel,
+            panel,
             window,
             |workspace, terminal, _: &TerminalExited, window, cx| {
                 workspace.remove_panel(terminal.entity_id(), window, cx);
             },
         )
         .detach();
-        cx.subscribe_in(&panel, window, Self::on_terminal_moved)
+        cx.subscribe_in(panel, window, Self::on_terminal_moved)
             .detach();
-        Self::watch_close(&panel, window, cx);
+        Self::watch_close(panel, window, cx);
         let workspace = cx.weak_entity();
         panel.update(cx, |panel, _| panel.workspace = workspace);
         let focus = panel.read(cx).focus.clone();
-        Self::watch_focus(Member::from(&panel), &focus, window, cx);
-        panel
+        Self::watch_focus(Member::from(panel), &focus, window, cx);
     }
 
     /// Build a pane of `kind` in `dir`: a terminal runs the user's shell.
@@ -742,7 +785,7 @@ impl Workspace {
 
     /// Put a new panel in a group of its own right of `beside`'s, or of the
     /// last group when `beside` is not docked.
-    fn open_beside(
+    pub(super) fn open_beside(
         &mut self,
         handle: Arc<dyn BasePanelView>,
         beside: EntityId,
@@ -1238,7 +1281,7 @@ impl Workspace {
             }
             Some(Chosen::Picked(ix)) => match pick {
                 Some(Pick::Panes(pick)) => self.picked(pick, ix),
-                Some(Pick::App(pick)) => self.open_with_picked(pick, ix, cx),
+                Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, cx),
                 Some(Pick::Name(_)) => {}
                 None => {}
@@ -1598,4 +1641,14 @@ fn floating_panel(
             }),
         )
         .child(div().flex_1().min_h_0().child(view))
+}
+
+/// Whether `program` names something to run: a path to a file, or a name
+/// found on `$PATH`.
+fn runnable(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }

@@ -8,8 +8,9 @@
 //! desktop's default for the type comes first. Every other application that
 //! takes a file follows, for when none of those is the one wanted.
 //!
-//! Left out: hidden entries, ones that run in a terminal (`Terminal=true`,
-//! which would start with none), and ones whose command takes no file. One
+//! Left out: hidden entries, and ones whose command takes no file. One that
+//! runs in a terminal (`Terminal=true`: vim, htop) is offered too, to run
+//! in a terminal pane of termfiles' own. One
 //! kept out of menus (`NoDisplay=true`) is offered only as the default: a
 //! desktop often makes such an entry when a default is set.
 
@@ -33,6 +34,8 @@ pub struct DesktopApp {
     /// Shown in menus (not `NoDisplay`): offered whether or not it is the
     /// default.
     listed: bool,
+    /// It runs in a terminal (`Terminal=true`), which termfiles gives it.
+    pub terminal: bool,
     /// The icon its entry names (`Icon=`).
     icon_name: Option<String>,
     /// The file of that icon, once looked up ([`Choices::find_icons`]).
@@ -285,7 +288,7 @@ fn parse_entry(id: &str, text: &str, locale: &str) -> Option<DesktopApp> {
         }
     }
     let yes = |key: &str| keys.get(key).is_some_and(|value| *value == "true");
-    if keys.get("Type") != Some(&"Application") || yes("Hidden") || yes("Terminal") {
+    if keys.get("Type") != Some(&"Application") || yes("Hidden") {
         return None;
     }
     let exec = keys.get("Exec")?.to_string();
@@ -312,6 +315,7 @@ fn parse_entry(id: &str, text: &str, locale: &str) -> Option<DesktopApp> {
         exec,
         types,
         listed: !yes("NoDisplay"),
+        terminal: yes("Terminal"),
         icon_name: keys
             .get("Icon")
             .map(|icon| unescape(icon))
@@ -353,6 +357,13 @@ fn unescape(value: &str) -> String {
 }
 
 impl DesktopApp {
+    /// This application, run in a terminal, for tests.
+    #[cfg(test)]
+    pub fn in_terminal(mut self) -> Self {
+        self.terminal = true;
+        self
+    }
+
     /// An application as an entry would give it, for tests.
     #[cfg(test)]
     pub fn new(id: &str, name: &str, exec: &str, types: &[&str]) -> Self {
@@ -362,6 +373,7 @@ impl DesktopApp {
             exec: exec.into(),
             types: types.iter().map(|kind| kind.to_string()).collect(),
             listed: true,
+            terminal: false,
             icon_name: None,
             icon: None,
         }
@@ -452,6 +464,7 @@ mod tests {
             exec: format!("{name} %f"),
             types: types.iter().map(|kind| kind.to_string()).collect(),
             listed: true,
+            terminal: false,
             icon_name: None,
             icon: None,
         }
@@ -484,12 +497,19 @@ Exec=other
 
     #[test]
     fn entries_not_to_offer_are_left_out() {
-        for extra in ["Hidden=true", "Terminal=true", "Type=Link"] {
+        for extra in ["Hidden=true", "Type=Link"] {
             let text = format!("[Desktop Entry]\n{extra}\nType=Application\nName=A\nExec=a %f\n");
             assert_eq!(parse_entry("a.desktop", &text, ""), None, "{extra}");
         }
         let no_file = "[Desktop Entry]\nType=Application\nName=A\nExec=a\n";
         assert_eq!(parse_entry("a.desktop", no_file, ""), None);
+        let in_terminal =
+            "[Desktop Entry]\nType=Application\nName=Vim\nExec=vim %F\nTerminal=true\n";
+        assert!(
+            parse_entry("vim.desktop", in_terminal, "")
+                .unwrap()
+                .terminal
+        );
     }
 
     #[test]

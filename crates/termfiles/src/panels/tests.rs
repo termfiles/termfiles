@@ -4855,9 +4855,10 @@ mod file_drops {
         };
         let offer = |cx: &mut VisualTestContext| {
             let (note, choices) = (dir.path("a/note"), choices.clone());
+            let from = pane_on(&workspace, &dir.path("a"), cx);
             cx.update(|window, cx| {
                 workspace.update(cx, |workspace, cx| {
-                    workspace.offer_apps(note, choices, window, cx);
+                    workspace.offer_apps(note, from, choices, window, cx);
                 })
             });
         };
@@ -4893,6 +4894,111 @@ mod file_drops {
             said.starts_with("cannot open note: termfiles-no-such-app:"),
             "{said}"
         );
+    }
+
+    /// The id of the file pane on `dir`.
+    fn pane_on(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) -> EntityId {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Files(files) if files.read(cx).cwd(cx) == dir => {
+                        Some(files.entity_id())
+                    }
+                    _ => None,
+                })
+                .expect("a pane on the directory")
+        })
+    }
+
+    /// An application that runs in a terminal opens in a terminal pane of
+    /// its own, in the file's directory, which takes the keyboard.
+    #[gpui::test]
+    fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
+        use crate::apps::{Choices, DesktopApp};
+        let dir = Scratch::new("in-terminal");
+        let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+        // Prints nothing, so the terminal's reader never wakes the test.
+        let app = DesktopApp::new(
+            "wait.desktop",
+            "Wait",
+            "sh -c \"sleep 30\" sh %f",
+            &["text/plain"],
+        )
+        .in_terminal();
+        let choices = Choices {
+            file_type: Some("text/plain".into()),
+            for_type: vec![app],
+            has_default: false,
+            others: Vec::new(),
+        };
+        let from = pane_on(&workspace, &dir.path("a"), cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.offer_apps(dir.path("a/note"), from, choices, window, cx);
+            });
+        });
+        let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
+        assert_eq!(titles, ["Wait (terminal)"]);
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(0, window, cx)));
+        cx.run_until_parked();
+
+        let terminal = cx.update(|window, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .find_map(|pane| match pane {
+                    super::super::pane::Pane::Terminal(terminal) => Some(terminal),
+                    _ => None,
+                })
+                .map(|terminal| {
+                    let terminal = terminal.read(cx);
+                    (
+                        terminal.focus.is_focused(window),
+                        terminal.pane.read(cx).cwd(),
+                        terminal.pane.read(cx).is_running(),
+                    )
+                })
+        });
+        let (focused, cwd, running) = terminal.expect("a terminal pane");
+        assert!(focused, "it takes the keyboard");
+        assert_eq!(cwd, Some(dir.path("a")));
+        assert!(running);
+        assert_eq!(notice(&workspace, cx), None);
+
+        // One that is not there says so, and no pane opens for it.
+        let missing =
+            DesktopApp::new("x.desktop", "X", "termfiles-no-such-app %f", &[]).in_terminal();
+        let choices = Choices {
+            file_type: None,
+            for_type: vec![missing],
+            has_default: false,
+            others: Vec::new(),
+        };
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                workspace.offer_apps(dir.path("a/note"), from, choices, window, cx);
+                workspace.run_palette(0, window, cx);
+            });
+        });
+        cx.run_until_parked();
+        let said = notice(&workspace, cx).expect("a notice");
+        assert!(
+            said.starts_with("cannot run termfiles-no-such-app"),
+            "{said}"
+        );
+        let terminals = cx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .all_panes(cx)
+                .into_iter()
+                .filter(|pane| matches!(pane, super::super::pane::Pane::Terminal(_)))
+                .count()
+        });
+        assert_eq!(terminals, 1);
     }
 
     /// Give the keyboard to the file pane on `dir`.

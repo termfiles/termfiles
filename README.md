@@ -72,6 +72,10 @@ open the row under the cursor with: those the desktop has for the file's type
 first, then every other application that opens a file, marked "Other:".
 Each is shown with its icon, from the icon theme KDE or GTK is set to (and
 the themes it inherits), then `hicolor`.
+An application that runs in a terminal (nvim, Helix), marked "(terminal)",
+opens in a terminal pane of termfiles' own, right of the file pane, in the
+file's directory; it takes the keyboard, and the pane closes when the
+application ends.
 
 A file pane narrows its rows to the names in its directory that hold what
 is typed, in order but not necessarily together (`rdm` finds `README.md`),
@@ -726,11 +730,14 @@ message is one line of JSON, a list of strings (`["action",
 - A file on another filesystem goes to the trash at that filesystem's top
   (`.Trash-`); where that cannot be made (a read-only top, say), it
   cannot be trashed, only deleted for good.
-- Open With… offers no application that runs in a terminal
-  (`Terminal=true`, such as vim), since it would start with no terminal to
-  run in, and does not remember the choice or make it the default. It reads
+- Open With… does not remember the choice or make it the default. It reads
   the desktop's entries and asks `xdg-mime`, so it works where those are
   (Linux and the BSDs), not on macOS.
+- A terminal pane an application runs in is saved in a layout as a
+  terminal in that directory: the layout starts the shell there, not the
+  application. Opening a file with Enter or a double click hands it to the
+  opener even when the desktop's default for it runs in a terminal, so
+  only Open With… runs such an application in termfiles.
 - Open With… takes a moment to open, most of a second where `xdg-mime` has
   no shortcut for the desktop (niri, say): asking it a file's type and the
   default for that type each runs its shell script through the desktop's

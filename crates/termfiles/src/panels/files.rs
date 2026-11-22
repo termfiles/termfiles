@@ -432,6 +432,7 @@ impl FilesPanel {
 
     /// Offer the applications the entry under the cursor can be opened with.
     fn open_with(&mut self, _: &OpenWith, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity_id();
         let Some(path) = self
             .pane
             .read(cx)
@@ -441,7 +442,7 @@ impl FilesPanel {
             return;
         };
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.ask_open_with(path, window, cx);
+            workspace.ask_open_with(path, me, window, cx);
         });
     }
 
