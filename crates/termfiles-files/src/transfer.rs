@@ -99,53 +99,39 @@ fn copy_path(from: &Path, to: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
-    /// A fresh directory for one test, gone again when it ends.
-    struct Scratch(PathBuf);
+    use crate::scratch::TempDir;
 
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir()
-                .join(format!("termfiles-transfer-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(dir.join("a")).unwrap();
-            fs::create_dir_all(dir.join("b")).unwrap();
-            Self(dir)
-        }
-
-        fn path(&self, rest: &str) -> PathBuf {
-            self.0.join(rest)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    /// A scratch directory with `a` and `b` in it.
+    fn scratch(name: &str) -> TempDir {
+        let dir = TempDir::new(&format!("transfer-{name}"));
+        fs::create_dir_all(dir.join("a")).unwrap();
+        fs::create_dir_all(dir.join("b")).unwrap();
+        dir
     }
 
     #[test]
     fn a_file_moves_into_a_directory() {
-        let dir = Scratch::new("move");
-        fs::write(dir.path("a/note"), "hi").unwrap();
-        transfer(&[dir.path("a/note")], &dir.path("b"), Transfer::Move).unwrap();
-        assert!(!dir.path("a/note").exists());
-        assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
+        let dir = scratch("move");
+        fs::write(dir.join("a/note"), "hi").unwrap();
+        transfer(&[dir.join("a/note")], &dir.join("b"), Transfer::Move).unwrap();
+        assert!(!dir.join("a/note").exists());
+        assert_eq!(fs::read_to_string(dir.join("b/note")).unwrap(), "hi");
     }
 
     #[test]
     fn a_directory_is_copied_with_what_is_in_it() {
-        let dir = Scratch::new("copy");
-        fs::create_dir_all(dir.path("a/sub/deeper")).unwrap();
-        fs::write(dir.path("a/sub/deeper/file"), "x").unwrap();
-        std::os::unix::fs::symlink("deeper/file", dir.path("a/sub/link")).unwrap();
-        transfer(&[dir.path("a/sub")], &dir.path("b"), Transfer::Copy).unwrap();
-        assert!(dir.path("a/sub/deeper/file").exists(), "the original stays");
+        let dir = scratch("copy");
+        fs::create_dir_all(dir.join("a/sub/deeper")).unwrap();
+        fs::write(dir.join("a/sub/deeper/file"), "x").unwrap();
+        std::os::unix::fs::symlink("deeper/file", dir.join("a/sub/link")).unwrap();
+        transfer(&[dir.join("a/sub")], &dir.join("b"), Transfer::Copy).unwrap();
+        assert!(dir.join("a/sub/deeper/file").exists(), "the original stays");
         assert_eq!(
-            fs::read_to_string(dir.path("b/sub/deeper/file")).unwrap(),
+            fs::read_to_string(dir.join("b/sub/deeper/file")).unwrap(),
             "x"
         );
         assert_eq!(
-            fs::read_link(dir.path("b/sub/link")).unwrap(),
+            fs::read_link(dir.join("b/sub/link")).unwrap(),
             PathBuf::from("deeper/file"),
             "a link is copied as a link"
         );
@@ -153,45 +139,45 @@ mod tests {
 
     #[test]
     fn a_taken_name_stops_everything() {
-        let dir = Scratch::new("taken");
-        fs::write(dir.path("a/one"), "1").unwrap();
-        fs::write(dir.path("a/two"), "new").unwrap();
-        fs::write(dir.path("b/two"), "old").unwrap();
+        let dir = scratch("taken");
+        fs::write(dir.join("a/one"), "1").unwrap();
+        fs::write(dir.join("a/two"), "new").unwrap();
+        fs::write(dir.join("b/two"), "old").unwrap();
         let err = transfer(
-            &[dir.path("a/one"), dir.path("a/two")],
-            &dir.path("b"),
+            &[dir.join("a/one"), dir.join("a/two")],
+            &dir.join("b"),
             Transfer::Move,
         )
         .unwrap_err();
         assert!(err.contains("already has two"), "{err}");
-        assert!(dir.path("a/one").exists(), "nothing was moved");
-        assert_eq!(fs::read_to_string(dir.path("b/two")).unwrap(), "old");
+        assert!(dir.join("a/one").exists(), "nothing was moved");
+        assert_eq!(fs::read_to_string(dir.join("b/two")).unwrap(), "old");
     }
 
     #[test]
     fn a_directory_cannot_go_inside_itself() {
-        let dir = Scratch::new("itself");
-        fs::create_dir_all(dir.path("a/inner")).unwrap();
-        let err = transfer(&[dir.path("a")], &dir.path("a/inner"), Transfer::Move).unwrap_err();
+        let dir = scratch("itself");
+        fs::create_dir_all(dir.join("a/inner")).unwrap();
+        let err = transfer(&[dir.join("a")], &dir.join("a/inner"), Transfer::Move).unwrap_err();
         assert!(err.contains("inside itself"), "{err}");
-        assert!(dir.path("a/inner").exists());
+        assert!(dir.join("a/inner").exists());
     }
 
     #[test]
     fn moving_to_where_it_is_or_onto_itself_does_nothing() {
-        let dir = Scratch::new("noop");
-        fs::write(dir.path("a/file"), "").unwrap();
-        transfer(&[dir.path("a/file")], &dir.path("a"), Transfer::Move).unwrap();
-        transfer(&[dir.path("b")], &dir.path("b"), Transfer::Copy).unwrap();
-        assert!(dir.path("a/file").exists());
-        assert!(!dir.path("b/b").exists());
+        let dir = scratch("noop");
+        fs::write(dir.join("a/file"), "").unwrap();
+        transfer(&[dir.join("a/file")], &dir.join("a"), Transfer::Move).unwrap();
+        transfer(&[dir.join("b")], &dir.join("b"), Transfer::Copy).unwrap();
+        assert!(dir.join("a/file").exists());
+        assert!(!dir.join("b/b").exists());
     }
 
     #[test]
     fn a_copy_into_its_own_directory_finds_its_name_taken() {
-        let dir = Scratch::new("selfcopy");
-        fs::write(dir.path("a/file"), "").unwrap();
-        let err = transfer(&[dir.path("a/file")], &dir.path("a"), Transfer::Copy).unwrap_err();
+        let dir = scratch("selfcopy");
+        fs::write(dir.join("a/file"), "").unwrap();
+        let err = transfer(&[dir.join("a/file")], &dir.join("a"), Transfer::Copy).unwrap_err();
         assert!(err.contains("nothing was copied"), "{err}");
     }
 }

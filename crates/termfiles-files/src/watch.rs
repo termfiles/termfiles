@@ -50,14 +50,14 @@ impl DirWatcher {
 mod tests {
     use super::*;
     use std::fs;
-    use std::path::PathBuf;
     use std::sync::mpsc;
     use std::time::Duration;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("termfiles-watch-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+    use crate::scratch::TempDir;
+
+    /// A scratch directory with `sub` in it.
+    fn scratch(name: &str) -> TempDir {
+        let dir = TempDir::new(&format!("watch-{name}"));
         fs::create_dir_all(dir.join("sub")).unwrap();
         dir
     }
@@ -77,7 +77,6 @@ mod tests {
         let (_watcher, rx) = watch(&dir);
         fs::write(dir.join("file"), "x").unwrap();
         assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok());
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -87,6 +86,5 @@ mod tests {
         crate::read_listing(&dir).unwrap();
         fs::write(dir.join("sub/deeper"), "x").unwrap();
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

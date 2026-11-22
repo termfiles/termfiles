@@ -450,8 +450,7 @@ mod real_shells {
             .unwrap()
             .to_string_lossy()
             .into_owned();
-        let dir = std::env::temp_dir().join(format!("termfiles-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::TempDir::new(&name);
         let target = dir.join("a dir");
         std::fs::create_dir_all(&target).unwrap();
         // A home of its own, so the user's real config stays out of it.
@@ -539,8 +538,8 @@ mod real_shells {
             screen(&pane)
         );
 
+        // The shell goes before its directory does.
         drop(pane);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The user's config sets the key bindings wholesale, which would drop

@@ -386,15 +386,16 @@ mod tests {
 
     #[test]
     fn pasted_text_gives_the_paths_that_are_there() {
-        let dir = std::env::temp_dir().join(format!("termfiles-paste-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = crate::scratch::TempDir::new("paste");
         std::fs::create_dir_all(dir.join("日記 帳")).unwrap();
         let text = format!(
             "{}\nfile://{}/%E6%97%A5%E8%A8%98%20%E5%B8%B3\n  not a path\n/termfiles/no/such/path\n",
             dir.display(),
             dir.display()
         );
-        assert_eq!(pasted_paths(&text), [dir.clone(), dir.join("日記 帳")]);
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            pasted_paths(&text),
+            [dir.to_path_buf(), dir.join("日記 帳")]
+        );
     }
 }

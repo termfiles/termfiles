@@ -588,8 +588,7 @@ Exec=other
 
     #[test]
     fn a_nearer_directory_hides_the_same_entry_further_back() {
-        let root = std::env::temp_dir().join(format!("termfiles-apps-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
+        let root = crate::scratch::TempDir::new("apps");
         let entry =
             |name: &str| format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x %f\n");
         std::fs::create_dir_all(root.join("home/applications/kde")).unwrap();
@@ -623,6 +622,5 @@ Exec=other
             type_parents(&sources).get("text/x-rust"),
             Some(&vec!["text/plain".to_string()])
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

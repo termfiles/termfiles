@@ -1365,14 +1365,8 @@ mod tests {
         }
     }
 
-    fn scratch_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "termfiles-layout-test-{name}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch_dir(name: &str) -> crate::scratch::TempDir {
+        crate::scratch::TempDir::new(&format!("layout-test-{name}"))
     }
 
     #[test]

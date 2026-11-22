@@ -232,36 +232,16 @@ fn local_time_now() -> String {
 mod tests {
     use super::*;
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(name: &str) -> Self {
-            let dir =
-                std::env::temp_dir().join(format!("termfiles-ops-{name}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-
-        fn path(&self, rest: &str) -> PathBuf {
-            self.0.join(rest)
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::scratch::TempDir;
 
     #[test]
     fn a_trashed_file_goes_with_its_info_and_a_second_of_its_name_numbered() {
-        let dir = Scratch::new("trash");
-        let trash = dir.path("Trash");
+        let dir = TempDir::new("ops-trash");
+        let trash = dir.join("Trash");
         for round in ["first", "second"] {
-            fs::write(dir.path("a note"), round).unwrap();
-            trash_one(&dir.path("a note"), &trash).unwrap();
-            assert!(!dir.path("a note").exists());
+            fs::write(dir.join("a note"), round).unwrap();
+            trash_one(&dir.join("a note"), &trash).unwrap();
+            assert!(!dir.join("a note").exists());
         }
         assert_eq!(
             fs::read_to_string(trash.join("files/a note")).unwrap(),
@@ -284,42 +264,42 @@ mod tests {
 
     #[test]
     fn deleting_for_good_takes_a_directory_with_everything_in_it() {
-        let dir = Scratch::new("delete");
-        fs::create_dir_all(dir.path("sub/deeper")).unwrap();
-        fs::write(dir.path("sub/deeper/file"), "").unwrap();
-        fs::write(dir.path("file"), "").unwrap();
-        delete_for_good(&[dir.path("sub"), dir.path("file")]).unwrap();
-        assert!(!dir.path("sub").exists());
-        assert!(!dir.path("file").exists());
-        assert!(delete_for_good(&[dir.path("gone")]).is_err());
+        let dir = TempDir::new("ops-delete");
+        fs::create_dir_all(dir.join("sub/deeper")).unwrap();
+        fs::write(dir.join("sub/deeper/file"), "").unwrap();
+        fs::write(dir.join("file"), "").unwrap();
+        delete_for_good(&[dir.join("sub"), dir.join("file")]).unwrap();
+        assert!(!dir.join("sub").exists());
+        assert!(!dir.join("file").exists());
+        assert!(delete_for_good(&[dir.join("gone")]).is_err());
     }
 
     #[test]
     fn a_rename_takes_only_a_free_name() {
-        let dir = Scratch::new("rename");
-        fs::write(dir.path("old"), "x").unwrap();
-        fs::write(dir.path("taken"), "y").unwrap();
-        let err = rename(&dir.path("old"), "taken").unwrap_err();
+        let dir = TempDir::new("ops-rename");
+        fs::write(dir.join("old"), "x").unwrap();
+        fs::write(dir.join("taken"), "y").unwrap();
+        let err = rename(&dir.join("old"), "taken").unwrap_err();
         assert!(err.contains("already has taken"), "{err}");
-        assert!(rename(&dir.path("old"), "a/b").is_err());
-        assert!(rename(&dir.path("old"), "..").is_err());
-        assert_eq!(rename(&dir.path("old"), "new").unwrap(), dir.path("new"));
-        assert_eq!(fs::read_to_string(dir.path("new")).unwrap(), "x");
+        assert!(rename(&dir.join("old"), "a/b").is_err());
+        assert!(rename(&dir.join("old"), "..").is_err());
+        assert_eq!(rename(&dir.join("old"), "new").unwrap(), dir.join("new"));
+        assert_eq!(fs::read_to_string(dir.join("new")).unwrap(), "x");
     }
 
     #[test]
     fn creating_makes_a_file_or_with_a_slash_a_directory() {
-        let dir = Scratch::new("create");
-        assert_eq!(create(&dir.0, "note.txt").unwrap(), dir.path("note.txt"));
-        assert!(dir.path("note.txt").is_file());
-        assert_eq!(create(&dir.0, "folder/").unwrap(), dir.path("folder"));
-        assert!(dir.path("folder").is_dir());
-        assert_eq!(create(&dir.0, "src/lib.rs").unwrap(), dir.path("src"));
-        assert!(dir.path("src/lib.rs").is_file());
-        let err = create(&dir.0, "note.txt").unwrap_err();
+        let dir = TempDir::new("ops-create");
+        assert_eq!(create(&dir, "note.txt").unwrap(), dir.join("note.txt"));
+        assert!(dir.join("note.txt").is_file());
+        assert_eq!(create(&dir, "folder/").unwrap(), dir.join("folder"));
+        assert!(dir.join("folder").is_dir());
+        assert_eq!(create(&dir, "src/lib.rs").unwrap(), dir.join("src"));
+        assert!(dir.join("src/lib.rs").is_file());
+        let err = create(&dir, "note.txt").unwrap_err();
         assert!(err.contains("already has note.txt"), "{err}");
-        assert!(create(&dir.0, "../out").is_err());
-        assert!(create(&dir.0, "/").is_err());
+        assert!(create(&dir, "../out").is_err());
+        assert!(create(&dir, "/").is_err());
     }
 
     #[test]

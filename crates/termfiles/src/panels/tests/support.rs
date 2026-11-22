@@ -196,34 +196,7 @@ pub(super) fn group_panels(
     })
 }
 
-/// A fresh directory for one test, under the system's temporary directory
-/// and named for the test and the process, gone again when the test ends.
-/// Its path is the canonical one, as a pane that went there would show it.
-/// It derefs to that path.
-pub(super) struct TempDir(PathBuf);
-
-impl TempDir {
-    pub(super) fn new(label: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!("termfiles-{label}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir.canonicalize().unwrap())
-    }
-}
-
-impl std::ops::Deref for TempDir {
-    type Target = Path;
-
-    fn deref(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(super) use crate::scratch::TempDir;
 
 /// The workspace's file panes, in the order it lists its panels.
 pub(super) fn file_panels(

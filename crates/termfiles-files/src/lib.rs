@@ -9,6 +9,8 @@ mod fs;
 mod fuzzy;
 mod listing;
 mod ops;
+#[cfg(test)]
+mod scratch;
 mod style;
 mod transfer;
 mod view;

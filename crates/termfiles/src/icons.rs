@@ -244,20 +244,10 @@ fn ini_sections(text: &str) -> HashMap<&str, HashMap<&str, &str>> {
 mod tests {
     use super::*;
 
-    struct Scratch(PathBuf);
+    use crate::scratch::TempDir;
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn scratch(name: &str) -> Scratch {
-        let dir =
-            std::env::temp_dir().join(format!("termfiles-icons-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        Scratch(dir)
+    fn scratch(name: &str) -> TempDir {
+        TempDir::new(&format!("icons-{name}"))
     }
 
     fn put(root: &Path, rest: &str, text: &str) {
@@ -289,7 +279,7 @@ Type=Scalable
     #[test]
     fn the_size_nearest_the_wanted_one_is_taken() {
         let dir = scratch("size");
-        let data = dir.0.join("share");
+        let data = dir.join("share");
         put(&data, "icons/hicolor/index.theme", HICOLOR);
         put(&data, "icons/hicolor/16x16/apps/zed.png", "");
         put(&data, "icons/hicolor/48x48/apps/zed.png", "");
@@ -310,7 +300,7 @@ Type=Scalable
     #[test]
     fn the_users_theme_and_what_it_inherits_come_before_hicolor() {
         let dir = scratch("theme");
-        let data = dir.0.join("share");
+        let data = dir.join("share");
         put(&data, "icons/hicolor/index.theme", HICOLOR);
         put(&data, "icons/hicolor/48x48/apps/editor.png", "");
         put(&data, "icons/hicolor/48x48/apps/viewer.png", "");
@@ -357,16 +347,16 @@ Type=Scalable
     fn the_theme_is_read_from_kde_then_gtk() {
         let dir = scratch("config");
         put(
-            &dir.0,
+            &dir,
             "gtk-3.0/settings.ini",
             "[Settings]\ngtk-icon-theme-name=Adwaita\n",
         );
-        assert_eq!(configured_theme(&dir.0).as_deref(), Some("Adwaita"));
+        assert_eq!(configured_theme(&dir).as_deref(), Some("Adwaita"));
         put(
-            &dir.0,
+            &dir,
             "kdeglobals",
             "[General]\nName=x\n\n[Icons]\nTheme=breeze-dark\n",
         );
-        assert_eq!(configured_theme(&dir.0).as_deref(), Some("breeze-dark"));
+        assert_eq!(configured_theme(&dir).as_deref(), Some("breeze-dark"));
     }
 }

@@ -16,6 +16,8 @@ mod layout;
 mod opener;
 mod palette;
 mod panels;
+#[cfg(test)]
+mod scratch;
 mod settings;
 mod shells;
 

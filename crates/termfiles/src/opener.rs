@@ -112,14 +112,14 @@ mod tests {
 
     #[test]
     fn an_opener_that_fails_says_so_with_its_last_line() {
-        let script = std::env::temp_dir().join(format!("termfiles-opener-{}", std::process::id()));
+        let dir = crate::scratch::TempDir::new("opener");
+        let script = dir.join("opener.sh");
         // Run by `sh`, not executed itself: a file just written can still be
         // open for writing in a child another test is forking, which makes
         // executing it fail with ETXTBSY.
         std::fs::write(&script, "echo 'no application for it' >&2\nexit 3\n").unwrap();
 
         let outcome = open(&format!("sh {}", script.display()), "/tmp/photo.png");
-        let _ = std::fs::remove_file(&script);
         assert_eq!(
             outcome,
             Ok(Err("cannot open photo.png: no application for it".into()))
@@ -140,8 +140,8 @@ mod tests {
 
     #[test]
     fn a_launched_application_runs_with_its_arguments() {
-        let made = std::env::temp_dir().join(format!("termfiles-launch-{}", std::process::id()));
-        let _ = std::fs::remove_file(&made);
+        let dir = crate::scratch::TempDir::new("launch");
+        let made = dir.join("made");
         let argv = ["touch".to_string(), made.display().to_string()];
         launch(&argv, "x").unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -149,7 +149,6 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "touch never ran");
             std::thread::sleep(Duration::from_millis(10));
         }
-        let _ = std::fs::remove_file(&made);
         let err = launch(&["termfiles-no-such-app".into()], "x").unwrap_err();
         assert!(
             err.starts_with("cannot open x: termfiles-no-such-app:"),
