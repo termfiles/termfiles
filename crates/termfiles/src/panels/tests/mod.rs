@@ -42,6 +42,8 @@ mod terminal;
 
 mod keymap;
 
+mod file_table;
+
 mod settings;
 
 mod layouts;

@@ -1,6 +1,6 @@
 //! What the panel tests share: setting the app up, a terminal in a window,
-//! a workspace from a layout, and the gestures and readings several of them
-//! make.
+//! a workspace from a layout, a file pane on a directory of its own, and the
+//! gestures and readings several of them make.
 
 use super::*;
 
@@ -245,4 +245,50 @@ pub(super) fn listed_names(files: &Entity<FilesPanel>, cx: &mut VisualTestContex
             .map(|row| pane.entries()[row.entry].name.clone())
             .collect()
     })
+}
+
+/// A file pane on a fresh directory holding `names` (a name ending in
+/// `/` a directory), focused.
+pub(super) fn files_in<'a>(
+    cx: &'a mut TestAppContext,
+    test: &str,
+    names: &[&str],
+) -> (Entity<FilesPanel>, TempDir, &'a mut VisualTestContext) {
+    init_kit(cx);
+    let dir = TempDir::new(&format!("search-{test}"));
+    for name in names {
+        match name.strip_suffix('/') {
+            Some(sub) => std::fs::create_dir_all(dir.join(sub)).unwrap(),
+            None => std::fs::write(dir.join(name), "").unwrap(),
+        }
+    }
+    let start = dir.to_path_buf();
+    let (panel, cx) = cx.add_window_view(move |window, cx| {
+        let mut panel = FilesPanel::new(start, cx);
+        panel.reload(cx);
+        panel.focus.focus(window, cx);
+        panel
+    });
+    cx.run_until_parked();
+    (panel, dir, cx)
+}
+
+/// The names the pane shows, in the order shown, and whether its search
+/// bar is open.
+pub(super) fn shown(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> (Vec<String>, bool) {
+    cx.update(|_window, cx| {
+        let panel = panel.read(cx);
+        let pane = panel.pane.read(cx);
+        let names = pane
+            .rows()
+            .iter()
+            .map(|row| pane.entries()[row.entry].name.clone())
+            .collect();
+        (names, panel.searching())
+    })
+}
+
+/// `list` as owned names, to compare with what a pane shows.
+pub(super) fn names(list: &[&str]) -> Vec<String> {
+    list.iter().map(|name| name.to_string()).collect()
 }
