@@ -444,7 +444,7 @@ fn vim_keys_sort_and_show_hidden_names(cx: &mut TestAppContext) {
         shown(&panel, cx).0,
         names(&["inner", ".hidden", "alpha", "beta"])
     );
-    let sort = cx.update(|_, cx| panel.read(cx).pane.read(cx).sort());
+    let sort = cx.update(|_, cx| panel.read(cx).view_options(cx).sort);
     assert_eq!(sort, termfiles_files::Sort::default());
 }
 

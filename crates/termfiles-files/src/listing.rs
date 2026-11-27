@@ -16,6 +16,10 @@
 //! best first (see [`crate::fuzzy`]). The cursor and the selection stay
 //! among the rows shown, and the arrow keys and Shift ranges go by the order
 //! shown.
+//!
+//! Without a filter, the rows go in the order the pane's [`ViewOptions`] say,
+//! which also say whether the hidden names are among them (see
+//! [`crate::view_options`]).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -24,6 +28,7 @@ use gpui::Modifiers;
 
 use crate::fs::{self, Entry};
 use crate::fuzzy::fuzzy_match;
+use crate::view_options::{ViewOptions, row_order};
 
 /// What the listing is currently showing.
 #[derive(Clone)]
@@ -44,81 +49,6 @@ pub struct Row {
     pub marks: Vec<usize>,
 }
 
-/// What a listing's rows are put in order by, without a filter (which
-/// orders them by how well they match). Directories come first whatever it
-/// is.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SortKey {
-    /// By name, as the case folds.
-    #[default]
-    Name,
-    /// By size, the smallest first; directories, which have none, by name.
-    Size,
-    /// By when they were last written to, the oldest first.
-    Modified,
-}
-
-impl SortKey {
-    /// The key as the header, the settings and a layout write it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Size => "size",
-            Self::Modified => "modified",
-        }
-    }
-}
-
-/// The order a listing's rows go in: by `key`, the other way round when
-/// `reverse`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Sort {
-    pub key: SortKey,
-    pub reverse: bool,
-}
-
-/// Which columns a listing's rows show beside the name, which they always
-/// show.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Columns {
-    /// How big a file is.
-    pub size: bool,
-    /// When it was last written to.
-    pub modified: bool,
-}
-
-impl Default for Columns {
-    fn default() -> Self {
-        Self {
-            size: true,
-            modified: true,
-        }
-    }
-}
-
-impl Columns {
-    /// The names of the columns shown, as the settings and a layout write
-    /// them, in the order they are drawn.
-    pub fn names(self) -> Vec<&'static str> {
-        [(self.size, "size"), (self.modified, "modified")]
-            .into_iter()
-            .filter_map(|(shown, name)| shown.then_some(name))
-            .collect()
-    }
-}
-
-/// How a pane shows its listing: whether with the hidden names, in what
-/// order, and with which columns. Each pane has its own.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ViewOptions {
-    /// Whether names starting with `.` are shown.
-    pub show_hidden: bool,
-    /// The order the rows go in without a filter.
-    pub sort: Sort,
-    /// The columns shown beside the name.
-    pub columns: Columns,
-}
-
 /// The listed directory, the cursor and the selection in it.
 ///
 /// `Clone` because the painter draws from a copy: the entries are behind a `Vec`
@@ -130,12 +60,9 @@ pub struct FilesPane {
     pub listing: Listing,
     /// What the rows are narrowed to; empty for every row.
     filter: String,
-    /// Whether names starting with `.` are shown.
-    show_hidden: bool,
-    /// The order the rows go in without a filter.
-    sort: Sort,
-    /// The columns shown beside the name.
-    columns: Columns,
+    /// Whether the hidden names are among the rows, their order, and the
+    /// columns beside the name.
+    view: ViewOptions,
     /// The rows shown, in the order shown.
     rows: Vec<Row>,
     /// The entry the arrow keys move and Enter opens; always one shown.
@@ -169,9 +96,10 @@ impl FilesPane {
             cwd,
             listing: Listing::Empty,
             filter: String::new(),
-            show_hidden: true,
-            sort: Sort::default(),
-            columns: Columns::default(),
+            view: ViewOptions {
+                show_hidden: true,
+                ..ViewOptions::default()
+            },
             rows: Vec::new(),
             cursor: None,
             selection: BTreeSet::new(),
@@ -205,53 +133,17 @@ impl FilesPane {
         true
     }
 
-    /// Whether names starting with `.` are shown.
-    pub fn show_hidden(&self) -> bool {
-        self.show_hidden
-    }
-
-    /// Show the names starting with `.`, or leave them out.
-    pub fn set_show_hidden(&mut self, show: bool) {
-        self.regroup(None, None, |pane| pane.show_hidden = show);
-    }
-
-    /// The order the rows go in without a filter.
-    pub fn sort(&self) -> Sort {
-        self.sort
-    }
-
-    /// Put the rows in `sort`'s order.
-    pub fn set_sort(&mut self, sort: Sort) {
-        self.regroup(None, None, |pane| pane.sort = sort);
-    }
-
-    /// The columns shown beside the name.
-    pub fn columns(&self) -> Columns {
-        self.columns
-    }
-
-    /// Show `columns` beside the name. The rows stay as they are: a column
-    /// left out still sorts them, by Files: Sort by Size, say.
-    pub fn set_columns(&mut self, columns: Columns) {
-        self.columns = columns;
-    }
-
-    /// How the pane shows its listing, all of it.
+    /// How the pane shows its listing: hidden names, order and columns.
     pub fn view_options(&self) -> ViewOptions {
-        ViewOptions {
-            show_hidden: self.show_hidden,
-            sort: self.sort,
-            columns: self.columns,
-        }
+        self.view
     }
 
-    /// Show the listing as `view` says, the rows worked out again once.
+    /// Show the listing as `view` says, keeping the cursor and the
+    /// selection on their names where they are still shown. A column left
+    /// out leaves the rows as they are: it still sorts them, by Files: Sort
+    /// by Size, say.
     pub fn set_view_options(&mut self, view: ViewOptions) {
-        self.regroup(None, None, |pane| {
-            pane.show_hidden = view.show_hidden;
-            pane.sort = view.sort;
-            pane.columns = view.columns;
-        });
+        self.regroup(None, None, |pane| pane.view = view);
     }
 
     /// Make `change` to what the rows are worked out from, and work them out
@@ -402,12 +294,12 @@ impl FilesPane {
             Listing::Entries(entries) => entries.as_slice(),
             _ => &[],
         };
-        let shown = |it: &Entry| self.show_hidden || !it.name.starts_with('.');
+        let shown = |it: &Entry| self.view.shows(it);
         if self.filter.is_empty() {
             let mut order: Vec<usize> = (0..entries.len())
                 .filter(|&ix| shown(&entries[ix]))
                 .collect();
-            order.sort_by(|&a, &b| row_order(self.sort, entries, a, b));
+            order.sort_by(|&a, &b| row_order(self.view.sort, entries, a, b));
             self.rows = order
                 .into_iter()
                 .map(|entry| Row {
@@ -667,42 +559,6 @@ impl FilesPane {
     }
 }
 
-/// How `a` and `b` go by `sort`: directories first, then by its key; a tie
-/// is left to the listing's own order (by name), which the entries come in.
-fn sort_order(sort: Sort, a: &Entry, b: &Entry) -> std::cmp::Ordering {
-    let dirs_first = b.kind.is_dir().cmp(&a.kind.is_dir());
-    let by_key = match sort.key {
-        // The entries are in name order already.
-        SortKey::Name => std::cmp::Ordering::Equal,
-        SortKey::Size if a.kind.is_dir() => std::cmp::Ordering::Equal,
-        SortKey::Size => a.len.cmp(&b.len),
-        // A time the filesystem would not give goes last.
-        SortKey::Modified => match (a.modified, b.modified) {
-            (Some(a), Some(b)) => a.cmp(&b),
-            (a, b) => b.is_some().cmp(&a.is_some()),
-        },
-    };
-    // Reversing turns the key round, but not the directories.
-    let by_key = if sort.reverse {
-        by_key.reverse()
-    } else {
-        by_key
-    };
-    dirs_first.then(by_key)
-}
-
-/// How the entries at `a` and `b` go by `sort`, a tie by [`sort_order`] left
-/// to where they are in the listing: by name, the other way round for a
-/// reversed sort by name.
-fn row_order(sort: Sort, entries: &[Entry], a: usize, b: usize) -> std::cmp::Ordering {
-    let by_name = if sort.reverse && sort.key == SortKey::Name {
-        b.cmp(&a)
-    } else {
-        a.cmp(&b)
-    };
-    sort_order(sort, &entries[a], &entries[b]).then(by_name)
-}
-
 /// Read a directory and turn failures into a message the UI can show.
 pub fn read_listing(dir: &Path) -> Result<Vec<Entry>, String> {
     fs::read_dir(dir).map_err(|err| format!("{}: {err}", dir.display()))
@@ -711,6 +567,7 @@ pub fn read_listing(dir: &Path) -> Result<Vec<Entry>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::view_options::{Sort, SortKey};
 
     fn entry(name: &str) -> Entry {
         Entry {
@@ -1072,28 +929,12 @@ mod tests {
         assert_eq!(pane.filter(), "", "a move clears it");
     }
 
-    /// An entry with a size and a time, a directory when `dir`.
-    fn sized(name: &str, dir: bool, len: u64, secs: u64) -> Entry {
-        Entry {
-            kind: if dir {
-                crate::fs::Kind::Directory
-            } else {
-                crate::fs::Kind::File
-            },
-            len,
-            modified: Some(
-                std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs),
-            ),
-            ..entry(name)
-        }
-    }
-
     #[test]
     fn hidden_names_come_and_go_and_the_cursor_keeps_its_name() {
         let mut pane = pane(&[".config", "a", "b"]);
         pane.move_cursor(2);
         assert_eq!(cursor(&pane), Some("b"));
-        pane.set_show_hidden(false);
+        pane.set_view_options(ViewOptions::default());
         assert_eq!(shown(&pane), ["a", "b"]);
         assert_eq!(cursor(&pane), Some("b"));
         pane.set_filter("c");
@@ -1102,39 +943,28 @@ mod tests {
             "the filter does not find it either"
         );
         pane.set_filter("");
-        pane.set_show_hidden(true);
+        pane.set_view_options(ViewOptions {
+            show_hidden: true,
+            ..ViewOptions::default()
+        });
         assert_eq!(shown(&pane), [".config", "a", "b"]);
     }
 
+    /// A new order puts the rows in it, the cursor staying on its name.
     #[test]
-    fn rows_sort_by_name_size_or_time_with_directories_first() {
-        let mut pane = FilesPane::new(PathBuf::from("/tmp"));
-        // As the listing comes, by name, directories first.
-        pane.set_listing(
-            Path::new("/tmp"),
-            Ok(vec![
-                sized("docs", true, 0, 30),
-                sized("src", true, 0, 10),
-                sized("big", false, 900, 20),
-                sized("new", false, 50, 40),
-                sized("small", false, 5, 0),
-            ]),
-        );
-        let by = |key, reverse| Sort { key, reverse };
-        pane.set_sort(by(SortKey::Name, true));
-        assert_eq!(shown(&pane), ["src", "docs", "small", "new", "big"]);
-        pane.set_sort(by(SortKey::Size, false));
-        assert_eq!(
-            shown(&pane),
-            ["docs", "src", "small", "new", "big"],
-            "directories by name"
-        );
-        pane.set_sort(by(SortKey::Size, true));
-        assert_eq!(shown(&pane), ["docs", "src", "big", "new", "small"]);
-        pane.set_sort(by(SortKey::Modified, false));
-        assert_eq!(shown(&pane), ["src", "docs", "small", "big", "new"]);
-        pane.set_sort(by(SortKey::Modified, true));
-        assert_eq!(shown(&pane), ["docs", "src", "new", "big", "small"]);
-        assert_eq!(pane.sort(), by(SortKey::Modified, true));
+    fn a_sort_reorders_the_rows_and_the_cursor_keeps_its_name() {
+        let mut pane = pane(&["a", "b", "c"]);
+        pane.move_cursor(1);
+        let reversed = ViewOptions {
+            sort: Sort {
+                key: SortKey::Name,
+                reverse: true,
+            },
+            ..pane.view_options()
+        };
+        pane.set_view_options(reversed);
+        assert_eq!(shown(&pane), ["c", "b", "a"]);
+        assert_eq!(cursor(&pane), Some("b"));
+        assert_eq!(pane.view_options(), reversed);
     }
 }

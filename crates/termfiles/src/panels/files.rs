@@ -12,7 +12,7 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
 use termfiles_files::{
-    Columns, DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions,
+    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions,
     home_dir, read_listing,
 };
 
@@ -363,22 +363,36 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// How this pane shows its rows: hidden names, order and columns.
+    pub(super) fn view_options(&self, cx: &App) -> ViewOptions {
+        self.pane.read(cx).view_options()
+    }
+
+    /// Show this pane's rows as `view` says.
+    pub(super) fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
+        self.pane.update(cx, |pane, _| pane.set_view_options(view));
+        cx.notify();
+    }
+
+    /// Make `change` to how this pane shows its rows.
+    fn change_view(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut ViewOptions)) {
+        let mut view = self.view_options(cx);
+        change(&mut view);
+        self.set_view_options(view, cx);
+    }
+
     /// Ctrl+H: show the names starting with `.`, or leave them out.
     fn toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane
-            .update(cx, |pane, _| pane.set_show_hidden(!pane.show_hidden()));
-        cx.notify();
+        self.change_view(cx, |view| view.show_hidden = !view.show_hidden);
     }
 
     /// Sort by `key`, from the smallest up; by the key already sorted by, the
     /// other way round.
     fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, _| {
-            let now = pane.sort();
-            let reverse = now.key == key && !now.reverse;
-            pane.set_sort(Sort { key, reverse });
+        self.change_view(cx, |view| {
+            let reverse = view.sort.key == key && !view.sort.reverse;
+            view.sort = Sort { key, reverse };
         });
-        cx.notify();
     }
 
     fn sort_by_name(&mut self, _: &SortByName, _: &mut Window, cx: &mut Context<Self>) {
@@ -393,27 +407,8 @@ impl FilesPanel {
         self.sort_by(SortKey::Modified, cx);
     }
 
-    /// How this pane shows its rows: hidden names, order and columns.
-    pub(super) fn view_options(&self, cx: &App) -> ViewOptions {
-        self.pane.read(cx).view_options()
-    }
-
-    /// Show this pane's rows as `view` says.
-    pub(super) fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, _| pane.set_view_options(view));
-        cx.notify();
-    }
-
-    /// Show `columns` beside the name in this pane.
-    fn set_columns(&mut self, columns: Columns, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, _| pane.set_columns(columns));
-        cx.notify();
-    }
-
     fn toggle_size_column(&mut self, _: &ToggleSizeColumn, _: &mut Window, cx: &mut Context<Self>) {
-        let mut columns = self.view_options(cx).columns;
-        columns.size = !columns.size;
-        self.set_columns(columns, cx);
+        self.change_view(cx, |view| view.columns.size = !view.columns.size);
     }
 
     fn toggle_modified_column(
@@ -422,9 +417,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut columns = self.view_options(cx).columns;
-        columns.modified = !columns.modified;
-        self.set_columns(columns, cx);
+        self.change_view(cx, |view| view.columns.modified = !view.columns.modified);
     }
 
     /// The paths of the entries an operation takes: the selection, or the
@@ -662,8 +655,8 @@ impl Render for FilesPanel {
                 let can_split = workspace
                     .upgrade()
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
-                let columns = pane.read(cx).columns();
-                let sort = pane.read(cx).sort();
+                let view = pane.read(cx).view_options();
+                let (columns, sort) = (view.columns, view.sort);
                 let sort_focus = focus.clone();
                 menu.action_context(focus.clone())
                     .menu("Open With…", Box::new(OpenWith))

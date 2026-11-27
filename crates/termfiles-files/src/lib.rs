@@ -14,14 +14,16 @@ mod scratch;
 mod style;
 mod transfer;
 mod view;
+mod view_options;
 mod watch;
 
 pub use drag::{DraggedFiles, FileDrop};
 pub use fs::{Entry, Kind, expand_user_path, format_size, format_time, home_dir};
 pub use fuzzy::{Match, fuzzy_match};
-pub use listing::{Columns, FilesPane, Listing, Row, Sort, SortKey, ViewOptions, read_listing};
+pub use listing::{FilesPane, Listing, Row, read_listing};
 pub use ops::{create, delete_for_good, rename, trash};
 pub use style::FilesStyle;
 pub use transfer::{Transfer, transfer};
 pub use view::FilesPaneElement;
+pub use view_options::{Columns, Sort, SortKey, ViewOptions};
 pub use watch::DirWatcher;

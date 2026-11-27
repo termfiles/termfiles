@@ -110,7 +110,7 @@ impl RenderOnce for FilesPaneElement {
         // out is not drawn, and the name has its room.
         let size_width = text_width(window, "000.0 M");
         let time_width = text_width(window, "0000-00-00 00:00");
-        let columns = pane.columns();
+        let columns = pane.view_options().columns;
         let cursor = pane.cursor;
         // The cursor is outlined only where the highlight alone would not
         // show it: with more than its own row selected, or its own row not.
@@ -370,10 +370,11 @@ fn marked_name(name: &str, marks: &[usize]) -> StyledText {
 /// What the header says of how the rows are shown: the order, and that
 /// hidden names are among them when they are (`name ↑`, `size ↓ · hidden`).
 fn view_state(pane: &FilesPane) -> String {
-    let sort = pane.sort();
+    let view = pane.view_options();
+    let sort = view.sort;
     let key = sort.key.name();
     let arrow = if sort.reverse { "↓" } else { "↑" };
-    if pane.show_hidden() {
+    if view.show_hidden {
         format!("{key} {arrow} · hidden")
     } else {
         format!("{key} {arrow}")
