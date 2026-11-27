@@ -4,6 +4,7 @@
 use super::*;
 use crate::actions::workspace::{SendMovesTo, SplitPane};
 use crate::layout;
+use termfiles_files::{Columns, Sort, SortKey, ViewOptions};
 
 /// Two file panes in different directories, each sending to a terminal,
 /// which sends to the one of them focused last.
@@ -234,6 +235,46 @@ fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
     assert_eq!(targets, [a.entity_id(), new]);
     assert!(only, "to the one focused last");
     assert_eq!(new_targets, [t.entity_id()], "and it sends where a does");
+}
+
+/// A file pane split off another shows its rows as that one does (hidden
+/// names, order, columns), not as `[files]` starts a pane; after that,
+/// each pane's are its own.
+#[gpui::test]
+fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a"]"#, "all"));
+    let Panes { a, .. } = panes(&workspace, cx);
+    let shown = ViewOptions {
+        show_hidden: true,
+        sort: Sort {
+            key: SortKey::Modified,
+            reverse: true,
+        },
+        columns: Columns {
+            size: false,
+            modified: true,
+        },
+    };
+    a.update(cx, |a, cx| a.set_view_options(shown, cx));
+    cx.dispatch_action(SplitPane(a.entity_id()));
+    cx.run_until_parked();
+
+    let new = group_panels(&workspace, cx)[1];
+    let new: Entity<FilesPanel> = cx.update(|_window, cx| {
+        let dock = workspace.read(cx).dock.read(cx);
+        let view = dock.panel(PanelId::from(new)).expect("docked").view();
+        view.downcast().expect("a file pane, like a")
+    });
+    assert_eq!(cx.update(|_, cx| new.read(cx).view_options(cx)), shown);
+
+    new.update(cx, |new, cx| {
+        new.set_view_options(ViewOptions::default(), cx)
+    });
+    assert_eq!(
+        cx.update(|_, cx| a.read(cx).view_options(cx)),
+        shown,
+        "a keeps its own"
+    );
 }
 
 /// A terminal that sends to two panes at once wants both to follow, so

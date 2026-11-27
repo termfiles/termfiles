@@ -93,6 +93,24 @@ Enter still move about and open rows.
 Page Up and Page Down move the cursor a page, Ctrl+Home and Ctrl+End to the
 first row and the last.
 
+Each row shows a name, its size and when it was last written to, in
+local time, lined up in columns. A pane narrower than its longest name
+scrolls sideways (Shift with the wheel, or a sideways swipe) rather than
+cutting names short. Names starting with `.` are left out until Ctrl+H
+(`files::ToggleHidden`) brings them in. The rows go directories first,
+then by name; Sort By in the pane's right-click menu (Name, Size, Modified,
+the one in use checked), or Files: Sort by Name, by Size or by Modified
+in the palette, orders them otherwise, and the same one again turns the
+order round. The header's right end says how they are shown: `name ↑`,
+`modified ↓ · hidden`. The size and the time are each a pane's own
+to show: Show Size and Show Modified in its right-click menu (or Files:
+Show or Hide the Size Column, and the Modified Column, in the palette)
+take one out or bring it back, the name taking the room. A new pane
+starts as `[files]` says (`show-hidden`, `sort-by`, `sort-reverse`,
+`columns`); one opened by Split shows its rows as the pane split does
+(hidden names, order and columns), and one from a layout as the layout says
+(see [Layouts](#layouts)).
+
 A file pane follows its directory on disk: a file made, removed, renamed or
 written to there, by a terminal beside it or anything else, shows in the
 listing a moment later, with the cursor and the selection kept on the same
@@ -119,6 +137,8 @@ The keys above keep working beside these.
 | `Ctrl+f` / `Ctrl+b` | Down / up a page (in place of Ctrl+F's search) |
 | `Space` | Select the row, or take it out of the selection, and go down |
 | `gh` | The home directory |
+| `.` | Show or hide names starting with `.` |
+| `,n` / `,s` / `,m` | Sort by name / size / modified; again, the other way round |
 | `y` / `x` / `p` | Copy / cut / paste (see [Working on files](#working-on-files)) |
 | `d` / `D` | Move to the trash / delete for good |
 | `r` / `a` | Rename / make a file or folder |
@@ -201,6 +221,10 @@ opener = "xdg-open"                        # given a file's path, opens it; "ope
                                            # on macOS; may carry arguments, as
                                            # "handlr open"
 vim-keys = false                           # move about a file pane by vim's keys
+show-hidden = false                        # show names starting with `.`
+sort-by = "name"                           # or "size" or "modified"
+sort-reverse = false                       # the other way round
+columns = ["size", "modified"]             # beside the name; [] for names alone
 
 [mouse]
 hide-while-typing = true                   # hide the pointer while typing text
@@ -240,7 +264,7 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
@@ -388,6 +412,10 @@ children = [
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`
   and `send`. Every field is optional. `dir` defaults to the home directory,
   and `shell` to the configured one.
+- A file pane also takes `[files]`' keys for how it shows its rows:
+  `files = { dir = "~", sort-by = "modified", sort-reverse = true,
+  columns = ["modified"], show-hidden = true }`. Each one left out is as
+  `[files]` says.
 - `link` names a [link](#linked-panes): the panes given the same name are
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
@@ -403,7 +431,8 @@ A layout is checked strictly: an unknown key, a node or tab that is two
 things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
-other pane, a `send` with no `sends-to`, `tabs = []` in a group not kept, a
+other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
+`sort-reverse` or `columns` on a terminal, `tabs = []` in a group not kept, a
 `name`, `keep`, `hidden` or `hide-empty` on a split, a group `name` that is
 not letters, digits and `_`, `hidden` on a group with no `name`,
 `hide-empty` on a group with no `name` or not kept, two groups with one
@@ -507,6 +536,9 @@ Arrange the window as you like, then save it from the command palette
 A save writes the splits, each split's sizes as percentages (so the layout
 fits another window size), the tabs in each group, and where each pane is: a
 file pane's directory, and the directory its shell is in now for a terminal.
+A file pane keeps how it shows its rows where that differs from `[files]`
+(`show-hidden`, `sort-by`, `sort-reverse`, `columns`); the rest it leaves
+to `[files]`, so a pane shown as `[files]` says follows it when it changes.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
 Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
@@ -720,6 +752,10 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
+- A layout keeps how a file pane shows its rows only where it differs from
+  `[files]` at the save: a key left unwritten because it matched follows
+  `[files]` afterwards, even if `[files]` then changes it. Times are dates,
+  not ages ("2 hours ago").
 - vim's keys cover moving about, opening, selecting, searching and working
   on files, not the rest of yazi's: no visual mode, no `n`/`N` through the
   matches, and no history to go back and forth in.
@@ -944,6 +980,15 @@ the limit may be gone, and the workaround with it.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
   a terminal tracking the mouse gets no menu at all (see Terminal above).
+- **A shortcut hint shows only the first key of a sequence.** `Kbd`'s
+  lookup of an action's binding (`Kbd::binding_for_action_in`, which the
+  menus draw their hints with) keeps its first keystroke alone, so vim's
+  `, n`, `, s` and `, m` would all read `,`. The palette and the file
+  pane's Sort By draw the whole binding themselves
+  (`crates/termfiles/src/shortcut.rs`). A menu item made the usual way
+  still shows only the first key, which matters once a key you bind
+  (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
+  let `shortcut.rs` go.
 
 **gpui-pre 0.3.8**
 

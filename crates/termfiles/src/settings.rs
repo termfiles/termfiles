@@ -12,6 +12,9 @@
 //! [files]
 //! opener = "handlr open"
 //! vim-keys = true
+//! show-hidden = true
+//! sort-by = "modified"
+//! columns = ["size"]
 //!
 //! [mouse]
 //! hide-while-typing = true
@@ -40,6 +43,8 @@ use std::sync::LazyLock;
 use gpui::{App, Global};
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
+
+use termfiles_files::{Columns, Sort, SortKey, ViewOptions};
 
 use crate::keymap::{Binding, StepRow};
 
@@ -93,6 +98,11 @@ pub struct FilesSettings {
     /// `l`, `gg`, `G` and the rest (see `crate::keymap`). Characters typed
     /// then are commands, so the search bar is `/`, not any character.
     pub vim_keys: bool,
+    /// How a new file pane shows its rows: whether names starting with `.`
+    /// are among them (`show-hidden`), their order (`sort-by`,
+    /// `sort-reverse`) and the columns beside the name (`columns`, a list of
+    /// `"size"` and `"modified"`). A layout's file pane may say otherwise.
+    pub view: ViewOptions,
 }
 
 impl Default for FilesSettings {
@@ -100,6 +110,44 @@ impl Default for FilesSettings {
         Self {
             opener: crate::opener::OPENER.into(),
             vim_keys: false,
+            view: ViewOptions::default(),
+        }
+    }
+}
+
+/// `sort-by`, in `[files]` or a layout's file pane, as written: `"name"`,
+/// `"size"` or `"modified"`.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum SortBy {
+    Name,
+    Size,
+    Modified,
+}
+
+/// A column `columns` names, in `[files]` or a layout's file pane, as
+/// written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Column {
+    Size,
+    Modified,
+}
+
+/// The columns `named` shows.
+pub(crate) fn columns_of(named: &[Column]) -> Columns {
+    Columns {
+        size: named.contains(&Column::Size),
+        modified: named.contains(&Column::Modified),
+    }
+}
+
+impl From<SortBy> for SortKey {
+    fn from(by: SortBy) -> Self {
+        match by {
+            SortBy::Name => Self::Name,
+            SortBy::Size => Self::Size,
+            SortBy::Modified => Self::Modified,
         }
     }
 }
@@ -255,6 +303,18 @@ impl Settings {
                     .filter(|opener: &String| !opener.trim().is_empty())
                     .unwrap_or_else(|| FilesSettings::default().opener),
                 vim_keys: files.value("vim-keys").unwrap_or(false),
+                view: ViewOptions {
+                    show_hidden: files.value("show-hidden").unwrap_or(false),
+                    sort: Sort {
+                        key: files
+                            .value::<SortBy>("sort-by")
+                            .map_or(SortKey::Name, SortKey::from),
+                        reverse: files.value("sort-reverse").unwrap_or(false),
+                    },
+                    columns: files
+                        .value::<Vec<Column>>("columns")
+                        .map_or_else(Columns::default, |named| columns_of(&named)),
+                },
             };
             files.finish();
         }
@@ -507,7 +567,7 @@ impl<'a, 'p> Reader<'a, 'p> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, Theme};
+    use super::{Columns, Settings, Sort, SortKey, Theme};
 
     #[test]
     fn an_empty_file_is_the_defaults() {
@@ -527,6 +587,10 @@ mod tests {
             [files]
             opener = "handlr open"
             vim-keys = true
+            show-hidden = true
+            sort-by = "size"
+            sort-reverse = true
+            columns = ["modified"]
 
             [mouse]
             hide-while-typing = false
@@ -548,6 +612,21 @@ mod tests {
         assert_eq!(settings.terminal.line_height, 1.2);
         assert_eq!(settings.files.opener, "handlr open");
         assert!(settings.files.vim_keys);
+        assert!(settings.files.view.show_hidden);
+        assert_eq!(
+            settings.files.view.sort,
+            Sort {
+                key: SortKey::Size,
+                reverse: true
+            }
+        );
+        assert_eq!(
+            settings.files.view.columns,
+            Columns {
+                size: false,
+                modified: true
+            }
+        );
         assert!(!settings.mouse.hide_while_typing);
         assert_eq!(settings.theme.background, 0x000000);
         assert_eq!(settings.theme.files_directory, 0xabcdef);

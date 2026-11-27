@@ -11,6 +11,7 @@ fn entry(name: &str) -> Entry {
         kind: Kind::File,
         len: 0,
         ok: true,
+        modified: None,
     }
 }
 
@@ -263,6 +264,188 @@ fn going_up_puts_the_cursor_on_the_directory_left(cx: &mut TestAppContext) {
     // Back down the way it came.
     step("enter", cx);
     assert_eq!(selected_name(&panel, cx).as_deref(), Some("deep"));
+}
+
+/// A row's time is one line, and starts where every other row's does,
+/// however long the name before it: the columns line up as a table's.
+#[gpui::test]
+fn the_columns_line_up_and_do_not_wrap(cx: &mut TestAppContext) {
+    let long = "a-name-long-enough-to-push-whatever-comes-after-it-out-of-line.txt";
+    let (_panel, dir, cx) = files_in(cx, "columns", &["a", long]);
+    let cell = |name: &str, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("file-time {}", dir.join(name).display()).leak();
+        cx.debug_bounds(selector).expect("a time cell")
+    };
+    let (short, long) = (cell("a", cx), cell(long, cx));
+    assert_eq!(short.origin.x, long.origin.x, "the time starts at one x");
+    assert_eq!(short.size, long.size);
+    // A line of the row's text is under 30 pixels high; two would be over.
+    assert!(f32::from(short.size.height) < 30.0, "one line: {short:?}");
+}
+
+/// Each column comes and goes in its own pane by its action: the size
+/// column left out, the time is still drawn, and the size comes back.
+#[gpui::test]
+fn a_pane_shows_and_hides_each_column(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "column-toggles", &["a"]);
+    let path = dir.join("a");
+    let cell = |kind: &str, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("file-{kind} {}", path.display()).leak();
+        cx.debug_bounds(selector)
+    };
+    assert!(cell("size", cx).is_some() && cell("time", cx).is_some());
+
+    cx.dispatch_action(crate::actions::files::ToggleSizeColumn);
+    cx.run_until_parked();
+    assert!(cell("size", cx).is_none(), "the size left out");
+    assert!(cell("time", cx).is_some(), "the time kept");
+    cx.dispatch_action(crate::actions::files::ToggleModifiedColumn);
+    cx.run_until_parked();
+    assert!(cell("time", cx).is_none(), "the time left out too");
+    let columns = cx.update(|_window, cx| panel.read(cx).view_options(cx).columns);
+    assert_eq!(
+        columns,
+        termfiles_files::Columns {
+            size: false,
+            modified: false
+        }
+    );
+
+    cx.dispatch_action(crate::actions::files::ToggleSizeColumn);
+    cx.run_until_parked();
+    assert!(cell("size", cx).is_some(), "the size back");
+}
+
+/// The right-click menu's Sort By sorts this pane: driven by the keyboard,
+/// as the menu has no selectors to click. Down from nothing picked reaches
+/// Sort By as the ninth item (Open With…, the seven on files, then it),
+/// Right opens it on Name, and Down Enter picks Size; doing it again turns
+/// the order round.
+#[gpui::test]
+fn the_menu_sorts_the_pane(cx: &mut TestAppContext) {
+    let (panel, _dir, cx) = files_in(cx, "menu-sort", &["a", "b"]);
+    let sort =
+        |cx: &mut VisualTestContext| cx.update(|_window, cx| panel.read(cx).view_options(cx).sort);
+    let pick_size = |cx: &mut VisualTestContext| {
+        let at = gpui::point(px(100.0), px(60.0));
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+        cx.run_until_parked();
+        cx.simulate_keystrokes("down down down down down down down down down right down enter");
+        cx.run_until_parked();
+    };
+    assert_eq!(sort(cx).key, termfiles_files::SortKey::Name);
+    pick_size(cx);
+    assert_eq!(
+        sort(cx),
+        termfiles_files::Sort {
+            key: termfiles_files::SortKey::Size,
+            reverse: false
+        }
+    );
+    pick_size(cx);
+    assert!(sort(cx).reverse, "the same key again turns it round");
+}
+
+/// Sort By's items show the whole of the keys bound to them: with vim's
+/// keys, `, n`, `, s` and `, m`, not a `,` alone for each (as the menu's own
+/// hints would, drawing a binding's first keystroke only).
+#[gpui::test]
+fn the_sort_menu_shows_whole_key_sequences(cx: &mut TestAppContext) {
+    let mut settings = crate::settings::Settings::default();
+    settings.files.vim_keys = true;
+    cx.update(|cx| cx.set_global(settings));
+    let (_panel, _dir, cx) = files_in(cx, "menu-keys", &["a"]);
+    let at = gpui::point(px(100.0), px(60.0));
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down down down down down down down down right");
+    cx.run_until_parked();
+    // The hints are looked up in the frame before, so draw once more.
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    for key in ["n", "s", "m"] {
+        let selector: &'static str = format!("kbd:{key}").leak();
+        assert!(
+            cx.debug_bounds(selector).is_some(),
+            "`, {key}` is drawn whole, its `{key}` too"
+        );
+    }
+}
+
+/// A name longer than the pane is wide is not cut: the listing grows to
+/// hold it, every row with it, and scrolls sideways to show the rest.
+#[gpui::test]
+fn a_listing_narrower_than_its_longest_name_scrolls_sideways(cx: &mut TestAppContext) {
+    let long = "w".repeat(250);
+    let (_panel, dir, cx) = files_in(cx, "sideways", &["a", &long]);
+    let viewport = cx.update(|window, _| window.viewport_size().width);
+    let cell = |name: &str, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("file-time {}", dir.join(name).display()).leak();
+        cx.debug_bounds(selector).expect("a time cell")
+    };
+    let before = cell("a", cx);
+    assert_eq!(
+        before.origin.x,
+        cell(&long, cx).origin.x,
+        "still one column"
+    );
+    assert!(
+        before.origin.x > viewport,
+        "past the pane's right edge: {before:?}"
+    );
+
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: gpui::point(px(100.0), px(60.0)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(-500.0), px(0.0))),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let after = cell("a", cx);
+    assert!(
+        after.origin.x < before.origin.x,
+        "scrolled left: {before:?} then {after:?}"
+    );
+}
+
+/// A new pane leaves hidden names out, as the settings have it by
+/// default; Ctrl+H brings them in and takes them out again.
+#[gpui::test]
+fn ctrl_h_shows_and_hides_hidden_names(cx: &mut TestAppContext) {
+    let (panel, _dir, cx) = files_in(cx, "hidden", &[".config", "notes"]);
+    assert_eq!(shown(&panel, cx).0, names(&["notes"]));
+    cx.simulate_keystrokes("ctrl-h");
+    assert_eq!(shown(&panel, cx).0, names(&[".config", "notes"]));
+    cx.simulate_keystrokes("ctrl-h");
+    assert_eq!(shown(&panel, cx).0, names(&["notes"]));
+}
+
+/// With vim's keys, `,n` sorts by name and again turns it round, and `.`
+/// shows the hidden names.
+#[gpui::test]
+fn vim_keys_sort_and_show_hidden_names(cx: &mut TestAppContext) {
+    let mut settings = crate::settings::Settings::default();
+    settings.files.vim_keys = true;
+    cx.update(|cx| cx.set_global(settings));
+    let (panel, _dir, cx) = files_in(cx, "vim-view", &["inner/", ".hidden", "alpha", "beta"]);
+    assert_eq!(shown(&panel, cx).0, names(&["inner", "alpha", "beta"]));
+
+    cx.simulate_keystrokes(", n");
+    assert_eq!(
+        shown(&panel, cx).0,
+        names(&["inner", "beta", "alpha"]),
+        "the other way round"
+    );
+    cx.simulate_keystrokes(", n");
+    assert_eq!(shown(&panel, cx).0, names(&["inner", "alpha", "beta"]));
+    cx.simulate_keystrokes(".");
+    assert_eq!(
+        shown(&panel, cx).0,
+        names(&["inner", ".hidden", "alpha", "beta"])
+    );
+    let sort = cx.update(|_, cx| panel.read(cx).pane.read(cx).sort());
+    assert_eq!(sort, termfiles_files::Sort::default());
 }
 
 /// Ctrl+F opens the bar empty; Escape on the listing closes an open one

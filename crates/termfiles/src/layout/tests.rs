@@ -1,5 +1,6 @@
-use super::{Axis, BUILTIN, Group, Layout, Length, Node, Pane, Tab, list, resolve};
+use super::{Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, Tab, list, resolve};
 use std::path::PathBuf;
+use termfiles_files::{Columns, SortKey};
 
 fn parse(text: &str) -> Layout {
     Layout::parse(text).unwrap_or_else(|err| panic!("{err}"))
@@ -252,6 +253,14 @@ fn mistakes_are_refused_with_where_they_are() {
         (
             "version = 1\n[root]\ntabs = [{ files = { path = \"/\" } }]",
             "path",
+        ),
+        (
+            "version = 1\n[root]\ntabs = [{ terminal = { sort-by = \"size\" } }]",
+            "root.tabs[0].terminal.sort-by",
+        ),
+        (
+            "version = 1\n[root]\ntabs = [{ files = { columns = [\"owner\"] } }]",
+            "owner",
         ),
         (
             "version = 1\n[root]\nsplit = \"horizontal\"\ntabs = [{ terminal = {} }]",
@@ -514,6 +523,66 @@ fn a_saved_root_reads_back_the_same() {
     ]));
     let text = replace_root(BUILTIN, &linked).unwrap();
     assert_eq!(parse(&text).root, linked, "saved as:\n{text}");
+}
+
+/// A file pane says how it shows its rows with `[files]`' keys, each
+/// left out left to `[files]`; saved, it reads back the same, and only what
+/// it says is written.
+#[test]
+fn a_file_pane_keeps_how_it_shows_its_rows() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        tabs = [{ files = { dir = "/", sort-by = "size", columns = ["modified"] } }]
+        "#,
+    );
+    let want = FilesView {
+        show_hidden: None,
+        sort_by: Some(SortKey::Size),
+        sort_reverse: None,
+        columns: Some(Columns {
+            size: false,
+            modified: true,
+        }),
+    };
+    let Node::Tabs(Group { tabs, .. }) = &layout.root else {
+        panic!("one group: {:?}", layout.root);
+    };
+    assert_eq!(
+        tabs[0].pane,
+        Pane::Files {
+            dir: PathBuf::from("/"),
+            view: want
+        }
+    );
+
+    let every = Node::Tabs(Group::of(vec![Tab {
+        pane: Pane::Files {
+            dir: PathBuf::from("/"),
+            view: FilesView {
+                show_hidden: Some(true),
+                sort_reverse: Some(true),
+                columns: Some(Columns {
+                    size: false,
+                    modified: false,
+                }),
+                ..want
+            },
+        },
+        ..Tab::files("/")
+    }]));
+    let text = replace_root(BUILTIN, &every).unwrap();
+    assert_eq!(parse(&text).root, every, "saved as:\n{text}");
+    assert!(
+        text.contains(r#"show-hidden = true, sort-by = "size", sort-reverse = true, columns = []"#),
+        "saved as:\n{text}"
+    );
+    let plain = replace_root(BUILTIN, &Node::Tabs(Group::of(vec![Tab::files("/")]))).unwrap();
+    assert!(
+        !plain.contains("sort-by"),
+        "nothing said, nothing written:\n{plain}"
+    );
 }
 
 /// A link name is read on either kind of pane, and has to be on two or

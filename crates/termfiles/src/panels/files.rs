@@ -9,10 +9,11 @@ use gpui::{
     Task, WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
 use termfiles_files::{
-    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, home_dir, read_listing,
+    Columns, DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions,
+    home_dir, read_listing,
 };
 
 use crate::actions::context;
@@ -20,7 +21,8 @@ use crate::actions::files::{
     ClearSelection, Copy, Create, Cut, DeleteForGood, EnterDirectory, ExtendSelectionDown,
     ExtendSelectionUp, GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open,
     OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectNext, SelectPrevious,
-    ToggleSelected, Trash,
+    SortByModified, SortByName, SortBySize, ToggleHidden, ToggleModifiedColumn, ToggleSelected,
+    ToggleSizeColumn, Trash,
 };
 use crate::actions::workspace::{
     AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
@@ -101,7 +103,12 @@ impl Focusable for FilesPanel {
 impl FilesPanel {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
         Self {
-            pane: cx.new(|_| FilesPane::new(cwd)),
+            pane: cx.new(|cx| {
+                // How a new pane shows its rows, as the settings say.
+                let mut pane = FilesPane::new(cwd);
+                pane.set_view_options(Settings::get(cx).files.view);
+                pane
+            }),
             focus: cx.focus_handle(),
             link: None,
             workspace: WeakEntity::new_invalid(),
@@ -356,9 +363,70 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// Backspace. From the search field it reaches here only when the field
-    /// is empty (the field passes the key on then), and means nothing: the
-    /// bar stays as it is.
+    /// Ctrl+H: show the names starting with `.`, or leave them out.
+    fn toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
+        self.pane
+            .update(cx, |pane, _| pane.set_show_hidden(!pane.show_hidden()));
+        cx.notify();
+    }
+
+    /// Sort by `key`, from the smallest up; by the key already sorted by, the
+    /// other way round.
+    fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {
+        self.pane.update(cx, |pane, _| {
+            let now = pane.sort();
+            let reverse = now.key == key && !now.reverse;
+            pane.set_sort(Sort { key, reverse });
+        });
+        cx.notify();
+    }
+
+    fn sort_by_name(&mut self, _: &SortByName, _: &mut Window, cx: &mut Context<Self>) {
+        self.sort_by(SortKey::Name, cx);
+    }
+
+    fn sort_by_size(&mut self, _: &SortBySize, _: &mut Window, cx: &mut Context<Self>) {
+        self.sort_by(SortKey::Size, cx);
+    }
+
+    fn sort_by_modified(&mut self, _: &SortByModified, _: &mut Window, cx: &mut Context<Self>) {
+        self.sort_by(SortKey::Modified, cx);
+    }
+
+    /// How this pane shows its rows: hidden names, order and columns.
+    pub(super) fn view_options(&self, cx: &App) -> ViewOptions {
+        self.pane.read(cx).view_options()
+    }
+
+    /// Show this pane's rows as `view` says.
+    pub(super) fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
+        self.pane.update(cx, |pane, _| pane.set_view_options(view));
+        cx.notify();
+    }
+
+    /// Show `columns` beside the name in this pane.
+    fn set_columns(&mut self, columns: Columns, cx: &mut Context<Self>) {
+        self.pane.update(cx, |pane, _| pane.set_columns(columns));
+        cx.notify();
+    }
+
+    fn toggle_size_column(&mut self, _: &ToggleSizeColumn, _: &mut Window, cx: &mut Context<Self>) {
+        let mut columns = self.view_options(cx).columns;
+        columns.size = !columns.size;
+        self.set_columns(columns, cx);
+    }
+
+    fn toggle_modified_column(
+        &mut self,
+        _: &ToggleModifiedColumn,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut columns = self.view_options(cx).columns;
+        columns.modified = !columns.modified;
+        self.set_columns(columns, cx);
+    }
+
     /// The paths of the entries an operation takes: the selection, or the
     /// row under the cursor.
     fn target_paths(&self, cx: &App) -> Vec<PathBuf> {
@@ -439,6 +507,9 @@ impl FilesPanel {
         });
     }
 
+    /// Backspace. From the search field it reaches here only when the field
+    /// is empty (the field passes the key on then), and means nothing: the
+    /// bar stays as it is.
     fn go_to_parent(&mut self, _: &GoToParent, window: &mut Window, cx: &mut Context<Self>) {
         if self.search_focused(window, cx) {
             return;
@@ -517,6 +588,7 @@ impl Render for FilesPanel {
         }
         let workspace = self.workspace.clone();
         let focus = self.focus.clone();
+        let pane = self.pane.clone();
         div()
             .id(("files-pane", cx.entity_id()))
             .key_context(keys)
@@ -548,6 +620,12 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::open_with))
+            .on_action(cx.listener(Self::toggle_hidden))
+            .on_action(cx.listener(Self::sort_by_name))
+            .on_action(cx.listener(Self::sort_by_size))
+            .on_action(cx.listener(Self::sort_by_modified))
+            .on_action(cx.listener(Self::toggle_size_column))
+            .on_action(cx.listener(Self::toggle_modified_column))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
@@ -577,13 +655,16 @@ impl Render for FilesPanel {
                         }
                     }),
             )
-            .context_menu(move |menu, _window, cx| {
+            .context_menu(move |menu, window, cx| {
                 // Asked when the menu opens: whether a split is allowed
                 // depends on what sends to this pane, which the workspace
                 // keeps.
                 let can_split = workspace
                     .upgrade()
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
+                let columns = pane.read(cx).columns();
+                let sort = pane.read(cx).sort();
+                let sort_focus = focus.clone();
                 menu.action_context(focus.clone())
                     .menu("Open With…", Box::new(OpenWith))
                     .separator()
@@ -594,6 +675,42 @@ impl Render for FilesPanel {
                     .menu("New File or Folder…", Box::new(Create))
                     .menu("Move to Trash", Box::new(Trash))
                     .menu("Delete for Good…", Box::new(DeleteForGood))
+                    .separator()
+                    // The key sorted by is checked, with the way it goes;
+                    // choosing it again turns the order round.
+                    .submenu("Sort By", window, cx, move |menu, _window, _cx| {
+                        let item = |menu: PopupMenu, key, title: &str, action| {
+                            let on = sort.key == key;
+                            let label = match (on, sort.reverse) {
+                                (false, _) => title.to_string(),
+                                (true, false) => format!("{title} ↑"),
+                                (true, true) => format!("{title} ↓"),
+                            };
+                            // The whole binding as the hint: `, n`, not `,`.
+                            crate::shortcut::menu_item_with_check(
+                                menu,
+                                label,
+                                on,
+                                action,
+                                sort_focus.clone(),
+                            )
+                        };
+                        let menu = menu.action_context(sort_focus.clone());
+                        let menu = item(menu, SortKey::Name, "Name", Box::new(SortByName));
+                        let menu = item(menu, SortKey::Size, "Size", Box::new(SortBySize));
+                        item(
+                            menu,
+                            SortKey::Modified,
+                            "Modified",
+                            Box::new(SortByModified),
+                        )
+                    })
+                    .menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
+                    .menu_with_check(
+                        "Show Modified",
+                        columns.modified,
+                        Box::new(ToggleModifiedColumn),
+                    )
                     .separator()
                     .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
                     .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
@@ -623,7 +740,11 @@ impl WindowPanel for FilesPanel {
     }
 
     fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
-        Some(layout::Pane::Files { dir: self.cwd(cx) })
+        Some(layout::Pane::Files {
+            dir: self.cwd(cx),
+            // What differs from `[files]`, which says the rest.
+            view: layout::FilesView::differing(self.view_options(cx), Settings::get(cx).files.view),
+        })
     }
 
     fn link(&self) -> Option<&Link> {

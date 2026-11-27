@@ -91,13 +91,18 @@ fn tabs_value(tabs: &[Tab]) -> String {
     let tabs: Vec<String> = tabs
         .iter()
         .map(|tab| {
-            let (dir, shell) = match &tab.pane {
-                Pane::Files { dir } => (dir, None),
-                Pane::Terminal { dir, shell } => (dir, shell.as_deref()),
-            };
-            let mut fields = vec![format!("dir = {}", dir_value(dir))];
-            if let Some(shell) = shell {
-                fields.push(format!("shell = {}", string_value(shell)));
+            let mut fields = Vec::new();
+            match &tab.pane {
+                Pane::Files { dir, view } => {
+                    fields.push(format!("dir = {}", dir_value(dir)));
+                    fields.extend(view_fields(view));
+                }
+                Pane::Terminal { dir, shell } => {
+                    fields.push(format!("dir = {}", dir_value(dir)));
+                    if let Some(shell) = shell {
+                        fields.push(format!("shell = {}", string_value(shell)));
+                    }
+                }
             }
             if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));
@@ -121,6 +126,25 @@ fn tabs_value(tabs: &[Tab]) -> String {
         })
         .collect();
     format!("[{}]", tabs.join(", "))
+}
+
+/// A file pane's keys for how it shows its rows, those it says.
+fn view_fields(view: &FilesView) -> Vec<String> {
+    let mut fields = Vec::new();
+    if let Some(show) = view.show_hidden {
+        fields.push(format!("show-hidden = {show}"));
+    }
+    if let Some(key) = view.sort_by {
+        fields.push(format!("sort-by = {}", string_value(key.name())));
+    }
+    if let Some(reverse) = view.sort_reverse {
+        fields.push(format!("sort-reverse = {reverse}"));
+    }
+    if let Some(columns) = view.columns {
+        let names: Vec<String> = columns.names().into_iter().map(string_value).collect();
+        fields.push(format!("columns = [{}]", names.join(", ")));
+    }
+    fields
 }
 
 fn axis_value(axis: Axis) -> &'static str {

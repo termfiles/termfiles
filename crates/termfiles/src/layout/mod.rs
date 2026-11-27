@@ -22,7 +22,9 @@
 //! panes with the same name are linked, following each other's directory.
 //! A pane may have a `name`, `attached-to` names the panes it closes with, and
 //! `sends-to` the panes that follow its moves (`send` says all, or the one
-//! focused last).
+//! focused last). A file pane may say how it shows its rows, with the keys
+//! `[files]` has for a new pane (`show-hidden`, `sort-by`, `sort-reverse`,
+//! `columns`); those it leaves out are as `[files]` says.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -38,7 +40,7 @@
 use std::path::PathBuf;
 
 use serde::Deserialize;
-use termfiles_files::{expand_user_path, home_dir};
+use termfiles_files::{Columns, SortKey, ViewOptions, expand_user_path, home_dir};
 
 use crate::keymap::Binding;
 use crate::settings;
@@ -180,6 +182,7 @@ pub enum Send {
 pub enum Pane {
     Files {
         dir: PathBuf,
+        view: FilesView,
     },
     Terminal {
         dir: PathBuf,
@@ -188,12 +191,55 @@ pub enum Pane {
     },
 }
 
+/// What a layout's file pane says of how it shows its rows (see
+/// [`ViewOptions`]): each `None` is as `[files]` says.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FilesView {
+    pub show_hidden: Option<bool>,
+    pub sort_by: Option<SortKey>,
+    pub sort_reverse: Option<bool>,
+    pub columns: Option<Columns>,
+}
+
+impl FilesView {
+    /// How the pane shows its rows: `base`, what `[files]` says, with what
+    /// this says in its place.
+    pub fn over(self, base: ViewOptions) -> ViewOptions {
+        ViewOptions {
+            show_hidden: self.show_hidden.unwrap_or(base.show_hidden),
+            sort: termfiles_files::Sort {
+                key: self.sort_by.unwrap_or(base.sort.key),
+                reverse: self.sort_reverse.unwrap_or(base.sort.reverse),
+            },
+            columns: self.columns.unwrap_or(base.columns),
+        }
+    }
+
+    /// What a layout keeps of a pane showing its rows as `shown`: where it
+    /// differs from `base`, what `[files]` says. The rest is left to
+    /// `[files]`, so the layout reads back the same while it says the same.
+    pub fn differing(shown: ViewOptions, base: ViewOptions) -> Self {
+        fn differs<T: PartialEq>(shown: T, base: T) -> Option<T> {
+            (shown != base).then_some(shown)
+        }
+        Self {
+            show_hidden: differs(shown.show_hidden, base.show_hidden),
+            sort_by: differs(shown.sort.key, base.sort.key),
+            sort_reverse: differs(shown.sort.reverse, base.sort.reverse),
+            columns: differs(shown.columns, base.columns),
+        }
+    }
+}
+
 /// Tabs on their own, for tests to build layouts with.
 #[cfg(test)]
 impl Tab {
     /// A file pane in `dir`, on its own.
     pub fn files(dir: impl Into<PathBuf>) -> Self {
-        Self::alone(Pane::Files { dir: dir.into() })
+        Self::alone(Pane::Files {
+            dir: dir.into(),
+            view: FilesView::default(),
+        })
     }
 
     /// A terminal in `dir`, running `shell` or the default, on its own.

@@ -32,6 +32,7 @@ use crate::actions::workspace::{
 };
 use crate::layout;
 use crate::palette::Palette;
+use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::chrome::dock_area;
@@ -236,8 +237,10 @@ impl Workspace {
                     // needs the skin's own presentation handle to draw a
                     // panel's title.
                     let panel = match &tab.pane {
-                        layout::Pane::Files { dir } => {
+                        layout::Pane::Files { dir, view } => {
                             let files = Self::spawn_files(dir.clone(), window, cx);
+                            let view = view.over(Settings::get(cx).files.view);
+                            files.update(cx, |files, cx| files.set_view_options(view, cx));
                             built.files.get_or_insert_with(|| files.clone());
                             Panel::Files(files)
                         }
@@ -441,7 +444,8 @@ impl Workspace {
     /// pane that sends to `pane` send to the new one too, to the one of the
     /// two focused last, and the new one send where `pane` does (see
     /// [`Sends::split`]). A terminal starts the shell `pane`'s layout named,
-    /// if any. Nothing happens when it cannot be split.
+    /// if any; a file pane shows its rows as `pane` does (hidden names,
+    /// order, columns). Nothing happens when it cannot be split.
     fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_split(panel) {
             return;
@@ -455,7 +459,14 @@ impl Workspace {
                 let shell = terminal.read(cx).layout_shell.clone();
                 Panel::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
             }
-            Panel::Files(_) => Self::spawn(PanelKind::Files, dir, window, cx),
+            Panel::Files(files) => {
+                // The new pane shows its rows as this one does, not as
+                // `[files]` starts one.
+                let view = files.read(cx).view_options(cx);
+                let new = Self::spawn_files(dir, window, cx);
+                new.update(cx, |new, cx| new.set_view_options(view, cx));
+                Panel::Files(new)
+            }
             Panel::Empty(_) => return,
         };
         self.sends.split(panel, new.id());

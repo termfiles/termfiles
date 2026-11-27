@@ -7,6 +7,7 @@ use serde::Deserialize;
 use termfiles_files::{expand_user_path, home_dir};
 
 use crate::keymap::{Binding, StepRow};
+use crate::settings::{Column, SortBy, columns_of};
 
 use super::*;
 
@@ -139,6 +140,11 @@ struct RawPane {
     #[serde(default)]
     sends_to: Vec<String>,
     send: Option<Send>,
+    // How a file pane shows its rows, as `[files]` says it for a new one.
+    show_hidden: Option<bool>,
+    sort_by: Option<SortBy>,
+    sort_reverse: Option<bool>,
+    columns: Option<Vec<Column>>,
 }
 
 impl Layout {
@@ -474,11 +480,32 @@ fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
     };
     let at = format!("{at}.{kind}");
     let dir = tab_dir(raw.dir);
+    let view_key = [
+        ("show-hidden", raw.show_hidden.is_some()),
+        ("sort-by", raw.sort_by.is_some()),
+        ("sort-reverse", raw.sort_reverse.is_some()),
+        ("columns", raw.columns.is_some()),
+    ]
+    .into_iter()
+    .find_map(|(key, given)| given.then_some(key));
+    if kind == "terminal"
+        && let Some(key) = view_key
+    {
+        return Err(format!("`{at}.{key}`: a terminal has no rows to show"));
+    }
     let pane = match kind {
         "files" if raw.shell.is_some() => {
             return Err(format!("`{at}.shell`: a file pane runs no shell"));
         }
-        "files" => Pane::Files { dir },
+        "files" => Pane::Files {
+            dir,
+            view: FilesView {
+                show_hidden: raw.show_hidden,
+                sort_by: raw.sort_by.map(SortKey::from),
+                sort_reverse: raw.sort_reverse,
+                columns: raw.columns.as_deref().map(columns_of),
+            },
+        },
         _ => Pane::Terminal {
             dir,
             shell: raw.shell,

@@ -21,6 +21,9 @@ pub struct Entry {
     pub len: u64,
     /// `false` when the target vanished between listing and stat.
     pub ok: bool,
+    /// When it was last written to (for a link, what it points to), where the
+    /// filesystem says.
+    pub modified: Option<SystemTime>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -100,6 +103,7 @@ fn entry_for(path: PathBuf) -> Entry {
         kind,
         len: meta.as_ref().map_or(0, Metadata::len),
         ok: meta.is_some(),
+        modified: meta.as_ref().and_then(|meta| meta.modified().ok()),
     }
 }
 
@@ -150,21 +154,46 @@ pub fn format_size(len: u64) -> String {
     }
 }
 
-/// Format a modification time as an absolute date.
+/// Format a modification time as a date and time, in the local time zone:
+/// `2026-11-27 14:03`.
 ///
-/// TODO: format as a relative age ("2 hours ago") for recent files, and read the
-/// local timezone offset instead of rendering UTC.
+/// TODO: format as a relative age ("2 hours ago") for recent files.
 pub fn format_time(time: Option<SystemTime>) -> String {
-    let Some(time) = time else {
+    let Some(secs) = time.and_then(epoch_seconds) else {
         return String::new();
     };
-    let Ok(since_epoch) = time.duration_since(SystemTime::UNIX_EPOCH) else {
-        return String::new();
-    };
-    let secs = since_epoch.as_secs();
-    let days = secs / 86_400;
-    let (year, month, day) = civil_from_days(days as i64);
-    let seconds_of_day = secs % 86_400;
+    format_at(secs, local_offset(secs))
+}
+
+/// `time` as seconds since the Unix epoch; `None` before it.
+fn epoch_seconds(time: SystemTime) -> Option<i64> {
+    let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_secs()).ok()
+}
+
+/// How far the local time zone was ahead of UTC at `secs`, in seconds, as
+/// the C library has it (and so `TZ` and the system's zone file); 0 when it
+/// cannot say.
+fn local_offset(secs: i64) -> i64 {
+    // A 64-bit `time_t`, as on every platform termfiles builds for.
+    let time = secs as libc::time_t;
+    // SAFETY: `localtime_r` reads `time` and fills `tm`, plain data it owns
+    // nothing of; it is the reentrant form, safe from any thread.
+    unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::localtime_r(&time, &mut tm).is_null() {
+            return 0;
+        }
+        tm.tm_gmtoff
+    }
+}
+
+/// `secs` since the epoch as a date and time, `offset` seconds ahead of
+/// UTC.
+fn format_at(secs: i64, offset: i64) -> String {
+    let local = secs + offset;
+    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
+    let seconds_of_day = local.rem_euclid(86_400);
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02}",
         seconds_of_day / 3600,
@@ -202,6 +231,20 @@ mod tests {
     fn known_dates() {
         assert_eq!(civil_from_days(19_723), (2024, 1, 1));
         assert_eq!(civil_from_days(11_016), (2000, 2, 29));
+    }
+
+    #[test]
+    fn a_time_is_written_in_the_zone_it_is_given() {
+        // 2024-01-01 00:00 UTC.
+        let secs = 1_704_067_200;
+        assert_eq!(format_at(secs, 0), "2024-01-01 00:00");
+        assert_eq!(format_at(secs, 9 * 3600), "2024-01-01 09:00");
+        assert_eq!(
+            format_at(secs, -3600),
+            "2023-12-31 23:00",
+            "back over a year"
+        );
+        assert_eq!(format_time(None), "");
     }
 
     #[test]

@@ -20,6 +20,7 @@ mod panels;
 mod scratch;
 mod settings;
 mod shells;
+mod shortcut;
 
 const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>]

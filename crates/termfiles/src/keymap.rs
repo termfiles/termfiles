@@ -111,6 +111,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("shift-delete", "files::DeleteForGood", context::FILES),
     bind("f2", "files::Rename", context::FILES),
     bind("ctrl-n", "files::Create", context::FILES),
+    bind("ctrl-h", "files::ToggleHidden", context::FILES),
     bind("pageup", "files::PageUp", context::FILES),
     bind("pagedown", "files::PageDown", context::FILES),
     bind("ctrl-home", "files::GoToTop", context::FILES),
@@ -141,6 +142,10 @@ pub const DEFAULT: &[Binding] = &[
     bind("shift-d", "files::DeleteForGood", VIM_LIST),
     bind("r", "files::Rename", VIM_LIST),
     bind("a", "files::Create", VIM_LIST),
+    bind(".", "files::ToggleHidden", VIM_LIST),
+    bind(", n", "files::SortByName", VIM_LIST),
+    bind(", s", "files::SortBySize", VIM_LIST),
+    bind(", m", "files::SortByModified", VIM_LIST),
     bind("/", "files::Search", VIM_LIST),
     // yazi's filter key.
     bind("f", "files::Search", VIM_LIST),

@@ -176,6 +176,19 @@ pub mod files {
             ToggleSelected,
             /// Select every entry.
             SelectAll,
+            /// Show the entries whose names start with `.`, or hide them.
+            ToggleHidden,
+            /// Sort the entries by name; again, the other way round.
+            SortByName,
+            /// Sort the entries by size; again, the other way round.
+            SortBySize,
+            /// Sort the entries by when they were last written to; again,
+            /// the other way round.
+            SortByModified,
+            /// Show the size column in this pane, or leave it out.
+            ToggleSizeColumn,
+            /// Show the modified column in this pane, or leave it out.
+            ToggleModifiedColumn,
             /// Close the search bar if it is open; else select the entry under
             /// the cursor alone.
             ClearSelection,
@@ -268,6 +281,18 @@ pub const COMMANDS: &[Command] = &[
     command("files::HalfPageDown", "Files: Half Page Down"),
     command("files::ToggleSelected", "Files: Toggle Selected"),
     command("files::SelectAll", "Files: Select All"),
+    command("files::ToggleHidden", "Files: Show or Hide Hidden Files"),
+    command("files::SortByName", "Files: Sort by Name"),
+    command("files::SortBySize", "Files: Sort by Size"),
+    command("files::SortByModified", "Files: Sort by Modified"),
+    command(
+        "files::ToggleSizeColumn",
+        "Files: Show or Hide the Size Column",
+    ),
+    command(
+        "files::ToggleModifiedColumn",
+        "Files: Show or Hide the Modified Column",
+    ),
     command("files::ClearSelection", "Files: Clear Selection"),
     command("files::Search", "Files: Search"),
     command("files::CloseSearch", "Files: Close Search"),

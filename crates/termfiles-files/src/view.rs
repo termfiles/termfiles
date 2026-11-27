@@ -8,8 +8,8 @@
 
 use gpui::{
     AnyElement, App, AppContext, Entity, ExternalPaths, FontWeight, HighlightStyle, IntoElement,
-    MouseButton, MouseDownEvent, RenderOnce, SharedString, StyledText, Window, div, prelude::*, px,
-    rgb, uniform_list,
+    ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString,
+    StyledText, Window, div, prelude::*, px, rgb, uniform_list,
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
@@ -82,7 +82,7 @@ impl FilesPaneElement {
 const DROP_GROUP: &str = "files-drop";
 
 impl RenderOnce for FilesPaneElement {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Draw from a copy; the pane itself stays owned by the caller.
         let pane = self.pane.read(cx).clone();
         let style = self.style;
@@ -104,6 +104,13 @@ impl RenderOnce for FilesPaneElement {
             }
         };
 
+        // Every row's size and time take the same width, the widest either
+        // can be in the font they are drawn in, so they line up as a table's
+        // columns whatever the names before them. A column the pane leaves
+        // out is not drawn, and the name has its room.
+        let size_width = text_width(window, "000.0 M");
+        let time_width = text_width(window, "0000-00-00 00:00");
+        let columns = pane.columns();
         let cursor = pane.cursor;
         // The cursor is outlined only where the highlight alone would not
         // show it: with more than its own row selected, or its own row not.
@@ -115,6 +122,17 @@ impl RenderOnce for FilesPaneElement {
         let on_open = self.on_open.clone();
         let shown = pane.rows().to_vec();
         let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
+        // The name column is never narrower than the longest name shown, so
+        // no name is cut short: a pane narrower than that scrolls sideways
+        // instead. The longest is found by its characters and only it is
+        // measured, which a directory of thousands can afford.
+        let longest = shown
+            .iter()
+            .enumerate()
+            .filter_map(|(place, row)| Some((place, entries.get(row.entry)?.name.as_str())))
+            .max_by_key(|(_, name)| name.chars().count());
+        let name_width = longest.map_or(px(0.0), |(_, name)| text_width(window, name));
+        let widest_row = longest.map(|(place, _)| place);
         let list = uniform_list(
             "file-list",
             shown.len(),
@@ -136,6 +154,7 @@ impl RenderOnce for FilesPaneElement {
                         } else {
                             fs::format_size(entry.len)
                         };
+                        let modified = fs::format_time(entry.modified);
                         let rows = rows.clone();
                         let row = div()
                             .id(("file-row", ix))
@@ -164,7 +183,10 @@ impl RenderOnce for FilesPaneElement {
                             }
                             _ => row,
                         };
-                        row.flex()
+                        // The whole width, so the name takes what the columns
+                        // leave and they sit at the same x in every row.
+                        row.w_full()
+                            .flex()
                             .items_center()
                             .gap_3()
                             .px_3()
@@ -208,23 +230,56 @@ impl RenderOnce for FilesPaneElement {
                                     }
                                 }
                             })
+                            // The name takes what the columns leave, and gives way
+                            // to them: a long one is cut in the middle, keeping its
+                            // extension.
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w(name_width)
                                     .overflow_hidden()
                                     .whitespace_nowrap()
+                                    .text_ellipsis_middle()
                                     .text_color(rgb(color))
                                     .child(marked_name(&entry.name, marks)),
                             )
-                            .child(
-                                div()
-                                    .text_color(rgb(style.text_muted))
-                                    .child(SharedString::from(size)),
-                            )
+                            .when(columns.size, |row| {
+                                row.child(
+                                    div()
+                                        .debug_selector({
+                                            let path = entry.path.clone();
+                                            move || format!("file-size {}", path.display())
+                                        })
+                                        .flex_none()
+                                        .w(size_width)
+                                        .whitespace_nowrap()
+                                        .flex()
+                                        .justify_end()
+                                        .text_color(rgb(style.text_muted))
+                                        .child(SharedString::from(size)),
+                                )
+                            })
+                            .when(columns.modified, |row| {
+                                row.child(
+                                    div()
+                                        .debug_selector({
+                                            let path = entry.path.clone();
+                                            move || format!("file-time {}", path.display())
+                                        })
+                                        .flex_none()
+                                        .w(time_width)
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(style.text_muted))
+                                        .child(SharedString::from(modified)),
+                                )
+                            })
                     })
                     .collect::<Vec<_>>()
             },
         )
+        // As wide as its widest row, scrolling sideways in a pane narrower.
+        .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
+        .with_width_from_item(widest_row)
         // gpui-pre's `track_scroll` borrows the handle rather than taking it.
         .track_scroll(&pane.scroll)
         .h_full();
@@ -258,7 +313,22 @@ impl RenderOnce for FilesPaneElement {
                                 s.bg(rgb(selection))
                             })
                     })
-                    .child(SharedString::from(pane.display_path())),
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .child(SharedString::from(pane.display_path())),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .text_xs()
+                            .debug_selector(|| "files-view-state".to_string())
+                            .child(SharedString::from(view_state(&pane))),
+                    ),
             )
             .children(self.filter_field)
             .map(|listing| {
@@ -295,4 +365,31 @@ fn marked_name(name: &str, marks: &[usize]) -> StyledText {
         })
         .collect();
     StyledText::new(SharedString::from(name.to_owned())).with_highlights(highlights)
+}
+
+/// What the header says of how the rows are shown: the order, and that
+/// hidden names are among them when they are (`name ↑`, `size ↓ · hidden`).
+fn view_state(pane: &FilesPane) -> String {
+    let sort = pane.sort();
+    let key = sort.key.name();
+    let arrow = if sort.reverse { "↓" } else { "↑" };
+    if pane.show_hidden() {
+        format!("{key} {arrow} · hidden")
+    } else {
+        format!("{key} {arrow}")
+    }
+}
+
+/// How wide `text` is drawn in the window's text style now, with a pixel
+/// to spare against rounding.
+fn text_width(window: &Window, text: &str) -> Pixels {
+    let style = window.text_style();
+    let font_size = style.font_size.to_pixels(window.rem_size());
+    let line = window.text_system().shape_line(
+        SharedString::from(text.to_owned()),
+        font_size,
+        &[style.to_run(text.len())],
+        None,
+    );
+    line.width + px(1.0)
 }

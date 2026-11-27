@@ -2,6 +2,7 @@
 //! and how big.
 
 use super::*;
+use crate::layout;
 use gpui_kit::component::dock::PaneRef;
 
 /// Every split's child sizes in the tree, in pre-order.
@@ -84,6 +85,57 @@ fn a_tab_group_holds_its_tabs_in_the_given_directories(cx: &mut TestAppContext) 
             .map(|files| files.read(cx).cwd(cx))
     });
     assert_eq!(dir, Some(PathBuf::from("/tmp")), "the first file pane");
+}
+
+/// A layout's file pane shows its rows as the layout says, the rest as
+/// `[files]` does, and saved, the layout keeps what then differs from
+/// `[files]`.
+#[gpui::test]
+fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        tabs = [{ files = { dir = "/", sort-by = "size", columns = ["modified"] } }]
+        "#,
+    );
+    let files = cx.update(|_window, cx| workspace.read(cx).primary_files.upgrade());
+    let files = files.expect("a file pane");
+    let shown = cx.update(|_window, cx| files.read(cx).view_options(cx));
+    let only_time = termfiles_files::Columns {
+        size: false,
+        modified: true,
+    };
+    assert_eq!(shown.sort.key, termfiles_files::SortKey::Size);
+    assert_eq!(shown.columns, only_time);
+    assert!(!shown.show_hidden, "as [files] has it");
+
+    files.update(cx, |files, cx| {
+        files.set_view_options(
+            termfiles_files::ViewOptions {
+                show_hidden: true,
+                ..shown
+            },
+            cx,
+        )
+    });
+    let root = cx.update(|_window, cx| workspace.read(cx).layout_root(cx));
+    let Some(layout::Node::Tabs(group)) = root else {
+        panic!("one group: {root:?}");
+    };
+    let layout::Pane::Files { view, .. } = &group.tabs[0].pane else {
+        panic!("a file pane: {:?}", group.tabs[0]);
+    };
+    assert_eq!(
+        *view,
+        layout::FilesView {
+            show_hidden: Some(true),
+            sort_by: Some(termfiles_files::SortKey::Size),
+            sort_reverse: None,
+            columns: Some(only_time),
+        }
+    );
 }
 
 /// With a terminal in the layout, the keyboard starts on it.

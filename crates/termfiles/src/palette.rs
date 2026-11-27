@@ -16,13 +16,13 @@
 
 use std::path::PathBuf;
 
+use crate::shortcut::Shortcut;
 use gpui::prelude::*;
 use gpui::{
     Action, App, Entity, FocusHandle, IntoElement, SharedString, Subscription, Window, div, img,
     px, rgb,
 };
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
-use gpui_kit::component::kbd::Kbd;
 
 use crate::actions::COMMANDS;
 use crate::settings::Theme;
@@ -62,7 +62,7 @@ struct Entry {
     title: &'static str,
     action: Box<dyn Action>,
     /// The key bound to it where it will run.
-    key: Option<Kbd>,
+    key: Option<Shortcut>,
 }
 
 /// What confirming a row asked for.
@@ -94,7 +94,7 @@ impl Palette {
                 available.then(|| Entry {
                     title: command.title,
                     key: target.as_ref().and_then(|target| {
-                        Kbd::binding_for_action_in(action.as_ref(), target, window)
+                        Shortcut::for_action_in(action.as_ref(), target, window)
                     }),
                     action,
                 })
@@ -390,7 +390,7 @@ impl Palette {
 /// One row as listed.
 struct Row {
     title: String,
-    key: Option<Kbd>,
+    key: Option<Shortcut>,
     /// For a name prompt, the name this row saves under.
     name: Option<String>,
     /// For a pick with icons, this row's: `Some(None)` for one without.
