@@ -16,6 +16,7 @@ use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
 use crate::fs::{self, Entry, Kind};
 use crate::listing::{FilesPane, Listing};
 use crate::style::FilesStyle;
+use crate::view_options::SortKey;
 
 /// Row height, shared so the list and any click mapping cannot disagree.
 pub(crate) const ROW_HEIGHT: f32 = 24.0;
@@ -34,7 +35,8 @@ pub(crate) const ROW_HEIGHT: f32 = 24.0;
 /// a drop.
 ///
 /// The rows drawn are those the pane's filter shows, in its order, with
-/// the characters it matched in bold. The field the filter is typed in is
+/// the characters it matched in bold. Over them each column is named, and
+/// a click on a name is handed to [`Self::on_sort`] with its key. The field the filter is typed in is
 /// the caller's, drawn under the header ([`Self::filter_field`]).
 #[derive(IntoElement)]
 pub struct FilesPaneElement {
@@ -42,11 +44,15 @@ pub struct FilesPaneElement {
     style: FilesStyle,
     on_drop: Option<DropHandler>,
     on_open: Option<OpenHandler>,
+    on_sort: Option<SortHandler>,
     filter_field: Option<AnyElement>,
 }
 
 /// What a listing calls when a row is double-clicked, with its entry.
 type OpenHandler = std::rc::Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
+
+/// What a listing calls when a column's name is clicked, with its key.
+type SortHandler = std::rc::Rc<dyn Fn(SortKey, &mut Window, &mut App)>;
 
 impl FilesPaneElement {
     pub fn new(pane: Entity<FilesPane>, style: FilesStyle) -> Self {
@@ -55,6 +61,7 @@ impl FilesPaneElement {
             style,
             on_drop: None,
             on_open: None,
+            on_sort: None,
             filter_field: None,
         }
     }
@@ -74,6 +81,13 @@ impl FilesPaneElement {
     /// Call `handler` with the entry of a row double-clicked, to open it.
     pub fn on_open(mut self, handler: impl Fn(&Entry, &mut Window, &mut App) + 'static) -> Self {
         self.on_open = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    /// Call `handler` with the key of a column whose name is clicked, to
+    /// sort by it.
+    pub fn on_sort(mut self, handler: impl Fn(SortKey, &mut Window, &mut App) + 'static) -> Self {
+        self.on_sort = Some(std::rc::Rc::new(handler));
         self
     }
 }
@@ -133,6 +147,16 @@ impl RenderOnce for FilesPaneElement {
             .max_by_key(|(_, name)| name.chars().count());
         let name_width = longest.map_or(px(0.0), |(_, name)| text_width(window, name));
         let widest_row = longest.map(|(place, _)| place);
+        let column_names = column_names(
+            &pane,
+            ColumnWidths {
+                name: name_width,
+                size: size_width,
+                time: time_width,
+            },
+            self.on_sort.clone(),
+            style,
+        );
         let list = uniform_list(
             "file-list",
             shown.len(),
@@ -331,6 +355,7 @@ impl RenderOnce for FilesPaneElement {
                     ),
             )
             .children(self.filter_field)
+            .child(column_names)
             .map(|listing| {
                 if nothing_matched {
                     listing.child(
@@ -349,6 +374,96 @@ impl RenderOnce for FilesPaneElement {
             None => listing.into_any_element(),
         }
     }
+}
+
+/// How wide each column is drawn, the name's at its narrowest.
+#[derive(Clone, Copy)]
+struct ColumnWidths {
+    name: Pixels,
+    size: Pixels,
+    time: Pixels,
+}
+
+/// The line naming the columns over the rows: laid out as a row is, so each
+/// name sits over its column, and moved as far sideways as the list is
+/// scrolled. The key sorted by is marked with the way it goes, and a click
+/// on a name is handed to `on_sort`.
+fn column_names(
+    pane: &FilesPane,
+    widths: ColumnWidths,
+    on_sort: Option<SortHandler>,
+    style: FilesStyle,
+) -> impl IntoElement + use<> {
+    let view = pane.view_options();
+    let sort = view.sort;
+    // As far as the list itself is scrolled. The handle's offset is what the
+    // wheel asked for, which the list keeps within its edges only as it is
+    // laid out, after this; so it is kept within them here too, by the
+    // furthest the list could go when last laid out.
+    let scrolled = {
+        let handle = &pane.scroll.0.borrow().base_handle;
+        let furthest = handle.max_offset().x.max(px(0.0));
+        handle.offset().x.clamp(-furthest, px(0.0))
+    };
+    let name = move |key: SortKey, title: &str| {
+        let sorted = sort.key == key;
+        let arrow = match (sorted, sort.reverse) {
+            (false, _) => "",
+            (true, false) => " ↑",
+            (true, true) => " ↓",
+        };
+        let on_sort = on_sort.clone();
+        div()
+            .id(key.name())
+            .debug_selector(move || format!("files-column {}", key.name()))
+            .whitespace_nowrap()
+            .overflow_hidden()
+            .when(sorted, |cell| cell.text_color(rgb(style.text)))
+            .child(SharedString::from(format!("{title}{arrow}")))
+            .when_some(on_sort, |cell, on_sort| {
+                cell.cursor_pointer()
+                    .hover(move |cell| cell.text_color(rgb(style.text)))
+                    .on_click(move |_, window, cx| on_sort(key, window, cx))
+            })
+    };
+    div()
+        .flex_none()
+        .overflow_hidden()
+        .border_b_1()
+        .border_color(rgb(style.border))
+        .child(
+            // As a row: its padding, gaps and (unseen) border.
+            div()
+                .relative()
+                .left(scrolled)
+                .w_full()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .h(px(ROW_HEIGHT))
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_xs()
+                .text_color(rgb(style.text_muted))
+                .child(name(SortKey::Name, "Name").flex_1().min_w(widths.name))
+                .when(view.columns.size, |line| {
+                    line.child(
+                        name(SortKey::Size, "Size")
+                            .flex_none()
+                            .w(widths.size)
+                            .flex()
+                            .justify_end(),
+                    )
+                })
+                .when(view.columns.modified, |line| {
+                    line.child(
+                        name(SortKey::Modified, "Modified")
+                            .flex_none()
+                            .w(widths.time),
+                    )
+                }),
+        )
 }
 
 /// `name` with the characters at `marks` (byte offsets) in bold.

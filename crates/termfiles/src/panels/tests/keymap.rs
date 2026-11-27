@@ -374,6 +374,126 @@ fn the_sort_menu_shows_whole_key_sequences(cx: &mut TestAppContext) {
     }
 }
 
+/// Where a column's name is drawn over the rows.
+fn column_name(key: &str, cx: &mut VisualTestContext) -> gpui::Bounds<gpui::Pixels> {
+    let selector: &'static str = format!("files-column {key}").leak();
+    cx.debug_bounds(selector).expect("a column's name")
+}
+
+/// A click on a column's name sorts by it, and another the other way
+/// round; the name sorted by is marked so.
+#[gpui::test]
+fn clicking_a_column_name_sorts_by_it(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "column-click", &["a", "b"]);
+    std::fs::write(dir.join("a"), "a longer file").unwrap();
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.reload(cx)));
+    cx.run_until_parked();
+    let sort =
+        |cx: &mut VisualTestContext| cx.update(|_window, cx| panel.read(cx).view_options(cx).sort);
+    let click = |key: &str, cx: &mut VisualTestContext| {
+        let at = column_name(key, cx).center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click("size", cx);
+    assert_eq!(sort(cx).key, termfiles_files::SortKey::Size);
+    assert!(!sort(cx).reverse);
+    assert_eq!(
+        shown(&panel, cx).0,
+        names(&["b", "a"]),
+        "the empty one first"
+    );
+    click("size", cx);
+    assert!(sort(cx).reverse, "again, the other way round");
+    assert_eq!(shown(&panel, cx).0, names(&["a", "b"]));
+    click("modified", cx);
+    assert_eq!(sort(cx).key, termfiles_files::SortKey::Modified);
+    click("name", cx);
+    assert_eq!(sort(cx), termfiles_files::Sort::default());
+}
+
+/// Each column's name sits over its column: the time's starts where the
+/// times do, and the size's ends where the sizes do, right-aligned as they
+/// are. A column left out loses its name too.
+#[gpui::test]
+fn column_names_sit_over_their_columns(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "column-names", &["a"]);
+    let path = dir.join("a");
+    let cell = |kind: &str, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("file-{kind} {}", path.display()).leak();
+        cx.debug_bounds(selector).expect("a cell")
+    };
+    assert_eq!(column_name("modified", cx).left(), cell("time", cx).left());
+    assert_eq!(column_name("size", cx).right(), cell("size", cx).right());
+    assert!(column_name("name", cx).left() < cell("size", cx).left());
+
+    cx.dispatch_action(crate::actions::files::ToggleSizeColumn);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("files-column size").is_none());
+    let _ = panel;
+}
+
+/// Scrolling past where the list can go moves nothing: not the rows,
+/// which stop at their edge, and not the column names over them, which
+/// stay over their columns. Tried both ways: sideways where everything
+/// fits, and past either end of a list wider than the pane.
+#[gpui::test]
+fn scrolling_past_the_edge_leaves_the_column_names_over_their_columns(cx: &mut TestAppContext) {
+    let long = "w".repeat(250);
+    let (_panel, dir, cx) = files_in(cx, "overscroll", &["a", &long]);
+    let path = dir.join("a");
+    let time = |cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("file-time {}", path.display()).leak();
+        cx.debug_bounds(selector).expect("a time cell")
+    };
+    let scroll = |dx: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(px(100.0), px(80.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(0.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    // Past the start: the list is there already.
+    let before = time(cx);
+    scroll(500.0, cx);
+    assert_eq!(time(cx).left(), before.left(), "the rows stay");
+    assert_eq!(
+        column_name("modified", cx).left(),
+        time(cx).left(),
+        "so does the name"
+    );
+    // Past the end.
+    for _ in 0..20 {
+        scroll(-500.0, cx);
+    }
+    assert_eq!(
+        column_name("modified", cx).left(),
+        time(cx).left(),
+        "at the end too"
+    );
+}
+
+/// Where everything fits there is nowhere to scroll sideways to.
+#[gpui::test]
+fn a_listing_that_fits_does_not_scroll_its_column_names(cx: &mut TestAppContext) {
+    let (_panel, dir, cx) = files_in(cx, "no-overscroll", &["a"]);
+    let path = dir.join("a");
+    let selector: &'static str = format!("file-time {}", path.display()).leak();
+    let before = cx.debug_bounds(selector).expect("a time cell");
+    for dx in [-300.0, 300.0] {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: gpui::point(px(100.0), px(80.0)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(dx), px(0.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+        assert_eq!(cx.debug_bounds(selector).expect("a time cell"), before);
+        assert_eq!(column_name("modified", cx).left(), before.left());
+    }
+}
+
 /// A name longer than the pane is wide is not cut: the listing grows to
 /// hold it, every row with it, and scrolls sideways to show the rest.
 #[gpui::test]
@@ -406,6 +526,11 @@ fn a_listing_narrower_than_its_longest_name_scrolls_sideways(cx: &mut TestAppCon
     assert!(
         after.origin.x < before.origin.x,
         "scrolled left: {before:?} then {after:?}"
+    );
+    assert_eq!(
+        column_name("modified", cx).left(),
+        after.left(),
+        "the column's name went with it"
     );
 }
 

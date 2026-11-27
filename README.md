@@ -94,14 +94,16 @@ Page Up and Page Down move the cursor a page, Ctrl+Home and Ctrl+End to the
 first row and the last.
 
 Each row shows a name, its size and when it was last written to, in
-local time, lined up in columns. A pane narrower than its longest name
-scrolls sideways (Shift with the wheel, or a sideways swipe) rather than
-cutting names short. Names starting with `.` are left out until Ctrl+H
-(`files::ToggleHidden`) brings them in. The rows go directories first,
-then by name; Sort By in the pane's right-click menu (Name, Size, Modified,
-the one in use checked), or Files: Sort by Name, by Size or by Modified
-in the palette, orders them otherwise, and the same one again turns the
-order round. The header's right end says how they are shown: `name ↑`,
+local time, lined up in columns under a line naming them (Name, Size,
+Modified). A pane narrower than its longest name scrolls sideways (Shift
+with the wheel, or a sideways swipe) rather than cutting names short. Names
+starting with `.` are left out until Ctrl+H (`files::ToggleHidden`)
+brings them in. The rows go directories first, then by name; a click
+on a column's name, Sort By in the pane's right-click menu (Name, Size,
+Modified, the one in use checked), or Files: Sort by Name, by Size or by
+Modified in the palette, orders them otherwise, and the same one again
+turns the order round; the name sorted by is marked with the way it goes
+(`Size ↑`). The header's right end says how they are shown: `name ↑`,
 `modified ↓ · hidden`. The size and the time are each a pane's own
 to show: Show Size and Show Modified in its right-click menu (or Files:
 Show or Hide the Size Column, and the Modified Column, in the palette)

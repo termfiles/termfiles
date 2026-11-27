@@ -88,6 +88,13 @@ impl Render for FilesPanel {
                                 .update(cx, |panel, cx| panel.open_path(path, kind, window, cx));
                         }
                     })
+                    // A column's name sorts by it, as Files: Sort by does.
+                    .on_sort({
+                        let panel = cx.entity().downgrade();
+                        move |key, _window, cx| {
+                            let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
+                        }
+                    })
                     .on_drop({
                         let workspace = self.workspace.clone();
                         move |drop, window, cx| {
