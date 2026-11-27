@@ -211,7 +211,7 @@ impl FilesPanel {
     }
 
     /// Act on the row under the cursor, the way Enter does.
-    fn open_selected(&mut self, cx: &mut Context<Self>) {
+    fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((path, kind)) = self
             .pane
             .read(cx)
@@ -220,37 +220,28 @@ impl FilesPanel {
         else {
             return;
         };
-        self.open_path(path, kind, cx);
+        self.open_path(path, kind, window, cx);
     }
 
-    /// Open what is at `path`: go into a directory, or hand a file to the
-    /// opener (`[files] opener`, the desktop's application for it by
-    /// default). Why a file could not be opened shows as a notice.
-    pub(super) fn open_path(&mut self, path: PathBuf, kind: Kind, cx: &mut Context<Self>) {
+    /// Open what is at `path`: go into a directory, or open a file as the
+    /// workspace does (see [`Workspace::open_file`]): with the opener
+    /// (`[files] opener`, the desktop's application for it by default), or
+    /// in a terminal pane for an application that runs in one. Why a file
+    /// could not be opened shows as a notice.
+    pub(super) fn open_path(
+        &mut self,
+        path: PathBuf,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if kind.is_dir() {
             return self.navigate_to(path, cx);
         }
-        let (tell, heard) = flume::bounded(1);
-        let opener = Settings::get(cx).files.opener.clone();
-        let started = crate::opener::open_with(&opener, &path, move |outcome| {
-            let _ = tell.send(outcome);
+        let me = cx.entity_id();
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            workspace.open_file(path, me, window, cx);
         });
-        let workspace = self.workspace.clone();
-        let notice = move |err: String, cx: &mut App| {
-            let _ = workspace.update(cx, |workspace, cx| {
-                let _ = workspace.show_notice(Err(err), cx);
-            });
-        };
-        match started {
-            Err(err) => notice(err, cx),
-            Ok(()) => cx
-                .spawn(async move |_, cx| {
-                    if let Ok(Err(err)) = heard.recv_async().await {
-                        cx.update(|cx| notice(err, cx));
-                    }
-                })
-                .detach(),
-        }
     }
 
     // The file pane's actions. Which keys reach them is the keymap's
@@ -360,8 +351,8 @@ impl FilesPanel {
         cx.notify();
     }
 
-    fn open(&mut self, _: &Open, _: &mut Window, cx: &mut Context<Self>) {
-        self.open_selected(cx);
+    fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_selected(window, cx);
         cx.notify();
     }
 
@@ -571,9 +562,10 @@ impl Render for FilesPanel {
                     .when_some(search_bar, |element, bar| element.filter_field(bar))
                     .on_open({
                         let panel = cx.entity().downgrade();
-                        move |entry, _window, cx| {
+                        move |entry, window, cx| {
                             let (path, kind) = (entry.path.clone(), entry.kind);
-                            let _ = panel.update(cx, |panel, cx| panel.open_path(path, kind, cx));
+                            let _ = panel
+                                .update(cx, |panel, cx| panel.open_path(path, kind, window, cx));
                         }
                     })
                     .on_drop({

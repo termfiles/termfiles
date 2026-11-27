@@ -108,6 +108,14 @@ pub fn choices_for(path: &Path, sources: &Sources) -> Choices {
     choices
 }
 
+/// The desktop's default application for `path`, as `xdg-mime` has it, if
+/// its entry is installed. Runs `xdg-mime`: not for the UI thread.
+pub fn default_for(path: &Path, sources: &Sources) -> Option<DesktopApp> {
+    let kind = xdg_mime(&["query", "filetype"], path.as_os_str())?;
+    let id = xdg_mime(&["query", "default"], kind.as_ref())?;
+    applications(sources).into_iter().find(|app| app.id == id)
+}
+
 impl Choices {
     /// Look up the icon of every application offered.
     pub fn find_icons(&mut self, finder: &IconFinder) {

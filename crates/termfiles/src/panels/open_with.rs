@@ -1,19 +1,26 @@
-//! Open With…: choosing the application a file opens with, from those the
-//! desktop has (see [`crate::apps`]), in the palette.
+//! Opening a file: with the application the desktop has for it, or with one
+//! chosen in the palette (Open With…), from those the desktop has (see
+//! [`crate::apps`]).
 //!
-//! The applications for the file's type come first, the desktop's default
-//! marked and leading, then every other application that opens a file. The
+//! An application that runs in a terminal runs in a terminal pane of
+//! termfiles' own, whichever way it is come to: handed to `xdg-open`, it
+//! would start with no terminal, and with nothing to read keys from, spin on
+//! an empty input for as long as it was left.
+//!
+//! In Open With…, the applications for the file's type come first, the
+//! desktop's default marked and leading, then every other application that opens a file. The
 //! applications are drawn with their icons (see [`crate::icons`]). The
 //! list is found off the UI thread (it reads every `.desktop` entry, looks up
 //! their icons, and asks `xdg-mime`), so the palette opens once it is ready.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{Context, EntityId, Window};
 
-use crate::apps::{Choices, DesktopApp, Sources, choices_for};
-use crate::opener::launch;
+use crate::apps::{Choices, DesktopApp, Sources, choices_for, default_for};
+use crate::opener::{OPENER, launch, open_with};
 use crate::palette::Palette;
+use crate::settings::Settings;
 
 use super::panel::Panel;
 use super::prompts::Pick;
@@ -98,10 +105,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open the file with the application of the row chosen: on its own,
-    /// or for one that runs in a terminal, in a terminal pane opened right of
-    /// the file pane, in the file's directory, which takes the keyboard and
-    /// closes when the application ends.
+    /// Open the file with the application of the row chosen (see
+    /// [`Self::open_in_app`]).
     pub(super) fn open_with_picked(
         &mut self,
         pick: AppPick,
@@ -109,28 +114,41 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(app) = pick.apps.get(row) else {
-            return;
-        };
-        let name = pick.path.file_name().map_or_else(
-            || pick.path.display().to_string(),
+        if let Some(app) = pick.apps.get(row) {
+            self.open_in_app(app, &pick.path, pick.from, window, cx);
+        }
+    }
+
+    /// Open the file at `path`, shown in pane `from`, with `app`: on its
+    /// own, or for one that runs in a terminal, in a terminal pane opened
+    /// right of the file pane, in the file's directory, which takes the
+    /// keyboard and closes when the application ends. Why it could not
+    /// shows as a notice.
+    fn open_in_app(
+        &mut self,
+        app: &DesktopApp,
+        path: &Path,
+        from: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
             |name| name.to_string_lossy().into_owned(),
         );
         let argv = app
-            .command_for(&pick.path)
+            .command_for(path)
             .map_err(|err| format!("cannot open {name}: {err}"));
         let started = match argv {
             Ok(argv) if app.terminal => {
-                let dir = if pick.path.is_dir() {
-                    pick.path.clone()
+                let dir = if path.is_dir() {
+                    path
                 } else {
-                    pick.path
-                        .parent()
-                        .map_or_else(|| pick.path.clone(), PathBuf::from)
+                    path.parent().unwrap_or(path)
                 };
-                Self::spawn_program(&argv, &dir, window, cx).map(|panel| {
+                Self::spawn_program(&argv, dir, window, cx).map(|panel| {
                     let handle = Panel::Terminal(panel.clone()).handle();
-                    self.open_beside(handle, pick.from, window, cx);
+                    self.open_beside(handle, from, window, cx);
                     let focus = panel.read(cx).focus.clone();
                     focus.focus(window, cx);
                 })
@@ -141,5 +159,87 @@ impl Workspace {
         if let Err(err) = started {
             let _ = self.show_notice(Err(err), cx);
         }
+    }
+
+    /// Open the file at `path`, shown in pane `from`, as Enter or a double
+    /// click does: with the opener (`[files] opener`), or, where that is the
+    /// desktop's own and the desktop's default for the file runs in a
+    /// terminal, with that application in a terminal pane (see the module).
+    /// Asking for the default runs `xdg-mime`, so it is asked off the UI
+    /// thread, and the file opens once it has answered.
+    pub(super) fn open_file(
+        &mut self,
+        path: PathBuf,
+        from: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let opener = Settings::get(cx).files.opener.clone();
+        if opener != OPENER {
+            // Another opener chooses the application, a terminal one too.
+            return self.hand_to_opener(&opener, &path, cx);
+        }
+        let found = cx.background_executor().spawn({
+            let path = path.clone();
+            async move { default_for(&path, &Sources::from_env()) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let default = found.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                match in_terminal_pane(default) {
+                    Some(app) => workspace.open_in_app(&app, &path, from, window, cx),
+                    None => workspace.hand_to_opener(OPENER, &path, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Hand the file at `path` to the opener `command`. Why it could not
+    /// open it shows as a notice: at once if it would not start, or when it
+    /// ends saying so.
+    fn hand_to_opener(&mut self, command: &str, path: &Path, cx: &mut Context<Self>) {
+        let (tell, heard) = flume::bounded(1);
+        let started = open_with(command, path, move |outcome| {
+            let _ = tell.send(outcome);
+        });
+        match started {
+            Err(err) => {
+                let _ = self.show_notice(Err(err), cx);
+            }
+            Ok(()) => cx
+                .spawn(async move |this, cx| {
+                    if let Ok(Err(err)) = heard.recv_async().await {
+                        let _ = this.update(cx, |workspace, cx| {
+                            let _ = workspace.show_notice(Err(err), cx);
+                        });
+                    }
+                })
+                .detach(),
+        }
+    }
+}
+
+/// The application to open a file with in a terminal pane, given the
+/// desktop's default for it: the default, if it runs in a terminal; `None`
+/// for the opener to open the file.
+fn in_terminal_pane(default: Option<DesktopApp>) -> Option<DesktopApp> {
+    default.filter(|app| app.terminal)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_default_that_runs_in_a_terminal_opens_in_a_pane() {
+        let editor = DesktopApp::new("helix.desktop", "Helix", "hx %F", &["text/plain"]);
+        let in_terminal = editor.clone().in_terminal();
+        assert_eq!(
+            in_terminal_pane(Some(in_terminal.clone())),
+            Some(in_terminal)
+        );
+        assert_eq!(in_terminal_pane(Some(editor)), None, "it has a window");
+        assert_eq!(in_terminal_pane(None), None, "the opener's to find");
     }
 }

@@ -53,7 +53,8 @@ In a terminal:
 
 In a file pane: arrow keys move the cursor; Enter or a double click opens a
 row, going into a directory in the pane, and handing a file to the
-application the desktop has for it (`[files] opener`, below). Backspace
+application the desktop has for it (`[files] opener`, below); one that runs
+in a terminal opens in a terminal pane, as with Open With…. Backspace
 goes to the parent, the cursor on the directory it came out of. A pane
 remembers the way it came: going up by any way, and back down along it,
 the cursor is on the next directory of that way (from `/a/b/c` up to `/a`,
@@ -735,9 +736,13 @@ message is one line of JSON, a list of strings (`["action",
   (Linux and the BSDs), not on macOS.
 - A terminal pane an application runs in is saved in a layout as a
   terminal in that directory: the layout starts the shell there, not the
-  application. Opening a file with Enter or a double click hands it to the
-  opener even when the desktop's default for it runs in a terminal, so
-  only Open With… runs such an application in termfiles.
+  application.
+- Enter or a double click opens a file in a terminal pane when the
+  desktop's default for it runs in a terminal only with the opener left at
+  `xdg-open`: another opener (`handlr open`, say) picks the application
+  itself, and one that runs in a terminal gets none. Finding the default
+  asks `xdg-mime`, so the file opens a moment after the key, most of a
+  second where it has no shortcut for the desktop (as for Open With…, next).
 - Open With… takes a moment to open, most of a second where `xdg-mime` has
   no shortcut for the desktop (niri, say): asking it a file's type and the
   default for that type each runs its shell script through the desktop's
