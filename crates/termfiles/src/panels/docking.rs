@@ -1,0 +1,167 @@
+//! Putting panels into the dock and taking them out: where one lands
+//! ([`DropLanding`]), and the dock calls that place it, which take two
+//! where the dock's own take one (see [`insert_panel`]).
+
+use std::sync::Arc;
+
+use gpui::{App, Context, EntityId, Window};
+use gpui_kit::base::Placement;
+use gpui_kit::component::dock::{
+    BasePanelView, DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId,
+};
+
+use super::panel::Panel;
+use super::shares::Shares;
+use super::workspace::Workspace;
+
+/// Where a panel should go in the dock: a tab group, plus the edge of it to
+/// split off, or no edge to merge in as another tab.
+///
+/// The workspace's own copy of the dock's `DropTarget`, whose constructor is
+/// the dock's to call — this way placement can be tested without a drag.
+#[derive(Clone, Copy)]
+pub(super) struct DropLanding {
+    pub(super) node: NodeId,
+    pub(super) placement: Option<Placement>,
+}
+
+impl Workspace {
+    /// Where a panel lands at `panel`: as a tab in its group with no
+    /// `placement`, or split off that edge of the group. `None` when the
+    /// dock does not hold `panel`.
+    pub(super) fn landing_at(
+        &self,
+        panel: EntityId,
+        placement: Option<Placement>,
+        cx: &App,
+    ) -> Option<DropLanding> {
+        let node = self.group_of(PanelId::from(panel), cx)?;
+        Some(DropLanding { node, placement })
+    }
+
+    /// Put a new panel in a group of its own right of `beside`'s, or of the
+    /// last group when `beside` is not docked.
+    pub(super) fn open_beside(
+        &mut self,
+        handle: Arc<dyn BasePanelView>,
+        beside: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let landing = self.landing_at(beside, Some(Placement::Right), cx);
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, handle, landing, window, cx);
+        });
+    }
+}
+
+/// Take a panel out of the dock, handing back the handle the dock held.
+///
+/// The dock removes by concrete entity type, so the view is cast to the two
+/// kinds this app docks. The dock tells the panel it was removed; whoever
+/// keeps the returned handle decides whether the panel lives on.
+///
+/// When the panel was the last one in its group, the group goes too, and its
+/// space goes to its neighbour (see [`Shares`]).
+pub(super) fn remove_from_dock(
+    dock: &mut DockArea,
+    panel: EntityId,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) -> Option<Arc<dyn BasePanelView>> {
+    let handle = dock.panel(PanelId::from(panel))?.clone();
+    let before = Shares::measure(dock, cx);
+    if !Panel::of(handle.view())?.remove_from(dock, window, cx) {
+        return None;
+    }
+    before.restore(dock, window, cx);
+    Some(handle)
+}
+
+/// Put a panel into the dock: at `landing` (merged into that group, or split
+/// off one of its edges), or with no landing in a group of its own right of
+/// the last one.
+///
+/// Two dock calls, because neither does the whole job: `add_panel_view`
+/// registers the panel but always merges into the *first* tab group, and
+/// `move_panel` places it anywhere but only once the dock holds it.
+///
+/// `add_panel_view` also activates the panel in the first group, and the move
+/// leaves that group's displayed index where the insert put it — so a group
+/// the user never touched would switch tabs. What it was displaying is
+/// captured first and restored at the end, unless the panel was meant for that
+/// very group as a tab.
+pub(super) fn insert_panel(
+    dock: &mut DockArea,
+    handle: Arc<dyn BasePanelView>,
+    landing: Option<DropLanding>,
+    window: &mut Window,
+    cx: &mut Context<DockArea>,
+) {
+    let id = handle.panel_id(cx);
+    let target = match landing {
+        Some(DropLanding {
+            node,
+            placement: None,
+        }) => Some(InsertTarget::Tabs {
+            node,
+            ix: None,
+            activate: true,
+        }),
+        Some(DropLanding {
+            node,
+            placement: Some(placement),
+        }) => Some(InsertTarget::Split {
+            node,
+            placement,
+            size: None,
+        }),
+        None => tab_groups(dock).last().map(|&node| InsertTarget::Split {
+            node,
+            placement: Placement::Right,
+            size: None,
+        }),
+    };
+
+    let first = tab_groups(dock).first().copied();
+    let displaced = match (target, first) {
+        (Some(InsertTarget::Tabs { node, .. }), Some(first)) if node == first => None,
+        (_, Some(first)) => active_panel_of(dock, first),
+        (_, None) => None,
+    };
+
+    dock.add_panel_view(handle, DockPlacement::Center, None, window, cx);
+    if let Some(target) = target {
+        dock.move_panel(id, target, window, cx);
+    }
+
+    if let (Some(first), Some(displaced)) = (first, displaced)
+        && active_panel_of(dock, first) != Some(displaced)
+    {
+        dock.select_panel(displaced, window, cx);
+    }
+}
+
+/// Every tab group in the center tree, in pre-order — left-to-right,
+/// top-to-bottom, which is also the order `add_panel_view` picks its first from.
+pub(super) fn tab_groups(dock: &DockArea) -> Vec<NodeId> {
+    let Some(tree) = dock.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut groups = Vec::new();
+    tree.root().walk(&mut |node| {
+        if matches!(node.kind(), PaneRef::Tabs { .. }) {
+            groups.push(node.id());
+        }
+    });
+    groups
+}
+
+/// The panel a tab group is displaying.
+pub(super) fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
+    let tree = dock.layout(DockPlacement::Center)?;
+    match tree.find_node(node)?.kind() {
+        PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
+        PaneRef::Split { .. } => None,
+    }
+}

@@ -14,8 +14,9 @@ use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 use crate::settings::Settings;
 
 use super::chrome::floating_title_suffix;
+use super::docking::{DropLanding, insert_panel, remove_from_dock};
 use super::panel::Panel;
-use super::workspace::{DropLanding, Workspace, insert_panel, remove_from_dock};
+use super::workspace::Workspace;
 
 /// A panel lifted out of the dock, drawn over the layout instead.
 ///

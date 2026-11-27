@@ -53,7 +53,10 @@
 //! [`Panel`]: gpui_kit::component::dock::Panel
 
 mod attach;
+mod building;
 mod chrome;
+mod docking;
+mod dragging;
 mod empty;
 mod file_ops;
 mod files;

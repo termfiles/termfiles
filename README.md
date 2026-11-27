@@ -946,7 +946,7 @@ the limit may be gone, and the workaround with it.
   was split off has to be guessed. If the dock handed a vacated slot to a
   neighbour itself, all of that could go.
 - **Adding a panel always lands it in the first tab group**, and shows it
-  there. `insert_panel` (`panels/workspace.rs`) adds it and then moves it,
+  there. `insert_panel` (`panels/docking.rs`) adds it and then moves it,
   and puts back the tab the first group was showing. An insert that takes a
   target would make that one call.
 - **Splits in the same direction merge** (see Layouts above): the dock

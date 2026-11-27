@@ -11,9 +11,10 @@ use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelI
 
 use crate::actions::context;
 
+use super::docking::{DropLanding, active_panel_of, insert_panel};
 use super::empty::EmptyPanel;
 use super::panel::{Panel, PanelKind};
-use super::workspace::{DropLanding, Workspace, active_panel_of, insert_panel};
+use super::workspace::Workspace;
 
 /// A tab group a layout named, or keeps when its tabs are gone.
 #[derive(Clone, Debug, PartialEq)]

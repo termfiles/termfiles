@@ -1,0 +1,207 @@
+//! Building the workspace from a layout: every panel it names, in the
+//! dock's own tree, and what the layout says between them (links,
+//! attachments, sends, the groups it names or keeps), put together once
+//! every pane is built, since a pane can name one after it.
+
+use gpui::{App, Context, Entity, EntityId, Window, px};
+use gpui_kit::component::dock::{DockLayout, panel_handle};
+
+use crate::layout;
+use crate::settings::Settings;
+
+use super::attach::Attachments;
+use super::files::FilesPanel;
+use super::groups::PlannedGroup;
+use super::link::{Member, join};
+use super::panel::Panel;
+use super::sends::Sends;
+use super::terminal::TerminalPanel;
+use super::workspace::Workspace;
+
+/// What building a layout collects on the way: the first panel of each
+/// kind, in reading order (the keyboard starts on one of them, and new
+/// panels start in the file pane's directory), and the panes the layout
+/// links, by link name, to be joined once all are built.
+#[derive(Default)]
+pub(super) struct Built {
+    pub(super) files: Option<Entity<FilesPanel>>,
+    pub(super) terminal: Option<Entity<TerminalPanel>>,
+    pub(super) links: Vec<(String, Member)>,
+    /// Each named pane, and each pane's `attached-to`, by name: put
+    /// together once every pane is built, since a pane can name one after it.
+    pub(super) names: Vec<(String, EntityId)>,
+    pub(super) attached: Vec<(EntityId, String)>,
+    /// Each pane's `sends-to`, by name, and the panes that send to the last
+    /// focused only.
+    pub(super) sends: Vec<(EntityId, String)>,
+    pub(super) last_focused_only: Vec<EntityId>,
+    /// The groups the layout named or keeps, each by a panel in it: the
+    /// dock numbers its groups itself, so a group is found by its panel
+    /// once the dock has been built.
+    pub(super) groups: Vec<(EntityId, PlannedGroup)>,
+}
+
+impl Workspace {
+    /// Build one layout node, and every panel in it, as the dock's own tree.
+    ///
+    /// `extent` is the node's width and height in pixels, which a split's
+    /// percentages are shares of. Children without a size share what the
+    /// sized ones leave, so a nested split's percentages are of its own
+    /// share, not the window's.
+    pub(super) fn build(
+        node: &layout::Node,
+        extent: (f32, f32),
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DockLayout {
+        match node {
+            layout::Node::Tabs(layout::Group {
+                tabs,
+                name,
+                keep,
+                hidden,
+                hide_empty,
+            }) => {
+                let mut group = DockLayout::tabs();
+                // A kept group that starts with no tabs holds an empty
+                // panel, as it does whenever its tabs are gone.
+                let mut first = None;
+                if tabs.is_empty() {
+                    let empty = Self::spawn_empty(name.as_deref(), cx);
+                    first = Some(empty.entity_id());
+                    group = group.panel_view(panel_handle(empty), cx);
+                }
+                for tab in tabs {
+                    // `panel_view` + `panel_handle`, not `panel`: the dock
+                    // needs the skin's own presentation handle to draw a
+                    // panel's title.
+                    let panel = match &tab.pane {
+                        layout::Pane::Files { dir, view } => {
+                            let files = Self::spawn_files(dir.clone(), window, cx);
+                            let view = view.over(Settings::get(cx).files.view);
+                            files.update(cx, |files, cx| files.set_view_options(view, cx));
+                            built.files.get_or_insert_with(|| files.clone());
+                            Panel::Files(files)
+                        }
+                        layout::Pane::Terminal { dir, shell } => {
+                            let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
+                            built.terminal.get_or_insert_with(|| terminal.clone());
+                            Panel::Terminal(terminal)
+                        }
+                    };
+                    let id = panel.id();
+                    first.get_or_insert(id);
+                    if let (Some(name), Some(member)) = (&tab.link, panel.member()) {
+                        built.links.push((name.clone(), member));
+                    }
+                    if let Some(name) = &tab.name {
+                        built.names.push((name.clone(), id));
+                    }
+                    for to in &tab.attached_to {
+                        built.attached.push((id, to.clone()));
+                    }
+                    for to in &tab.sends_to {
+                        built.sends.push((id, to.clone()));
+                    }
+                    if tab.send == layout::Send::LastFocused {
+                        built.last_focused_only.push(id);
+                    }
+                    group = group.panel_view(panel.handle(), cx);
+                }
+                if (name.is_some() || *keep)
+                    && let Some(first) = first
+                {
+                    let planned = PlannedGroup {
+                        name: name.clone(),
+                        keep: *keep,
+                        hidden: *hidden,
+                        hide_empty: *hide_empty,
+                    };
+                    built.groups.push((first, planned));
+                }
+                group
+            }
+            layout::Node::Split { axis, children } => {
+                let (along, across) = match axis {
+                    layout::Axis::Horizontal => (extent.0, extent.1),
+                    layout::Axis::Vertical => (extent.1, extent.0),
+                };
+                let sizes: Vec<Option<f32>> = children
+                    .iter()
+                    .map(|(size, _)| size.map(|size| size.resolve(along)))
+                    .collect();
+                let taken: f32 = sizes.iter().flatten().sum();
+                let free = sizes.iter().filter(|size| size.is_none()).count();
+                let share = if free == 0 {
+                    0.0
+                } else {
+                    (along - taken).max(0.0) / free as f32
+                };
+
+                let mut split = match axis {
+                    layout::Axis::Horizontal => DockLayout::h_split(),
+                    layout::Axis::Vertical => DockLayout::v_split(),
+                };
+                for ((_, child), size) in children.iter().zip(sizes) {
+                    let length = size.unwrap_or(share);
+                    let child_extent = match axis {
+                        layout::Axis::Horizontal => (length, across),
+                        layout::Axis::Vertical => (across, length),
+                    };
+                    let child = Self::build(child, child_extent, built, window, cx);
+                    split = split.child(child, size.map(px));
+                }
+                split
+            }
+        }
+    }
+}
+
+/// The attachments a layout asked for: each pane's `attached-to` names, as
+/// the panes given those names. The layout has made sure each name is one
+/// pane's.
+pub(super) fn attachments_by_name(
+    names: &[(String, EntityId)],
+    attached: &[(EntityId, String)],
+) -> Attachments {
+    let mut attachments = Attachments::default();
+    for (panel, to) in attached {
+        if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
+            attachments.attach(*panel, *to);
+        }
+    }
+    attachments
+}
+
+/// The sends a layout asked for: each pane's `sends-to` names, as the panes
+/// given those names, and the panes whose moves reach the last focused only.
+pub(super) fn sends_by_name(
+    names: &[(String, EntityId)],
+    sends: &[(EntityId, String)],
+    last_focused_only: &[EntityId],
+) -> Sends {
+    let mut by_name = Sends::default();
+    for (from, to) in sends {
+        if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
+            by_name.add(*from, *to);
+        }
+    }
+    for from in last_focused_only {
+        by_name.set_last_focused_only(*from, true);
+    }
+    by_name
+}
+
+/// Link the panes a layout gave the same link name, each name a group of its
+/// own. The layout has made sure no name is on one pane alone.
+pub(super) fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
+    while let Some((name, first)) = named.first().cloned() {
+        let (group, rest): (Vec<_>, Vec<_>) =
+            named.into_iter().partition(|(each, _)| *each == name);
+        named = rest;
+        for (_, member) in group.into_iter().skip(1) {
+            join(first.clone(), member, cx);
+        }
+    }
+}
