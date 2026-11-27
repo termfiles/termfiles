@@ -1,5 +1,5 @@
 //! What a file pane does to the files themselves, besides moving and
-//! copying them (see [`crate::transfer`]): moving them to the trash,
+//! copying them (see [`mod@crate::transfer`]): moving them to the trash,
 //! deleting them for good, renaming one, and making a file or a directory.
 //!
 //! As with a transfer, nothing is ever written over: a name taken refuses
