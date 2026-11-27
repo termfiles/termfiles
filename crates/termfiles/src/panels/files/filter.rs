@@ -29,7 +29,7 @@ use crate::actions::context;
 use crate::actions::files::{CloseSearch, FocusList, Search};
 use crate::settings::Theme;
 
-use super::files::FilesPanel;
+use super::FilesPanel;
 
 /// The search bar's field, made the first time the bar opens and kept
 /// after.
@@ -43,7 +43,7 @@ pub(super) struct SearchField {
 
 impl FilesPanel {
     /// Whether the search bar is open.
-    pub(super) fn searching(&self) -> bool {
+    pub(in crate::panels) fn searching(&self) -> bool {
         self.search.as_ref().is_some_and(|field| field.open)
     }
 

@@ -24,9 +24,11 @@
 //!
 //! The code is split by what it is about:
 //!
-//! - the two panels, [`terminal`] and [`files`] (with [`filter`] a file
-//!   pane's name filter), and [`panel`] any panel of the window as one type;
-//! - [`workspace`] the window holding them, with [`spawn`] building them,
+//! - the two panels, [`terminal`] and [`files`] (each split into the parts
+//!   its module names), and [`panel`] any panel of the window as one type;
+//! - [`workspace`] the window holding them, with [`building`] building it
+//!   from a layout, [`spawn`] building the panels, [`docking`] putting them in
+//!   the dock and taking them out, [`dragging`] the drags that move them,
 //!   [`floating`] the ones floating over the dock, [`prompts`] what it asks
 //!   through the palette, [`notice`] the message in its corner, and
 //!   [`messages`] its answers to `termfiles msg`;
@@ -60,7 +62,6 @@ mod dragging;
 mod empty;
 mod file_ops;
 mod files;
-mod filter;
 mod floating;
 mod groups;
 mod link;
