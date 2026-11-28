@@ -2,7 +2,6 @@
 
 use super::*;
 use std::fs;
-use std::time::{Duration, Instant};
 
 /// The one file pane of the workspace, its directory watched. Parking
 /// is allowed for the rest of the test, so the watcher's thread may
@@ -17,20 +16,8 @@ fn watched_pane(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> En
 /// Let real time pass, and the test clock with it, until the pane
 /// lists `want`; panics after a few seconds.
 fn wait_for(files: &Entity<FilesPanel>, want: &[&str], cx: &mut VisualTestContext) {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        cx.run_until_parked();
-        if listed_names(files, cx) == want {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the pane listed {:?}, never {want:?}",
-            listed_names(files, cx)
-        );
-        std::thread::sleep(Duration::from_millis(20));
-        cx.executor().advance_clock(Duration::from_millis(50));
-    }
+    let what = format!("listing {want:?}");
+    wait_until(&what, cx, |cx| listed_names(files, cx) == want);
 }
 
 /// Directories `a` and `b`, for one test.
@@ -75,21 +62,14 @@ fn a_directory_moved_away_shows_it_is_gone(cx: &mut TestAppContext) {
     wait_for(&files, &[], cx);
 
     fs::rename(dir.join("a"), dir.join("elsewhere")).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !cx.update(|_window, cx| {
-        matches!(
-            files.read(cx).pane.read(cx).listing,
-            termfiles_files::Listing::Error(_)
-        )
-    }) {
-        assert!(
-            Instant::now() < deadline,
-            "the pane never showed its directory gone"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-        cx.executor().advance_clock(Duration::from_millis(50));
-        cx.run_until_parked();
-    }
+    wait_until("showing its directory gone", cx, |cx| {
+        cx.update(|_window, cx| {
+            matches!(
+                files.read(cx).pane.read(cx).listing,
+                termfiles_files::Listing::Error(_)
+            )
+        })
+    });
 }
 
 #[gpui::test]

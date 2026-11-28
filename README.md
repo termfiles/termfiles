@@ -1075,7 +1075,7 @@ the limit may be gone, and the workaround with it.
 
 - **Entries a zip or 7z records no owner for are root's** in the mount,
   so they cannot be renamed or removed. termfiles mounts with the user's
-  `uid` and `gid` (`crates/termfiles/src/archives.rs`).
+  `uid` and `gid` (`crates/termfiles/src/archives/mounter.rs`).
 - **`-o nobackup` is not heeded**: writing an archive back leaves the old one
   beside it as `<name>.orig`. termfiles removes that once the archive is
   unmounted. When a file of that name is there before the mount, the

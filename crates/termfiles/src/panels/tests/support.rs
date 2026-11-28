@@ -216,6 +216,45 @@ pub(super) fn file_panels(
     })
 }
 
+/// The workspace's terminals, in the order it lists its panels.
+pub(super) fn terminals(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<Entity<TerminalPanel>> {
+    cx.update(|_window, cx| {
+        workspace
+            .read(cx)
+            .all_panels(cx)
+            .into_iter()
+            .filter_map(|panel| match panel {
+                super::super::panel::Panel::Terminal(terminal) => Some(terminal),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
+/// Let real time pass, and the test clock with it, until `done` holds:
+/// for what another thread or process does (a watcher, a shell). Panics
+/// after a few seconds, saying it never came to `what`.
+pub(super) fn wait_until(
+    what: &str,
+    cx: &mut VisualTestContext,
+    mut done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        cx.run_until_parked();
+        if done(cx) {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "never {what}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+}
+
 /// The file pane showing `dir`; panics if there is none.
 pub(super) fn files_on(
     workspace: &Entity<Workspace>,

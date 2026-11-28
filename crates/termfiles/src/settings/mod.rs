@@ -1,0 +1,315 @@
+//! The user's settings: `$XDG_CONFIG_HOME/termfiles/config.toml`.
+//!
+//! One TOML file, one section per place a setting acts — the same split as
+//! the action namespaces:
+//!
+//! ```toml
+//! [terminal]
+//! shell = "/run/current-system/sw/bin/fish"
+//! font-family = "JetBrains Mono"
+//! font-size = 14
+//! cd-up-to-archive-dir = true
+//!
+//! [files]
+//! opener = "handlr open"
+//! vim-keys = true
+//! show-hidden = true
+//! sort-by = "modified"
+//! columns = ["size"]
+//!
+//! [mouse]
+//! hide-while-typing = true
+//!
+//! [confirm]
+//! trash = true
+//! archive = true
+//!
+//! [theme]
+//! background = "#101318"
+//!
+//! [[keymap]]
+//! keys = "ctrl-shift-x"
+//! action = "terminal::SelectAll"
+//! context = "Terminal"
+//! ```
+//!
+//! Everything is optional; a missing file is the defaults. A mistake costs
+//! only the item it is in: an unknown key, a value of the wrong type, or a
+//! color that does not parse is reported and the default kept, so one typo
+//! never takes the rest of the file down with it.
+//!
+//! The settings live in a gpui global, read where they are used, so a later
+//! reload only has to replace the global and repaint.
+
+//!
+//! The types are here; [`reading`] takes the file apart into them.
+
+mod reading;
+#[cfg(test)]
+mod tests;
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use gpui::{App, Global};
+use termfiles_files::{Columns, SortKey, ViewOptions};
+
+use crate::keymap::Binding;
+
+/// Everything the config file can set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Settings {
+    pub terminal: TerminalSettings,
+    pub files: FilesSettings,
+    pub mouse: MouseSettings,
+    pub confirm: ConfirmSettings,
+    pub theme: Theme,
+    /// Bindings laid over the built-in keymap; a row here wins over a
+    /// built-in one on the same keys in the same context.
+    pub keymap: Vec<Binding>,
+}
+
+impl Global for Settings {}
+
+/// `[terminal]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct TerminalSettings {
+    /// The program a new terminal runs. `None` is nushell (`nu`), not `$SHELL`.
+    pub shell: Option<String>,
+    pub font_family: String,
+    /// In pixels.
+    pub font_size: f32,
+    /// A multiple of the font's own line height.
+    pub line_height: f32,
+    /// Set, `cd ..` at the top of an archive goes on to where the archive
+    /// is; unset, it stays in the directory the mounts are in, where it
+    /// lands (see [`crate::archives`]).
+    pub cd_up_to_archive_dir: bool,
+}
+
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self {
+            shell: None,
+            // A Nerd Font with CJK coverage; gpui's fallback stack covers the
+            // rest.
+            font_family: "Maple Mono NF CN".into(),
+            font_size: 13.0,
+            line_height: 1.4,
+            cd_up_to_archive_dir: false,
+        }
+    }
+}
+
+/// `[files]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilesSettings {
+    /// The program a file is opened with, given its path: the desktop's
+    /// application for the file, by default (see [`crate::opener`]). Split
+    /// on spaces, so it can carry arguments (`handlr open`).
+    pub opener: String,
+    /// Move about a file pane with vim's keys, as yazi does: `j`, `k`, `h`,
+    /// `l`, `gg`, `G` and the rest (see `crate::keymap`). Characters typed
+    /// then are commands, so the search bar is `/`, not any character.
+    pub vim_keys: bool,
+    /// How a new file pane shows its rows: whether names starting with `.`
+    /// are among them (`show-hidden`), their order (`sort-by`,
+    /// `sort-reverse`) and the columns beside the name (`columns`, a list of
+    /// `"size"` and `"modified"`). A layout's file pane may say otherwise.
+    pub view: ViewOptions,
+}
+
+impl Default for FilesSettings {
+    fn default() -> Self {
+        Self {
+            opener: crate::opener::OPENER.into(),
+            vim_keys: false,
+            view: ViewOptions::default(),
+        }
+    }
+}
+
+/// `sort-by`, in `[files]` or a layout's file pane, as written: `"name"`,
+/// `"size"` or `"modified"`.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum SortBy {
+    Name,
+    Size,
+    Modified,
+}
+
+/// A column `columns` names, in `[files]` or a layout's file pane, as
+/// written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum Column {
+    Size,
+    Modified,
+}
+
+/// The columns `named` shows.
+pub(crate) fn columns_of(named: &[Column]) -> Columns {
+    Columns {
+        size: named.contains(&Column::Size),
+        modified: named.contains(&Column::Modified),
+    }
+}
+
+impl From<SortBy> for SortKey {
+    fn from(by: SortBy) -> Self {
+        match by {
+            SortBy::Name => Self::Name,
+            SortBy::Size => Self::Size,
+            SortBy::Modified => Self::Modified,
+        }
+    }
+}
+
+/// `[mouse]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct MouseSettings {
+    /// Hide the pointer while typing text, until the mouse moves.
+    pub hide_while_typing: bool,
+}
+
+impl Default for MouseSettings {
+    fn default() -> Self {
+        Self {
+            hide_while_typing: true,
+        }
+    }
+}
+
+/// `[confirm]`: which changes to files ask before they are made. Making a
+/// file or a folder asks its name, which is asking enough, so it is not here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmSettings {
+    /// Copying files in, by a paste or a drop: files are made.
+    pub copy: bool,
+    /// Moving files, by a paste of a cut or a drop.
+    pub moves: bool,
+    /// Renaming a file, once its new name is typed.
+    pub rename: bool,
+    /// Moving files to the trash.
+    pub trash: bool,
+    /// Deleting files for good.
+    pub delete: bool,
+    /// Writing back an archive whose contents were changed, once no pane is
+    /// in it any more (see [`crate::archives`]); asked only when something
+    /// in it did change.
+    pub archive: bool,
+}
+
+impl Default for ConfirmSettings {
+    /// Only what cannot be undone: deleting for good.
+    fn default() -> Self {
+        Self {
+            copy: false,
+            moves: false,
+            rename: false,
+            trash: false,
+            delete: true,
+            archive: false,
+        }
+    }
+}
+
+/// `[theme]`: every color the app draws with, as `0xRRGGBB`.
+///
+/// Written in the file as `"#rrggbb"`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Theme {
+    // The terminal's defaults; a program can still set its own colors.
+    pub background: u32,
+    pub foreground: u32,
+    pub cursor: u32,
+    // The file pane.
+    pub files_directory: u32,
+    pub files_executable: u32,
+    pub files_selection: u32,
+    pub files_border: u32,
+    pub files_text: u32,
+    pub files_text_muted: u32,
+    pub files_error: u32,
+    // The chrome around the panes.
+    pub pane_background: u32,
+    pub pane_border: u32,
+    pub title_background: u32,
+    pub title_text: u32,
+    pub button_text: u32,
+    pub button_hover_background: u32,
+    pub button_hover_text: u32,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            background: 0x101318,
+            foreground: 0xd7dee9,
+            cursor: 0x62a0ea,
+            files_directory: 0x8ab4f8,
+            files_executable: 0x9ece6a,
+            files_selection: 0x1f2f46,
+            files_border: 0x232a35,
+            files_text: 0xd7dee9,
+            files_text_muted: 0x7d8899,
+            files_error: 0xe06c75,
+            pane_background: 0x1b1b21,
+            pane_border: 0x4a4a56,
+            title_background: 0x26262e,
+            title_text: 0xc8c8d2,
+            button_text: 0x9a9aa5,
+            button_hover_background: 0x3a3a44,
+            button_hover_text: 0xe4e4ea,
+        }
+    }
+}
+
+/// The defaults, for a context that has no settings installed (a test).
+static DEFAULT: LazyLock<Settings> = LazyLock::new(Settings::default);
+
+/// termfiles' config directory: `$XDG_CONFIG_HOME/termfiles`, with
+/// `~/.config` when that is unset (or not absolute, which the XDG spec says
+/// to ignore). The config file and the layouts both live here.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join("termfiles"))
+}
+
+impl Settings {
+    /// The settings in effect.
+    pub fn get(cx: &App) -> &Settings {
+        cx.try_global::<Settings>().unwrap_or(&DEFAULT)
+    }
+
+    /// Where the config file lives: `config.toml` in [`config_dir`].
+    pub fn path() -> Option<PathBuf> {
+        config_dir().map(|dir| dir.join("config.toml"))
+    }
+
+    /// Read the config file, reporting every problem with it. A missing file
+    /// is the defaults, and no problem.
+    pub fn load(path: &Path) -> (Settings, Vec<String>) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                let (settings, problems) = Self::parse(&text);
+                let problems = problems
+                    .into_iter()
+                    .map(|problem| format!("{}: {problem}", path.display()))
+                    .collect();
+                (settings, problems)
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                (Settings::default(), Vec::new())
+            }
+            Err(err) => (
+                Settings::default(),
+                vec![format!("{}: cannot read it: {err}", path.display())],
+            ),
+        }
+    }
+}

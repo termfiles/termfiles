@@ -60,8 +60,8 @@
         };
 
         # Mounts an archive as a folder, writably (`crates/termfiles/src/
-        # archives.rs`): its path is built in, so termfiles finds it without
-        # it being on PATH.
+        # archives/mounter.rs`): its path is built in, so termfiles finds it
+        # without it being on PATH.
         archivemount = "${pkgs.archivemount}/bin/archivemount";
 
         commonArgs = {

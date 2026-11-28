@@ -1,0 +1,139 @@
+//! The config file read: each section, and what is done with a mistake.
+
+use termfiles_files::{Columns, Sort, SortKey};
+
+use super::{Settings, Theme};
+
+#[test]
+fn an_empty_file_is_the_defaults() {
+    assert_eq!(Settings::parse(""), (Settings::default(), Vec::new()));
+}
+
+#[test]
+fn every_section_is_read() {
+    let (settings, problems) = Settings::parse(
+        r##"
+        [terminal]
+        shell = "/bin/fish"
+        font-family = "JetBrains Mono"
+        font-size = 14
+        line-height = 1.2
+        cd-up-to-archive-dir = true
+
+        [files]
+        opener = "handlr open"
+        vim-keys = true
+        show-hidden = true
+        sort-by = "size"
+        sort-reverse = true
+        columns = ["modified"]
+
+        [mouse]
+        hide-while-typing = false
+
+        [confirm]
+        move = true
+        delete = false
+
+        [theme]
+        background = "#000000"
+        files-directory = "#ABCDEF"
+
+        [[keymap]]
+        keys = "ctrl-shift-x"
+        action = "terminal::SelectAll"
+        context = "Terminal"
+        "##,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(settings.terminal.shell.as_deref(), Some("/bin/fish"));
+    assert_eq!(settings.terminal.font_family, "JetBrains Mono");
+    assert_eq!(settings.terminal.font_size, 14.0);
+    assert_eq!(settings.terminal.line_height, 1.2);
+    assert!(settings.terminal.cd_up_to_archive_dir);
+    assert_eq!(settings.files.opener, "handlr open");
+    assert!(settings.files.vim_keys);
+    assert!(settings.files.view.show_hidden);
+    assert_eq!(
+        settings.files.view.sort,
+        Sort {
+            key: SortKey::Size,
+            reverse: true
+        }
+    );
+    assert_eq!(
+        settings.files.view.columns,
+        Columns {
+            size: false,
+            modified: true
+        }
+    );
+    assert!(!settings.mouse.hide_while_typing);
+    assert!(settings.confirm.moves && !settings.confirm.delete);
+    assert!(!settings.confirm.copy, "a key left out keeps its default");
+    assert_eq!(settings.theme.background, 0x000000);
+    assert_eq!(settings.theme.files_directory, 0xabcdef);
+    assert_eq!(
+        settings.theme.foreground,
+        Theme::default().foreground,
+        "a color left out keeps its default"
+    );
+    assert_eq!(settings.keymap.len(), 1);
+    assert_eq!(settings.keymap[0].action, "terminal::SelectAll");
+}
+
+/// One mistake costs one item: the rest of the file still applies.
+#[test]
+fn a_mistake_costs_only_its_own_item() {
+    let (settings, problems) = Settings::parse(
+        r##"
+        [terminal]
+        font-size = "big"
+        font-famly = "typo"
+        font-family = "Iosevka"
+
+        [theme]
+        background = "black"
+        cursor = "#ff0000"
+
+        [[keymap]]
+        keys = "ctrl-q"
+        action = "workspace::NewTerminal"
+
+        [colours]
+        x = 1
+        "##,
+    );
+    assert_eq!(settings.terminal.font_family, "Iosevka");
+    assert_eq!(
+        settings.terminal.font_size, 13.0,
+        "the bad value kept its default"
+    );
+    assert_eq!(settings.theme.background, Theme::default().background);
+    assert_eq!(settings.theme.cursor, 0xff0000);
+    assert!(settings.keymap.is_empty(), "the incomplete row is dropped");
+
+    let mentions = |needle: &str| problems.iter().any(|problem| problem.contains(needle));
+    assert!(mentions("terminal.font-size"), "{problems:#?}");
+    assert!(mentions("terminal.font-famly"), "{problems:#?}");
+    assert!(mentions("theme.background"), "{problems:#?}");
+    assert!(mentions("keymap row 1"), "{problems:#?}");
+    assert!(mentions("colours"), "{problems:#?}");
+    assert_eq!(problems.len(), 5, "{problems:#?}");
+}
+
+/// A file that is not TOML at all applies nothing, and says so.
+#[test]
+fn a_file_that_is_not_toml_is_the_defaults() {
+    let (settings, problems) = Settings::parse("[terminal\nfont-size = 14");
+    assert_eq!(settings, Settings::default());
+    assert_eq!(problems.len(), 1);
+}
+
+#[test]
+fn a_missing_file_is_the_defaults_and_no_problem() {
+    let dir = std::env::temp_dir().join("termfiles-settings-test-missing");
+    let (settings, problems) = Settings::load(&dir.join("config.toml"));
+    assert_eq!(settings, Settings::default());
+    assert!(problems.is_empty());
+}

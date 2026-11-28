@@ -238,14 +238,7 @@ fn open_with_runs_the_application_chosen(cx: &mut TestAppContext) {
     assert_eq!(titles, ["Missing (default)", "Other: Copy"]);
     assert_eq!(icons, [Some(None), Some(None)], "an icon column, no icons");
     choose(1, cx);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !copied.exists() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the application never ran"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    wait_until("the application running", cx, |_| copied.exists());
     assert_eq!(fs::read_to_string(&copied).unwrap(), "hi");
 
     offer(cx);
@@ -294,23 +287,16 @@ fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
     cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(0, window, cx)));
     cx.run_until_parked();
 
+    let terminal = terminals(&workspace, cx).into_iter().next();
     let terminal = cx.update(|window, cx| {
-        workspace
-            .read(cx)
-            .all_panels(cx)
-            .into_iter()
-            .find_map(|panel| match panel {
-                super::super::panel::Panel::Terminal(terminal) => Some(terminal),
-                _ => None,
-            })
-            .map(|terminal| {
-                let terminal = terminal.read(cx);
-                (
-                    terminal.focus.is_focused(window),
-                    terminal.pane.read(cx).cwd(),
-                    terminal.pane.read(cx).is_running(),
-                )
-            })
+        terminal.map(|terminal| {
+            let terminal = terminal.read(cx);
+            (
+                terminal.focus.is_focused(window),
+                terminal.pane.read(cx).cwd(),
+                terminal.pane.read(cx).is_running(),
+            )
+        })
     });
     let (focused, cwd, running) = terminal.expect("a terminal pane");
     assert!(focused, "it takes the keyboard");

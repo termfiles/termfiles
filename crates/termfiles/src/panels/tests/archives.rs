@@ -225,18 +225,7 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
         cx.global_mut::<Archives>().add(plan);
         at
     });
-    let terminal = cx.update(|_, cx| {
-        setup
-            .workspace
-            .read(cx)
-            .all_panels(cx)
-            .into_iter()
-            .find_map(|panel| match panel {
-                super::super::panel::Panel::Terminal(terminal) => Some(terminal),
-                _ => None,
-            })
-            .expect("a terminal")
-    });
+    let terminal = terminals(&setup.workspace, cx).remove(0);
     assert!(mount_of_a(&setup, cx).is_some());
 
     cx.update(|_, cx| {
@@ -382,18 +371,7 @@ fn up_from_the_top_in_a_terminal(
     cx.executor().allow_parking();
     let files = the_pane(&setup, cx);
     let at = go_in(&setup, &files, cx);
-    let terminal = cx.update(|_, cx| {
-        setup
-            .workspace
-            .read(cx)
-            .all_panels(cx)
-            .into_iter()
-            .find_map(|panel| match panel {
-                super::super::panel::Panel::Terminal(terminal) => Some(terminal),
-                _ => None,
-            })
-            .expect("a terminal")
-    });
+    let terminal = terminals(&setup.workspace, cx).remove(0);
     cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.shell_ready()));
     let typed = |text: &str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
@@ -406,33 +384,15 @@ fn up_from_the_top_in_a_terminal(
     let take = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.take_cd()))
     };
-    // Let real time pass, and the test clock with it, until `done` says so;
-    // panics after a few seconds.
-    let wait = |what: &str,
-                cx: &mut VisualTestContext,
-                done: &mut dyn FnMut(&mut VisualTestContext) -> bool| {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        loop {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            assert!(std::time::Instant::now() < deadline, "never {what}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(50));
-        }
-    };
-
     typed(&format!("cd '{}'\n", at.display()), cx);
-    wait("in the mount", cx, &mut |cx| cwd(cx).as_ref() == Some(&at));
+    wait_until("in the mount", cx, |cx| cwd(cx).as_ref() == Some(&at));
     typed("cd ..\n", cx);
     let mounts = at.parent().unwrap().to_path_buf();
     let mut asked = None;
     // Where the mounts are, and its prompt after (the move is noticed on
     // output) given time to come.
     let mut after = 0;
-    wait("up", cx, &mut |cx| {
+    wait_until("up", cx, |cx| {
         asked = asked.take().or_else(|| take(cx));
         if cwd(cx).as_ref() == Some(&mounts) {
             after += 1;
