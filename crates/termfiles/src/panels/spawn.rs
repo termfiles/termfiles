@@ -11,7 +11,7 @@ use crate::shells::Start;
 use super::files::FilesPanel;
 use super::link::Member;
 use super::panel::{Panel, PanelKind};
-use super::terminal::{TerminalExited, TerminalPanel, default_shell};
+use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -97,6 +97,15 @@ impl Workspace {
         .detach();
         cx.subscribe_in(panel, window, Self::on_terminal_moved)
             .detach();
+        // Got where it was asked: out of an archive, maybe, that can go now.
+        cx.subscribe_in(
+            panel,
+            window,
+            |workspace, _terminal, _: &TerminalArrived, _window, cx| {
+                workspace.release_archives(cx);
+            },
+        )
+        .detach();
         Self::watch_close(panel, window, cx);
         let workspace = cx.weak_entity();
         panel.update(cx, |panel, _| panel.workspace = workspace);

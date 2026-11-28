@@ -58,24 +58,28 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// Go into the directory under the cursor, as `l` does with vim's keys:
-    /// a file is left alone, to be opened by Open.
+    /// Go into the directory or archive under the cursor, as `l` does with
+    /// vim's keys: another file is left alone, to be opened by Open.
     pub(super) fn enter_directory(
         &mut self,
         _: &EnterDirectory,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(path) = self
+        let Some((path, kind)) = self
             .pane
             .read(cx)
             .cursor_entry()
-            .filter(|entry| entry.kind.is_dir())
-            .map(|entry| entry.path.clone())
+            .map(|entry| (entry.path.clone(), entry.kind))
         else {
             return;
         };
-        self.navigate_to(path, cx);
+        if kind.is_dir() {
+            self.navigate_to(path, cx);
+        } else if crate::archives::is_archive(&path) {
+            // An archive is a folder to go into.
+            self.enter_archive(path, PathBuf::new(), window, cx);
+        }
         cx.notify();
     }
 
@@ -301,7 +305,10 @@ impl FilesPanel {
         if self.search_focused(window, cx) {
             return;
         }
-        if let Some(parent) = self.pane.read(cx).cwd.parent() {
+        // Up from the top of an archive is out of it, onto it.
+        if !self.leave_archive(cx)
+            && let Some(parent) = self.pane.read(cx).cwd.parent()
+        {
             self.navigate_to(parent.to_path_buf(), cx);
         }
         cx.notify();

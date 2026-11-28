@@ -145,6 +145,18 @@ impl Workspace {
         if paths.is_empty() {
             return;
         }
+        // The trash for a file on another file system is at that file
+        // system's top, which for one in an archive is inside the archive.
+        let in_archive = crate::archives::Archives::get(cx).is_some_and(|archives| {
+            paths
+                .iter()
+                .any(|path| archives.mount_holding(path).is_some())
+        });
+        if in_archive {
+            let why = "a file in an archive has no trash to go to: delete it for good instead";
+            let _ = self.show_notice(Err(why.into()), cx);
+            return;
+        }
         let changed = parents(&paths);
         self.run_file_op(changed, None, cx, move || trash(&paths).map(|()| None));
     }

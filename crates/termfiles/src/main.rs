@@ -9,6 +9,7 @@ use std::path::PathBuf;
 mod actions;
 mod app;
 mod apps;
+mod archives;
 mod icons;
 mod ipc;
 mod keymap;

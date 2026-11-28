@@ -179,6 +179,13 @@ pub struct TerminalMoved(pub PathBuf);
 
 impl EventEmitter<TerminalMoved> for TerminalPanel {}
 
+/// Raised when a terminal's shell has got to a directory another pane asked
+/// it to: not a move of its own to pass on, but where it is is still
+/// news (for an archive it has left; see [`crate::archives`]).
+pub struct TerminalArrived;
+
+impl EventEmitter<TerminalArrived> for TerminalPanel {}
+
 impl Focusable for TerminalPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -498,7 +505,8 @@ impl WindowPanel for TerminalPanel {
             .or_else(|| self.start_dir.clone())
             .or_else(home_dir)?;
         Some(layout::Pane::Terminal {
-            dir,
+            // Through the archive, for a mount, as a file pane saves it.
+            dir: super::files::FilesPanel::shown(&dir, cx),
             shell: self.layout_shell.clone(),
         })
     }

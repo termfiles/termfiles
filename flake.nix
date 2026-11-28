@@ -59,12 +59,18 @@
           ];
         };
 
+        # Mounts an archive as a folder, writably (`crates/termfiles/src/
+        # archives.rs`): its path is built in, so termfiles finds it without
+        # it being on PATH.
+        archivemount = "${pkgs.archivemount}/bin/archivemount";
+
         commonArgs = {
           inherit src;
           strictDeps = true;
           buildInputs = gpuiLibs ++ runtimeLibs;
           nativeBuildInputs = [zig];
           ZIG = "${zig}/bin/zig";
+          TERMFILES_ARCHIVEMOUNT = archivemount;
         };
         cargoArtifacts = craneLib.buildDepsOnly (commonArgs
           // {
@@ -98,6 +104,7 @@
             ++ [pkgs.pkg-config pkgs.fontconfig];
 
           ZIG = "${zig}/bin/zig";
+          TERMFILES_ARCHIVEMOUNT = archivemount;
 
           shellHook = ''
             export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"

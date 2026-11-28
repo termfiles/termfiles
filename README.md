@@ -22,6 +22,12 @@ cargo run
 
 `nix build` builds the `termfiles` package.
 
+Going into archives (see [Archives](#archives)) uses archivemount, whose
+path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
+`fusermount3`, which has to be setuid; NixOS's is
+`/run/wrappers/bin/fusermount3`. Built without the flake, termfiles looks
+for `archivemount` on `PATH`, and without it opens an archive as a file.
+
 ## Keys and mouse
 
 | Input | Does |
@@ -173,6 +179,24 @@ to paste in a terminal; and paths another application put there, as text or
 stops the paste, rename or make, and a notice says why. After a rename or a
 make, the cursor is on the new name. The trash is the desktop's
 (freedesktop.org): what goes there can be put back from Dolphin or Files.
+
+### Archives
+
+A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
+...), a `.zip`, a `.7z`, and the rest libarchive reads (`.rar`, `.iso`,
+`.cpio`, `.cab`) open as folders: Enter, a double click or vim's `l` goes
+in, and Backspace at its top comes back out, onto the archive. Open With...
+still hands one to an application. The header shows the path through the
+archive (`~/src/a.zip/docs`), and so do a layout and the list of panes.
+
+An archive is mounted with archivemount, a FUSE file system, under
+`/termfiles/archives/`, so what is inside is real files: a
+terminal can `cd` there, and opening, copying, dragging, pasting, renaming,
+making and deleting for good all work in it. What is changed is written back
+into the archive when it is unmounted, which happens once no pane, file pane
+or terminal, is in it any more, and when termfiles quits. A `.rar`, `.iso` or
+`.cab` is read-only, since libarchive cannot write those. A layout saved with
+a pane in an archive mounts it again to start there.
 
 ### Dragging files
 
@@ -754,6 +778,24 @@ message is one line of JSON, a list of strings (`["action",
 
 ### File pane
 
+- What is changed in an archive reaches the archive file only when it is
+  unmounted (once no pane is in it, or at quit), and writing it back rewrites
+  the whole archive: for a large one, a while after the last pane leaves.
+  Another program reading the archive before then sees it unchanged.
+- A file in an archive cannot go to the trash (the trash for another file
+  system is at its top, which would be inside the archive); it can be
+  deleted for good.
+- Going up (`cd ..`) from the top of an archive in a terminal goes to the
+  directory the mounts are in, not to where the archive is; a file pane
+  linked with it follows it there.
+- A layout's terminal saved in an archive starts where the archive is: it
+  starts before the archive is mounted, and is not moved in after.
+- An archive is known by its name's ending, not by what is in it: one named
+  otherwise opens as a file, and a file named as one that is not an archive
+  says so when it fails to mount.
+- An archivemount left mounted by a termfiles that crashed is unmounted at
+  the next start, which writes its changes back; the `<name>.orig` backup
+  that leaves stays (see [Because of a library](#because-of-a-library)).
 - A layout keeps how a file pane shows its rows only where it differs from
   `[files]` at the save: a key left unwritten because it matched follows
   `[files]` afterwards, even if `[files]` then changes it. Times are dates,
@@ -991,6 +1033,17 @@ the limit may be gone, and the workaround with it.
   still shows only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
   let `shortcut.rs` go.
+
+**archivemount 1b**
+
+- **Entries a zip or 7z records no owner for are root's** in the mount,
+  so they cannot be renamed or removed. termfiles mounts with the user's
+  `uid` and `gid` (`crates/termfiles/src/archives.rs`).
+- **`-o nobackup` is not heeded**: writing an archive back leaves the old one
+  beside it as `<name>.orig`. termfiles removes that once the archive is
+  unmounted. When a file of that name is there before the mount, the
+  archive is mounted read-only instead, so archivemount does not write over
+  it.
 
 **gpui-pre 0.3.8**
 

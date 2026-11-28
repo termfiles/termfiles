@@ -13,7 +13,8 @@ impl TerminalPanel {
     /// last looked; the workspace decides who hears it (a link, the panes it
     /// sends to). Runs after each chunk of output: a `cd` is followed by a
     /// prompt, which is output. A move another pane asked for is not
-    /// reported: whoever sent it is there already.
+    /// reported as one (whoever sent it is there already), only as
+    /// [`TerminalArrived`].
     pub(super) fn notice_move(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.pane.read(cx).cwd() else {
             return;
@@ -24,6 +25,7 @@ impl TerminalPanel {
         self.last_cwd = Some(cwd.clone());
         if self.shell_cd.taken.as_ref() == Some(&cwd) {
             self.shell_cd.taken = None;
+            cx.emit(TerminalArrived);
             return;
         }
         cx.emit(TerminalMoved(cwd));

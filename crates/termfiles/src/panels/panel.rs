@@ -185,7 +185,7 @@ impl Panel {
     pub(super) fn description(&self, cx: &App) -> String {
         let kind = each_kind!(self, panel => panel.read(cx).kind_label(cx));
         match self.dir(cx) {
-            Some(dir) => format!("{kind} in {}", home_relative(&dir)),
+            Some(dir) => format!("{kind} in {}", home_relative(&FilesPanel::shown(&dir, cx))),
             None => kind,
         }
     }

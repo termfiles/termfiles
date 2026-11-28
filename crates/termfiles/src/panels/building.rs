@@ -3,6 +3,8 @@
 //! attachments, sends, the groups it names or keeps), put together once
 //! every pane is built, since a pane can name one after it.
 
+use std::path::{Path, PathBuf};
+
 use gpui::{App, Context, Entity, EntityId, Window, px};
 use gpui_kit::component::dock::{DockLayout, panel_handle};
 
@@ -78,14 +80,25 @@ impl Workspace {
                     // panel's title.
                     let panel = match &tab.pane {
                         layout::Pane::Files { dir, view } => {
-                            let files = Self::spawn_files(dir.clone(), window, cx);
+                            // A directory in an archive is gone to once the
+                            // archive is mounted, from where the archive is.
+                            let start = start_dir(dir);
+                            let files = Self::spawn_files(start.clone(), window, cx);
                             let view = view.over(Settings::get(cx).files.view);
-                            files.update(cx, |files, cx| files.set_view_options(view, cx));
+                            files.update(cx, |files, cx| {
+                                files.set_view_options(view, cx);
+                                if start != *dir {
+                                    files.go_to(dir.clone(), window, cx);
+                                }
+                            });
                             built.files.get_or_insert_with(|| files.clone());
                             Panel::Files(files)
                         }
                         layout::Pane::Terminal { dir, shell } => {
-                            let terminal = Self::spawn_terminal(dir, shell.as_deref(), window, cx);
+                            // In an archive, where the archive is: it is not
+                            // mounted yet, and a shell cannot wait for it.
+                            let terminal =
+                                Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
                             built.terminal.get_or_insert_with(|| terminal.clone());
                             Panel::Terminal(terminal)
                         }
@@ -204,4 +217,14 @@ pub(super) fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
             join(first.clone(), member, cx);
         }
     }
+}
+
+/// Where a pane a layout puts at `dir` starts: there, or for a directory in
+/// an archive (saved from its mount; see [`crate::archives`]), the nearest
+/// directory above it, where the archive is.
+fn start_dir(dir: &Path) -> PathBuf {
+    if dir.is_dir() || crate::archives::through_archive(dir).is_none() {
+        return dir.to_path_buf();
+    }
+    crate::archives::nearest_dir(dir).unwrap_or_else(|| dir.to_path_buf())
 }

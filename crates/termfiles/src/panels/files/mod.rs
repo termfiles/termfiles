@@ -6,6 +6,7 @@
 //! and [`filter`] is its search bar.
 
 mod actions;
+mod archive;
 mod filter;
 mod render;
 
@@ -203,8 +204,12 @@ impl FilesPanel {
         if self.cwd(cx) == dir {
             return false;
         }
-        self.pane
-            .update(cx, |files, _| files.set_cwd(dir.to_path_buf()));
+        // In an archive's mount, the header shows the path through the archive.
+        let shown = Self::shown(dir, cx);
+        self.pane.update(cx, |files, _| {
+            files.set_cwd(dir.to_path_buf());
+            files.set_shown_path(shown);
+        });
         self.forget_search();
         self.watch_cwd(cx);
         self.reload(cx);
@@ -225,11 +230,12 @@ impl FilesPanel {
         self.open_path(path, kind, window, cx);
     }
 
-    /// Open what is at `path`: go into a directory, or open a file as the
-    /// workspace does (see [`Workspace::open_file`]): with the opener
-    /// (`[files] opener`, the desktop's application for it by default), or
-    /// in a terminal pane for an application that runs in one. Why a file
-    /// could not be opened shows as a notice.
+    /// Open what is at `path`: go into a directory or an archive (see
+    /// [`archive`]), or open a file as the workspace does (see
+    /// [`Workspace::open_file`]): with the opener (`[files] opener`, the
+    /// desktop's application for it by default), or in a terminal pane for
+    /// an application that runs in one. Why a file could not be opened shows
+    /// as a notice.
     pub(super) fn open_path(
         &mut self,
         path: PathBuf,
@@ -240,10 +246,11 @@ impl FilesPanel {
         if kind.is_dir() {
             return self.navigate_to(path, cx);
         }
-        let me = cx.entity_id();
-        let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.open_file(path, me, window, cx);
-        });
+        // An archive opens as a folder.
+        if crate::archives::is_archive(&path) {
+            return self.enter_archive(path, PathBuf::new(), window, cx);
+        }
+        self.open_as_file(path, window, cx);
     }
 
     /// How this pane shows its rows: hidden names, order and columns.
@@ -319,7 +326,8 @@ impl WindowPanel for FilesPanel {
 
     fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
         Some(layout::Pane::Files {
-            dir: self.cwd(cx),
+            // Through the archive, for a mount: the next start mounts it again.
+            dir: Self::shown(&self.cwd(cx), cx),
             // What differs from `[files]`, which says the rest.
             view: layout::FilesView::differing(self.view_options(cx), Settings::get(cx).files.view),
         })

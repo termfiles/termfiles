@@ -23,6 +23,7 @@ use gpui::{
 };
 
 use crate::actions::workspace::{NewFiles, NewTerminal};
+use crate::archives::{self, Archives};
 use crate::ipc;
 use crate::keymap;
 use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
@@ -94,6 +95,8 @@ pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut Ap
     // Closing the last pane takes the window with it, so quitting has to come
     // from that window going away, not from the platform's own count.
     cx.set_quit_mode(QuitMode::LastWindowClosed);
+
+    set_up_archives(cx);
 
     // A percentage is of the screen the window opens on; with no screen to
     // measure, of the default size.
@@ -248,6 +251,40 @@ fn layer_shell_options(shell: &LayerShell, app_id: &str) -> LayerShellOptions {
             Keyboard::OnDemand => KeyboardInteractivity::OnDemand,
         },
     }
+}
+
+/// Let file panes go into archives (see [`crate::archives`]): mounts go
+/// under the runtime directory, ones a termfiles that is gone left there are
+/// unmounted (in the background), and this one's are unmounted at quit,
+/// which writes back what was changed in them.
+fn set_up_archives(cx: &mut App) {
+    let Some(mounts) = Archives::for_this_process() else {
+        log::warn!("XDG_RUNTIME_DIR is not set, so archives open as files");
+        return;
+    };
+    if let Some(base) = Archives::base() {
+        let mounter = mounts.mounter();
+        cx.background_executor()
+            .spawn(async move { archives::clean_up_after_others(&base, &*mounter) })
+            .detach();
+    }
+    cx.set_global(mounts);
+    cx.on_app_quit(|cx| {
+        if let Some(mounts) = cx.try_global::<Archives>() {
+            let mounter = mounts.mounter();
+            let all = cx.global_mut::<Archives>().take_all();
+            for mount in all {
+                // Still in use (a shell in it, say): detached, to go, and be
+                // written back, once that is gone too.
+                if let Err(err) = archives::unmount(&*mounter, &mount, false) {
+                    log::warn!("{}: {err}; detaching it", mount.archive.display());
+                    let _ = archives::unmount(&*mounter, &mount, true);
+                }
+            }
+        }
+        async {}
+    })
+    .detach();
 }
 
 #[cfg(test)]

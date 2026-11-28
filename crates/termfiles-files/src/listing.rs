@@ -85,6 +85,10 @@ pub struct FilesPane {
     /// A name the cursor is to go to once the next listing has it: one just
     /// made or renamed. See [`Self::put_cursor_on`].
     wanted: Option<String>,
+    /// The path the header shows for the directory in view, where that is
+    /// not the directory's own: an archive's, for its mount. See
+    /// [`Self::set_shown_path`].
+    shown_path: Option<PathBuf>,
     /// Kept so the view can ask for a repaint without going through the parent.
     pub scroll: gpui::UniformListScrollHandle,
 }
@@ -107,6 +111,7 @@ impl FilesPane {
             pressed: None,
             arriving_on: None,
             wanted: None,
+            shown_path: None,
             scroll: gpui::UniformListScrollHandle::new(),
         }
     }
@@ -218,6 +223,7 @@ impl FilesPane {
             .and_then(|below| below.components().next())
             .map(|child| child.as_os_str().to_string_lossy().into_owned());
         self.cwd = dir;
+        self.shown_path = None;
         self.listing = Listing::Empty;
         self.filter.clear();
         self.rows.clear();
@@ -553,9 +559,21 @@ impl FilesPane {
         }
     }
 
-    /// The path a listing of `cwd` should show, without reading it.
+    /// The directory in view as the header shows it (see
+    /// [`Self::set_shown_path`]), without reading it.
     pub fn display_path(&self) -> String {
-        self.cwd.display().to_string()
+        self.shown_path
+            .as_ref()
+            .unwrap_or(&self.cwd)
+            .display()
+            .to_string()
+    }
+
+    /// Show `path` for the directory in view, in place of its own, until the
+    /// pane moves: what the directory stands for, such as the archive a
+    /// mount is of.
+    pub fn set_shown_path(&mut self, path: PathBuf) {
+        self.shown_path = (path != self.cwd).then_some(path);
     }
 }
 

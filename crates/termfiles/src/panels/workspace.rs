@@ -28,6 +28,7 @@ use crate::actions::workspace::{
     NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
     RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane, Step, ToggleGroup,
 };
+use crate::archives::Archives;
 use crate::layout;
 use crate::palette::Palette;
 
@@ -241,6 +242,7 @@ impl Workspace {
             link.pass_on(terminal.entity_id(), dir, cx);
         }
         self.send_on(terminal.entity_id(), dir, cx);
+        self.release_archives(cx);
     }
 
     /// A file pane moved by itself: its link and the panes it sends to follow.
@@ -255,6 +257,53 @@ impl Workspace {
             link.pass_on(files.entity_id(), dir, cx);
         }
         self.send_on(files.entity_id(), dir, cx);
+        self.release_archives(cx);
+    }
+
+    /// Unmount the archives no pane is in any more, writing back what was
+    /// changed in them, off the UI thread (see [`crate::archives`]). One that
+    /// will not go (something else is still in it) is kept, and tried again
+    /// the next time a pane moves or closes.
+    pub(super) fn release_archives(&mut self, cx: &mut Context<Self>) {
+        let dirs: Vec<PathBuf> = self
+            .all_panels(cx)
+            .iter()
+            .filter_map(|panel| panel.dir(cx))
+            .collect();
+        let Some(archives) = Archives::get(cx) else {
+            return;
+        };
+        let unused = archives.unused(&dirs);
+        if unused.is_empty() {
+            return;
+        }
+        let mounter = archives.mounter();
+        cx.update_global::<Archives, _>(|archives, _| {
+            for mount in &unused {
+                archives.remove(&mount.at);
+            }
+        });
+        for mount in unused {
+            let mounter = mounter.clone();
+            let unmounting = cx.background_executor().spawn(async move {
+                let done = crate::archives::unmount(&*mounter, &mount, false);
+                (mount, done)
+            });
+            cx.spawn(async move |this, cx| {
+                let (mount, done) = unmounting.await;
+                if let Err(err) = done {
+                    let name = mount.archive.file_name().unwrap_or_default();
+                    let why = format!("cannot close {}: {err}", name.to_string_lossy());
+                    cx.update(|cx| {
+                        cx.update_global::<Archives, _>(|archives, _| archives.add(mount));
+                    });
+                    let _ = this.update(cx, |workspace, cx| {
+                        let _ = workspace.show_notice(Err(why), cx);
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// Open a pane of `kind` in `source`'s link group, in its directory,
@@ -444,6 +493,8 @@ impl Workspace {
         if self.floating.is_empty() && !docked {
             window.remove_window();
         }
+        // A pane that closed may have been the last in an archive.
+        self.release_archives(cx);
     }
 }
 
