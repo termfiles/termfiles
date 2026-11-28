@@ -11,7 +11,7 @@ use futures::future::Shared;
 use gpui::{App, Global, Task};
 
 use super::mounter::{ArchiveMount, MountError, Mounter};
-use super::{READ_ONLY_ENDINGS, backup_of, ending_in};
+use super::{Kind, backup_of, kind_of};
 
 /// One archive mounted.
 #[derive(Clone, Debug, PartialEq)]
@@ -162,7 +162,7 @@ impl Archives {
         Mount {
             archive: archive.to_path_buf(),
             at: self.root.join(format!("{:016x}", hasher.finish())),
-            read_only: had_backup || ending_in(archive, READ_ONLY_ENDINGS).is_some(),
+            read_only: had_backup || kind_of(archive) == Some(Kind::ReadOnly),
             had_backup,
             contents: None,
         }

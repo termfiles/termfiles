@@ -206,6 +206,9 @@ pub mod files {
             /// Choose the application to open the entry under the cursor
             /// with.
             OpenWith,
+            /// Go into the file under the cursor as an archive, whatever its
+            /// name: a `.docx`, an `.epub` or a `.jar` is a zip.
+            OpenAsFolder,
             /// Go to the parent directory.
             GoToParent,
             /// Copy the selected entries (the one under the cursor, if none
@@ -299,6 +302,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::FocusList", "Files: Focus List"),
     command("files::Open", "Files: Open"),
     command("files::OpenWith", "Files: Open With…"),
+    command("files::OpenAsFolder", "Files: Open as Folder"),
     command("files::EnterDirectory", "Files: Enter Directory"),
     command("files::Copy", "Files: Copy"),
     command("files::Cut", "Files: Cut"),

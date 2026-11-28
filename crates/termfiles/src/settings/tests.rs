@@ -137,3 +137,18 @@ fn a_missing_file_is_the_defaults_and_no_problem() {
     assert_eq!(settings, Settings::default());
     assert!(problems.is_empty());
 }
+
+/// A section written twice is not TOML: the whole file is refused, which is
+/// why termfiles does not start with it (see `main`).
+#[test]
+fn a_section_written_twice_is_a_problem() {
+    let (settings, problems) = Settings::parse(
+        "[terminal]\nshell = \"nu\"\n[terminal]\ncd-up-to-archive-dir = true\n\n[files]\nvim-keys = true\n",
+    );
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains("duplicate key `terminal`"),
+        "{problems:?}"
+    );
+    assert_eq!(settings, Settings::default(), "none of it applies");
+}

@@ -470,3 +470,81 @@ fn a_pane_that_moved_on_is_not_pulled_in(cx: &mut TestAppContext) {
     assert!(mount_of_a(&setup, cx).is_none(), "let go");
     assert_eq!(setup.mounts.unmounted.lock().unwrap().len(), 1);
 }
+
+/// A file with no extension and a zip inside is gone into; one whose
+/// extension names another type (an `.epub`, a zip too) is opened as itself.
+#[gpui::test]
+fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "by-content", None);
+    // Handed to an opener that is not there: nothing is launched, and the
+    // notice says it was handed over.
+    cx.update(|_, cx| {
+        let mut settings = crate::settings::Settings::get(cx).clone();
+        settings.files.opener = "termfiles-no-such-opener".into();
+        cx.set_global(settings);
+    });
+    std::fs::write(setup.dir.join("bundle"), b"PK\x03\x04").unwrap();
+    std::fs::write(setup.dir.join("book.epub"), b"PK\x03\x04").unwrap();
+    let files = the_pane(&setup, cx);
+    let mounted_for = |name: &str, cx: &mut VisualTestContext| {
+        let archive = setup.dir.join(name);
+        cx.update(|_, cx| {
+            Archives::get(cx).and_then(|archives| archives.mount_of(&archive).cloned())
+        })
+    };
+
+    open(&files, setup.dir.join("book.epub"), cx);
+    assert!(mounted_for("book.epub", cx).is_none(), "opened as a file");
+    let said = cx.update(|_, cx| {
+        let workspace = setup.workspace.read(cx);
+        workspace
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.to_string())
+    });
+    assert!(
+        said.as_deref()
+            .is_some_and(|said| said.starts_with("cannot open book.epub")),
+        "{said:?}"
+    );
+    open(&files, setup.dir.join("bundle"), cx);
+    let mount = mounted_for("bundle", cx).expect("gone into");
+    assert_eq!(cwd_of(&files, cx), mount.at);
+}
+
+/// Right-click `name`'s row and pick the second item of the menu (the one
+/// after Open With…).
+fn second_menu_item_on(setup: &Setup, name: &str, cx: &mut VisualTestContext) {
+    let row: &'static str = format!("file-row {}", setup.dir.join(name).display()).leak();
+    let at = cx.debug_bounds(row).expect("its row").center();
+    cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down down enter");
+    cx.run_until_parked();
+}
+
+/// The menu offers Open as Folder for a file with an archive inside,
+/// whatever its extension, and it goes in; a plain file is not offered it
+/// (the second item is then Copy).
+#[gpui::test]
+fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "open-as-folder", None);
+    std::fs::write(setup.dir.join("book.epub"), b"PK\x03\x04").unwrap();
+    let files = the_pane(&setup, cx);
+    cx.update(|_, cx| files.update(cx, |files, cx| files.reload(cx)));
+    cx.run_until_parked();
+    let mounted_for = |name: &str, cx: &mut VisualTestContext| {
+        let archive = setup.dir.join(name);
+        cx.update(|_, cx| {
+            Archives::get(cx).and_then(|archives| archives.mount_of(&archive).cloned())
+        })
+    };
+
+    second_menu_item_on(&setup, "notes", cx);
+    assert_eq!(cwd_of(&files, cx), setup.dir.to_path_buf(), "not offered");
+
+    second_menu_item_on(&setup, "book.epub", cx);
+    let mount = mounted_for("book.epub", cx).expect("gone into");
+    assert_eq!(cwd_of(&files, cx), mount.at);
+}

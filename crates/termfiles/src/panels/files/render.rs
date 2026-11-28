@@ -62,6 +62,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::toggle_selected))
             .on_action(cx.listener(Self::open))
             .on_action(cx.listener(Self::open_with))
+            .on_action(cx.listener(Self::open_as_folder))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::sort_by_name))
             .on_action(cx.listener(Self::sort_by_size))
@@ -114,9 +115,22 @@ impl Render for FilesPanel {
                 let view = pane.read(cx).view_options();
                 let (columns, sort) = (view.columns, view.sort);
                 let sort_focus = focus.clone();
-                menu.action_context(focus.clone())
-                    .menu("Open With…", Box::new(OpenWith))
-                    .separator()
+                // Offered for a file that could be an archive, whatever its
+                // extension says (a `.jar` is a zip): read as the menu opens.
+                let archive_here = pane
+                    .read(cx)
+                    .cursor_entry()
+                    .filter(|entry| !entry.kind.is_dir())
+                    .is_some_and(|entry| crate::archives::holds_archive(&entry.path));
+                let menu = menu
+                    .action_context(focus.clone())
+                    .menu("Open With…", Box::new(OpenWith));
+                let menu = if archive_here {
+                    menu.menu("Open as Folder", Box::new(OpenAsFolder))
+                } else {
+                    menu
+                };
+                menu.separator()
                     .menu("Copy", Box::new(Copy))
                     .menu("Cut", Box::new(Cut))
                     .menu("Paste", Box::new(Paste))

@@ -12,8 +12,6 @@
 //! re-enters the window and is refused (`update` returns `Err`, silently
 //! doing nothing).
 
-use std::path::PathBuf;
-
 use gpui::layer_shell::{
     Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
 };
@@ -33,23 +31,16 @@ use crate::settings::Settings;
 /// The window's size when a layout does not give one.
 const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
-/// Open the window, arranged as `layout` says, with the settings in `config`
-/// (`--config`) or else the usual config file. `source` is where the layout
-/// came from, which saving it writes back to.
-pub fn open(layout: Layout, source: Source, config: Option<PathBuf>, cx: &mut App) {
+/// Open the window, arranged as `layout` says, with `settings` (read from
+/// the config file, already checked). `source` is where the layout came
+/// from, which saving it writes back to.
+pub fn open(layout: Layout, source: Source, settings: Settings, cx: &mut App) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panels.
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
     // Settings first: the keymap and every panel read them.
-    let (settings, problems) = config
-        .or_else(Settings::path)
-        .map(|path| Settings::load(&path))
-        .unwrap_or_default();
-    for problem in problems {
-        log::warn!("config: {problem}");
-    }
     cx.set_global(settings);
 
     // The layout's own rows are checked as strictly as the rest of it, but

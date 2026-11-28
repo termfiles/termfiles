@@ -152,3 +152,61 @@ fn unmounting_takes_away_the_backup_it_left_but_not_one_there_before() {
     unmount(&NoMounts, &plan, false).unwrap();
     assert!(dir.join("a.zip.orig").exists(), "one there before stays");
 }
+
+#[test]
+fn a_file_with_no_extension_is_told_by_its_first_bytes() {
+    let dir = crate::scratch::TempDir::new("archives-kinds");
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let zip = write("bundle", b"PK\x03\x04rest of a zip");
+    assert_eq!(kind_of(&zip), Some(Kind::Writable));
+    let rar = write("music", b"Rar!\x1A\x07\x01\x00");
+    assert_eq!(kind_of(&rar), Some(Kind::ReadOnly));
+    let mut tar = vec![0u8; 1024];
+    tar[257..262].copy_from_slice(b"ustar");
+    assert_eq!(kind_of(&write("backup", &tar)), Some(Kind::Writable));
+    let mut iso = vec![0u8; 0x8010];
+    iso[0x8001..0x8006].copy_from_slice(b"CD001");
+    assert_eq!(kind_of(&write("disc", &iso)), Some(Kind::ReadOnly));
+
+    assert_eq!(kind_of(&write("notes", b"plain text")), None);
+    assert_eq!(kind_of(&write("empty", b"")), None);
+    assert_eq!(kind_of(&dir), None, "a directory");
+    // An extension says what it is, even with a zip inside.
+    assert_eq!(kind_of(&write("book.epub", b"PK\x03\x04")), None);
+    assert_eq!(
+        kind_of(&write("named.zip", b"not a zip")),
+        Some(Kind::Writable)
+    );
+    assert_eq!(kind_of(&write("named.iso", b"")), Some(Kind::ReadOnly));
+}
+
+#[test]
+fn a_read_only_kind_told_by_content_mounts_read_only() {
+    let dir = crate::scratch::TempDir::new("archives-kind-plan");
+    std::fs::write(dir.join("music"), b"Rar!\x1A\x07\x01\x00").unwrap();
+    std::fs::write(dir.join("bundle"), b"PK\x03\x04").unwrap();
+    assert!(archives().plan(&dir.join("music")).read_only);
+    assert!(!archives().plan(&dir.join("bundle")).read_only);
+}
+
+#[test]
+fn a_file_holds_an_archive_whatever_its_extension_says() {
+    let dir = crate::scratch::TempDir::new("archives-holds");
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    assert!(holds_archive(&write("book.epub", b"PK\x03\x04")));
+    assert!(holds_archive(&write("tool.jar", b"PK\x03\x04")));
+    assert!(
+        holds_archive(&write("named.zip", b"anything")),
+        "by its name"
+    );
+    assert!(!holds_archive(&write("notes.txt", b"plain text")));
+    assert!(!holds_archive(&dir), "a directory");
+}

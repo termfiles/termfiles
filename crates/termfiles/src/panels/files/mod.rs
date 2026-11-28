@@ -30,7 +30,7 @@ use crate::actions::context;
 use crate::actions::files::{
     ClearSelection, Copy, Create, Cut, DeleteForGood, EnterDirectory, ExtendSelectionDown,
     ExtendSelectionUp, GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open,
-    OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectNext, SelectPrevious,
+    OpenAsFolder, OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectNext, SelectPrevious,
     SortByModified, SortByName, SortBySize, ToggleHidden, ToggleModifiedColumn, ToggleSelected,
     ToggleSizeColumn, Trash,
 };

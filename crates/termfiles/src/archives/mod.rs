@@ -26,9 +26,10 @@
 //!
 //! The parts: [`mounter`] runs archivemount and fusermount, [`mounts`] keeps
 //! what is mounted, and [`lifecycle`] mounts, unmounts and looks into a
-//! mount. What is here tells an archive by its name, and finds one in a
-//! path.
+//! mount. [`kinds`] tells an archive from another file. What is here finds one
+//! in a path.
 
+mod kinds;
 mod lifecycle;
 mod mounter;
 mod mounts;
@@ -37,53 +38,13 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
+pub use kinds::{Kind, holds_archive, is_archive, kind_of};
 pub use lifecycle::{clean_up_after_others, fingerprint, mount, throw_away, unmount};
 pub use mounter::MountError;
 // For a test's own mounter; the app's is archivemount, known to [`Archives`].
 #[cfg(test)]
 pub use mounter::Mounter;
 pub use mounts::{Archives, Mount, Mounting};
-
-/// The name endings an archive is known by, compared without case.
-const ARCHIVE_ENDINGS: &[&str] = &[
-    ".tar",
-    ".tar.gz",
-    ".tgz",
-    ".tar.bz2",
-    ".tbz",
-    ".tbz2",
-    ".tar.xz",
-    ".txz",
-    ".tar.zst",
-    ".tzst",
-    ".tar.lz",
-    ".tar.lzma",
-    ".tlz",
-    ".zip",
-    ".7z",
-    ".rar",
-    ".iso",
-    ".cpio",
-    ".cab",
-];
-
-/// The endings of the formats libarchive reads but cannot write.
-const READ_ONLY_ENDINGS: &[&str] = &[".rar", ".iso", ".cab"];
-
-/// The ending of `path`'s name among `endings`, if it has one.
-fn ending_in(path: &Path, endings: &[&'static str]) -> Option<&'static str> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
-    endings
-        .iter()
-        .copied()
-        .find(|ending| name.len() > ending.len() && name.ends_with(ending))
-}
-
-/// Whether `path` is named as an archive is. Only the name is looked at:
-/// whether it is a file, and an archive at all, is for the mount to find.
-pub fn is_archive(path: &Path) -> bool {
-    ending_in(path, ARCHIVE_ENDINGS).is_some()
-}
 
 /// The backup archivemount leaves beside an archive it wrote back.
 fn backup_of(archive: &Path) -> PathBuf {
@@ -98,7 +59,7 @@ fn backup_of(archive: &Path) -> PathBuf {
 pub fn through_archive(path: &Path) -> Option<(PathBuf, PathBuf)> {
     // Ancestors come innermost first: the first going in is the last.
     path.ancestors()
-        .filter(|ancestor| is_archive(ancestor) && ancestor.is_file())
+        .filter(|ancestor| ancestor.is_file() && is_archive(ancestor))
         .last()
         .map(|archive| {
             let rest = path.strip_prefix(archive).unwrap_or(Path::new(""));

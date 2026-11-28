@@ -33,10 +33,11 @@
 //! context = "Terminal"
 //! ```
 //!
-//! Everything is optional; a missing file is the defaults. A mistake costs
-//! only the item it is in: an unknown key, a value of the wrong type, or a
-//! color that does not parse is reported and the default kept, so one typo
-//! never takes the rest of the file down with it.
+//! Everything is optional; a missing file is the defaults. Reading notes
+//! every problem, item by item (an unknown key, a value of the wrong type, a
+//! color that does not parse), keeping the default for that item; termfiles
+//! then refuses to start with any problem at all (see `main`), so the
+//! defaults kept are only ever seen by a test.
 //!
 //! The settings live in a gpui global, read where they are used, so a later
 //! reload only has to replace the global and repaint.

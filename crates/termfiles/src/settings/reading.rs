@@ -19,7 +19,7 @@ impl Settings {
         let table = match text.parse::<Table>() {
             Ok(table) => table,
             Err(err) => {
-                problems.push(format!("not valid TOML, so none of it applies: {err}"));
+                problems.push(format!("not valid TOML: {err}"));
                 return (Settings::default(), problems);
             }
         };
@@ -172,8 +172,7 @@ impl<'a, 'p> Reader<'a, 'p> {
             Ok(value) => Some(value),
             Err(err) => {
                 let path = self.path(key);
-                self.problems
-                    .push(format!("`{path}` is ignored: {}", err.message()));
+                self.problems.push(format!("`{path}`: {}", err.message()));
                 None
             }
         }
@@ -192,7 +191,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         } else {
             let path = self.path(key);
             self.problems.push(format!(
-                "`{path}` is ignored: expected a number above zero, got {value}"
+                "`{path}`: expected a number above zero, got {value}"
             ));
             None
         }
@@ -210,7 +209,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         if parsed.is_none() {
             let path = self.path(key);
             self.problems.push(format!(
-                "`{path}` is ignored: expected a color like \"#1a2b3c\", got {value}"
+                "`{path}`: expected a color like \"#1a2b3c\", got {value}"
             ));
         }
         parsed
@@ -223,7 +222,7 @@ impl<'a, 'p> Reader<'a, 'p> {
             Some(table) => Some(table),
             None => {
                 self.problems
-                    .push(format!("`{key}` is ignored: expected a [{key}] section"));
+                    .push(format!("`{key}`: expected a [{key}] section"));
                 None
             }
         }
@@ -238,7 +237,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         };
         let Some(rows) = value.as_array() else {
             self.problems.push(format!(
-                "`{key}` is ignored: expected [[{key}]] rows, each with keys, action and context"
+                "`{key}`: expected [[{key}]] rows, each with keys, action and context"
             ));
             return Vec::new();
         };
@@ -246,9 +245,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         for (ix, row) in rows.iter().enumerate() {
             match self.keymap_row(row) {
                 Ok(binding) => bindings.push(binding),
-                Err(why) => self
-                    .problems
-                    .push(format!("keymap row {} is ignored: {why}", ix + 1)),
+                Err(why) => self.problems.push(format!("keymap row {}: {why}", ix + 1)),
             }
         }
         bindings
@@ -275,9 +272,8 @@ impl<'a, 'p> Reader<'a, 'p> {
             })
             .collect();
         if !extra.is_empty() {
-            self.problems.push(format!(
-                "keymap row `{keys}`: unknown keys ignored: {extra:?}"
-            ));
+            self.problems
+                .push(format!("keymap row `{keys}`: unknown keys {extra:?}"));
         }
         let args = table.get("args").and_then(Value::as_table).cloned();
         let (action, steps) = match (text("action"), table.get("actions")) {
@@ -323,8 +319,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         for key in table.keys() {
             if !self.known.contains(&key.as_str()) {
                 let path = self.path(key);
-                self.problems
-                    .push(format!("`{path}` is not a setting, so it is ignored"));
+                self.problems.push(format!("`{path}` is not a setting"));
             }
         }
     }

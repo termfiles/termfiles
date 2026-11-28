@@ -6,6 +6,8 @@
 
 use std::path::PathBuf;
 
+use settings::Settings;
+
 mod actions;
 mod app;
 mod apps;
@@ -228,6 +230,19 @@ fn main() {
         }
         path
     });
+    // Before the window: a config file with anything wrong in it stops the
+    // run, every problem said, rather than starting with some of it, or none
+    // (a file that is not TOML at all applies nothing).
+    let (settings, problems) = config
+        .or_else(Settings::path)
+        .map(|path| Settings::load(&path))
+        .unwrap_or_default();
+    if !problems.is_empty() {
+        for problem in &problems {
+            eprintln!("termfiles: {problem}");
+        }
+        fail("the config file has to be fixed before termfiles starts");
+    }
 
     // `gpui_platform::application()` (the `gpui-pre-platform` crate) is what
     // builds the Linux platform and picks Wayland/X11; gpui-pre's `Application`
@@ -241,7 +256,7 @@ fn main() {
     // bundled set carries the whole Lucide catalog gpui-kit names.
     gpui_platform::application()
         .with_assets(gpui_kit::assets::Assets::new(""))
-        .run(move |cx| app::open(layout, source, config, cx));
+        .run(move |cx| app::open(layout, source, settings, cx));
 }
 
 fn fail(err: &str) -> ! {

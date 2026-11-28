@@ -194,6 +194,13 @@ in, and Backspace at its top comes back out, onto the archive. Open With...
 still hands one to an application. The header shows the path through the
 archive (`~/src/a.zip/docs`), and so do a layout and the list of panes.
 
+A file with no extension at all is looked into: one that begins the way a
+zip, 7z, tar, cpio, rar, cab or iso image does is an archive too. A name with
+another extension says what the file is, so a `.docx`, an `.epub` or a
+`.jar`, zips inside, still open with their application. To go into one of
+those, the right-click menu has Open as Folder (`files::OpenAsFolder`)
+for any file with an archive inside, whatever its extension.
+
 An archive is mounted with archivemount, a FUSE file system, under
 `/termfiles/archives/`, so what is inside is real files: a
 terminal can `cd` there, and opening, copying, dragging, pasting, renaming,
@@ -242,9 +249,11 @@ file pane or a terminal.
 
 termfiles reads `$XDG_CONFIG_HOME/termfiles/config.toml` (`~/.config/termfiles/config.toml`
 when `XDG_CONFIG_HOME` is unset) at startup. Every setting is optional, and a
-missing file means the defaults. A mistake costs only the setting it is in: an
-unknown key, a value of the wrong type, or a color that does not parse is
-logged and that one setting keeps its default.
+missing file means the defaults. A mistake in it stops termfiles before a
+window opens, every problem said on stderr: an unknown key, a value of the
+wrong type, a color that does not parse, or a file that is not TOML at all
+(a section written twice, say). Starting with part of it, or with none, would
+hide the mistake.
 
 `termfiles --config <path>` (`-c`) reads that file instead. A file named this
 way has to exist, or termfiles stops with an error. Mistakes inside it are
@@ -316,7 +325,7 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
@@ -827,9 +836,11 @@ message is one line of JSON, a list of strings (`["action",
   step (`cd ../..`) is not caught.
 - A layout's terminal saved in an archive starts where the archive is: it
   starts before the archive is mounted, and is not moved in after.
-- An archive is known by its name's ending, not by what is in it: one named
-  otherwise opens as a file, and a file named as one that is not an archive
-  says so when it fails to mount.
+- An archive is known by its name's ending, or with no extension, by its
+  first bytes. One with another extension opens as a file; one with none
+  that is a compressed tar (gzip, xz, zstd, ...) does too, as telling it
+  from any other compressed file would mean decompressing it. A file named
+  as an archive that is not one says so when it fails to mount.
 - An archivemount left mounted by a termfiles that crashed is unmounted at
   the next start, which writes its changes back; the `<name>.orig` backup
   that leaves stays (see [Because of a library](#because-of-a-library)).

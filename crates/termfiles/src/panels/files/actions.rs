@@ -297,6 +297,31 @@ impl FilesPanel {
         });
     }
 
+    /// Go into the file under the cursor as an archive, whatever its name
+    /// says it is. One that is not an archive says so when it fails to
+    /// mount; a directory is gone into as ever.
+    pub(super) fn open_as_folder(
+        &mut self,
+        _: &OpenAsFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((path, kind)) = self
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| (entry.path.clone(), entry.kind))
+        else {
+            return;
+        };
+        if kind.is_dir() {
+            self.navigate_to(path, cx);
+        } else {
+            self.enter_archive(path, PathBuf::new(), window, cx);
+        }
+        cx.notify();
+    }
+
     /// Backspace. From the search field it reaches here only when the field
     /// is empty (the field passes the key on then), and means nothing: the
     /// bar stays as it is.
