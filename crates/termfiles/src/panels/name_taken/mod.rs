@@ -21,6 +21,7 @@ use gpui::{AppContext as _, Context, Entity, Window};
 
 use crate::settings::{Settings, WhenTaken};
 
+use super::file_log::{FileLog, Logged};
 use super::panel::home_relative;
 use super::workspace::Workspace;
 
@@ -147,7 +148,9 @@ impl Workspace {
                     home_relative(first.to.parent().unwrap_or(Path::new("/"))),
                     file_name(&first.to),
                 );
-                let _ = self.show_notice(Err(why), cx);
+                let _ = self.show_notice(Err(why.clone()), cx);
+                let what = format!("Nothing {verb}: a name is taken");
+                FileLog::record(cx, Logged::new(what), Some(why));
                 then(self, None, window, cx)
             }
             WhenTaken::Skip => {
@@ -279,6 +282,14 @@ impl Workspace {
             }
             many => format!("Left out {} whose names are taken", many.len()),
         };
+        let details = match left_out {
+            [_] => Vec::new(),
+            many => many
+                .iter()
+                .map(|ix| super::file_log::shown(&wanted[*ix].to, cx))
+                .collect(),
+        };
+        FileLog::record(cx, Logged::new(said.clone()).with_details(details), None);
         let _ = self.show_notice(Ok(said), cx);
     }
 

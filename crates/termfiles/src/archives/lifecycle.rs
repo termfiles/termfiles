@@ -23,15 +23,17 @@ pub fn mount(mounter: &dyn Mounter, mount: &Mount) -> Result<(), MountError> {
 }
 
 /// Unmount `mount`, writing back what changed in it, and take away its
-/// directory and the backup the write left. Blocks.
-pub fn unmount(mounter: &dyn Mounter, mount: &Mount, lazy: bool) -> Result<(), String> {
+/// directory and the backup the write left. Blocks. Whether anything was
+/// written back: archivemount leaves a backup only when it writes.
+pub fn unmount(mounter: &dyn Mounter, mount: &Mount, lazy: bool) -> Result<bool, String> {
     mounter.unmount(&mount.at, lazy)?;
     let _ = std::fs::remove_dir(&mount.at);
     let backup = backup_of(&mount.archive);
-    if !mount.read_only && !mount.had_backup && backup.is_file() {
+    let written = !mount.read_only && !mount.had_backup && backup.is_file();
+    if written {
         let _ = std::fs::remove_file(backup);
     }
-    Ok(())
+    Ok(written)
 }
 
 /// Unmount `mount` and throw away what changed in it: archivemount writes

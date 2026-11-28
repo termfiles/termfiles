@@ -299,7 +299,22 @@ impl Workspace {
         let saying = format!("Compressing into {}…", request.file);
         let panel = request.panel;
         let changed = vec![request.into.clone()];
-        self.run_file_op_saying(Some(saying), changed, Some(panel), cx, move || {
+        let sources: Vec<PathBuf> = request
+            .names
+            .iter()
+            .map(|name| request.base.join(name))
+            .collect();
+        let into = super::file_log::shown(&to, cx);
+        let mut logged = super::file_log::on_paths(
+            &sources,
+            |one| format!("Compressed {one} into {into}"),
+            |many| format!("Compressed {many} into {into}"),
+            cx,
+        );
+        logged
+            .details
+            .extend(super::file_log::made_room([&settled], cx));
+        self.run_file_op_saying(Some(saying), logged, changed, Some(panel), cx, move || {
             make_room([&settled])?;
             make_archive(&request, &to)?;
             match request.part_size {

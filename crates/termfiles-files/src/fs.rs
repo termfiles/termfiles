@@ -165,6 +165,21 @@ pub fn format_time(time: Option<SystemTime>) -> String {
     format_at(secs, local_offset(secs))
 }
 
+/// The time of day of `time`, in the local time zone, to the second:
+/// `14:03:27`. For what happened while termfiles runs, whose day is today.
+pub fn format_time_of_day(time: SystemTime) -> String {
+    let Some(secs) = epoch_seconds(time) else {
+        return String::new();
+    };
+    let local = (secs + local_offset(secs)).rem_euclid(86_400);
+    format!(
+        "{:02}:{:02}:{:02}",
+        local / 3600,
+        (local % 3600) / 60,
+        local % 60
+    )
+}
+
 /// `time` as seconds since the Unix epoch; `None` before it.
 fn epoch_seconds(time: SystemTime) -> Option<i64> {
     let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;

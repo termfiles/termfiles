@@ -22,6 +22,8 @@ pub mod workspace {
             SaveLayout,
             /// Write the arrangement on screen as a layout of a name to be asked.
             SaveLayoutAs,
+            /// List what has been done to files since termfiles started.
+            ShowFileLog,
         ]
     );
 
@@ -275,6 +277,7 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::NewFiles", "Workspace: New File Pane"),
     command("workspace::SaveLayout", "Workspace: Save Layout"),
     command("workspace::SaveLayoutAs", "Workspace: Save Layout As…"),
+    command("workspace::ShowFileLog", "Workspace: Show File Log"),
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),

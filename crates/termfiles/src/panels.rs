@@ -43,7 +43,7 @@
 //!   making them), [`compress`] making an archive of them, [`extract`]
 //!   taking one apart beside it, and [`open_with`] choosing the
 //!   application a file opens with; [`name_taken`] what they do when a
-//!   name they would give is taken;
+//!   name they would give is taken; [`file_log`] the log of what they did;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout.
@@ -66,6 +66,7 @@ mod docking;
 mod dragging;
 mod empty;
 mod extract;
+mod file_log;
 mod file_ops;
 mod files;
 mod floating;

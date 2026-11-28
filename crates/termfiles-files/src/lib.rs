@@ -18,7 +18,9 @@ mod view_options;
 mod watch;
 
 pub use drag::{DraggedFiles, FileDrop};
-pub use fs::{Entry, Kind, expand_user_path, format_size, format_time, home_dir};
+pub use fs::{
+    Entry, Kind, expand_user_path, format_size, format_time, format_time_of_day, home_dir,
+};
 pub use fuzzy::{Match, fuzzy_match};
 pub use listing::{FilesPane, Listing, Row, read_listing};
 pub use ops::{create, delete_for_good, rename, trash, use_trash_on_this_thread};

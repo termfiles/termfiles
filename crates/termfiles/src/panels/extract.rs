@@ -118,7 +118,16 @@ impl Workspace {
                 .map(Path::to_path_buf)
                 .into_iter()
                 .collect();
-            workspace.run_file_op(changed, Some(panel), cx, move || {
+            let mut what = format!(
+                "Extracted {} to {}",
+                super::file_log::shown(&unpacked.archive, cx),
+                super::file_log::shown(&settled.to, cx)
+            );
+            if settled.replace {
+                what.push_str(", the one there to the trash");
+            }
+            let logged = super::file_log::Logged::new(what);
+            workspace.run_file_op(logged, changed, Some(panel), cx, move || {
                 let placed = make_room([&settled]).and_then(|()| unpacked.place(&settled.to));
                 if placed.is_err() {
                     let _ = std::fs::remove_dir_all(&unpacked.work);

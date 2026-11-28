@@ -15,6 +15,7 @@ use gpui::{BorrowAppContext as _, Context, Window};
 use crate::archives::{self, Archives, Mount};
 use crate::palette::Palette;
 
+use super::file_log::{FileLog, Logged};
 use super::file_ops::ConfirmFor;
 use super::prompts::Pick;
 use super::workspace::Workspace;
@@ -158,11 +159,14 @@ impl Workspace {
         };
         let mounter = archives.mounter();
         cx.update_global::<Archives, _>(|archives, _| archives.remove(&mount.at));
+        let shown = super::file_log::shown(&mount.archive, cx);
+        // Unmounted: whether it changed the archive file (a write back, or
+        // the one from before put back), and what went wrong on the way.
         let unmounting = cx.background_executor().spawn(async move {
             let done = if throw_away {
-                archives::throw_away(&*mounter, &mount)
+                archives::throw_away(&*mounter, &mount).map(|why| (true, why))
             } else {
-                archives::unmount(&*mounter, &mount, false).map(|()| None)
+                archives::unmount(&*mounter, &mount, false).map(|written| (written, None))
             };
             (mount, done)
         });
@@ -170,10 +174,27 @@ impl Workspace {
             let (mount, done) = unmounting.await;
             let name = mount.archive.file_name().unwrap_or_default();
             let name = name.to_string_lossy().into_owned();
+            let logged = match &done {
+                // Closed, the archive file as it was: nothing to log.
+                Ok((false, _)) => None,
+                Ok((true, why)) if throw_away => {
+                    Some((format!("Threw away the changes to {shown}"), why.clone()))
+                }
+                Ok((true, why)) => {
+                    Some((format!("Wrote the changes back into {shown}"), why.clone()))
+                }
+                Err(err) => Some((
+                    format!("Close {shown}"),
+                    Some(format!("it is still open: {err}")),
+                )),
+            };
+            if let Some((what, failed)) = logged {
+                cx.update(|cx| FileLog::record(cx, Logged::new(what), failed));
+            }
             let why = match done {
-                Ok(None) => return,
+                Ok((_, None)) => return,
                 // Unmounted, but not as asked.
-                Ok(Some(why)) => format!("{name}: {why}"),
+                Ok((_, Some(why))) => format!("{name}: {why}"),
                 Err(err) => {
                     cx.update(|cx| {
                         cx.update_global::<Archives, _>(|archives, _| archives.add(mount));

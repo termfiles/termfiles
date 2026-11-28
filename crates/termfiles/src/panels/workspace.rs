@@ -26,7 +26,7 @@ use crate::actions::context;
 use crate::actions::workspace::{
     AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab, NewTerminal,
     NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
-    RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane, Step, ToggleGroup,
+    RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, ShowFileLog, SplitPane, Step, ToggleGroup,
 };
 use crate::layout;
 use crate::palette::Palette;
@@ -522,6 +522,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|workspace, _: &SaveLayoutAs, window, cx| {
                 workspace.ask_layout_name(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
+                workspace.show_file_log(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
                 workspace.open_new(PanelKind::Files, None, window, cx);

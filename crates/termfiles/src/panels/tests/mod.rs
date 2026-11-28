@@ -68,6 +68,8 @@ mod compressing;
 
 mod name_taken;
 
+mod file_log;
+
 mod archives;
 
 mod watching;

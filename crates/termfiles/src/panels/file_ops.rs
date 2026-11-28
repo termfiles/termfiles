@@ -36,6 +36,7 @@ use crate::archives::Mount;
 use crate::palette::Palette;
 use crate::settings::Settings;
 
+use super::file_log::{FileLog, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
 use super::name_taken::{Outcome, Settled, Wanted, make_room};
 use super::panel::{Panel, home_relative};
@@ -248,7 +249,12 @@ impl Workspace {
                     workspace.clipboard = None;
                 }
             }
-            workspace.run_file_op(changed, None, cx, move || {
+            let verb = match how {
+                Transfer::Move => "Moved",
+                Transfer::Copy => "Copied",
+            };
+            let logged = transferred(verb, &work, cx);
+            workspace.run_file_op(logged, changed, None, cx, move || {
                 make_room(work.iter().map(|(_, settled)| settled))?;
                 let pairs: Vec<(PathBuf, PathBuf)> = work
                     .into_iter()
@@ -291,7 +297,15 @@ impl Workspace {
 
     fn run_trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let changed = parents(&paths);
-        self.run_file_op(changed, None, cx, move || trash(&paths).map(|()| None));
+        let logged = on_paths(
+            &paths,
+            |one| format!("Moved {one} to the trash"),
+            |many| format!("Moved {many} to the trash"),
+            cx,
+        );
+        self.run_file_op(logged, changed, None, cx, move || {
+            trash(&paths).map(|()| None)
+        });
     }
 
     /// Delete `paths` for good, asking first unless `[confirm]` says not to.
@@ -317,7 +331,13 @@ impl Workspace {
 
     fn run_delete_for_good(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let changed = parents(&paths);
-        self.run_file_op(changed, None, cx, move || {
+        let logged = on_paths(
+            &paths,
+            |one| format!("Deleted {one} for good"),
+            |many| format!("Deleted {many} for good"),
+            cx,
+        );
+        self.run_file_op(logged, changed, None, cx, move || {
             delete_for_good(&paths).map(|()| None)
         });
     }
@@ -435,10 +455,14 @@ impl Workspace {
         let changed = parents(std::slice::from_ref(&path));
         let to = path.parent().map(|parent| parent.join(&name));
         let a_name = !(name.is_empty() || name == "." || name == ".." || name.contains('/'));
-        let Some(to) = to.filter(|to| a_name && *to != path) else {
-            // Nothing to settle: the rename says what is wrong, or does
-            // nothing.
-            return self.run_file_op(changed, Some(panel), cx, move || {
+        if to.as_ref() == Some(&path) {
+            // The name it has: nothing to do.
+            return;
+        }
+        let Some(to) = to.filter(|_| a_name) else {
+            // Nothing to settle: the rename says what is wrong.
+            let logged = Logged::new(format!("Renamed {} to {name}", shown(&path, cx)));
+            return self.run_file_op(logged, changed, Some(panel), cx, move || {
                 rename(&path, &name).map(Some)
             });
         };
@@ -453,7 +477,15 @@ impl Workspace {
             let Some(Some(settled)) = outcome.and_then(|settled| settled.into_iter().next()) else {
                 return;
             };
-            workspace.run_file_op(changed, Some(panel), cx, move || {
+            let mut what = format!(
+                "Renamed {} to {}",
+                shown(&path, cx),
+                settled.to.file_name().unwrap_or_default().to_string_lossy()
+            );
+            if settled.replace {
+                what.push_str(", the one there to the trash");
+            }
+            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
                 make_room([&settled])?;
                 let name = settled.to.file_name().unwrap_or_default().to_string_lossy();
                 rename(&path, &name).map(Some)
@@ -479,7 +511,8 @@ impl Workspace {
             !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|part| part == "..");
         if !makeable {
             // `create` says what is wrong.
-            return self.run_file_op(changed, Some(panel), cx, move || {
+            let logged = Logged::new(format!("Made {name} in {}", shown(&dir, cx)));
+            return self.run_file_op(logged, changed, Some(panel), cx, move || {
                 create(&dir, &name).map(Some)
             });
         }
@@ -498,7 +531,15 @@ impl Workspace {
             if as_dir {
                 name.push('/');
             }
-            workspace.run_file_op(changed, Some(panel), cx, move || {
+            let mut what = format!(
+                "Made {}{}",
+                shown(&settled.to, cx),
+                if as_dir { "/" } else { "" }
+            );
+            if settled.replace {
+                what.push_str(", the one there to the trash");
+            }
+            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
                 make_room([&settled])?;
                 create(&dir, &name).map(Some)
             });
@@ -550,15 +591,17 @@ impl Workspace {
     /// Do `op` off the UI thread (a copy can be large, and a move across
     /// filesystems is one), then say why if it failed, read the panes
     /// on `changed` again, and put the cursor of pane `cursor_in` on what
-    /// it made or renamed, if it says.
+    /// it made or renamed, if it says. It goes in the file log
+    /// ([`super::file_log`]) as `logged`, done or failed.
     pub(super) fn run_file_op(
         &mut self,
+        logged: Logged,
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
         op: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
-        self.run_file_op_saying(None, changed, cursor_in, cx, op);
+        self.run_file_op_saying(None, logged, changed, cursor_in, cx, op);
     }
 
     /// [`Self::run_file_op`], showing `waiting` until it is done: for one
@@ -566,6 +609,7 @@ impl Workspace {
     pub(super) fn run_file_op_saying(
         &mut self,
         waiting: Option<String>,
+        logged: Logged,
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
@@ -581,6 +625,7 @@ impl Workspace {
                 if let Some(waiting) = &waiting {
                     workspace.end_waiting(waiting, cx);
                 }
+                FileLog::record(cx, logged, done.as_ref().err().cloned());
                 match &done {
                     Err(err) => {
                         let _ = workspace.show_notice(Err(err.clone()), cx);

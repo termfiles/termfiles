@@ -238,6 +238,16 @@ copy. It is taken apart in a hidden folder of its own first, so a failure
 halfway, or a cancel, leaves nothing but the archive. A zip with a password
 cannot be extracted yet.
 
+Workspace: Show File Log in the palette (`workspace::ShowFileLog`) lists
+what termfiles has done to files since it started, newest first, each with
+its time: copies and moves (with the names they were given), the trash,
+deleting for good, renames, files made, archives made and taken apart,
+archives written back or their changes thrown away, and what was left out
+or refused for a taken name. One that failed is marked `✗`, with why.
+Choosing an entry that worked on several items lists them, each with where
+it went, and what was put in the trash to make room. The log is shared by
+the windows of one termfiles, and goes when it quits.
+
 ### Archives
 
 A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
@@ -384,7 +394,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -884,6 +894,10 @@ message is one line of JSON, a list of strings (`["action",
 - `[confirm]` covers what a file pane does; what a program in a terminal
   does to files is its own business (inside an archive it is still asked
   about on leaving, as a change).
+- The file log is kept only while termfiles runs (nothing is written to
+  disk), its latest 1000 entries, and only for what a file pane does: what
+  a program in a terminal does to files is not in it. It is a palette list
+  for now, not a pane.
 - `[name-taken]`'s Replace is not offered in an archive (there is no trash
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file

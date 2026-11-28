@@ -24,6 +24,10 @@ pub(super) enum Pick {
     Name(NameFor),
     /// Whether to go ahead. See [`super::file_ops`].
     Confirm(ConfirmFor),
+    /// An entry of the file log, as listed. See [`super::file_log`].
+    FileLog(Vec<super::file_log::Entry>),
+    /// What an entry of the file log did, item by item: nothing to choose.
+    FileLogDetails,
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -155,7 +159,8 @@ impl Workspace {
                 Some(Pick::Panels(pick)) => self.picked(pick, ix),
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
-                Some(Pick::Name(_)) => {}
+                Some(Pick::FileLog(entries)) => self.file_log_picked(entries, ix, window, cx),
+                Some(Pick::Name(_) | Pick::FileLogDetails) => {}
                 None => {}
             },
             Some(Chosen::Text(text)) => {
