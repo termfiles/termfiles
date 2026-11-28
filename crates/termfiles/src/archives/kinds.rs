@@ -132,3 +132,17 @@ fn read_up_to(file: &mut impl Read, buf: &mut [u8]) -> usize {
     }
     filled
 }
+
+/// `path`'s name without what says it is an archive: `photos.tar.gz` →
+/// `photos`, and for one told otherwise, without its extension
+/// (`book.epub` → `book`).
+pub fn archive_stem(path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match ending_in(path, ARCHIVE_ENDINGS) {
+        Some(ending) => name[..name.len() - ending.len()].to_string(),
+        None => path.file_stem().map_or_else(
+            || name.to_string(),
+            |stem| stem.to_string_lossy().into_owned(),
+        ),
+    }
+}

@@ -20,7 +20,7 @@ use dialog::DialogEvent;
 use super::workspace::Workspace;
 
 /// bsdtar, at the path the flake built in, or else on `PATH`.
-const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
+pub(super) const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
     Some(path) => path,
     None => "bsdtar",
 };

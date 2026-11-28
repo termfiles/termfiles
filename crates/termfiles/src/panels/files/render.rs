@@ -64,6 +64,7 @@ impl Render for FilesPanel {
             .on_action(cx.listener(Self::open_with))
             .on_action(cx.listener(Self::open_as_folder))
             .on_action(cx.listener(Self::compress))
+            .on_action(cx.listener(Self::extract))
             .on_action(cx.listener(Self::toggle_hidden))
             .on_action(cx.listener(Self::sort_by_name))
             .on_action(cx.listener(Self::sort_by_size))
@@ -128,6 +129,7 @@ impl Render for FilesPanel {
                     .menu("Open With…", Box::new(OpenWith));
                 let menu = if archive_here {
                     menu.menu("Open as Folder", Box::new(OpenAsFolder))
+                        .menu("Extract Here", Box::new(Extract))
                 } else {
                     menu
                 };

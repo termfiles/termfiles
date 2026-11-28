@@ -1,7 +1,7 @@
-//! Compress…: the modal opened on the files, filled in, and the archive
-//! made beside them by the real bsdtar.
+//! Compress… and Extract Here: the modal opened on the files, filled in,
+//! the archive made beside them, and taken apart again, by the real bsdtar.
 
-use super::file_drops::{Scratch, focus_pane, notice};
+use super::file_drops::{Scratch, focus_pane, listed, notice};
 use super::*;
 use crate::actions::files::Compress;
 use crate::panels::compress::CompressDialog;
@@ -116,4 +116,32 @@ fn smart_contents_and_what_the_modal_refuses(cx: &mut TestAppContext) {
         "inside\n",
         "its contents"
     );
+}
+
+/// Extract Here takes the archive apart beside it: one file at its top
+/// comes back as it was, the cursor on it.
+#[gpui::test]
+fn extract_here_brings_back_what_was_compressed(cx: &mut TestAppContext) {
+    let dir = Scratch::new("extract");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
+    submit(&dialog, cx);
+    std::fs::remove_file(dir.path("a/note")).unwrap();
+    let files = files_on(&workspace, &dir.path("a"), cx);
+    cx.update(|_, cx| files.update(cx, |files, cx| files.reload(cx)));
+    cx.run_until_parked();
+
+    cx.update(|_, cx| {
+        let pane = files.read(cx).pane.clone();
+        pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+    });
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::files::Extract), cx));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(dir.path("a/note")).unwrap(), "hi");
+    let cursor = cx.update(|_, cx| {
+        let pane = files.read(cx).pane.read(cx);
+        pane.cursor_entry().map(|entry| entry.name.clone())
+    });
+    assert_eq!(cursor.as_deref(), Some("note"));
+    assert_eq!(listed(&workspace, &dir.path("a"), cx), ["note", "note.zip"]);
 }

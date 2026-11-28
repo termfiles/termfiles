@@ -29,9 +29,9 @@ use termfiles_files::{
 use crate::actions::context;
 use crate::actions::files::{
     ClearSelection, Compress, Copy, Create, Cut, DeleteForGood, EnterDirectory,
-    ExtendSelectionDown, ExtendSelectionUp, GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown,
-    HalfPageUp, Open, OpenAsFolder, OpenWith, PageDown, PageUp, Paste, Rename, SelectAll,
-    SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, ToggleHidden,
+    ExtendSelectionDown, ExtendSelectionUp, Extract, GoHome, GoToBottom, GoToParent, GoToTop,
+    HalfPageDown, HalfPageUp, Open, OpenAsFolder, OpenWith, PageDown, PageUp, Paste, Rename,
+    SelectAll, SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, ToggleHidden,
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::actions::workspace::{

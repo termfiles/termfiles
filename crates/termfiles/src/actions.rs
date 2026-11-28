@@ -212,6 +212,9 @@ pub mod files {
             /// Make an archive of the selected entries (the one under the
             /// cursor, if none is), choosing its format and name.
             Compress,
+            /// Take the selected archives (the one under the cursor, if none
+            /// is) apart beside them, smartly: see `panels::extract`.
+            Extract,
             /// Go to the parent directory.
             GoToParent,
             /// Copy the selected entries (the one under the cursor, if none
@@ -307,6 +310,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::OpenWith", "Files: Open With…"),
     command("files::OpenAsFolder", "Files: Open as Folder"),
     command("files::Compress", "Files: Compress…"),
+    command("files::Extract", "Files: Extract Here"),
     command("files::EnterDirectory", "Files: Enter Directory"),
     command("files::Copy", "Files: Copy"),
     command("files::Cut", "Files: Cut"),

@@ -38,7 +38,7 @@ mod tests;
 
 use std::path::{Path, PathBuf};
 
-pub use kinds::{Kind, holds_archive, is_archive, kind_of};
+pub use kinds::{Kind, archive_stem, holds_archive, is_archive, kind_of};
 pub use lifecycle::{clean_up_after_others, fingerprint, mount, throw_away, unmount};
 pub use mounter::MountError;
 // For a test's own mounter; the app's is archivemount, known to [`Archives`].
