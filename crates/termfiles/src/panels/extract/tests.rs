@@ -3,13 +3,16 @@
 //! nothing left half done. What a taken name does is the pane tests'
 //! (`panels::tests::compressing`).
 
+use std::process::Command;
+
+use super::super::bsdtar::BSDTAR;
 use super::*;
 
 /// Take `archive` apart and put it where it wants to go, as an extraction
 /// with no name taken does.
-fn extract_here(archive: &Path) -> Result<PathBuf, String> {
-    let unpacked = unpack(archive)?;
-    unpacked.place(&unpacked.wants)
+fn extract_here(archive: &Path) -> Result<PathBuf, Failed> {
+    let unpacked = unpack(archive, None)?;
+    unpacked.place(&unpacked.wants).map_err(Failed::Other)
 }
 
 /// A fresh folder, with an archive `name` made of the paths `inside` (as
@@ -91,7 +94,7 @@ fn a_taken_name_is_not_written_over() {
     let archive = archive_of(&dir, "notes.zip", &[("a.txt", "new"), ("b.txt", "b")]);
     std::fs::create_dir(dir.join("notes")).unwrap();
     std::fs::write(dir.join("notes/a.txt"), "mine").unwrap();
-    let unpacked = unpack(&archive).unwrap();
+    let unpacked = unpack(&archive, None).unwrap();
     assert_eq!(unpacked.wants, dir.join("notes"), "it still wants its name");
     assert!(unpacked.place(&unpacked.wants).is_err());
     assert_eq!(
@@ -108,14 +111,18 @@ fn a_file_that_is_not_an_archive_leaves_nothing() {
     let archive = dir.join("broken.zip");
     std::fs::write(&archive, "not a zip at all").unwrap();
     let failed = extract_here(&archive);
-    assert!(failed.is_err_and(|err| err.starts_with("cannot extract broken.zip")));
+    assert!(
+        matches!(&failed, Err(Failed::Other(why)) if why.starts_with("cannot extract broken.zip")),
+        "{failed:?}"
+    );
     assert_eq!(left(&dir), ["broken.zip"], "no hidden folder left");
 }
 
-/// A zip with a password says so, at once rather than asking on a
-/// terminal, and leaves nothing.
+/// A zip with a password: without one it says so at once, and leaves
+/// nothing; with a wrong one, says that, at once too; with its own, comes
+/// out. The password is typed at bsdtar's prompt, on its pty.
 #[test]
-fn a_zip_with_a_password_says_so_and_leaves_nothing() {
+fn a_zip_with_a_password_takes_its_own() {
     let dir = crate::scratch::TempDir::new("extract-password");
     std::fs::write(dir.join("a.txt"), "secret").unwrap();
     let archive = dir.join("locked.zip");
@@ -137,16 +144,18 @@ fn a_zip_with_a_password_says_so_and_leaves_nothing() {
     std::fs::remove_file(dir.join("a.txt")).unwrap();
 
     let started = std::time::Instant::now();
-    let failed = extract_here(&archive);
+    assert_eq!(unpack(&archive, None).err(), Some(Failed::NeedsPassword));
+    assert_eq!(left(&dir), ["locked.zip"], "nothing left");
+    let wrong = unpack(&archive, Some("open says me")).err();
+    assert_eq!(wrong, Some(Failed::WrongPassword));
+    assert_eq!(left(&dir), ["locked.zip"], "nothing left");
     assert!(
         started.elapsed() < std::time::Duration::from_secs(5),
         "not waiting"
     );
-    assert!(
-        failed
-            .as_ref()
-            .is_err_and(|err| err.contains("has a password")),
-        "{failed:?}"
-    );
-    assert_eq!(left(&dir), ["locked.zip"]);
+
+    let unpacked = unpack(&archive, Some("open sesame")).unwrap();
+    let made = unpacked.place(&unpacked.wants).unwrap();
+    assert_eq!(made, dir.join("a.txt"));
+    assert_eq!(std::fs::read_to_string(made).unwrap(), "secret");
 }

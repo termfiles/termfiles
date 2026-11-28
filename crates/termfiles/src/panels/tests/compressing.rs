@@ -198,3 +198,75 @@ fn extracting_onto_a_taken_name_asks(cx: &mut TestAppContext) {
     );
     assert_eq!(on_disk(), ["note", "note (2)", "note.zip"]);
 }
+
+/// A zip made with a password asks it to be extracted, again while it is
+/// wrong, and comes out with its own; Cancel gives up, leaving nothing.
+#[gpui::test]
+fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
+    use crate::panels::extract::PasswordDialog;
+
+    let dir = Scratch::new("extract-password");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.type_into("password", "open sesame", window, cx);
+            dialog.submit(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    std::fs::remove_file(dir.path("a/note")).unwrap();
+
+    let asking = |cx: &mut VisualTestContext| -> Option<Entity<PasswordDialog>> {
+        cx.update(|_, cx| Some(workspace.read(cx).asking_password.as_ref()?.dialog.clone()))
+    };
+    let extract = |cx: &mut VisualTestContext| {
+        let files = files_on(&workspace, &dir.path("a"), cx);
+        cx.update(|_, cx| {
+            let pane = files.read(cx).pane.clone();
+            pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+        });
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::files::Extract), cx)
+        });
+        cx.run_until_parked();
+    };
+    let give = |dialog: &Entity<PasswordDialog>, password: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            dialog.update(cx, |dialog, cx| {
+                dialog.type_password(password, window, cx);
+                dialog.submit(cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    let on_disk = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.path("a"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    extract(cx);
+    let asked = asking(cx).expect("its password asked");
+    assert!(!cx.update(|_, cx| asked.read(cx).says_wrong()));
+    cx.update(|_, cx| asked.update(cx, |dialog, cx| dialog.cancel(cx)));
+    cx.run_until_parked();
+    assert!(asking(cx).is_none(), "given up");
+    assert_eq!(on_disk(), ["note.zip"], "nothing left, hidden or not");
+
+    extract(cx);
+    give(&asking(cx).expect("asked"), "open says me", cx);
+    let asked = asking(cx).expect("asked again");
+    assert!(
+        cx.update(|_, cx| asked.read(cx).says_wrong()),
+        "saying it was wrong"
+    );
+    give(&asked, "open sesame", cx);
+    assert!(asking(cx).is_none());
+    assert_eq!(std::fs::read_to_string(dir.path("a/note")).unwrap(), "hi");
+    assert_eq!(on_disk(), ["note", "note.zip"]);
+}

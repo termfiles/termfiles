@@ -10,7 +10,6 @@ mod dialog;
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 
 use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 
@@ -20,11 +19,10 @@ use dialog::DialogEvent;
 use super::name_taken::{Outcome, Settled, Wanted, make_room};
 use super::workspace::Workspace;
 
-/// bsdtar, at the path the flake built in, or else on `PATH`.
-pub(super) const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
-    Some(path) => path,
-    None => "bsdtar",
-};
+// For the tests, which make and read archives with it themselves.
+#[cfg(test)]
+pub(super) use super::bsdtar::BSDTAR;
+use super::bsdtar::Failed;
 
 /// The bsdtar termfiles runs, for a test to read an archive back with.
 #[cfg(test)]
@@ -326,36 +324,30 @@ fn make_archive(request: &Request, to: &Path) -> Result<(), String> {
     if password.is_some() {
         options.push("zip:encryption=aes256".to_string());
     }
-    let mut command = Command::new(BSDTAR);
-    command.arg("-a").arg("-c").arg("-f").arg(to);
+    let mut args: Vec<std::ffi::OsString> = vec!["-a".into(), "-c".into(), "-f".into(), to.into()];
     if !options.is_empty() {
-        command.arg("--options").arg(options.join(","));
+        args.push("--options".into());
+        args.push(options.join(",").into());
     }
-    if let Some(password) = password {
-        command.arg("--passphrase").arg(password);
-    }
-    let ran = command
-        .arg("-C")
-        .arg(&request.base)
-        // A name that starts with `-` is a name.
-        .arg("--")
-        .args(&request.names)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .output();
-    let failed = match ran {
-        Ok(done) if done.status.success() => return Ok(()),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+    args.push("-C".into());
+    args.push(request.base.clone().into());
+    // A name that starts with `-` is a name.
+    args.push("--".into());
+    args.extend(
+        request
+            .names
+            .iter()
+            .map(|name| name.clone().into_os_string()),
+    );
+    // The password is typed at bsdtar's prompt (see `super::bsdtar`).
+    let failed = match super::bsdtar::run(&args, &request.base, password) {
+        Ok(()) => return Ok(()),
+        Err(Failed::Missing) => {
             return Err("bsdtar is not installed, so nothing can be compressed".into());
         }
-        Err(err) => format!("bsdtar: {err}"),
-        Ok(done) => {
-            let said = String::from_utf8_lossy(&done.stderr);
-            said.lines()
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .map_or_else(|| "bsdtar failed".into(), |line| line.trim().to_string())
+        Err(Failed::Other(why)) => why,
+        Err(Failed::NeedsPassword | Failed::WrongPassword) => {
+            "bsdtar asked a password it was not to need".into()
         }
     };
     let _ = std::fs::remove_file(to);

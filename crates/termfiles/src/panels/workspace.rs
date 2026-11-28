@@ -37,6 +37,7 @@ use super::chrome::dock_area;
 use super::compress::CompressDialog;
 use super::docking::{active_panel_of, insert_panel, remove_from_dock, tab_groups};
 use super::dragging::{Dragged, wide_drop_zone};
+use super::extract::AskingPassword;
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
 use super::floating::{FloatingDrag, FloatingPanel, floating_panel};
@@ -89,6 +90,9 @@ pub struct Workspace {
     /// A taken name being asked about, while one is. See
     /// [`super::name_taken`].
     pub(super) settling: Option<Settling>,
+    /// An archive's password being asked, while one is. See
+    /// [`super::extract`].
+    pub(super) asking_password: Option<AskingPassword>,
     /// Archives no pane is in that are not let go yet. See
     /// [`super::leaving_archives`].
     pub(super) held_archives: HeldArchives,
@@ -151,6 +155,7 @@ impl Workspace {
             clipboard: None,
             compress_dialog: None,
             settling: None,
+            asking_password: None,
             held_archives: HeldArchives::default(),
             groups,
             dragging: None,
@@ -476,6 +481,7 @@ impl Render for Workspace {
         let palette = self.render_palette(cx);
         let compress = self.render_compress_dialog();
         let name_taken = self.render_name_taken_dialog();
+        let password = self.render_password_dialog();
         let notice = self.render_notice(cx);
         div()
             .key_context(self.key_context(cx))
@@ -589,6 +595,7 @@ impl Render for Workspace {
                     .children(palette)
                     .children(compress)
                     .children(name_taken)
+                    .children(password)
                     .children(notice),
             )
     }

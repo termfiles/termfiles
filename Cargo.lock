@@ -7025,6 +7025,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "log",
+ "portable-pty",
  "serde",
  "serde_json",
  "termfiles-files",

@@ -240,7 +240,9 @@ several has them put in a new folder named after the archive
 (`photos.tar.gz` → `photos/`). A name taken there is dealt with as for a
 copy. It is taken apart in a hidden folder of its own first, so a failure
 halfway, or a cancel, leaves nothing but the archive. A zip with a password
-cannot be extracted yet.
+asks it in a modal (shown as dots), and again, saying so, while the one
+given is wrong; Cancel gives up, on the rest too. bsdtar is given it at its
+own prompt, on a pty of its own, so it is in no command line.
 
 Workspace: Show File Log in the palette (`workspace::ShowFileLog`) lists
 what termfiles has done to files since it started, newest first, each with
@@ -1100,6 +1102,40 @@ message is one line of JSON, a list of strings (`["action",
 - **A socket left by a crash stays until the next `msg`**, which removes the
   ones nobody answers on.
 
+### Programs and libraries outside Rust
+
+What termfiles runs or links that is not a Rust crate. Each is found at the
+path the flake built in, or else on `PATH`; one missing turns its feature
+off with a notice, and one of another version can behave differently, or
+word its errors and prompts differently, which termfiles reads. A Rust
+crate would be steadier, and more natural to call than a program whose
+output is parsed; where there is one, it is named.
+
+- **bsdtar** (libarchive) makes and takes apart archives, and is given a
+  password on a pty (`crates/termfiles/src/panels/bsdtar.rs`). The `zip`
+  crate reads and writes zips, AES passwords included; `tar` with
+  `flate2`, `xz2` and `zstd` (those two bind C libraries) the tars; and
+  `sevenz-rust2` 7z, with passwords. With them a password would be a
+  function argument, and an error a value rather than text.
+- **archivemount** and FUSE's **fusermount3** mount an archive as a folder
+  (`crates/termfiles/src/archives/mounter.rs`). The `fuser` crate could
+  serve the archive's contents itself, from the crates above; mounting as
+  a user still needs the setuid `fusermount3`, which is the kernel's rule.
+- **xdg-mime** tells a file's type and its default application
+  (`crates/termfiles/src/apps.rs`), and **xdg-open** opens it
+  (`crates/termfiles/src/opener.rs`). The `xdg-mime` crate reads the
+  shared-mime-info database and `mimeapps.list` itself, and
+  `freedesktop-desktop-entry` the `.desktop` files, which would leave only
+  the chosen application to run.
+- **The C library**: the local time zone for times shown, and the user's
+  id for the trash (`localtime_r`, `getuid`, through `libc`). `jiff` reads
+  the time zone database itself, and `rustix` asks the id without C.
+- **libghostty-vt** is Ghostty's terminal engine, in Zig, built and linked
+  in statically by its crate's build script; it is the emulator by design
+  (see the Terminal notes), not a stand-in for a crate.
+- The shells a terminal runs, and what a file is opened with, are the
+  user's own programs, which is the point of them.
+
 ### Because of a library
 
 What a dependency imposes, or what termfiles works around in it, with the
@@ -1165,12 +1201,15 @@ the limit may be gone, and the workaround with it.
 
 **libarchive 3.8.9** (its `bsdtar`)
 
-- **A zip's password is handed to bsdtar on its command line**
-  (`--passphrase`), the only way it takes one but a terminal: while the
-  archive is being made, another program run as you, or on a system that
-  does not hide processes, any user, can read it in the process list. And
-  only a zip can have one: libarchive's 7z writer encrypts nothing
-  (`crates/termfiles/src/panels/compress/mod.rs`).
+- **bsdtar takes a password only on its command line or its terminal**
+  (`--passphrase`, or its "Enter passphrase:" prompt; no environment
+  variable). On the command line any user's `ps` can read it, so termfiles
+  runs bsdtar on a pty of its own and types the password at the prompt,
+  telling a wrong one by a second prompt
+  (`crates/termfiles/src/panels/bsdtar.rs`). That reads bsdtar's prompt
+  text, which another version may change.
+- **Only a zip can have a password**: libarchive's 7z writer encrypts
+  nothing (`crates/termfiles/src/panels/compress/mod.rs`).
 
 **archivemount 1b**
 
@@ -1185,6 +1224,13 @@ the limit may be gone, and the workaround with it.
 
 **gpui-pre 0.3.8**
 
+- **It needs the system's shared libraries to draw and to read the
+  keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
+  library, libGL/EGL, the Vulkan loader and the GPU's driver, and
+  fontconfig (opened at run time). A build outside Nix has to find them on
+  the system, and the flake's package puts them on its library path
+  (`flake.nix`); a system whose driver does not suit them is where it
+  fails. None is termfiles' own to replace.
 - **A window cannot be hidden and shown again** (see Layouts above).
 - **A drag leaves the window only on Wayland.** gpui hands a drag that
   leaves the window to the platform (`external_drag_payload`), and only its

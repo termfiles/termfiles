@@ -40,6 +40,7 @@
 //!   pane beside a whole stack;
 //! - how panes go together: [`link`] following each other, [`sends`] sending
 //!   their moves one way, [`attach`] closing with others;
+//! - [`bsdtar`] running bsdtar, which makes archives and takes them apart;
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), [`compress`] making an archive of them, [`extract`]
 //!   taking one apart beside it, and [`open_with`] choosing the
@@ -60,6 +61,7 @@
 //! [`Panel`]: gpui_kit::component::dock::Panel
 
 mod attach;
+mod bsdtar;
 mod building;
 mod chrome;
 mod compress;

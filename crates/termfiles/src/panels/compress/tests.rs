@@ -1,6 +1,8 @@
 //! The archive-making without a window: what goes in and what it is
 //! called, each format by the real bsdtar, a password, and splitting.
 
+use std::process::{Command, Stdio};
+
 use super::*;
 
 fn scratch(name: &str) -> crate::scratch::TempDir {

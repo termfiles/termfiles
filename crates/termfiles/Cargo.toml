@@ -24,6 +24,9 @@ serde = { version = "1", features = ["derive"] }
 # that hands a message from the socket's thread to the window.
 serde_json = "1"
 flume = "0.11"
+# Extracting an archive with a password: bsdtar asks it on a terminal, a
+# pty of its own here, so it is in no command line (`panels::extract`).
+portable-pty = "0.9"
 # One archive mount waited on by every pane going into it.
 futures = "0.3"
 
