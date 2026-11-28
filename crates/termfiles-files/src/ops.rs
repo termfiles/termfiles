@@ -7,12 +7,12 @@
 //!
 //! The trash is the freedesktop.org one, so a file manager that knows it
 //! (Dolphin, Files) shows what went there and can put it back: the home
-//! trash for a file on the same filesystem as it, and that filesystem's own
+//! trash for a file on the same mount as it, and that mount's own
 //! `.Trash-$UID` at its top otherwise, as the spec has it.
 
 use std::fs;
 use std::io;
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 /// Move each of `paths` to the trash. Each goes on its own: one that cannot
@@ -126,18 +126,44 @@ fn home_trash() -> Option<PathBuf> {
 }
 
 /// Move `path` to the trash on its filesystem.
+///
+/// The home trash takes it only when it is on the same mount as the home
+/// trash, not just the same device: a bind mount (`/tmp` of the disk home
+/// is on, say) shares the device, but a rename across it still fails with
+/// `EXDEV`. If the rename says so all the same, the file goes to its
+/// mount's own trash.
 fn trash_one(path: &Path, home_trash: &Path) -> io::Result<()> {
     let path = std::path::absolute(path)?;
     let meta = path.symlink_metadata()?;
-    let trash = match trash_dir_device(home_trash) {
-        Some(device) if device == meta.dev() => home_trash.to_path_buf(),
-        _ => top_trash(&path, meta.dev())?,
-    };
+    let mounts = fs::read("/proc/self/mountinfo")
+        .ok()
+        .map(|text| mount_points(&text));
+    let top = || top_trash(&path, meta.dev(), mounts.as_deref());
+    let in_home = trash_dir_device(home_trash) == Some(meta.dev())
+        && mounts
+            .as_deref()
+            .is_none_or(|mounts| same_mount(&path, home_trash, mounts));
+    if !in_home {
+        return trash_into(&path, &top());
+    }
+    match trash_into(&path, home_trash) {
+        Err(err) if err.kind() == io::ErrorKind::CrossesDevices => trash_into(&path, &top()),
+        done => done,
+    }
+}
+
+/// Move `path`, absolute, into `trash`, making the trash if it is not there
+/// yet.
+fn trash_into(path: &Path, trash: &Path) -> io::Result<()> {
     let files = trash.join("files");
     let info = trash.join("info");
-    for dir in [&trash, &files, &info] {
+    for dir in [trash, &files, &info] {
         if !dir.is_dir() {
-            fs::create_dir_all(dir)?;
+            // Private from the start, as the spec asks of a trash.
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
             fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
         }
     }
@@ -150,7 +176,7 @@ fn trash_one(path: &Path, home_trash: &Path) -> io::Result<()> {
     // can: the same name trashed twice is `name`, then `name.2`, and on.
     let record = format!(
         "[Trash Info]\nPath={}\nDeletionDate={}\n",
-        percent_encode(&path),
+        percent_encode(path),
         local_time_now()
     );
     for n in 1.. {
@@ -173,7 +199,7 @@ fn trash_one(path: &Path, home_trash: &Path) -> io::Result<()> {
                     let _ = fs::remove_file(&info_file);
                     continue;
                 }
-                return fs::rename(&path, files.join(&stored)).inspect_err(|_| {
+                return fs::rename(path, files.join(&stored)).inspect_err(|_| {
                     let _ = fs::remove_file(&info_file);
                 });
             }
@@ -194,18 +220,91 @@ fn trash_dir_device(trash: &Path) -> Option<u64> {
 }
 
 /// `$topdir/.Trash-$UID` for the filesystem `path` (on `device`) is on:
-/// `$topdir` the highest directory above it on that device.
-fn top_trash(path: &Path, device: u64) -> io::Result<PathBuf> {
-    let mut top = path.parent().unwrap_or(path).to_path_buf();
-    while let Some(parent) = top.parent() {
-        match parent.metadata() {
-            Ok(meta) if meta.dev() == device => top = parent.to_path_buf(),
-            _ => break,
+/// `$topdir` the mount point it is under, out of `mounts`; or, without
+/// those, the highest directory above it on that device.
+fn top_trash(path: &Path, device: u64, mounts: Option<&[PathBuf]>) -> PathBuf {
+    let dir = path.parent().unwrap_or(path);
+    let top = match mounts.and_then(|mounts| mount_of(&resolved(dir), mounts)) {
+        Some(mount) => mount.to_path_buf(),
+        None => {
+            let mut top = dir.to_path_buf();
+            while let Some(parent) = top.parent() {
+                match parent.metadata() {
+                    Ok(meta) if meta.dev() == device => top = parent.to_path_buf(),
+                    _ => break,
+                }
+            }
+            top
         }
-    }
+    };
     // SAFETY: getuid cannot fail and touches nothing.
     let uid = unsafe { libc::getuid() };
-    Ok(top.join(format!(".Trash-{uid}")))
+    top.join(format!(".Trash-{uid}"))
+}
+
+/// Whether `path` and `home_trash` are under the same one of `mounts`.
+/// `path` itself is not followed if it is a link: what moves is the link.
+fn same_mount(path: &Path, home_trash: &Path, mounts: &[PathBuf]) -> bool {
+    let dir = path.parent().unwrap_or(path);
+    mount_of(&resolved(dir), mounts) == mount_of(&resolved(home_trash), mounts)
+}
+
+/// The mount point out of `mounts` that `path`, absolute and resolved, is
+/// under: the longest that holds it.
+fn mount_of<'a>(path: &Path, mounts: &'a [PathBuf]) -> Option<&'a Path> {
+    mounts
+        .iter()
+        .filter(|mount| path.starts_with(mount))
+        .max_by_key(|mount| mount.as_os_str().len())
+        .map(PathBuf::as_path)
+}
+
+/// Where `path` really is, links resolved: the nearest directory at or above
+/// it that is there yet, resolved, with the rest as written.
+fn resolved(path: &Path) -> PathBuf {
+    path.ancestors()
+        .find_map(|dir| {
+            let real = dir.canonicalize().ok()?;
+            Some(real.join(path.strip_prefix(dir).ok()?))
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+}
+
+/// The mount points `/proc/self/mountinfo` lists in `text`: the fifth field
+/// of each line, its `\NNN` escapes (a space is `\040`) undone.
+fn mount_points(text: &[u8]) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    text.split(|&byte| byte == b'\n')
+        .filter_map(|line| line.split(|&byte| byte == b' ').nth(4))
+        .filter(|field| field.starts_with(b"/"))
+        .map(|field| PathBuf::from(std::ffi::OsString::from_vec(unescape_octal(field))))
+        .collect()
+}
+
+/// `field` with each `\NNN`, three octal digits, made the byte it stands for.
+fn unescape_octal(field: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(field.len());
+    let mut rest = field;
+    while let Some((&byte, after)) = rest.split_first() {
+        let code = after
+            .get(..3)
+            .filter(|digits| byte == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)))
+            .and_then(|digits| {
+                let value = digits.iter().fold(0u32, |n, d| n * 8 + u32::from(d - b'0'));
+                u8::try_from(value).ok()
+            });
+        match code {
+            Some(code) => {
+                out.push(code);
+                rest = &after[3..];
+            }
+            None => {
+                out.push(byte);
+                rest = after;
+            }
+        }
+    }
+    out
 }
 
 /// `path` as a trash info file writes it: each byte outside the unreserved
@@ -317,6 +416,54 @@ mod tests {
         assert!(err.contains("already has note.txt"), "{err}");
         assert!(create(&dir, "../out").is_err());
         assert!(create(&dir, "/").is_err());
+    }
+
+    #[test]
+    fn mountinfo_gives_each_mount_point_with_its_escapes_undone() {
+        let text = br"22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
+811 22 259:2 /home /home rw,nosuid master:1 - ext4 /dev/nvme0n1p2 rw
+836 22 259:2 /tmp /tmp rw,nosuid master:1 - ext4 /dev/nvme0n1p2 rw
+900 22 8:17 / /media/my\040disk rw - vfat /dev/sdb1 rw
+901 22 8:18 / /media/back\134slash rw - vfat /dev/sdb2 rw
+
+";
+        assert_eq!(
+            mount_points(text),
+            ["/", "/home", "/tmp", "/media/my disk", r"/media/back\slash"].map(PathBuf::from)
+        );
+        assert_eq!(unescape_octal(br"a\040b\04"), br"a b\04");
+        assert_eq!(unescape_octal(br"\777\08"), br"\777\08");
+    }
+
+    #[test]
+    fn a_file_is_under_the_longest_mount_point_that_holds_it() {
+        let mounts = ["/", "/zz-home", "/zz-home/me/disk"].map(PathBuf::from);
+        let at = |path: &str| mount_of(Path::new(path), &mounts).map(Path::to_path_buf);
+        assert_eq!(at("/zz-home/me/note"), Some(PathBuf::from("/zz-home")));
+        assert_eq!(
+            at("/zz-home/me/disk/a"),
+            Some(PathBuf::from("/zz-home/me/disk"))
+        );
+        // A mount point is whole components, not a prefix of the text.
+        assert_eq!(at("/zz-homework/a"), Some(PathBuf::from("/")));
+        assert_eq!(mount_of(Path::new("/a"), &[]), None);
+    }
+
+    #[test]
+    fn a_bind_mount_of_the_home_disk_is_a_mount_of_its_own() {
+        // As on a machine whose `/tmp` is a bind mount of the disk home is
+        // on: one device, but the home trash cannot take a file in `/tmp`.
+        // (Paths that are not there, so that no link changes them.)
+        let mounts = ["/", "/zz-home", "/zz-tmp"].map(PathBuf::from);
+        let home_trash = Path::new("/zz-home/me/.local/share/Trash");
+        assert!(same_mount(Path::new("/zz-home/me/a"), home_trash, &mounts));
+        assert!(!same_mount(Path::new("/zz-tmp/a"), home_trash, &mounts));
+        // SAFETY: getuid cannot fail and touches nothing.
+        let uid = unsafe { libc::getuid() };
+        assert_eq!(
+            top_trash(Path::new("/zz-tmp/dir/a"), 0, Some(&mounts)),
+            PathBuf::from(format!("/zz-tmp/.Trash-{uid}"))
+        );
     }
 
     #[test]
