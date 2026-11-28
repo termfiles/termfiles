@@ -20,7 +20,11 @@ nix develop          # or let direnv load it: the repo has an .envrc
 cargo run
 ```
 
-`nix build` builds the `termfiles` package.
+`nix run` builds and starts termfiles, and `nix build` builds the `termfiles`
+package. The package builds the Ghostty sources libghostty-vt-sys needs from
+the flake's `ghostty` input (the commit its build script pins), with their
+Zig packages fetched ahead (Ghostty's `build.zig.zon.nix`), as a Nix build
+has no network. The tests are not run in it; run them in the dev shell.
 
 Going into archives (see [Archives](#archives)) uses archivemount, whose
 path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's

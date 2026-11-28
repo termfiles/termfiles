@@ -7,6 +7,13 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    # The Ghostty sources libghostty-vt-sys builds, at the commit its build
+    # script pins (`GHOSTTY_COMMIT` in its build.rs; change both together).
+    # A Nix build has no network for the script to fetch them with.
+    ghostty = {
+      url = "github:ghostty-org/ghostty/a887df42c56f6de86c0fe6da9c4eeca37931e083";
+      flake = false;
+    };
   };
 
   outputs = {
@@ -14,6 +21,7 @@
     flake-utils,
     rust-overlay,
     crane,
+    ghostty,
     ...
   }:
     flake-utils.lib.eachDefaultSystem (
@@ -56,6 +64,8 @@
           inherit root;
           fileset = lib.fileset.unions [
             (craneLib.fileset.commonCargoSources root)
+            # The shell integration, built in (`crates/termfiles/src/shells.rs`).
+            ./shell
           ];
         };
 
@@ -83,11 +93,22 @@
           TERMFILES_TEST_NU = "${pkgs.nushell}/bin/nu";
         };
 
+        # The Zig packages Ghostty's build reads, fetched ahead of it (zon2nix,
+        # as Ghostty's own package does), for `zig build --system`.
+        ghosttyZigDeps = pkgs.callPackage "${ghostty}/build.zig.zon.nix" {
+          name = "ghostty-zig-packages";
+          zig_0_15 = zig;
+        };
+
         commonArgs = testPrograms // {
+          # libghostty-vt-sys builds these, rather than fetching them.
+          GHOSTTY_SOURCE_DIR = "${ghostty}";
+          GHOSTTY_ZIG_SYSTEM_DIR = "${ghosttyZigDeps}";
           inherit src;
           strictDeps = true;
-          buildInputs = gpuiLibs ++ runtimeLibs;
-          nativeBuildInputs = [zig];
+          # fontconfig is found by pkg-config (see the dev shell).
+          buildInputs = gpuiLibs ++ runtimeLibs ++ [pkgs.fontconfig];
+          nativeBuildInputs = [zig pkgs.pkg-config];
           ZIG = "${zig}/bin/zig";
           TERMFILES_ARCHIVEMOUNT = archivemount;
           TERMFILES_BSDTAR = bsdtar;
@@ -111,6 +132,18 @@
               inherit src;
               inherit (craneLib.crateNameFromCargoToml {src = path;}) pname version;
               cargoExtraArgs = "-p ${crate}";
+              # The tests are run in the dev shell (`cargo test`); some need
+              # a pty and real programs, which the build sandbox may not give.
+              doCheck = false;
+              nativeBuildInputs = commonArgs.nativeBuildInputs ++ [pkgs.makeWrapper];
+              # GL, Vulkan and Wayland are opened at run time (dlopen), so the
+              # binary is not linked to them: they are put on its library path,
+              # as the dev shell does.
+              postFixup = ''
+                for bin in $out/bin/*; do
+                  wrapProgram "$bin" --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath (runtimeLibs ++ [pkgs.libxkbcommon])}"
+                done
+              '';
             });
       in {
         devShells.default = pkgs.mkShell (testPrograms // {
@@ -133,8 +166,8 @@
         });
 
         packages = rec {
-           default = termfiles;
-           termfiles = buildCrate "termfiles";
+          default = termfiles;
+          termfiles = buildCrate "termfiles";
         };
       }
     );
