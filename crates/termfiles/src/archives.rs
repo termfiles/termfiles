@@ -282,6 +282,17 @@ impl Archives {
         self.mounts.iter().find(|mount| mount.at == dir)
     }
 
+    /// Where a move from `from` to `to` is meant to go, when that is not
+    /// `to`: up (`cd ..`) from the top of a mount lands in the directory
+    /// the mounts are in, and is meant for the one the archive is in.
+    pub fn meant_by(&self, from: &Path, to: &Path) -> Option<PathBuf> {
+        if to != self.root {
+            return None;
+        }
+        let mount = self.mount_at(from)?;
+        mount.archive.parent().map(Path::to_path_buf)
+    }
+
     /// `path` as the UI shows it: through the archive, not its mount.
     pub fn shown(&self, path: &Path) -> PathBuf {
         match self.mount_holding(path) {

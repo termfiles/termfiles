@@ -22,10 +22,23 @@ impl TerminalPanel {
         if self.last_cwd.as_ref() == Some(&cwd) {
             return;
         }
-        self.last_cwd = Some(cwd.clone());
+        let from = self.last_cwd.replace(cwd.clone());
         if self.shell_cd.taken.as_ref() == Some(&cwd) {
             self.shell_cd.taken = None;
             cx.emit(TerminalArrived);
+            return;
+        }
+        // Up from the top of an archive: on to where the archive is, which
+        // is where the panes it moves are told it went.
+        let meant = from
+            .as_deref()
+            .and_then(|from| crate::archives::Archives::get(cx)?.meant_by(from, &cwd));
+        if let Some(meant) = meant
+            && self.shell_cd.takes_part
+            && Settings::get(cx).terminal.cd_up_to_archive_dir
+        {
+            self.request_cd(&meant, cx);
+            cx.emit(TerminalMoved(meant));
             return;
         }
         cx.emit(TerminalMoved(cwd));

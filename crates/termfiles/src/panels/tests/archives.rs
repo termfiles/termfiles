@@ -357,3 +357,99 @@ fn a_changed_archive_kept_open_is_asked_about_the_next_time_it_is_left(cx: &mut 
     go_up(cx);
     assert!(asked(&setup, cx).is_some(), "asked again");
 }
+
+/// In a terminal (a real `sh`, at the top of `a.zip`'s mount), `cd ..`,
+/// with `[terminal] cd-up-to-archive-dir` as given: where the shell is then
+/// asked to go, if anywhere.
+fn up_from_the_top_in_a_terminal(
+    cx: &mut TestAppContext,
+    test: &str,
+    cd_up_to_archive_dir: bool,
+) -> (PathBuf, Option<PathBuf>) {
+    cx.update(|cx| {
+        cx.set_global(crate::settings::Settings {
+            terminal: crate::settings::TerminalSettings {
+                cd_up_to_archive_dir,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    });
+    let (setup, cx) = set_up_with(cx, test, None, ", { terminal = { shell = \"/bin/sh\" } }");
+    cx.executor().allow_parking();
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    let terminal = cx.update(|_, cx| {
+        setup
+            .workspace
+            .read(cx)
+            .all_panels(cx)
+            .into_iter()
+            .find_map(|panel| match panel {
+                super::super::panel::Panel::Terminal(terminal) => Some(terminal),
+                _ => None,
+            })
+            .expect("a terminal")
+    });
+    cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.shell_ready()));
+    let typed = |text: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            terminal.update(cx, |terminal, cx| {
+                terminal.pane.update(cx, |pane, _| pane.type_text(text))
+            })
+        })
+    };
+    let cwd = |cx: &mut VisualTestContext| cx.update(|_, cx| terminal.read(cx).pane.read(cx).cwd());
+    let take = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.take_cd()))
+    };
+    // Let real time pass, and the test clock with it, until `done` says so;
+    // panics after a few seconds.
+    let wait = |what: &str,
+                cx: &mut VisualTestContext,
+                done: &mut dyn FnMut(&mut VisualTestContext) -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            assert!(std::time::Instant::now() < deadline, "never {what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+    };
+
+    typed(&format!("cd '{}'\n", at.display()), cx);
+    wait("in the mount", cx, &mut |cx| cwd(cx).as_ref() == Some(&at));
+    typed("cd ..\n", cx);
+    let mounts = at.parent().unwrap().to_path_buf();
+    let mut asked = None;
+    // Where the mounts are, and its prompt after (the move is noticed on
+    // output) given time to come.
+    let mut after = 0;
+    wait("up", cx, &mut |cx| {
+        asked = asked.take().or_else(|| take(cx));
+        if cwd(cx).as_ref() == Some(&mounts) {
+            after += 1;
+        }
+        asked.is_some() || after > 10
+    });
+    (setup.dir.to_path_buf(), asked)
+}
+
+/// `cd ..` at the top of an archive, in a terminal, lands where the mounts
+/// are; the shell is asked on to where the archive is.
+#[gpui::test]
+fn up_from_an_archive_in_a_terminal_goes_on_to_where_it_is(cx: &mut TestAppContext) {
+    let (dir, asked) = up_from_the_top_in_a_terminal(cx, "terminal-up", true);
+    assert_eq!(asked, Some(dir), "where a.zip is");
+}
+
+/// With `[terminal] cd-up-to-archive-dir = false`, it stays where it lands.
+#[gpui::test]
+fn up_from_an_archive_can_be_left_where_it_lands(cx: &mut TestAppContext) {
+    let (_, asked) = up_from_the_top_in_a_terminal(cx, "terminal-up-off", false);
+    assert_eq!(asked, None);
+}

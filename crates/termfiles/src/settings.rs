@@ -8,6 +8,7 @@
 //! shell = "/run/current-system/sw/bin/fish"
 //! font-family = "JetBrains Mono"
 //! font-size = 14
+//! cd-up-to-archive-dir = true
 //!
 //! [files]
 //! opener = "handlr open"
@@ -77,6 +78,10 @@ pub struct TerminalSettings {
     pub font_size: f32,
     /// A multiple of the font's own line height.
     pub line_height: f32,
+    /// Set, `cd ..` at the top of an archive goes on to where the archive
+    /// is; unset, it stays in the directory the mounts are in, where it
+    /// lands (see [`crate::archives`]).
+    pub cd_up_to_archive_dir: bool,
 }
 
 impl Default for TerminalSettings {
@@ -88,6 +93,7 @@ impl Default for TerminalSettings {
             font_family: "Maple Mono NF CN".into(),
             font_size: 13.0,
             line_height: 1.4,
+            cd_up_to_archive_dir: false,
         }
     }
 }
@@ -330,6 +336,9 @@ impl Settings {
                 line_height: terminal
                     .positive("line-height")
                     .unwrap_or(defaults.line_height),
+                cd_up_to_archive_dir: terminal
+                    .value("cd-up-to-archive-dir")
+                    .unwrap_or(defaults.cd_up_to_archive_dir),
             };
             terminal.finish();
         }
@@ -636,6 +645,7 @@ mod tests {
             font-family = "JetBrains Mono"
             font-size = 14
             line-height = 1.2
+            cd-up-to-archive-dir = true
 
             [files]
             opener = "handlr open"
@@ -667,6 +677,7 @@ mod tests {
         assert_eq!(settings.terminal.font_family, "JetBrains Mono");
         assert_eq!(settings.terminal.font_size, 14.0);
         assert_eq!(settings.terminal.line_height, 1.2);
+        assert!(settings.terminal.cd_up_to_archive_dir);
         assert_eq!(settings.files.opener, "handlr open");
         assert!(settings.files.vim_keys);
         assert!(settings.files.view.show_hidden);

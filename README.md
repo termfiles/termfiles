@@ -251,6 +251,8 @@ shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
 font-size = 14                             # pixels; default: 13
 line-height = 1.4                          # times the font's own; default: 1.4
+cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
+                                           # the archive is in; default: false
 
 [files]
 opener = "xdg-open"                        # given a file's path, opens it; "open"
@@ -811,8 +813,13 @@ message is one line of JSON, a list of strings (`["action",
   system is at its top, which would be inside the archive); it can be
   deleted for good.
 - Going up (`cd ..`) from the top of an archive in a terminal goes to the
-  directory the mounts are in, not to where the archive is; a file pane
-  linked with it follows it there.
+  directory the mounts are in, not to where the archive is, and a file pane
+  linked with it follows it there. With `[terminal] cd-up-to-archive-dir =
+  true` the shell is moved on to where the archive is, as a linked pane asks
+  it to, and the panes it moves are told it went there (`cd -` then comes
+  back to the mounts' directory). That needs a shell that runs termfiles'
+  script (see [Linked panes](#linked-panes)), and going up further in one
+  step (`cd ../..`) is not caught.
 - A layout's terminal saved in an archive starts where the archive is: it
   starts before the archive is mounted, and is not moved in after.
 - An archive is known by its name's ending, not by what is in it: one named
