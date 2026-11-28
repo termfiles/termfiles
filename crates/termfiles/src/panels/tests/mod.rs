@@ -68,6 +68,8 @@ mod compressing;
 
 mod name_taken;
 
+mod bar;
+
 mod file_log;
 
 mod archives;

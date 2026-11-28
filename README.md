@@ -541,7 +541,9 @@ children = [
   [keep it](#kept-groups) when its last tab goes; a kept group may start
   with `tabs = []`. A named group can start `hidden = true`, and a kept
   one can hide while it is empty with `hide-empty = true`
-  ([Hidden groups](#hidden-groups)).
+  ([Hidden groups](#hidden-groups)). A group with an `icon` has a button
+  in the window's bottom bar that hides and shows it
+  ([The bar](#the-bar)).
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
@@ -571,8 +573,9 @@ pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
 `sort-reverse` or `columns` on a terminal, `tabs = []` in a group not kept, a
-`name`, `keep`, `hidden` or `hide-empty` on a split, a group `name` that is
-not letters, digits and `_`, `hidden` on a group with no `name`,
+`name`, `keep`, `hidden`, `hide-empty` or `icon` on a split, a group `name`
+that is not letters, digits and `_`, an `icon` Lucide has no icon of,
+`hidden` on a group with neither a `name` nor an `icon`,
 `hide-empty` on a group with no `name` or not kept, two groups with one
 `name`, a `[[keymap]]` row with a key it does not know or missing one, or an
 unknown version stops termfiles with an error that says where the mistake
@@ -657,6 +660,32 @@ version = 1
 app-id = "termfiles-terminal"
 [root]
 tabs = [{ terminal = {} }]
+```
+
+### The bar
+
+A group whose layout gives it an `icon` has a button in a bar along the
+window's bottom, as Zed has: clicking it hides the group, and clicking it
+again shows it, as `workspace::ToggleGroup` does (the keyboard following as
+it does there). The button is lit while its group is shown. A group in the
+window's left half has its button at the bar's left, one in its right half
+at the right; which half is read from where the group is in the layout's
+splits, so a hidden group keeps its side. The bar is there only while a
+group has a button.
+
+`icon` is the name of any of [Lucide](https://lucide.dev/icons)'s icons, as
+its site writes them: `"square-terminal"`, `"folder"`, `"bot"`. The tooltip
+calls the group by its `name`, or else by its icon. A group with an icon
+can start `hidden = true` without a `name`, as its button can show it.
+
+```toml
+[root]
+split = "horizontal"
+children = [
+  { size = "25%", icon = "folder", tabs = [{ files = { dir = "~" } }] },
+  { tabs = [{ terminal = {} }] },
+  { size = "30%", name = "side", icon = "square-terminal", hidden = true, tabs = [{ terminal = {} }] },
+]
 ```
 
 ### Saving a layout

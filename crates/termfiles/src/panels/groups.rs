@@ -29,6 +29,8 @@ pub(super) struct GroupInfo {
     /// Hidden whenever it holds only its [`EmptyPanel`]. See
     /// [`Workspace::hide_empty_groups`].
     pub(super) hide_empty: bool,
+    /// Its button's icon in the bar (see [`super::bar`]).
+    pub(super) icon: Option<SharedString>,
 }
 
 /// A group as a layout asks for it, before the dock has numbered it.
@@ -38,6 +40,7 @@ pub(super) struct PlannedGroup {
     pub(super) keep: bool,
     pub(super) hidden: bool,
     pub(super) hide_empty: bool,
+    pub(super) icon: Option<String>,
 }
 
 /// The groups a layout named or keeps, while the dock has them, and the
@@ -65,6 +68,7 @@ impl Groups {
                     keep: planned.keep,
                     hidden: planned.hidden,
                     hide_empty: planned.hide_empty,
+                    icon: planned.icon.clone().map(SharedString::from),
                 })
             })
             .collect();
@@ -149,7 +153,7 @@ impl Workspace {
     }
 
     /// Whether the group `node` holds nothing but its empty panel.
-    fn holds_only_empty(&self, node: NodeId, cx: &App) -> bool {
+    pub(super) fn holds_only_empty(&self, node: NodeId, cx: &App) -> bool {
         self.group_contents(node, cx).is_some_and(|panels| {
             !panels.is_empty() && panels.iter().all(|panel| self.is_empty_panel(*panel, cx))
         })
@@ -323,10 +327,7 @@ impl Workspace {
             log::warn!("no tab group is named {name:?}");
             return;
         };
-        if group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx) {
-            return;
-        }
-        self.set_group_hidden(group.node, !group.hidden, window, cx);
+        self.toggle_group_info(&group, window, cx);
     }
 
     /// Open a pane of `kind` as a tab in the group named `name`, and give it

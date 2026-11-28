@@ -255,10 +255,12 @@ fn main() {
     //
     // `with_assets` is what makes the kit's icons draw at all: an `IconName`
     // resolves to a path, and without a source nothing answers, so every one —
-    // the dock's own ellipsis and zoom glyphs included — renders blank. The
-    // bundled set carries the whole Lucide catalog gpui-kit names.
+    // the dock's own ellipsis and zoom glyphs included — renders blank. Every
+    // Lucide icon is embedded (`AllAssets`, about 1 MB more than the kit's own
+    // 101), so a layout can name any for a group's button in the bar
+    // (`panels::bar`).
     gpui_platform::application()
-        .with_assets(gpui_kit::assets::Assets::new(""))
+        .with_assets(gpui_kit::assets::AllAssets::new(""))
         .run(move |cx| app::open(layout, source, settings, cx));
 }
 

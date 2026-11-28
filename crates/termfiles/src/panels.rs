@@ -32,6 +32,8 @@
 //!   [`floating`] the ones floating over the dock, [`prompts`] what it asks
 //!   through the palette, [`notice`] the message in its corner, and
 //!   [`messages`] its answers to `termfiles msg`;
+//! - [`bar`] the bar along the window's bottom, a button for each group
+//!   with an icon;
 //! - [`chrome`] the dock's look and the panels' title-bar controls, [`modal`]
 //!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
@@ -61,6 +63,7 @@
 //! [`Panel`]: gpui_kit::component::dock::Panel
 
 mod attach;
+mod bar;
 mod bsdtar;
 mod building;
 mod chrome;
@@ -94,4 +97,5 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use bar::is_icon;
 pub use workspace::Workspace;

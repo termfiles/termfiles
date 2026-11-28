@@ -114,6 +114,7 @@ struct RawNode {
     hidden: Option<bool>,
     #[serde(rename = "hide-empty")]
     hide_empty: Option<bool>,
+    icon: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -352,6 +353,18 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
         if raw.hidden.is_some() {
             return Err(format!("`{at}.hidden`: only a tab group can be hidden"));
         }
+        if raw.icon.is_some() {
+            return Err(format!(
+                "`{at}.icon`: only a tab group has a button in the bar"
+            ));
+        }
+    }
+    if let Some(icon) = &raw.icon
+        && !crate::panels::is_icon(icon)
+    {
+        return Err(format!(
+            "`{at}.icon`: {icon:?} is not one of Lucide's icons (lucide.dev/icons names them, as \"square-terminal\")"
+        ));
     }
     let name = tab_name(raw.name, &format!("{at}.name"))?;
     // A group's name appears in key binding conditions (`side.empty`), where
@@ -410,9 +423,9 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 .enumerate()
                 .map(|(ix, raw)| tab(raw, &format!("{at}.tabs[{ix}]")))
                 .collect::<Result<_, _>>()?;
-            if hidden && name.is_none() {
+            if hidden && name.is_none() && raw.icon.is_none() {
                 return Err(format!(
-                    "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by"
+                    "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by, or an `icon`, for its button in the bar"
                 ));
             }
             if hide_empty && !keep {
@@ -431,6 +444,7 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 keep,
                 hidden,
                 hide_empty,
+                icon: raw.icon,
             }))
         }
         (None, None, None) => Err(format!(

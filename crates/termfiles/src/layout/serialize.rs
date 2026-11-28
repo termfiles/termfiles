@@ -83,6 +83,9 @@ fn group_fields(group: &Group) -> Vec<String> {
     if group.hide_empty {
         fields.push("hide-empty = true".to_string());
     }
+    if let Some(icon) = &group.icon {
+        fields.push(format!("icon = {}", string_value(icon)));
+    }
     fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
     fields
 }

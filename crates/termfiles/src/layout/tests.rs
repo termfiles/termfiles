@@ -148,6 +148,42 @@ fn only_a_kept_group_starts_empty_and_names_are_one_each() {
         "name = \"my-side\"\ntabs = [{ files = {} }]",
         "`root.name`: \"my-side\" has to be letters, digits and `_` only",
     );
+    refused(
+        "icon = \"no-such-icon\"\ntabs = [{ files = {} }]",
+        "`root.icon`: \"no-such-icon\" is not one of Lucide's icons",
+    );
+    refused(
+        "split = \"horizontal\"\nicon = \"bot\"\nchildren = [{ tabs = [{ files = {} }] }]",
+        "`root.icon`: only a tab group has a button in the bar",
+    );
+}
+
+/// A group's `icon` gives it a button in the bar, which can show it again,
+/// so a hidden group needs no name then; it is saved as it was read.
+#[test]
+fn a_group_with_an_icon_can_start_hidden_without_a_name() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = {} }] },
+          { icon = "square-terminal", hidden = true, tabs = [{ terminal = {} }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let Node::Tabs(group) = &children[1].1 else {
+        panic!("a group");
+    };
+    assert_eq!(group.icon.as_deref(), Some("square-terminal"));
+    assert!(group.hidden && group.name.is_none());
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert!(text.contains("icon = \"square-terminal\""), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 }
 
 /// A layout's `[[keymap]]` rows are read as the config file's are, and

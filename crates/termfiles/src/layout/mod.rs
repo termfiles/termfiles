@@ -125,13 +125,17 @@ pub struct Group {
     pub keep: bool,
     /// Not shown: it gives up its place to the groups beside it, its panes
     /// going on as they were, until a key shows it again
-    /// (`workspace::ToggleGroup`). Only a named group can be, for the key to
-    /// find it by.
+    /// (`workspace::ToggleGroup`), or its button in the bar. Only a group
+    /// with a name or an icon can be, for the key or the button to show it.
     pub hidden: bool,
     /// Hidden whenever it has no tabs, and shown again when one arrives:
     /// for a kept group, so a place for a pane takes no room while it is
     /// empty. Needs `keep` and a `name`, for a key to open a tab in it.
     pub hide_empty: bool,
+    /// The Lucide icon of its button in the window's bottom bar, by name
+    /// (`"square-terminal"`), which hides and shows it: a group without one
+    /// has no button. See `panels::bar`.
+    pub icon: Option<String>,
 }
 
 #[cfg(test)]
@@ -144,6 +148,7 @@ impl Group {
             keep: false,
             hidden: false,
             hide_empty: false,
+            icon: None,
         }
     }
 }

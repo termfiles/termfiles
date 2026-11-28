@@ -483,6 +483,7 @@ impl Render for Workspace {
         let name_taken = self.render_name_taken_dialog();
         let password = self.render_password_dialog();
         let notice = self.render_notice(cx);
+        let bar = self.render_bar(cx);
         div()
             .key_context(self.key_context(cx))
             .size_full()
@@ -582,21 +583,29 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
                 workspace.split(action.0, window, cx);
             }))
+            // The dock over the bar; what is drawn over the window (the
+            // palette, a modal) covers the bar too.
+            .relative()
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .relative()
-                    .size_full()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
                     .child(self.dock.clone())
                     .children(
                         self.wide_drop
                             .map(|(wide, _)| wide_drop_zone(wide.zone, cx)),
                     )
                     .children(floating)
-                    .children(palette)
-                    .children(compress)
-                    .children(name_taken)
-                    .children(password)
                     .children(notice),
             )
+            .children(bar)
+            .children(palette)
+            .children(compress)
+            .children(name_taken)
+            .children(password)
     }
 }
