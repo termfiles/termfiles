@@ -7,8 +7,7 @@ use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EntityId, EventEmitter, FocusHandle, KeyDownEvent, MouseButton,
-    MouseDownEvent, SharedString, Window, div, px, rgb,
+    App, Context, Entity, EntityId, EventEmitter, FocusHandle, SharedString, Window, div, px,
 };
 use gpui_kit::base::{Disableable as _, Selectable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,6 +15,8 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::settings::Settings;
+
+use super::super::modal;
 
 use super::{FORMATS, Level, Request, contents, offered_name};
 
@@ -219,18 +220,8 @@ impl Render for CompressDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &Settings::get(cx).theme;
         let format = &FORMATS[self.format];
-        let label = |text: &'static str| {
-            div()
-                .text_sm()
-                .text_color(rgb(theme.title_text))
-                .child(text)
-        };
-        let muted = |text: SharedString| {
-            div()
-                .text_xs()
-                .text_color(rgb(theme.files_text_muted))
-                .child(text)
-        };
+        let label = |text: &'static str| modal::label(text, theme);
+        let muted = |text: SharedString| modal::muted(text, theme);
         let row = || div().flex().flex_row().gap(px(6.0)).items_center();
 
         let formats = FORMATS
@@ -259,123 +250,105 @@ impl Render for CompressDialog {
             "Everything picked, as it is.".into()
         };
 
-        div()
-            .id("compress-dialog")
-            .w(px(520.0))
-            .p(px(16.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(theme.pane_border))
-            .bg(rgb(theme.pane_background))
-            .text_color(rgb(theme.foreground))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.cancel(cx);
-                }
-            }))
-            .child(div().text_base().child("Compress"))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(label("Name"))
-                    .child(
-                        row()
-                            .child(div().flex_1().child(Input::new(&self.name)))
-                            .child(muted(format.ending.into())),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(label("Format"))
-                    .child(formats)
-                    .child(muted(format.about.into())),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(label("Compression"))
-                    .child(levels),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        Checkbox::new("compress-smart")
-                            .label("Smart contents")
-                            .checked(self.smart)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.set_smart(*checked, cx)
-                            })),
-                    )
-                    .child(muted(smart_about)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(label("Password"))
-                    .child(Input::new(&self.password).disabled(!format.takes_password))
-                    .child(muted(if format.takes_password {
-                        "Encrypted with AES-256.".into()
-                    } else {
-                        "Only a zip can have a password.".into()
-                    })),
-            )
-            .child(
-                row()
-                    .child(
-                        Checkbox::new("compress-split")
-                            .label("Split into parts of")
-                            .checked(self.split)
-                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                                this.set_split(*checked, cx)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .w(px(80.0))
-                            .child(Input::new(&self.part_size).disabled(!self.split)),
-                    )
-                    .child(muted("MB".into())),
-            )
-            .children(self.problem.clone().map(|problem| {
-                div()
-                    .text_sm()
-                    .text_color(rgb(theme.files_error))
-                    .child(problem)
-            }))
-            .child(
-                row()
-                    .justify_end()
-                    .child(
-                        Button::new("compress-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    )
-                    .child(
-                        Button::new("compress-go")
-                            .primary()
-                            .label("Compress")
-                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    ),
-            )
-            // A click inside is the modal's, not the backdrop's.
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation()
-            })
+        modal::card(
+            "compress-dialog",
+            520.0,
+            "Compress",
+            |this, cx| this.cancel(cx),
+            cx,
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(label("Name"))
+                .child(
+                    row()
+                        .child(div().flex_1().child(Input::new(&self.name)))
+                        .child(muted(format.ending.into())),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(label("Format"))
+                .child(formats)
+                .child(muted(format.about.into())),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(label("Compression"))
+                .child(levels),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(
+                    Checkbox::new("compress-smart")
+                        .label("Smart contents")
+                        .checked(self.smart)
+                        .on_click(
+                            cx.listener(|this, checked: &bool, _, cx| this.set_smart(*checked, cx)),
+                        ),
+                )
+                .child(muted(smart_about)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(label("Password"))
+                .child(Input::new(&self.password).disabled(!format.takes_password))
+                .child(muted(if format.takes_password {
+                    "Encrypted with AES-256.".into()
+                } else {
+                    "Only a zip can have a password.".into()
+                })),
+        )
+        .child(
+            row()
+                .child(
+                    Checkbox::new("compress-split")
+                        .label("Split into parts of")
+                        .checked(self.split)
+                        .on_click(
+                            cx.listener(|this, checked: &bool, _, cx| this.set_split(*checked, cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .w(px(80.0))
+                        .child(Input::new(&self.part_size).disabled(!self.split)),
+                )
+                .child(muted("MB".into())),
+        )
+        .children(
+            self.problem
+                .clone()
+                .map(|problem| modal::problem(problem, theme)),
+        )
+        .child(
+            modal::buttons()
+                .child(
+                    Button::new("compress-cancel")
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                )
+                .child(
+                    Button::new("compress-go")
+                        .primary()
+                        .label("Compress")
+                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                ),
+        )
     }
 }

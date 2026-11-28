@@ -5,16 +5,15 @@
 //! a click outside cancels the whole operation.
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, Window, div, px, rgb,
-};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window, div, px};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::settings::Settings;
+
+use super::super::modal;
 
 /// A taken name, as the modal shows it.
 #[derive(Clone, Debug)]
@@ -165,13 +164,7 @@ impl NameTakenDialog {
 impl Render for NameTakenDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &Settings::get(cx).theme;
-        let muted = |text: SharedString| {
-            div()
-                .text_xs()
-                .text_color(rgb(theme.files_text_muted))
-                .child(text)
-        };
-        let row = || div().flex().flex_row().gap(px(6.0)).items_center();
+        let muted = |text: SharedString| modal::muted(text, theme);
         let clash = &self.clash;
         let title: SharedString = format!("{} is already in {}", clash.name, clash.folder).into();
         let replace_about: SharedString = if clash.can_replace {
@@ -180,90 +173,65 @@ impl Render for NameTakenDialog {
             "What is there cannot be replaced: it is what is being worked on, or it has no trash to go to.".into()
         };
 
-        div()
-            .id("name-taken-dialog")
-            .w(px(480.0))
-            .p(px(16.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(theme.pane_border))
-            .bg(rgb(theme.pane_background))
-            .text_color(rgb(theme.foreground))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.answer(Answer::Cancel, cx);
-                }
-            }))
-            .child(div().text_base().child(title))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(theme.title_text))
-                            .child("Give it the name"),
-                    )
-                    .child(Input::new(&self.name)),
-            )
-            .child(muted(replace_about))
-            .when(clash.more > 0, |dialog| {
-                let label = match clash.more {
-                    1 => "Do the same for the 1 more taken".to_string(),
-                    more => format!("Do the same for the {more} more taken"),
-                };
-                dialog.child(
-                    Checkbox::new("name-taken-rest")
-                        .label(label)
-                        .checked(self.for_rest)
-                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
-                            this.set_for_rest(*checked, cx)
-                        })),
-                )
-            })
-            .children(self.problem.clone().map(|problem| {
-                div()
-                    .text_sm()
-                    .text_color(rgb(theme.files_error))
-                    .child(problem)
-            }))
-            .child(
-                row()
-                    .justify_end()
-                    .child(
-                        Button::new("name-taken-cancel").label("Cancel").on_click(
-                            cx.listener(|this, _, _, cx| this.answer(Answer::Cancel, cx)),
-                        ),
-                    )
-                    .child(
-                        Button::new("name-taken-skip")
-                            .label("Skip")
-                            .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Skip, cx))),
-                    )
-                    .child(
-                        Button::new("name-taken-replace")
-                            .label("Replace")
-                            .disabled(!clash.can_replace)
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.answer(Answer::Replace, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("name-taken-rename")
-                            .primary()
-                            .label("Rename")
-                            .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
+        modal::card(
+            "name-taken-dialog",
+            480.0,
+            title,
+            |this, cx| this.answer(Answer::Cancel, cx),
+            cx,
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.0))
+                .child(modal::label("Give it the name", theme))
+                .child(Input::new(&self.name)),
+        )
+        .child(muted(replace_about))
+        .when(clash.more > 0, |dialog| {
+            let label = match clash.more {
+                1 => "Do the same for the 1 more taken".to_string(),
+                more => format!("Do the same for the {more} more taken"),
+            };
+            dialog.child(
+                Checkbox::new("name-taken-rest")
+                    .label(label)
+                    .checked(self.for_rest)
+                    .on_click(
+                        cx.listener(|this, checked: &bool, _, cx| this.set_for_rest(*checked, cx)),
                     ),
             )
-            // A click inside is the modal's, not the backdrop's.
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation()
-            })
+        })
+        .children(
+            self.problem
+                .clone()
+                .map(|problem| modal::problem(problem, theme)),
+        )
+        .child(
+            modal::buttons()
+                .child(
+                    Button::new("name-taken-cancel")
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Cancel, cx))),
+                )
+                .child(
+                    Button::new("name-taken-skip")
+                        .label("Skip")
+                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Skip, cx))),
+                )
+                .child(
+                    Button::new("name-taken-replace")
+                        .label("Replace")
+                        .disabled(!clash.can_replace)
+                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Replace, cx))),
+                )
+                .child(
+                    Button::new("name-taken-rename")
+                        .primary()
+                        .label("Rename")
+                        .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
+                ),
+        )
     }
 }

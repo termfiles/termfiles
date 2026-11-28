@@ -3,14 +3,13 @@
 //! gives it; Escape, Cancel or a click outside gives up.
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent,
-    SharedString, Window, div, px, rgb,
-};
+use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::settings::Settings;
+
+use super::super::modal;
 
 /// What the modal ends with: the password typed, or `None` to give up.
 pub(in crate::panels) struct Answered(pub(in crate::panels) Option<String>);
@@ -107,55 +106,30 @@ impl Render for PasswordDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &Settings::get(cx).theme;
         let title: SharedString = format!("{} has a password", self.name).into();
-        div()
-            .id("password-dialog")
-            .w(px(420.0))
-            .p(px(16.0))
-            .flex()
-            .flex_col()
-            .gap(px(12.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(theme.pane_border))
-            .bg(rgb(theme.pane_background))
-            .text_color(rgb(theme.foreground))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                if event.keystroke.key == "escape" {
-                    cx.stop_propagation();
-                    this.cancel(cx);
-                }
-            }))
-            .child(div().text_base().child(title))
-            .child(Input::new(&self.password))
-            .when(self.wrong, |dialog| {
-                dialog.child(
-                    div()
-                        .text_sm()
-                        .text_color(rgb(theme.files_error))
-                        .child("That password is wrong: try again."),
+        modal::card(
+            "password-dialog",
+            420.0,
+            title,
+            |this, cx| this.cancel(cx),
+            cx,
+        )
+        .child(Input::new(&self.password))
+        .when(self.wrong, |dialog| {
+            dialog.child(modal::problem("That password is wrong: try again.", theme))
+        })
+        .child(
+            modal::buttons()
+                .child(
+                    Button::new("password-cancel")
+                        .label("Cancel")
+                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
                 )
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(6.0))
-                    .justify_end()
-                    .child(
-                        Button::new("password-cancel")
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                    )
-                    .child(
-                        Button::new("password-extract")
-                            .primary()
-                            .label("Extract")
-                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
-                    ),
-            )
-            // A click inside is the modal's, not the backdrop's.
-            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                cx.stop_propagation()
-            })
+                .child(
+                    Button::new("password-extract")
+                        .primary()
+                        .label("Extract")
+                        .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                ),
+        )
     }
 }
