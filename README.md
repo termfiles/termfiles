@@ -1145,6 +1145,9 @@ the limit may be gone, and the workaround with it.
   silent `cat` instead. Real shells are covered without gpui's scheduler:
   `termfiles-terminal`'s own tests, and the shell scripts' tests in
   `crates/termfiles/src/shells.rs`, which drive the terminal pane directly.
+  A workspace test that needs a real shell keeps its terminals' read loops
+  from starting (`READ_BY_HAND`, in `panels/terminal/moves.rs`) and reads
+  their output itself, which wakes nothing.
 - **A key binding condition's names take only letters, digits, `_` and `-`**, and a
   value can only be compared for being equal or not. termfiles writes a
   group's state as `side.empty` and turns the `.` into `-` before gpui

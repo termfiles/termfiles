@@ -4,6 +4,17 @@
 
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test with a real shell, before its terminals are made: their
+    /// read loops are not started, as the pty's reader thread waking one is
+    /// what gpui's test scheduler counts as nondeterminism. The test reads
+    /// them itself ([`TerminalPanel::read_by_hand`]). Each gpui test runs on
+    /// a thread of its own.
+    pub(in crate::panels) static READ_BY_HAND: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
 /// How often a waiting directory change checks whether the shell is back at
 /// its prompt.
 const PROMPT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
@@ -42,6 +53,34 @@ impl TerminalPanel {
             return;
         }
         cx.emit(TerminalMoved(cwd));
+    }
+
+    /// For a test with a real shell, whose read loop is not started (see
+    /// [`READ_BY_HAND`]): take in what the shell has written so far, as the
+    /// loop would, noticing a move. Whether anything came.
+    #[cfg(test)]
+    pub(in crate::panels) fn read_by_hand(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(output) = self.pane.read(cx).output() else {
+            return false;
+        };
+        let mut any = false;
+        while let Ok(chunk) = output.try_recv() {
+            self.pane.update(cx, |terminal, _| terminal.feed(&chunk));
+            any = true;
+        }
+        if any {
+            self.pane.update(cx, |terminal, _| {
+                terminal.pump();
+            });
+            self.notice_move(cx);
+        }
+        any
+    }
+
+    /// Where the terminal last saw its shell, as [`Self::notice_move`] did.
+    #[cfg(test)]
+    pub(in crate::panels) fn noticed_cwd(&self) -> Option<&Path> {
+        self.last_cwd.as_deref()
     }
 
     /// Ask the shell to change to `dir`, unless it is there already or does

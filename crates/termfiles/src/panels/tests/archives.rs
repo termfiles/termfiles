@@ -367,6 +367,8 @@ fn up_from_the_top_in_a_terminal(
             ..Default::default()
         })
     });
+    // Read by hand, not by the terminal's loop: see `READ_BY_HAND`.
+    super::super::terminal::READ_BY_HAND.set(true);
     let (setup, cx) = set_up_with(cx, test, None, ", { terminal = { shell = \"@sh@\" } }");
     cx.executor().allow_parking();
     let files = the_pane(&setup, cx);
@@ -380,25 +382,24 @@ fn up_from_the_top_in_a_terminal(
             })
         })
     };
-    let cwd = |cx: &mut VisualTestContext| cx.update(|_, cx| terminal.read(cx).pane.read(cx).cwd());
-    let take = |cx: &mut VisualTestContext| {
-        cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.take_cd()))
+    // Where the terminal has seen its shell go: a move is noticed on the
+    // output that follows it (its prompt), read here.
+    let noticed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            terminal.update(cx, |terminal, cx| {
+                terminal.read_by_hand(cx);
+                terminal.noticed_cwd().map(Path::to_path_buf)
+            })
+        })
     };
     typed(&format!("cd '{}'\n", at.display()), cx);
-    wait_until("in the mount", cx, |cx| cwd(cx).as_ref() == Some(&at));
+    wait_until("in the mount", cx, |cx| noticed(cx).as_ref() == Some(&at));
     typed("cd ..\n", cx);
     let mounts = at.parent().unwrap().to_path_buf();
-    let mut asked = None;
-    // Where the mounts are, and its prompt after (the move is noticed on
-    // output) given time to come.
-    let mut after = 0;
-    wait_until("up", cx, |cx| {
-        asked = asked.take().or_else(|| take(cx));
-        if cwd(cx).as_ref() == Some(&mounts) {
-            after += 1;
-        }
-        asked.is_some() || after > 10
-    });
+    // The ask, if any, is made as the move is noticed.
+    wait_until("up", cx, |cx| noticed(cx).as_ref() == Some(&mounts));
+    let asked = cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.take_cd()));
+    super::super::terminal::READ_BY_HAND.set(false);
     (setup.dir.to_path_buf(), asked)
 }
 

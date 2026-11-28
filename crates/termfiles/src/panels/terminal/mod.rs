@@ -44,6 +44,8 @@ use super::workspace::Workspace;
 
 mod mouse;
 mod moves;
+#[cfg(test)]
+pub(in crate::panels) use moves::READ_BY_HAND;
 mod text;
 
 use mouse::{MouseGrab, drag_listener};
@@ -272,6 +274,10 @@ impl TerminalPanel {
     /// sender lives inside the `Pty`, so the channel stays connected after the
     /// child exits.
     pub fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(test)]
+        if moves::READ_BY_HAND.get() {
+            return;
+        }
         let Some(output) = self.pane.read(cx).output() else {
             return;
         };
