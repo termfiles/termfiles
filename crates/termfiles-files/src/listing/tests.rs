@@ -1,0 +1,406 @@
+//! The listing's state: the cursor and the selection through reloads,
+//! clicks and keys, the filter and the order.
+
+use gpui::Modifiers;
+
+use super::*;
+use crate::view_options::{Sort, SortKey};
+
+fn entry(name: &str) -> Entry {
+    Entry {
+        name: name.to_string(),
+        path: PathBuf::from("/tmp").join(name),
+        kind: crate::fs::Kind::File,
+        len: 0,
+        ok: true,
+        modified: None,
+    }
+}
+
+fn pane(names: &[&str]) -> FilesPane {
+    let mut pane = FilesPane::new(PathBuf::from("/tmp"));
+    pane.set_listing(
+        Path::new("/tmp"),
+        Ok(names.iter().map(|name| entry(name)).collect()),
+    );
+    pane
+}
+
+fn cursor(pane: &FilesPane) -> Option<&str> {
+    pane.cursor_entry().map(|e| e.name.as_str())
+}
+
+fn selected(pane: &FilesPane) -> Vec<&str> {
+    pane.selected_entries()
+        .into_iter()
+        .map(|e| e.name.as_str())
+        .collect()
+}
+
+const CTRL: Modifiers = Modifiers {
+    control: true,
+    alt: false,
+    shift: false,
+    platform: false,
+    function: false,
+};
+const SHIFT: Modifiers = Modifiers {
+    control: false,
+    alt: false,
+    shift: true,
+    platform: false,
+    function: false,
+};
+
+fn click(pane: &mut FilesPane, ix: usize, modifiers: Modifiers) {
+    pane.press(ix, modifiers);
+    pane.release(ix, modifiers);
+}
+
+#[test]
+fn listing_puts_the_cursor_on_the_first_entry_and_selects_it() {
+    let pane = pane(&["a", "b"]);
+    assert_eq!(cursor(&pane), Some("a"));
+    assert_eq!(selected(&pane), ["a"]);
+}
+
+#[test]
+fn the_cursor_and_the_selection_keep_their_names_across_a_reload() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.move_cursor(2);
+    click(&mut pane, 0, CTRL);
+    assert_eq!(cursor(&pane), Some("a"));
+    assert_eq!(selected(&pane), ["a", "c"]);
+
+    // A different directory order must not move the highlight off the entry
+    // the user was looking at.
+    pane.set_listing(
+        Path::new("/tmp"),
+        Ok(vec![entry("c"), entry("b"), entry("a")]),
+    );
+    assert_eq!(cursor(&pane), Some("a"));
+    assert_eq!(selected(&pane), ["c", "a"]);
+
+    // A name that went leaves the selection; the cursor stays on its
+    // row, now another name's.
+    pane.set_listing(Path::new("/tmp"), Ok(vec![entry("b"), entry("c")]));
+    assert_eq!(cursor(&pane), Some("c"));
+    assert_eq!(selected(&pane), ["c"]);
+
+    // With nothing selected left, the cursor's row is.
+    pane.set_listing(Path::new("/tmp"), Ok(vec![entry("x"), entry("y")]));
+    assert_eq!(cursor(&pane), Some("y"));
+    assert_eq!(selected(&pane), ["y"]);
+}
+
+#[test]
+fn the_cursor_wraps_at_both_ends() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.move_cursor(-1);
+    assert_eq!(pane.cursor, Some(2));
+    pane.move_cursor(1);
+    assert_eq!(pane.cursor, Some(0));
+}
+
+#[test]
+fn moving_the_cursor_selects_its_row_alone() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.select_all();
+    pane.move_cursor(1);
+    assert_eq!(selected(&pane), ["b"]);
+}
+
+#[test]
+fn shift_with_the_arrows_selects_a_range_and_stops_at_the_ends() {
+    let mut pane = pane(&["a", "b", "c", "d"]);
+    pane.move_cursor(1);
+    pane.extend_cursor(1);
+    pane.extend_cursor(1);
+    assert_eq!(selected(&pane), ["b", "c", "d"]);
+    pane.extend_cursor(1);
+    assert_eq!(cursor(&pane), Some("d"), "no wrap");
+    pane.extend_cursor(-3);
+    assert_eq!(selected(&pane), ["a", "b"], "back past the anchor");
+}
+
+#[test]
+fn a_click_picks_a_row_alone() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.select_all();
+    click(&mut pane, 2, Modifiers::none());
+    assert_eq!(cursor(&pane), Some("c"));
+    assert_eq!(selected(&pane), ["c"]);
+}
+
+#[test]
+fn ctrl_click_adds_a_row_and_takes_it_out_again() {
+    let mut pane = pane(&["a", "b", "c"]);
+    click(&mut pane, 2, CTRL);
+    assert_eq!(selected(&pane), ["a", "c"]);
+    click(&mut pane, 0, CTRL);
+    assert_eq!(selected(&pane), ["c"]);
+    assert_eq!(cursor(&pane), Some("a"), "the cursor stays where clicked");
+}
+
+#[test]
+fn shift_click_selects_from_the_last_row_picked() {
+    let mut pane = pane(&["a", "b", "c", "d", "e"]);
+    click(&mut pane, 1, Modifiers::none());
+    click(&mut pane, 3, SHIFT);
+    assert_eq!(selected(&pane), ["b", "c", "d"]);
+    click(&mut pane, 0, SHIFT);
+    assert_eq!(selected(&pane), ["a", "b"], "the anchor stays");
+    click(&mut pane, 4, CTRL);
+    click(&mut pane, 2, SHIFT);
+    assert_eq!(selected(&pane), ["c", "d", "e"], "ctrl-click moves it");
+}
+
+#[test]
+fn pressing_a_selected_row_keeps_the_selection_for_a_drag() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.select_all();
+    pane.press(1, Modifiers::none());
+    assert_eq!(selected(&pane), ["a", "b", "c"]);
+    let dragged: Vec<String> = pane.dragged_from(1).into_iter().map(|e| e.name).collect();
+    assert_eq!(dragged, ["a", "b", "c"]);
+    // No release: it became a drag. A row outside the selection drags
+    // alone.
+    click(&mut pane, 0, CTRL);
+    let dragged: Vec<String> = pane.dragged_from(0).into_iter().map(|e| e.name).collect();
+    assert_eq!(dragged, ["a"]);
+}
+
+#[test]
+fn the_right_button_moves_the_cursor_keeping_a_selection_it_lands_in() {
+    let mut pane = pane(&["a", "b", "c"]);
+    click(&mut pane, 1, SHIFT);
+    pane.point_at(0);
+    assert_eq!(cursor(&pane), Some("a"));
+    assert_eq!(selected(&pane), ["a", "b"]);
+    pane.point_at(2);
+    assert_eq!(selected(&pane), ["c"]);
+}
+
+#[test]
+fn a_jump_stops_at_the_ends_and_space_toggles_and_steps() {
+    let mut pane = pane(&["a", "b", "c", "d"]);
+    pane.jump_cursor(10);
+    assert_eq!(cursor(&pane), Some("d"), "no wrap");
+    pane.cursor_to_end(false);
+    assert_eq!(cursor(&pane), Some("a"));
+    pane.cursor_to_end(true);
+    assert_eq!(cursor(&pane), Some("d"));
+    pane.cursor_to_end(false);
+
+    // "a" is selected as the cursor's row: Space takes it out.
+    pane.toggle_and_step();
+    assert_eq!(selected(&pane), Vec::<&str>::new());
+    assert_eq!(cursor(&pane), Some("b"));
+    pane.toggle_and_step();
+    pane.toggle_and_step();
+    assert_eq!(selected(&pane), ["b", "c"]);
+    assert_eq!(cursor(&pane), Some("d"));
+    pane.toggle_and_step();
+    pane.toggle_and_step();
+    assert_eq!(
+        selected(&pane),
+        ["b", "c"],
+        "d in, then out again, on the last"
+    );
+    assert_eq!(cursor(&pane), Some("d"));
+    assert_eq!(pane.page_rows(), 10, "not drawn yet");
+}
+
+#[test]
+fn going_up_lands_on_the_directory_come_out_of() {
+    let mut pane = FilesPane::new(PathBuf::from("/a/b/c"));
+    pane.set_cwd(PathBuf::from("/a"));
+    pane.set_listing(
+        Path::new("/a"),
+        Ok(vec![entry("alpha"), entry("b"), entry("zeta")]),
+    );
+    assert_eq!(cursor(&pane), Some("b"));
+    assert_eq!(selected(&pane), ["b"]);
+
+    // Back down the way it came, the next step along it.
+    pane.set_cwd(PathBuf::from("/a/b"));
+    pane.set_listing(Path::new("/a/b"), Ok(vec![entry("a"), entry("c")]));
+    assert_eq!(cursor(&pane), Some("c"));
+    // Up twice and down again: still known.
+    pane.set_cwd(PathBuf::from("/"));
+    pane.set_listing(Path::new("/"), Ok(vec![entry("a"), entry("z")]));
+    assert_eq!(cursor(&pane), Some("a"));
+    pane.set_cwd(PathBuf::from("/a"));
+    pane.set_listing(Path::new("/a"), Ok(vec![entry("alpha"), entry("b")]));
+    assert_eq!(cursor(&pane), Some("b"));
+
+    // Off the trail (to a sibling), or past its end, starts at the top,
+    // and the trail is where the pane is now.
+    pane.set_cwd(PathBuf::from("/a/zeta"));
+    pane.set_listing(Path::new("/a/zeta"), Ok(vec![entry("one"), entry("two")]));
+    assert_eq!(cursor(&pane), Some("one"));
+    pane.set_cwd(PathBuf::from("/elsewhere"));
+    pane.set_listing(Path::new("/elsewhere"), Ok(vec![entry("x"), entry("zeta")]));
+    assert_eq!(cursor(&pane), Some("x"));
+}
+
+#[test]
+fn the_cursor_goes_to_a_name_wanted_once_a_listing_has_it() {
+    let mut pane = pane(&["a", "b"]);
+    pane.put_cursor_on("b");
+    assert_eq!(cursor(&pane), Some("b"));
+    pane.put_cursor_on("new");
+    assert_eq!(cursor(&pane), Some("b"), "not there yet");
+    pane.set_listing(
+        Path::new("/tmp"),
+        Ok(vec![entry("a"), entry("b"), entry("new")]),
+    );
+    assert_eq!(cursor(&pane), Some("new"));
+    assert_eq!(selected(&pane), ["new"]);
+    let targets: Vec<&str> = pane.targets().iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(targets, ["new"]);
+}
+
+#[test]
+fn an_empty_listing_has_no_cursor() {
+    let mut pane = FilesPane::new(PathBuf::from("/tmp"));
+    pane.move_cursor(1);
+    pane.extend_cursor(1);
+    assert_eq!(pane.cursor, None);
+    assert!(pane.cursor_entry().is_none());
+    assert!(pane.selected_entries().is_empty());
+}
+
+#[test]
+fn an_error_replaces_the_listing() {
+    let mut pane = pane(&["a"]);
+    pane.set_listing(Path::new("/tmp"), Err("permission denied".into()));
+    assert!(pane.entries().is_empty());
+    assert_eq!(pane.cursor, None);
+    assert!(pane.selected_entries().is_empty());
+    assert!(matches!(pane.listing, Listing::Error(message) if message == "permission denied"));
+}
+
+#[test]
+fn an_empty_directory_is_empty_not_an_error() {
+    let mut pane = pane(&["a"]);
+    pane.set_listing(Path::new("/tmp"), Ok(Vec::new()));
+    assert!(pane.entries().is_empty());
+    assert!(matches!(pane.listing, Listing::Entries(entries) if entries.is_empty()));
+    assert_eq!(pane.cursor, None);
+}
+
+/// A slow read of a directory the pane has already left must not land on
+/// top of the directory it moved to.
+#[test]
+fn a_listing_for_a_directory_already_left_is_dropped() {
+    let mut pane = pane(&["a"]);
+    pane.set_cwd(PathBuf::from("/new"));
+
+    assert!(!pane.set_listing(Path::new("/tmp"), Ok(vec![entry("stale")])));
+    assert!(pane.entries().is_empty());
+
+    assert!(pane.set_listing(Path::new("/new"), Ok(vec![entry("fresh")])));
+    assert_eq!(cursor(&pane), Some("fresh"));
+}
+
+fn shown(pane: &FilesPane) -> Vec<&str> {
+    pane.rows()
+        .iter()
+        .map(|row| pane.entries()[row.entry].name.as_str())
+        .collect()
+}
+
+#[test]
+fn a_filter_shows_the_matching_names_best_first_with_the_cursor_on_the_best() {
+    let mut pane = pane(&["Cargo.lock", "Cargo.toml", "crates", "README.md"]);
+    pane.move_cursor(3);
+    pane.set_filter("cr");
+    assert_eq!(shown(&pane), ["crates", "Cargo.lock", "Cargo.toml"]);
+    assert_eq!(cursor(&pane), Some("crates"));
+    assert_eq!(selected(&pane), ["crates"]);
+    assert_eq!(pane.rows()[0].marks, [0, 1]);
+
+    pane.set_filter("zzz");
+    assert!(shown(&pane).is_empty());
+    assert_eq!(pane.cursor, None);
+    assert!(pane.selected_entries().is_empty());
+}
+
+#[test]
+fn clearing_the_filter_shows_every_row_and_keeps_the_cursor() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.set_filter("c");
+    pane.set_filter("");
+    assert_eq!(shown(&pane), ["a", "b", "c"]);
+    assert_eq!(cursor(&pane), Some("c"));
+}
+
+#[test]
+fn keys_and_ranges_go_by_the_rows_shown() {
+    let mut pane = pane(&["ab", "b", "xab", "yab"]);
+    pane.set_filter("ab");
+    assert_eq!(shown(&pane), ["ab", "xab", "yab"]);
+    pane.move_cursor(1);
+    assert_eq!(cursor(&pane), Some("xab"));
+    pane.extend_cursor(1);
+    assert_eq!(selected(&pane), ["xab", "yab"]);
+    pane.select_all();
+    assert_eq!(selected(&pane), ["ab", "xab", "yab"], "not the hidden b");
+    pane.move_cursor(1);
+    assert_eq!(cursor(&pane), Some("ab"), "wraps among the rows shown");
+}
+
+#[test]
+fn a_reread_keeps_the_filter() {
+    let mut pane = pane(&["note", "other"]);
+    pane.set_filter("no");
+    pane.set_listing(
+        Path::new("/tmp"),
+        Ok(vec![entry("new-note"), entry("note"), entry("other")]),
+    );
+    assert_eq!(shown(&pane), ["note", "new-note"]);
+    assert_eq!(cursor(&pane), Some("note"));
+
+    pane.set_cwd(PathBuf::from("/elsewhere"));
+    assert_eq!(pane.filter(), "", "a move clears it");
+}
+
+#[test]
+fn hidden_names_come_and_go_and_the_cursor_keeps_its_name() {
+    let mut pane = pane(&[".config", "a", "b"]);
+    pane.move_cursor(2);
+    assert_eq!(cursor(&pane), Some("b"));
+    pane.set_view_options(ViewOptions::default());
+    assert_eq!(shown(&pane), ["a", "b"]);
+    assert_eq!(cursor(&pane), Some("b"));
+    pane.set_filter("c");
+    assert!(
+        shown(&pane).is_empty(),
+        "the filter does not find it either"
+    );
+    pane.set_filter("");
+    pane.set_view_options(ViewOptions {
+        show_hidden: true,
+        ..ViewOptions::default()
+    });
+    assert_eq!(shown(&pane), [".config", "a", "b"]);
+}
+
+/// A new order puts the rows in it, the cursor staying on its name.
+#[test]
+fn a_sort_reorders_the_rows_and_the_cursor_keeps_its_name() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.move_cursor(1);
+    let reversed = ViewOptions {
+        sort: Sort {
+            key: SortKey::Name,
+            reverse: true,
+        },
+        ..pane.view_options()
+    };
+    pane.set_view_options(reversed);
+    assert_eq!(shown(&pane), ["c", "b", "a"]);
+    assert_eq!(cursor(&pane), Some("b"));
+    assert_eq!(pane.view_options(), reversed);
+}
