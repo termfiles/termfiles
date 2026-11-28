@@ -2,70 +2,203 @@
 //! it, smartly. One that holds a single thing at its top (a folder, or a
 //! file) has it put straight beside the archive; one that holds several
 //! has them put in a new folder named after the archive (`photos.tar.gz`
-//! → `photos/`). Nothing is written over: a name taken becomes
-//! `photos (2)`, and so on.
+//! → `photos/`). A name taken there is dealt with as `[name-taken]` says
+//! (see [`super::name_taken`]).
 //!
 //! The archive is taken apart by libarchive's `bsdtar` into a hidden folder
-//! of its own beside it first, and what is in that folder decides where it
-//! goes, by a rename: a failure halfway leaves nothing but the archive.
-//! Off the UI thread, saying so while it works.
+//! of its own beside it first, and what is in that folder decides what
+//! name it wants; once that is settled, a rename puts it there. A failure
+//! halfway, or a cancel, leaves nothing but the archive. Off the UI
+//! thread, saying so while it works; several archives one after another.
 
+use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use gpui::{Context, EntityId};
+use gpui::{Context, EntityId, Window};
 
 use super::compress::BSDTAR;
+use super::name_taken::{Outcome, Wanted, make_room};
 use super::workspace::Workspace;
 
 impl Workspace {
-    /// Extract each archive of `paths` beside it, smartly, and put the
-    /// cursor of pane `panel` on what the last one gave.
-    pub(super) fn extract(&mut self, panel: EntityId, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
-        let archives: Vec<PathBuf> = paths
+    /// Extract each archive of `paths` beside it, smartly, putting the
+    /// cursor of pane `panel` on what each gave.
+    pub(super) fn extract(
+        &mut self,
+        panel: EntityId,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let archives: VecDeque<PathBuf> = paths
             .into_iter()
             .filter(|path| path.is_file() && crate::archives::holds_archive(path))
             .collect();
-        let Some(first) = archives.first() else {
+        if archives.is_empty() {
             let _ = self.show_notice(Err("there is no archive here to extract".into()), cx);
             return;
+        }
+        self.extract_next(panel, archives, window, cx);
+    }
+
+    /// Extract the first of `archives`, then the rest.
+    fn extract_next(
+        &mut self,
+        panel: EntityId,
+        mut archives: VecDeque<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(archive) = archives.pop_front() else {
+            return;
         };
-        let saying = match archives.as_slice() {
-            [one] => format!(
-                "Extracting {}…",
-                one.file_name().unwrap_or_default().to_string_lossy()
-            ),
-            many => format!("Extracting {} archives…", many.len()),
+        let saying = format!(
+            "Extracting {}…",
+            archive.file_name().unwrap_or_default().to_string_lossy()
+        );
+        self.show_waiting(saying.clone(), cx);
+        let taken_apart = {
+            let archive = archive.clone();
+            cx.background_executor()
+                .spawn(async move { unpack(&archive) })
         };
-        let changed = first.parent().map(Path::to_path_buf).into_iter().collect();
-        self.run_file_op_saying(Some(saying), changed, Some(panel), cx, move || {
-            let mut made = None;
-            for archive in &archives {
-                made = Some(extract_here(archive)?);
-            }
-            Ok(made)
-        });
+        cx.spawn_in(window, async move |this, cx| {
+            let unpacked = taken_apart.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                workspace.end_waiting(&saying, cx);
+                match unpacked {
+                    Err(err) => {
+                        let _ = workspace.show_notice(Err(err), cx);
+                    }
+                    Ok(unpacked) => workspace.put_unpacked(panel, unpacked, archives, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Put what `unpacked` holds where it wants to go, or under the name
+    /// settled for it; then go on with `rest`.
+    fn put_unpacked(
+        &mut self,
+        panel: EntityId,
+        unpacked: Unpacked,
+        rest: VecDeque<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = Wanted {
+            sources: vec![unpacked.archive.clone()],
+            ..Wanted::new(unpacked.wants.clone(), unpacked.is_dir)
+        };
+        let then = move |workspace: &mut Self,
+                         outcome: Outcome,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
+            let settled = outcome.map(|settled| settled.into_iter().next().flatten());
+            let Some(Some(settled)) = settled else {
+                // Left out, cancelled or refused: nothing stays. A cancel
+                // or a refusal is of the rest too.
+                let work = unpacked.work.clone();
+                cx.background_executor()
+                    .spawn(async move {
+                        let _ = std::fs::remove_dir_all(work);
+                    })
+                    .detach();
+                if settled.is_some() {
+                    workspace.extract_next(panel, rest, window, cx);
+                }
+                return;
+            };
+            let changed = unpacked
+                .wants
+                .parent()
+                .map(Path::to_path_buf)
+                .into_iter()
+                .collect();
+            workspace.run_file_op(changed, Some(panel), cx, move || {
+                let placed = make_room([&settled]).and_then(|()| unpacked.place(&settled.to));
+                if placed.is_err() {
+                    let _ = std::fs::remove_dir_all(&unpacked.work);
+                }
+                placed.map(Some)
+            });
+            workspace.extract_next(panel, rest, window, cx);
+        };
+        self.settle_names(vec![wanted], "extracted", window, cx, Box::new(then));
     }
 }
 
 /// What bsdtar is given for a passphrase: see [`take_apart`].
 const NO_PASSPHRASE: &str = "termfiles-has-no-passphrase";
 
-/// Take `archive` apart beside it, smartly (see the module); what it made.
-/// Blocks.
-fn extract_here(archive: &Path) -> Result<PathBuf, String> {
+/// An archive taken apart into its hidden folder, waiting to be put in
+/// place.
+struct Unpacked {
+    archive: PathBuf,
+    /// The hidden folder it was taken apart into.
+    work: PathBuf,
+    /// The one thing at its top, if that is all: it goes as it is.
+    single: Option<OsString>,
+    /// Where it wants to go: that one thing's name, or the archive's.
+    wants: PathBuf,
+    is_dir: bool,
+}
+
+impl Unpacked {
+    /// Put it at `to`. Blocks.
+    fn place(&self, to: &Path) -> Result<PathBuf, String> {
+        let from = match &self.single {
+            Some(one) => self.work.join(one),
+            None => self.work.clone(),
+        };
+        std::fs::rename(&from, to)
+            .map_err(|err| format!("{} → {}: {err}", from.display(), to.display()))?;
+        if self.single.is_some() {
+            let _ = std::fs::remove_dir(&self.work);
+        }
+        Ok(to.to_path_buf())
+    }
+}
+
+/// Take `archive` apart into a hidden folder beside it, and see where it
+/// wants to go (see the module). Blocks. A failure leaves nothing.
+fn unpack(archive: &Path) -> Result<Unpacked, String> {
     let dir = archive
         .parent()
         .ok_or_else(|| format!("{} is in no folder", archive.display()))?;
     let name = archive.file_name().unwrap_or_default().to_string_lossy();
     let work = free_name(dir, &format!(".{name}.extracting"));
     std::fs::create_dir(&work).map_err(|err| format!("{}: {err}", work.display()))?;
-    let done = take_apart(archive, &work).and_then(|()| place(archive, dir, &work));
-    if done.is_err() {
+    let unpacked = take_apart(archive, &work).and_then(|()| {
+        let top: Vec<OsString> = std::fs::read_dir(&work)
+            .map_err(|err| format!("{}: {err}", work.display()))?
+            .flatten()
+            .map(|entry| entry.file_name())
+            .collect();
+        Ok(match <[OsString; 1]>::try_from(top) {
+            Ok([one]) => Unpacked {
+                archive: archive.to_path_buf(),
+                is_dir: work.join(&one).is_dir(),
+                wants: dir.join(&one),
+                single: Some(one),
+                work: work.clone(),
+            },
+            Err(_) => Unpacked {
+                archive: archive.to_path_buf(),
+                wants: dir.join(crate::archives::archive_stem(archive)),
+                is_dir: true,
+                single: None,
+                work: work.clone(),
+            },
+        })
+    });
+    if unpacked.is_err() {
         let _ = std::fs::remove_dir_all(&work);
     }
-    done
+    unpacked
 }
 
 /// Extract `archive` into the empty folder `into`. bsdtar keeps what it
@@ -114,35 +247,8 @@ fn take_apart(archive: &Path, into: &Path) -> Result<(), String> {
     }
 }
 
-/// Put what `work` holds, taken out of `archive`, in `dir`: its one thing
-/// at its top as it is, or else `work` itself, named after the archive.
-/// What it made.
-fn place(archive: &Path, dir: &Path, work: &Path) -> Result<PathBuf, String> {
-    let moved = |from: &Path, to: &Path| {
-        std::fs::rename(from, to)
-            .map_err(|err| format!("{} → {}: {err}", from.display(), to.display()))
-    };
-    let top: Vec<OsString> = std::fs::read_dir(work)
-        .map_err(|err| format!("{}: {err}", work.display()))?
-        .flatten()
-        .map(|entry| entry.file_name())
-        .collect();
-    if let [one] = top.as_slice() {
-        // Kept as it is, unless its name is taken (by the archive itself,
-        // say): then in its own folder, as several would be.
-        let to = dir.join(one);
-        if to.symlink_metadata().is_err() {
-            moved(&work.join(one), &to)?;
-            let _ = std::fs::remove_dir(work);
-            return Ok(to);
-        }
-    }
-    let to = free_name(dir, &crate::archives::archive_stem(archive));
-    moved(work, &to)?;
-    Ok(to)
-}
-
-/// `name` in `dir`, or if that is taken, `name (2)`, `name (3)`, and so on.
+/// The hidden work folder's `name` in `dir`, or if that is taken (another
+/// extraction of the same under way), `name (2)`, and so on.
 fn free_name(dir: &Path, name: &str) -> PathBuf {
     let taken = |path: &Path| path.symlink_metadata().is_ok();
     let first = dir.join(name);

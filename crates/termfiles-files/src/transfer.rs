@@ -25,36 +25,53 @@ pub enum Transfer {
 /// error halfway (a full disk, a file that cannot be read) stops there,
 /// with what was done before it kept.
 pub fn transfer(paths: &[PathBuf], into: &Path, how: Transfer) -> Result<(), String> {
-    let mut work = Vec::new();
+    transfer_each(&destinations(paths, into, how)?, how)
+}
+
+/// Where each of `paths` lands, moved or copied into `into` with its name:
+/// a pair of where it is and where it goes. One dropped back on itself, or
+/// moved to where it is already, is left out, as there is nothing to do.
+pub fn destinations(
+    paths: &[PathBuf],
+    into: &Path,
+    how: Transfer,
+) -> Result<Vec<(PathBuf, PathBuf)>, String> {
+    let mut pairs = Vec::new();
     for path in paths {
         let Some(name) = path.file_name() else {
             return Err(format!("{} has no name to keep", path.display()));
         };
-        // A pane dropped back on itself, or a file moved to where it is.
         if path == into || (how == Transfer::Move && path.parent() == Some(into)) {
             continue;
         }
-        if into.starts_with(path) {
-            return Err(format!("{} cannot go inside itself", path.display()));
+        pairs.push((path.clone(), into.join(name)));
+    }
+    Ok(pairs)
+}
+
+/// Move or copy each pair's first to its second, as [`transfer`] does,
+/// whatever the names: checked first, nothing written over.
+pub fn transfer_each(pairs: &[(PathBuf, PathBuf)], how: Transfer) -> Result<(), String> {
+    for (from, to) in pairs {
+        if to != from && to.starts_with(from) {
+            return Err(format!("{} cannot go inside itself", from.display()));
         }
-        let to = into.join(name);
         if to.symlink_metadata().is_ok() {
             return Err(format!(
                 "{} already has {}; nothing was {}",
-                into.display(),
-                name.to_string_lossy(),
+                to.parent().unwrap_or(Path::new("/")).display(),
+                to.file_name().unwrap_or_default().to_string_lossy(),
                 match how {
                     Transfer::Move => "moved",
                     Transfer::Copy => "copied",
                 }
             ));
         }
-        work.push((path, to));
     }
-    for (from, to) in work {
+    for (from, to) in pairs {
         let done = match how {
-            Transfer::Move => move_path(from, &to),
-            Transfer::Copy => copy_path(from, &to),
+            Transfer::Move => move_path(from, to),
+            Transfer::Copy => copy_path(from, to),
         };
         done.map_err(|err| format!("{} → {}: {err}", from.display(), to.display()))?;
     }

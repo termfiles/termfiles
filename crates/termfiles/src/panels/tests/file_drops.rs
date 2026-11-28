@@ -375,10 +375,12 @@ fn copy_and_cut_paste_into_another_pane(cx: &mut TestAppContext) {
     assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
     assert!(dir.path("a/note").exists(), "a copy leaves the original");
 
-    // Pasting the same again is refused: the name is taken.
+    // Pasting the same again finds the name taken, and asks.
     cx.simulate_keystrokes("ctrl-v");
     cx.run_until_parked();
-    assert!(notice(&workspace, cx).unwrap().contains("already has note"));
+    let asked = super::name_taken::asking(&workspace, cx).expect("asked");
+    super::name_taken::answer(&asked, crate::panels::name_taken::Answer::Cancel, cx);
+    assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
 
     fs::remove_file(dir.path("b/note")).unwrap();
     focus_pane(&workspace, &dir.path("a"), cx);
@@ -453,7 +455,8 @@ fn delete_for_good_asks_first(cx: &mut TestAppContext) {
 fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
     let dir = Scratch::new("taken");
     fs::write(dir.path("b/note"), "old").unwrap();
-    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let (workspace, cx) =
+        super::name_taken::with_taken(cx, &dir, crate::settings::WhenTaken::Refuse, None);
 
     drag(
         format!("file-row {}", dir.path("a/note").display()),

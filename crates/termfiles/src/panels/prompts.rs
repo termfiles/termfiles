@@ -154,7 +154,7 @@ impl Workspace {
             Some(Chosen::Picked(ix)) => match pick {
                 Some(Pick::Panels(pick)) => self.picked(pick, ix),
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
-                Some(Pick::Confirm(what)) => self.confirmed(what, ix, cx),
+                Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
                 Some(Pick::Name(_)) => {}
                 None => {}
             },
@@ -168,7 +168,7 @@ impl Workspace {
             // changed archive still hears.
             None => {
                 if let Some(Pick::Confirm(what)) = pick {
-                    self.confirmed(what, usize::MAX, cx);
+                    self.confirmed(what, usize::MAX, window, cx);
                 }
             }
         }

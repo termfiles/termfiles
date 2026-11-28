@@ -94,6 +94,21 @@ impl Settings {
             confirm.finish();
         }
 
+        if let Some(section) = file.section("name-taken") {
+            let mut taken = Reader::new(Some("name-taken"), Some(section), &mut *file.problems);
+            let defaults = NameTakenSettings::default();
+            let new_name = taken.value::<String>("new-name").and_then(|text| {
+                crate::new_names::NamePattern::parse(&text)
+                    .map_err(|err| taken.problems.push(format!("`name-taken.new-name`: {err}")))
+                    .ok()
+            });
+            settings.name_taken = NameTakenSettings {
+                then: taken.value("do").unwrap_or(defaults.then),
+                new_name: new_name.unwrap_or(defaults.new_name),
+            };
+            taken.finish();
+        }
+
         if let Some(section) = file.section("theme") {
             let mut theme = Reader::new(Some("theme"), Some(section), &mut *file.problems);
             let t = &mut settings.theme;

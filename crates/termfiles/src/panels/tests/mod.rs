@@ -66,6 +66,8 @@ mod confirming;
 
 mod compressing;
 
+mod name_taken;
+
 mod archives;
 
 mod watching;

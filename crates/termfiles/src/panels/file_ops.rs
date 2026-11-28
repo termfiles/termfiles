@@ -16,6 +16,9 @@
 //! drop), a rename once its name is typed, the trash, deleting for good.
 //! Making a file asks its name, and nothing more.
 //!
+//! A name taken where a change would land is dealt with as `[name-taken]`
+//! says ([`super::name_taken`]), after `[confirm]`'s question.
+//!
 //! The clipboard is the window's, so a pane pastes what another copied.
 //! Copying also puts the paths, a line each, on the system clipboard as
 //! text, for a terminal or another application; and paths another
@@ -25,13 +28,16 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
-use termfiles_files::{FileDrop, Transfer, create, delete_for_good, rename, transfer, trash};
+use termfiles_files::{
+    FileDrop, Transfer, create, delete_for_good, destinations, rename, transfer_each, trash,
+};
 
 use crate::archives::Mount;
 use crate::palette::Palette;
 use crate::settings::Settings;
 
 use super::files::FilesPanel;
+use super::name_taken::{Outcome, Settled, Wanted, make_room};
 use super::panel::{Panel, home_relative};
 use super::prompts::Pick;
 use super::workspace::Workspace;
@@ -172,7 +178,7 @@ impl Workspace {
             .iter()
             .all(|path| *path == into || (how == Transfer::Move && path.parent() == Some(&into)));
         if !ask || nothing {
-            return self.run_transfer(paths, into, how, cx);
+            return self.run_transfer(paths, into, how, window, cx);
         }
         let (prompt, verb) = match how {
             Transfer::Copy => ("Copy here?", "Copy"),
@@ -187,30 +193,71 @@ impl Workspace {
         self.ask_confirm(prompt, row, what, window, cx);
     }
 
-    /// Move or copy `paths` into `into`. The directories it changes are
-    /// `into`, and for a move those the files came from.
+    /// Move or copy `paths` into `into`, the names taken there dealt with
+    /// as `[name-taken]` says. The directories it changes are `into`, and
+    /// for a move those the files came from.
     fn run_transfer(
         &mut self,
         paths: Vec<PathBuf>,
         into: PathBuf,
         how: Transfer,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut changed = vec![into.clone()];
-        if how == Transfer::Move {
-            changed.extend(parents(&paths));
-            // A cut pastes once: what it moved is no longer where it was.
-            if self
-                .clipboard
-                .as_ref()
-                .is_some_and(|clip| clip.cut && clip.paths == paths)
-            {
-                self.clipboard = None;
+        let pairs = match destinations(&paths, &into, how) {
+            Ok(pairs) if pairs.is_empty() => return,
+            Ok(pairs) => pairs,
+            Err(err) => {
+                let _ = self.show_notice(Err(err), cx);
+                return;
             }
-        }
-        self.run_file_op(changed, None, cx, move || {
-            transfer(&paths, &into, how).map(|()| None)
-        });
+        };
+        let wanted = pairs
+            .iter()
+            .map(|(from, to)| Wanted {
+                sources: vec![from.clone()],
+                ..Wanted::new(to.clone(), from.is_dir())
+            })
+            .collect();
+        let verb = match how {
+            Transfer::Move => "moved",
+            Transfer::Copy => "copied",
+        };
+        let then = move |workspace: &mut Self,
+                         outcome: Outcome,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            let Some(settled) = outcome else { return };
+            let work: Vec<(PathBuf, Settled)> = pairs
+                .into_iter()
+                .zip(settled)
+                .filter_map(|((from, _), settled)| Some((from, settled?)))
+                .collect();
+            if work.is_empty() {
+                return;
+            }
+            let mut changed = vec![into];
+            if how == Transfer::Move {
+                changed.extend(parents(&paths));
+                // A cut pastes once: what it moved is no longer where it was.
+                if workspace
+                    .clipboard
+                    .as_ref()
+                    .is_some_and(|clip| clip.cut && clip.paths == paths)
+                {
+                    workspace.clipboard = None;
+                }
+            }
+            workspace.run_file_op(changed, None, cx, move || {
+                make_room(work.iter().map(|(_, settled)| settled))?;
+                let pairs: Vec<(PathBuf, PathBuf)> = work
+                    .into_iter()
+                    .map(|(from, settled)| (from, settled.to))
+                    .collect();
+                transfer_each(&pairs, how).map(|()| None)
+            });
+        };
+        self.settle_names(wanted, verb, window, cx, Box::new(then));
     }
 
     /// Move `paths` to the trash, asking first if `[confirm]` says to.
@@ -369,27 +416,105 @@ impl Workspace {
                     let what = ConfirmFor::Rename { panel, path, name };
                     return self.ask_confirm("Rename?", row, what, window, cx);
                 }
-                self.run_rename(panel, path, name, cx);
+                self.run_rename(panel, path, name, window, cx);
             }
-            NameFor::Create { panel, dir } => {
-                let changed = vec![dir.clone()];
-                self.run_file_op(changed, Some(panel), cx, move || {
-                    create(&dir, &name).map(Some)
-                });
-            }
+            NameFor::Create { panel, dir } => self.run_create(panel, dir, name, window, cx),
         }
     }
 
-    fn run_rename(&mut self, panel: EntityId, path: PathBuf, name: String, cx: &mut Context<Self>) {
+    /// Rename `path` to `name`, or the name `[name-taken]` gives for a
+    /// taken one.
+    fn run_rename(
+        &mut self,
+        panel: EntityId,
+        path: PathBuf,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let changed = parents(std::slice::from_ref(&path));
-        self.run_file_op(changed, Some(panel), cx, move || {
-            rename(&path, &name).map(Some)
-        });
+        let to = path.parent().map(|parent| parent.join(&name));
+        let a_name = !(name.is_empty() || name == "." || name == ".." || name.contains('/'));
+        let Some(to) = to.filter(|to| a_name && *to != path) else {
+            // Nothing to settle: the rename says what is wrong, or does
+            // nothing.
+            return self.run_file_op(changed, Some(panel), cx, move || {
+                rename(&path, &name).map(Some)
+            });
+        };
+        let wanted = Wanted {
+            sources: vec![path.clone()],
+            ..Wanted::new(to, path.is_dir())
+        };
+        let then = move |workspace: &mut Self,
+                         outcome: Outcome,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            let Some(Some(settled)) = outcome.and_then(|settled| settled.into_iter().next()) else {
+                return;
+            };
+            workspace.run_file_op(changed, Some(panel), cx, move || {
+                make_room([&settled])?;
+                let name = settled.to.file_name().unwrap_or_default().to_string_lossy();
+                rename(&path, &name).map(Some)
+            });
+        };
+        self.settle_names(vec![wanted], "renamed", window, cx, Box::new(then));
+    }
+
+    /// Make `name` in `dir` (see [`create`]), or what `[name-taken]` gives
+    /// for a taken one: the last name in it, numbered.
+    fn run_create(
+        &mut self,
+        panel: EntityId,
+        dir: PathBuf,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = vec![dir.clone()];
+        let as_dir = name.ends_with('/');
+        let path = name.trim_end_matches('/');
+        let makeable =
+            !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|part| part == "..");
+        if !makeable {
+            // `create` says what is wrong.
+            return self.run_file_op(changed, Some(panel), cx, move || {
+                create(&dir, &name).map(Some)
+            });
+        }
+        let wanted = Wanted::new(dir.join(path), as_dir);
+        let then = move |workspace: &mut Self,
+                         outcome: Outcome,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            let Some(Some(settled)) = outcome.and_then(|settled| settled.into_iter().next()) else {
+                return;
+            };
+            let Ok(path) = settled.to.strip_prefix(&dir).map(Path::to_path_buf) else {
+                return;
+            };
+            let mut name = path.to_string_lossy().into_owned();
+            if as_dir {
+                name.push('/');
+            }
+            workspace.run_file_op(changed, Some(panel), cx, move || {
+                make_room([&settled])?;
+                create(&dir, &name).map(Some)
+            });
+        };
+        self.settle_names(vec![wanted], "made", window, cx, Box::new(then));
     }
 
     /// A row of a confirmation chosen: the first goes ahead; for an
     /// archive, the rows are its own.
-    pub(super) fn confirmed(&mut self, what: ConfirmFor, row: usize, cx: &mut Context<Self>) {
+    pub(super) fn confirmed(
+        &mut self,
+        what: ConfirmFor,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if let ConfirmFor::WriteBack { mount } = what {
             return self.write_back_chosen(mount, row, cx);
         }
@@ -397,8 +522,12 @@ impl Workspace {
             return;
         }
         match what {
-            ConfirmFor::Transfer { paths, into, how } => self.run_transfer(paths, into, how, cx),
-            ConfirmFor::Rename { panel, path, name } => self.run_rename(panel, path, name, cx),
+            ConfirmFor::Transfer { paths, into, how } => {
+                self.run_transfer(paths, into, how, window, cx)
+            }
+            ConfirmFor::Rename { panel, path, name } => {
+                self.run_rename(panel, path, name, window, cx)
+            }
             ConfirmFor::Trash { paths } => self.run_trash(paths, cx),
             ConfirmFor::DeleteForGood { paths } => self.run_delete_for_good(paths, cx),
             ConfirmFor::WriteBack { .. } => {}
@@ -422,7 +551,7 @@ impl Workspace {
     /// filesystems is one), then say why if it failed, read the panes
     /// on `changed` again, and put the cursor of pane `cursor_in` on what
     /// it made or renamed, if it says.
-    fn run_file_op(
+    pub(super) fn run_file_op(
         &mut self,
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,

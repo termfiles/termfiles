@@ -43,6 +43,7 @@ use super::floating::{FloatingDrag, FloatingPanel, floating_panel};
 use super::groups::Groups;
 use super::leaving_archives::HeldArchives;
 use super::link::join;
+use super::name_taken::Settling;
 use super::notice::Notice;
 use super::panel::{Panel, PanelKind};
 use super::prompts::{Pick, PickFor};
@@ -85,6 +86,9 @@ pub struct Workspace {
     pub(super) clipboard: Option<FileClipboard>,
     /// The Compress modal, while it is open. See [`super::compress`].
     pub(super) compress_dialog: Option<Entity<CompressDialog>>,
+    /// A taken name being asked about, while one is. See
+    /// [`super::name_taken`].
+    pub(super) settling: Option<Settling>,
     /// Archives no pane is in that are not let go yet. See
     /// [`super::leaving_archives`].
     pub(super) held_archives: HeldArchives,
@@ -146,6 +150,7 @@ impl Workspace {
             pick: None,
             clipboard: None,
             compress_dialog: None,
+            settling: None,
             held_archives: HeldArchives::default(),
             groups,
             dragging: None,
@@ -470,6 +475,7 @@ impl Render for Workspace {
             .collect();
         let palette = self.render_palette(cx);
         let compress = self.render_compress_dialog(cx);
+        let name_taken = self.render_name_taken_dialog(cx);
         let notice = self.render_notice(cx);
         div()
             .key_context(self.key_context(cx))
@@ -579,6 +585,7 @@ impl Render for Workspace {
                     .children(floating)
                     .children(palette)
                     .children(compress)
+                    .children(name_taken)
                     .children(notice),
             )
     }

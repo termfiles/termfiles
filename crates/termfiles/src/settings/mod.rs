@@ -24,6 +24,10 @@
 //! trash = true
 //! archive = true
 //!
+//! [name-taken]
+//! do = "rename"
+//! new-name = "{name}_{number}{extension}"
+//!
 //! [theme]
 //! background = "#101318"
 //!
@@ -64,6 +68,7 @@ pub struct Settings {
     pub files: FilesSettings,
     pub mouse: MouseSettings,
     pub confirm: ConfirmSettings,
+    pub name_taken: NameTakenSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
     /// built-in one on the same keys in the same context.
@@ -214,6 +219,45 @@ impl Default for ConfirmSettings {
             archive: false,
         }
     }
+}
+
+/// `[name-taken]`: what a change to files does when the name it would
+/// give is already in the folder: a copy or a move (a paste or a drop), a
+/// rename, making a file, compressing and extracting. Nothing is ever
+/// written over unasked.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NameTakenSettings {
+    /// `do`.
+    pub then: WhenTaken,
+    /// `new-name`: the name [`WhenTaken::Rename`] gives, and
+    /// [`WhenTaken::Ask`] offers (see [`crate::new_names`]).
+    pub new_name: crate::new_names::NamePattern,
+}
+
+impl Default for NameTakenSettings {
+    fn default() -> Self {
+        Self {
+            then: WhenTaken::Ask,
+            new_name: crate::new_names::NamePattern::default(),
+        }
+    }
+}
+
+/// `[name-taken]`'s `do`, as written: `"ask"`, `"rename"`, `"skip"` or
+/// `"refuse"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WhenTaken {
+    /// Ask, offering the name `new-name` gives, which can be changed; or
+    /// to put the one there in the trash and take its place, or to leave
+    /// this one out. Several can be answered at once.
+    Ask,
+    /// Give the name `new-name` gives, unasked.
+    Rename,
+    /// Leave out what would land on a taken name, and do the rest.
+    Skip,
+    /// Do nothing at all, and say why.
+    Refuse,
 }
 
 /// `[theme]`: every color the app draws with, as `0xRRGGBB`.

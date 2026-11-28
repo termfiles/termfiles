@@ -3,8 +3,8 @@
 //! the archive's name, its format, how hard to compress, a password (zip
 //! only), splitting it into parts, and "smart" contents. libarchive's
 //! `bsdtar` then makes it beside the files, off the UI thread, saying so
-//! while it does. Nothing is written over: a name taken stops it, as it
-//! stops a copy.
+//! while it does. A name taken is dealt with as `[name-taken]` says, as it
+//! is for a copy (see [`super::name_taken`]).
 
 mod dialog;
 
@@ -17,6 +17,7 @@ use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 pub(super) use dialog::CompressDialog;
 use dialog::DialogEvent;
 
+use super::name_taken::{Outcome, Settled, Wanted, make_room};
 use super::workspace::Workspace;
 
 /// bsdtar, at the path the flake built in, or else on `PATH`.
@@ -217,7 +218,7 @@ impl Workspace {
         self.compress_dialog = None;
         cx.notify();
         if let DialogEvent::Compress(request) = event {
-            self.compress(request.clone(), cx);
+            self.compress(request.clone(), window, cx);
         }
     }
 
@@ -251,25 +252,55 @@ impl Workspace {
         )
     }
 
-    /// Make the archive `request` says, unless its name is taken, and put
-    /// the cursor of its pane on it (on its first part, split).
-    pub(super) fn compress(&mut self, request: Request, cx: &mut Context<Self>) {
-        let to = request.into.join(&request.file);
-        let taken = |path: &Path| path.symlink_metadata().is_ok();
-        let first_part = part_path(&to, 1);
-        if taken(&to) || (request.part_size.is_some() && taken(&first_part)) {
-            let why = format!(
-                "{} already has {}; nothing was made",
-                request.into.display(),
-                request.file
-            );
-            let _ = self.show_notice(Err(why), cx);
-            return;
+    /// Make the archive `request` says, under another name if its own is
+    /// taken (as `[name-taken]` says), and put the cursor of its pane on it
+    /// (on its first part, split).
+    pub(super) fn compress(
+        &mut self,
+        request: Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut wanted = Wanted::new(request.into.join(&request.file), false);
+        wanted.sources = request
+            .names
+            .iter()
+            .map(|name| request.base.join(name))
+            .collect();
+        // A folder going in as its contents.
+        if request.base != request.into {
+            wanted.sources.push(request.base.clone());
         }
+        if request.part_size.is_some() {
+            wanted.also = Some(|to| part_path(to, 1));
+        }
+        let then = move |workspace: &mut Self,
+                         outcome: Outcome,
+                         _: &mut Window,
+                         cx: &mut Context<Self>| {
+            let Some(Some(settled)) = outcome.and_then(|settled| settled.into_iter().next()) else {
+                return;
+            };
+            let mut request = request;
+            request.file = settled
+                .to
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            workspace.make_compressed(request, settled, cx);
+        };
+        self.settle_names(vec![wanted], "made", window, cx, Box::new(then));
+    }
+
+    /// Make the archive `request` says at `settled`'s place.
+    fn make_compressed(&mut self, request: Request, settled: Settled, cx: &mut Context<Self>) {
+        let to = settled.to.clone();
         let saying = format!("Compressing into {}…", request.file);
         let panel = request.panel;
         let changed = vec![request.into.clone()];
         self.run_file_op_saying(Some(saying), changed, Some(panel), cx, move || {
+            make_room([&settled])?;
             make_archive(&request, &to)?;
             match request.part_size {
                 Some(size) => split(&to, size).map(Some),

@@ -99,8 +99,25 @@ fn checked_name(name: &str) -> Result<&str, String> {
     Ok(name)
 }
 
+thread_local! {
+    /// The home trash for this thread, if not the user's: see
+    /// [`use_trash_on_this_thread`].
+    static THREAD_TRASH: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Keep what this thread trashes in `trash` rather than the user's home
+/// trash, or with `None` go back to it: for a test, which must not fill the
+/// user's trash. (A gpui test runs its background work on its own thread.)
+#[doc(hidden)]
+pub fn use_trash_on_this_thread(trash: Option<PathBuf>) {
+    THREAD_TRASH.with(|cell| *cell.borrow_mut() = trash);
+}
+
 /// `$XDG_DATA_HOME/Trash`, `~/.local/share/Trash` by default.
 fn home_trash() -> Option<PathBuf> {
+    if let Some(trash) = THREAD_TRASH.with(|cell| cell.borrow().clone()) {
+        return Some(trash);
+    }
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())

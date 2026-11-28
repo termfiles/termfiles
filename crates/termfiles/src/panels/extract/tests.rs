@@ -1,8 +1,16 @@
 //! Taking archives apart, by the real bsdtar: one thing at the top put
 //! straight beside the archive, several in a folder named after it, and
-//! nothing written over or left half done.
+//! nothing left half done. What a taken name does is the pane tests'
+//! (`panels::tests::compressing`).
 
 use super::*;
+
+/// Take `archive` apart and put it where it wants to go, as an extraction
+/// with no name taken does.
+fn extract_here(archive: &Path) -> Result<PathBuf, String> {
+    let unpacked = unpack(archive)?;
+    unpacked.place(&unpacked.wants)
+}
 
 /// A fresh folder, with an archive `name` made of the paths `inside` (as
 /// they are in a folder of their own) by bsdtar.
@@ -75,26 +83,23 @@ fn several_at_the_top_go_in_a_folder_named_after_the_archive() {
     assert_eq!(left(&dir), ["notes", "notes.tar.gz"]);
 }
 
+/// A name taken is not written over: the place is refused, and the work
+/// folder kept for another name.
 #[test]
-fn nothing_is_written_over() {
+fn a_taken_name_is_not_written_over() {
     let dir = crate::scratch::TempDir::new("extract-taken");
-    let archive = archive_of(&dir, "photos.zip", &[("photos/a.jpg", "new")]);
-    std::fs::create_dir(dir.join("photos")).unwrap();
-    std::fs::write(dir.join("photos/a.jpg"), "mine").unwrap();
-
-    // The one folder's name is taken: it goes in a folder of its own.
-    let made = extract_here(&archive).unwrap();
-    assert_eq!(made, dir.join("photos (2)"));
+    let archive = archive_of(&dir, "notes.zip", &[("a.txt", "new"), ("b.txt", "b")]);
+    std::fs::create_dir(dir.join("notes")).unwrap();
+    std::fs::write(dir.join("notes/a.txt"), "mine").unwrap();
+    let unpacked = unpack(&archive).unwrap();
+    assert_eq!(unpacked.wants, dir.join("notes"), "it still wants its name");
+    assert!(unpacked.place(&unpacked.wants).is_err());
     assert_eq!(
-        std::fs::read_to_string(dir.join("photos/a.jpg")).unwrap(),
+        std::fs::read_to_string(dir.join("notes/a.txt")).unwrap(),
         "mine"
     );
-    assert_eq!(
-        std::fs::read_to_string(dir.join("photos (2)/photos/a.jpg")).unwrap(),
-        "new"
-    );
-    // Again: the next free name.
-    assert_eq!(extract_here(&archive).unwrap(), dir.join("photos (3)"));
+    let made = unpacked.place(&dir.join("other")).unwrap();
+    assert_eq!(left(&made), ["a.txt", "b.txt"]);
 }
 
 #[test]

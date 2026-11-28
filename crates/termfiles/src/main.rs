@@ -16,6 +16,7 @@ mod icons;
 mod ipc;
 mod keymap;
 mod layout;
+mod new_names;
 mod opener;
 mod palette;
 mod panels;

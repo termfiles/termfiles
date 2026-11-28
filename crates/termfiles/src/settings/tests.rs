@@ -2,7 +2,7 @@
 
 use termfiles_files::{Columns, Sort, SortKey};
 
-use super::{Settings, Theme};
+use super::{Settings, Theme, WhenTaken};
 
 #[test]
 fn an_empty_file_is_the_defaults() {
@@ -34,6 +34,10 @@ fn every_section_is_read() {
         [confirm]
         move = true
         delete = false
+
+        [name-taken]
+        do = "rename"
+        new-name = "{name}_{number}{extension}"
 
         [theme]
         background = "#000000"
@@ -71,6 +75,11 @@ fn every_section_is_read() {
     assert!(!settings.mouse.hide_while_typing);
     assert!(settings.confirm.moves && !settings.confirm.delete);
     assert!(!settings.confirm.copy, "a key left out keeps its default");
+    assert_eq!(settings.name_taken.then, WhenTaken::Rename);
+    assert_eq!(
+        settings.name_taken.new_name.apply("a.txt", false, 2),
+        "a_2.txt"
+    );
     assert_eq!(settings.theme.background, 0x000000);
     assert_eq!(settings.theme.files_directory, 0xabcdef);
     assert_eq!(
@@ -102,6 +111,10 @@ fn a_mistake_costs_only_its_own_item() {
 
         [colours]
         x = 1
+
+        [name-taken]
+        do = "overwrite"
+        new-name = "{name} copy"
         "##,
     );
     assert_eq!(settings.terminal.font_family, "Iosevka");
@@ -119,7 +132,12 @@ fn a_mistake_costs_only_its_own_item() {
     assert!(mentions("theme.background"), "{problems:#?}");
     assert!(mentions("keymap row 1"), "{problems:#?}");
     assert!(mentions("colours"), "{problems:#?}");
-    assert_eq!(problems.len(), 5, "{problems:#?}");
+    assert!(mentions("name-taken.do"), "{problems:#?}");
+    assert!(
+        mentions("name-taken.new-name") && mentions("{number}"),
+        "{problems:#?}"
+    );
+    assert_eq!(problems.len(), 7, "{problems:#?}");
 }
 
 /// A file that is not TOML at all applies nothing, and says so.

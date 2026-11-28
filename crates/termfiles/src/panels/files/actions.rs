@@ -334,12 +334,12 @@ impl FilesPanel {
 
     /// Take the selected archives, or the one under the cursor, apart beside
     /// them (see `panels::extract`).
-    pub(super) fn extract(&mut self, _: &Extract, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn extract(&mut self, _: &Extract, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity_id();
         let paths = self.target_paths(cx);
         let _ = self
             .workspace
-            .update(cx, |workspace, cx| workspace.extract(me, paths, cx));
+            .update(cx, |workspace, cx| workspace.extract(me, paths, window, cx));
     }
 
     /// Backspace. From the search field it reaches here only when the field

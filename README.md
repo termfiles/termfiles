@@ -183,10 +183,23 @@ nothing is selected; they are also in the right-click menu.
 
 A copy also puts the paths, a line each, on the system clipboard as text,
 to paste in a terminal; and paths another application put there, as text or
-`file://` URIs, paste as a copy. Nothing is written over: a name taken
-stops the paste, rename or make, and a notice says why. After a rename or a
-make, the cursor is on the new name. The trash is the desktop's
-(freedesktop.org): what goes there can be put back from Dolphin or Files.
+`file://` URIs, paste as a copy. After a rename or a make, the cursor is on
+the new name. The trash is the desktop's (freedesktop.org): what goes there
+can be put back from Dolphin or Files.
+
+A name taken where a paste, a drop, a rename, a make, Compress or Extract
+Here would put something is dealt with as `[name-taken]` says (see
+[Configuration](#configuration)); nothing is ever written over unasked. By
+default a modal asks, offering the name `new-name` gives (`note (2)`,
+`report (2).txt`, `photos (2).tar.gz`), which can be changed before Enter or
+Rename. Replace puts the one there in the trash and takes its place (not
+for what is being copied itself, nor in an archive, which has no trash);
+Skip leaves this one out and does the rest; Cancel, Escape or a click
+outside does none of it. With more taken, "Do the same for the rest"
+answers them all at once, a new name being numbered for each. The other
+choices are to name unasked (`rename`), leave the taken ones out unasked
+(`skip`), or do nothing and say why (`refuse`). A copy pasted where its
+original is finds its own name taken, so with `rename` it is a duplicate.
 
 Each of these, and a drop, can ask first, by `[confirm]` in the config file
 (see [Configuration](#configuration)): a palette question naming what is to
@@ -212,18 +225,18 @@ an archive of the files:
 
 Enter in a field or Compress makes it beside the files, the window saying
 `Compressing into a.zip…` until it is done, and the cursor goes to it;
-Escape, Cancel or a click outside closes the modal. A name taken stops it,
-as it stops a copy, and what is wrong with the form is said in the modal.
+Escape, Cancel or a click outside closes the modal. A name taken is dealt
+with as for a copy, and what is wrong with the form is said in the modal.
 
 Extract Here, in the same menu for a file with an archive inside
 (`files::Extract`, the selection or the row under the cursor), takes it
 apart beside it, smartly. One that holds a single thing at its top, a
 folder or a file, has it put straight beside the archive; one that holds
 several has them put in a new folder named after the archive
-(`photos.tar.gz` → `photos/`). Nothing is written over: a name taken
-becomes `photos (2)`, and so on. It is taken apart in a hidden folder of
-its own first, so a failure halfway leaves nothing but the archive. A zip
-with a password cannot be extracted yet.
+(`photos.tar.gz` → `photos/`). A name taken there is dealt with as for a
+copy. It is taken apart in a hidden folder of its own first, so a failure
+halfway, or a cancel, leaves nothing but the archive. A zip with a password
+cannot be extracted yet.
 
 ### Archives
 
@@ -269,9 +282,9 @@ A file pane's row can be dragged, and with it every other selected row
   pointer, or else into the directory the pane lists (its header lights up).
   Hold Ctrl at the drop to copy it instead. A directory is moved or copied
   with everything in it, and a move to another filesystem is a copy and then
-  a removal. Nothing is ever written over: when the name is taken there, or
-  a directory would go inside itself, nothing is done, and a notice says
-  why.
+  a removal. A name taken there is dealt with as `[name-taken]` says (see
+  [Working on files](#working-on-files)); a directory that would go inside
+  itself is not moved, and a notice says why.
 - **Onto a terminal**, its path is typed at the prompt, quoted
   for the program in the terminal's foreground (nushell's own way, POSIX
   for the others) and followed by a space: bash started from nushell gets
@@ -330,6 +343,14 @@ delete = true                              # deleting for good
 archive = false                            # writing back an archive changed inside,
                                            # on leaving it
 
+[name-taken]                               # when a change would land on a name taken
+do = "ask"                                 # "ask", "rename" (unasked), "skip" (leave it
+                                           # out, do the rest) or "refuse" (do nothing)
+new-name = "{name} ({number}){extension}"  # the name asked with, or given: {name} and
+                                           # {extension} of the one taken ("photos",
+                                           # ".tar.gz"; a folder has none), {number}
+                                           # from 2; {{ and }} for a brace
+
 [theme]                                    # "#rrggbb"
 background = "#101318"                     # the terminal's defaults
 foreground = "#d7dee9"
@@ -357,7 +378,7 @@ action = "terminal::SelectAll"
 context = "Terminal"
 ```
 
-The `[files]`, `[mouse]`, `[confirm]` and `[theme]` values shown are the defaults; the
+The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]` and `[theme]` values shown are the defaults; the
 `[terminal]` ones are examples, with each default in its comment. The
 actions a keymap row can name:
 
@@ -863,6 +884,8 @@ message is one line of JSON, a list of strings (`["action",
 - `[confirm]` covers what a file pane does; what a program in a terminal
   does to files is its own business (inside an archive it is still asked
   about on leaving, as a change).
+- `[name-taken]`'s Replace is not offered in an archive (there is no trash
+  there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file
   system is at its top, which would be inside the archive); it can be
   deleted for good.

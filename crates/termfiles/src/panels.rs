@@ -42,7 +42,8 @@
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), [`compress`] making an archive of them, [`extract`]
 //!   taking one apart beside it, and [`open_with`] choosing the
-//!   application a file opens with;
+//!   application a file opens with; [`name_taken`] what they do when a
+//!   name they would give is taken;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout.
@@ -72,6 +73,7 @@ mod groups;
 mod leaving_archives;
 mod link;
 mod messages;
+mod name_taken;
 mod notice;
 mod open_with;
 mod panel;

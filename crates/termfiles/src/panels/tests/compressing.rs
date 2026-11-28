@@ -1,10 +1,12 @@
 //! Compress… and Extract Here: the modal opened on the files, filled in,
 //! the archive made beside them, and taken apart again, by the real bsdtar.
 
-use super::file_drops::{Scratch, focus_pane, listed, notice};
+use super::file_drops::{Scratch, focus_pane, listed};
+use super::name_taken::{answer, asking, offered};
 use super::*;
 use crate::actions::files::Compress;
 use crate::panels::compress::CompressDialog;
+use crate::panels::name_taken::Answer;
 
 /// Open the modal from the file pane on `dir`, with the cursor on `name`.
 fn open_on(
@@ -61,12 +63,15 @@ fn the_modal_makes_an_archive_beside_the_files(cx: &mut TestAppContext) {
     let focused = cx.update(|window, cx| files.read(cx).focus.is_focused(window));
     assert!(focused, "the keyboard back in the pane");
 
-    // Again: the name is taken, and nothing is written over.
+    // Again: the name is taken, and nothing is written over; a new name
+    // is asked, numbered before the ending.
     let before = std::fs::read(&made).unwrap();
     let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
     submit(&dialog, cx);
-    let said = notice(&workspace, cx).unwrap_or_default();
-    assert!(said.contains("already has note.zip"), "{said}");
+    let asked = asking(&workspace, cx).expect("a taken name asked about");
+    assert_eq!(offered(&asked, cx), "note (2).zip");
+    answer(&asked, Answer::Rename("note (2).zip".into()), cx);
+    assert!(dir.path("a/note (2).zip").is_file());
     assert_eq!(std::fs::read(&made).unwrap(), before);
 }
 
@@ -144,4 +149,52 @@ fn extract_here_brings_back_what_was_compressed(cx: &mut TestAppContext) {
     });
     assert_eq!(cursor.as_deref(), Some("note"));
     assert_eq!(listed(&workspace, &dir.path("a"), cx), ["note", "note.zip"]);
+}
+
+/// Extracting where its name is taken asks a new one, offered as the
+/// pattern gives; cancelling leaves nothing, not even the hidden folder.
+#[gpui::test]
+fn extracting_onto_a_taken_name_asks(cx: &mut TestAppContext) {
+    let dir = Scratch::new("extract-taken");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
+    submit(&dialog, cx);
+    let extract = |cx: &mut VisualTestContext| {
+        let files = files_on(&workspace, &dir.path("a"), cx);
+        cx.update(|_, cx| {
+            let pane = files.read(cx).pane.clone();
+            pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+        });
+        cx.update(|window, cx| {
+            window.dispatch_action(Box::new(crate::actions::files::Extract), cx)
+        });
+        cx.run_until_parked();
+        asking(&workspace, cx).expect("note is there already")
+    };
+    let on_disk = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.path("a"))
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+
+    let asked = extract(cx);
+    assert_eq!(offered(&asked, cx), "note (2)");
+    answer(&asked, Answer::Cancel, cx);
+    assert_eq!(
+        on_disk(),
+        ["note", "note.zip"],
+        "nothing left, hidden or not"
+    );
+
+    let asked = extract(cx);
+    answer(&asked, Answer::Rename("note (2)".into()), cx);
+    assert_eq!(
+        std::fs::read_to_string(dir.path("a/note (2)")).unwrap(),
+        "hi"
+    );
+    assert_eq!(on_disk(), ["note", "note (2)", "note.zip"]);
 }
