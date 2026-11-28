@@ -1100,6 +1100,16 @@ the limit may be gone, and the workaround with it.
   group's state as `side.empty` and turns the `.` into `-` before gpui
   parses the condition (`keymap::build`); a group's name has no `-`, so the
   two cannot be confused.
+- **Opening the window takes most of the start**: about 190 of 240 ms,
+  where termfiles' own setup and its panes take under 40. gpui-pre-wgpu
+  (0.3.8, on wgpu 29) sets up a Vulkan device and its pipelines, and also
+  brings up OpenGL (EGL) for an adapter it then passes over, which costs
+  about 30 ms; its instance's backends are fixed, with no setting to leave
+  GL out. The Vulkan loader also loads every Vulkan driver installed (13 of
+  Mesa's on NixOS), another 45 ms or so: naming the one in use with
+  `VK_DRIVER_FILES` (on an AMD card,
+  `/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) in
+  termfiles' environment saves that. Measured on Mesa 26.2 with radv.
 
 **libghostty-vt 0.2.2**
 
