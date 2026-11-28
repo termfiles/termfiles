@@ -19,7 +19,7 @@ use gpui::{Context, EntityId, Window};
 
 use crate::apps::{Choices, DesktopApp, Sources, choices_for, default_for};
 use crate::opener::{OPENER, launch, open_with};
-use crate::palette::Palette;
+use crate::palette::{Palette, RowIcon};
 use crate::settings::Settings;
 
 use super::panel::Panel;
@@ -82,14 +82,12 @@ impl Workspace {
             } else {
                 name(app)
             };
-            rows.push((title, app.icon.clone()));
+            rows.push((title, app.icon.clone().map(RowIcon::Image)));
         }
-        rows.extend(
-            choices
-                .others
-                .iter()
-                .map(|app| (format!("Other: {}", name(app)), app.icon.clone())),
-        );
+        rows.extend(choices.others.iter().map(|app| {
+            let icon = app.icon.clone().map(RowIcon::Image);
+            (format!("Other: {}", name(app)), icon)
+        }));
         if rows.is_empty() {
             let _ = self.show_notice(Err("no application to open it with".into()), cx);
             return;

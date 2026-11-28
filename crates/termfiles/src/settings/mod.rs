@@ -28,6 +28,9 @@
 //! do = "rename"
 //! new-name = "{name}_{number}{extension}"
 //!
+//! [bar]
+//! default-icon = "square-terminal"
+//!
 //! [theme]
 //! background = "#101318"
 //!
@@ -69,6 +72,7 @@ pub struct Settings {
     pub mouse: MouseSettings,
     pub confirm: ConfirmSettings,
     pub name_taken: NameTakenSettings,
+    pub bar: BarSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
     /// built-in one on the same keys in the same context.
@@ -258,6 +262,22 @@ pub enum WhenTaken {
     Skip,
     /// Do nothing at all, and say why.
     Refuse,
+}
+
+/// `[bar]`: the bar along the window's bottom (see `panels::bar`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BarSettings {
+    /// `default-icon`: the Lucide icon a group is given when it is dropped
+    /// on the bar, until its button's menu changes it.
+    pub default_icon: String,
+}
+
+impl Default for BarSettings {
+    fn default() -> Self {
+        Self {
+            default_icon: "app-window".into(),
+        }
+    }
 }
 
 /// `[theme]`: every color the app draws with, as `0xRRGGBB`.

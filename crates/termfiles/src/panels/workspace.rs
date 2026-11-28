@@ -24,9 +24,10 @@ use termfiles_files::home_dir;
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab, NewTerminal,
-    NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
-    RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, ShowFileLog, SplitPane, Step, ToggleGroup,
+    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab,
+    NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
+    OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
+    ShowFileLog, SplitPane, Step, ToggleGroup,
 };
 use crate::layout;
 use crate::palette::Palette;
@@ -493,6 +494,11 @@ impl Render for Workspace {
             .on_drag_move(cx.listener(
                 |workspace, event: &DragMoveEvent<DragPanel>, _window, cx| {
                     let panel = event.drag(cx).panel();
+                    // The bar shows itself while a tab is dragged, to be
+                    // dropped on (see `super::bar`).
+                    if workspace.dragging.is_none() {
+                        cx.notify();
+                    }
                     workspace.dragging = Some(panel);
                     workspace.track_wide_drop(
                         event.event.position,
@@ -530,6 +536,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|workspace, _: &SaveLayoutAs, window, cx| {
                 workspace.ask_layout_name(window, cx);
             }))
+            .on_action(
+                cx.listener(|workspace, action: &ChangeBarIcon, window, cx| {
+                    workspace.ask_bar_icon(action.0, window, cx);
+                }),
+            )
+            .on_action(
+                cx.listener(|workspace, action: &RemoveFromBar, window, cx| {
+                    workspace.remove_from_bar(action.0, window, cx);
+                }),
+            )
             .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
                 workspace.show_file_log(window, cx);
             }))

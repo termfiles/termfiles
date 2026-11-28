@@ -12,18 +12,28 @@
 //! halves the group is in. A group in the middle one of an odd number, or
 //! in no such split, is the left's.
 //!
-//! The bar is drawn only while a group has a button.
+//! A tab dropped on the bar puts its group in it, with `[bar]
+//! default-icon` (see [`crate::settings::BarSettings`]); a button's
+//! right-click menu changes its icon, from every one there is, or takes it
+//! out of the bar. Those it has are saved with the layout, as `icon`.
+//!
+//! The bar is drawn while a group has a button, and while a tab is being
+//! dragged, to be dropped on.
 
 use gpui::prelude::*;
 use gpui::{AssetSource as _, Axis, Context, SharedString, Window, div, px, rgb};
 use gpui_kit::base::{Disableable as _, Selectable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::dock::{DockPlacement, NodeId, PaneNode, PaneRef};
+use gpui_kit::component::dock::{DockPlacement, DragPanel, NodeId, PaneNode, PaneRef, PanelId};
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 
+use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar};
+use crate::palette::{Palette, RowIcon};
 use crate::settings::Settings;
 
 use super::groups::GroupInfo;
+use super::prompts::Pick;
 use super::workspace::Workspace;
 
 /// Whether Lucide (as gpui-kit embeds it) has an icon of `name`.
@@ -106,6 +116,98 @@ impl Workspace {
         self.set_group_hidden(group.node, !group.hidden, window, cx);
     }
 
+    /// Put the group the tab `panel` is in into the bar, with `[bar]
+    /// default-icon`, as a tab dropped on the bar does. One there already
+    /// stays as it is.
+    pub(super) fn add_to_bar(&mut self, panel: PanelId, cx: &mut Context<Self>) {
+        let Some(node) = self
+            .dock
+            .read(cx)
+            .layout(DockPlacement::Center)
+            .and_then(|tree| tree.find_panel_node(panel))
+        else {
+            return;
+        };
+        if self
+            .groups
+            .at(node)
+            .is_some_and(|group| group.icon.is_some())
+        {
+            let _ = self.show_notice(Ok("Its group is in the bar already".into()), cx);
+            return;
+        }
+        let icon = Settings::get(cx).bar.default_icon.clone();
+        self.groups.set_icon(node, Some(icon.into()));
+        cx.notify();
+    }
+
+    /// Ask a new icon for the button of the group `node`: every icon there
+    /// is, the one it has first.
+    pub(super) fn ask_bar_icon(
+        &mut self,
+        node: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(now) = self.groups.at(node).and_then(|group| group.icon.clone()) else {
+            return;
+        };
+        let mut icons = all_icons();
+        icons.retain(|icon| *icon != now.as_ref());
+        icons.insert(0, now.to_string());
+        let rows = icons
+            .iter()
+            .map(|icon| {
+                let title = if *icon == now.as_ref() {
+                    format!("{icon} (now)")
+                } else {
+                    icon.clone()
+                };
+                (title, Some(RowIcon::Svg(icon_path(icon).into())))
+            })
+            .collect();
+        self.palette = Some(Palette::pick_with_icons(
+            "Icon for the button",
+            rows,
+            window,
+            cx,
+        ));
+        self.pick = Some(Pick::BarIcon { node, icons });
+        cx.notify();
+    }
+
+    /// The icon chosen for the button of the group `node`.
+    pub(super) fn bar_icon_picked(
+        &mut self,
+        node: NodeId,
+        icons: &[String],
+        ix: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(icon) = icons.get(ix) {
+            self.groups.set_icon(node, Some(icon.clone().into()));
+            cx.notify();
+        }
+    }
+
+    /// Take the button of the group `node` out of the bar. A hidden group
+    /// with no name is shown first: nothing else could show it again.
+    pub(super) fn remove_from_bar(
+        &mut self,
+        node: NodeId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(group) = self.groups.at(node).cloned() else {
+            return;
+        };
+        if group.hidden && group.name.is_none() {
+            self.set_group_hidden(node, false, window, cx);
+        }
+        self.groups.set_icon(node, None);
+        cx.notify();
+    }
+
     /// The groups with a button, as the bar shows them now: those the dock
     /// still has.
     fn bar_buttons(&self, cx: &gpui::App) -> Vec<Shown> {
@@ -133,54 +235,39 @@ impl Workspace {
     /// Whether the bar is drawn now.
     #[cfg(test)]
     pub(super) fn render_bar_shown(&self, cx: &gpui::App) -> bool {
-        !self.bar_buttons(cx).is_empty()
+        !self.bar_buttons(cx).is_empty() || self.dragging.is_some()
     }
 
-    /// The bar, while a group has a button.
+    /// The bar: while a group has a button, or a tab is being dragged, to be
+    /// dropped on it.
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let buttons = self.bar_buttons(cx);
-        if buttons.is_empty() {
+        if buttons.is_empty() && self.dragging.is_none() {
             return None;
         }
-        let (border, background) = {
+        let (border, background, muted, over) = {
             let theme = &Settings::get(cx).theme;
-            (theme.pane_border, theme.title_background)
+            (
+                theme.pane_border,
+                theme.title_background,
+                theme.files_text_muted,
+                theme.files_selection,
+            )
         };
         let side = |end: End, cx: &mut Context<Self>| {
             buttons.iter().filter(|shown| shown.end == end).fold(
                 div().flex().flex_row().gap(px(2.0)).items_center(),
-                |row, shown| {
-                    let node = shown.node;
-                    let tooltip = if shown.hidden {
-                        format!("Show {}", shown.label)
-                    } else {
-                        format!("Hide {}", shown.label)
-                    };
-                    row.child(
-                        Button::new(SharedString::from(format!("bar-group-{node:?}")))
-                            .icon(Icon::default().path(icon_path(&shown.icon)))
-                            .ghost()
-                            .small()
-                            .selected(!shown.hidden)
-                            .disabled(shown.off)
-                            .tooltip(tooltip)
-                            .debug_selector(move || format!("bar-{node:?}"))
-                            .on_click(cx.listener(move |workspace, _, window, cx| {
-                                let group = workspace
-                                    .groups
-                                    .iter()
-                                    .find(|group| group.node == node)
-                                    .cloned();
-                                if let Some(group) = group {
-                                    workspace.toggle_group_info(&group, window, cx);
-                                }
-                            })),
-                    )
-                },
+                |row, shown| row.child(bar_button(shown, cx)),
             )
         };
         let left = side(End::Left, cx);
         let right = side(End::Right, cx);
+        let hint = buttons.is_empty().then(|| {
+            div()
+                .text_xs()
+                .text_color(rgb(muted))
+                .child("Drop a tab here to put its group in the bar")
+        });
         Some(
             div()
                 .id("bar")
@@ -195,10 +282,64 @@ impl Workspace {
                 .border_t_1()
                 .border_color(rgb(border))
                 .bg(rgb(background))
+                .drag_over::<DragPanel>(move |style, _, _, _| style.bg(rgb(over)))
+                .on_drop(cx.listener(|workspace, drag: &DragPanel, _window, cx| {
+                    workspace.add_to_bar(drag.panel(), cx);
+                }))
+                .debug_selector(|| "bar".to_string())
                 .child(left)
+                .children(hint)
                 .child(right),
         )
     }
+}
+
+/// A group's button, with its right-click menu: another icon, or out of
+/// the bar.
+fn bar_button(shown: &Shown, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
+    let node = shown.node;
+    let tooltip = if shown.hidden {
+        format!("Show {}", shown.label)
+    } else {
+        format!("Hide {}", shown.label)
+    };
+    let button = Button::new(SharedString::from(format!("bar-group-{node:?}")))
+        .icon(Icon::default().path(icon_path(&shown.icon)))
+        .ghost()
+        .small()
+        .selected(!shown.hidden)
+        .disabled(shown.off)
+        .tooltip(tooltip)
+        .debug_selector(move || format!("bar-{node:?}"))
+        .on_click(cx.listener(move |workspace, _, window, cx| {
+            let group = workspace.groups.at(node).cloned();
+            if let Some(group) = group {
+                workspace.toggle_group_info(&group, window, cx);
+            }
+        }));
+    div()
+        .id(SharedString::from(format!("bar-menu-{node:?}")))
+        .child(button)
+        .context_menu(move |menu, _window, _cx| {
+            menu.menu("Change Icon…", Box::new(ChangeBarIcon(node)))
+                .menu("Remove from Bar", Box::new(RemoveFromBar(node)))
+        })
+}
+
+/// Every icon there is, by name, in order.
+fn all_icons() -> Vec<String> {
+    let mut icons: Vec<String> = gpui_kit::assets::AllAssets
+        .list("icons/")
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|path| {
+            path.strip_prefix("icons/")?
+                .strip_suffix(".svg")
+                .map(str::to_string)
+        })
+        .collect();
+    icons.sort();
+    icons
 }
 
 #[cfg(test)]

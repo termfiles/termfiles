@@ -39,6 +39,9 @@ fn every_section_is_read() {
         do = "rename"
         new-name = "{name}_{number}{extension}"
 
+        [bar]
+        default-icon = "bot"
+
         [theme]
         background = "#000000"
         files-directory = "#ABCDEF"
@@ -76,6 +79,7 @@ fn every_section_is_read() {
     assert!(settings.confirm.moves && !settings.confirm.delete);
     assert!(!settings.confirm.copy, "a key left out keeps its default");
     assert_eq!(settings.name_taken.then, WhenTaken::Rename);
+    assert_eq!(settings.bar.default_icon, "bot");
     assert_eq!(
         settings.name_taken.new_name.apply("a.txt", false, 2),
         "a_2.txt"
@@ -115,6 +119,9 @@ fn a_mistake_costs_only_its_own_item() {
         [name-taken]
         do = "overwrite"
         new-name = "{name} copy"
+
+        [bar]
+        default-icon = "no-such-icon"
         "##,
     );
     assert_eq!(settings.terminal.font_family, "Iosevka");
@@ -137,7 +144,9 @@ fn a_mistake_costs_only_its_own_item() {
         mentions("name-taken.new-name") && mentions("{number}"),
         "{problems:#?}"
     );
-    assert_eq!(problems.len(), 7, "{problems:#?}");
+    assert!(mentions("bar.default-icon"), "{problems:#?}");
+    assert_eq!(settings.bar.default_icon, "app-window", "the default kept");
+    assert_eq!(problems.len(), 8, "{problems:#?}");
 }
 
 /// A file that is not TOML at all applies nothing, and says so.

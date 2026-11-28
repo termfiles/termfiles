@@ -20,12 +20,22 @@ use crate::shortcut::Shortcut;
 use gpui::prelude::*;
 use gpui::{
     Action, App, Entity, FocusHandle, IntoElement, SharedString, Subscription, Window, div, img,
-    px, rgb,
+    px, rgb, svg,
 };
 use gpui_kit::component::command::{Command, CommandItem, CommandState};
 
 use crate::actions::COMMANDS;
 use crate::settings::Theme;
+
+/// What a pick's row is drawn after.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RowIcon {
+    /// An image file, as an application's icon is.
+    Image(PathBuf),
+    /// One of the embedded icons, by its asset path (`icons/bot.svg`),
+    /// drawn in the text's color.
+    Svg(SharedString),
+}
 
 /// The palette while it is open.
 pub struct Palette {
@@ -53,8 +63,8 @@ enum Mode {
         prompt: &'static str,
         choices: Vec<String>,
         /// An icon for each choice, drawn before it, when the list has them:
-        /// an image's file, or `None` for a choice without one.
-        icons: Option<Vec<Option<PathBuf>>>,
+        /// an image or an embedded icon, or `None` for a choice without one.
+        icons: Option<Vec<Option<RowIcon>>>,
     },
 }
 
@@ -157,11 +167,11 @@ impl Palette {
         Self::with_mode(mode, target, window, cx)
     }
 
-    /// [`Self::pick`], with each choice drawn after its icon: an image file,
-    /// or `None` for a choice that has none (a stand-in is drawn).
+    /// [`Self::pick`], with each choice drawn after its icon, or `None` for a
+    /// choice that has none (a stand-in is drawn).
     pub fn pick_with_icons(
         prompt: &'static str,
-        choices: Vec<(String, Option<PathBuf>)>,
+        choices: Vec<(String, Option<RowIcon>)>,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -199,7 +209,7 @@ impl Palette {
 
     /// Each row's icon, for a pick with icons: `Some(None)` for a row without.
     #[cfg(test)]
-    pub fn icons(&self, cx: &App) -> Vec<Option<Option<PathBuf>>> {
+    pub fn icons(&self, cx: &App) -> Vec<Option<Option<RowIcon>>> {
         self.rows(cx).into_iter().map(|row| row.icon).collect()
     }
 
@@ -327,6 +337,7 @@ impl Palette {
         Cancel: Fn(&mut Window, &mut App) + 'static,
     {
         let muted = rgb(theme.pane_border);
+        let text = rgb(theme.foreground);
         let items = self.rows(cx).into_iter().map(move |row| {
             let title = SharedString::from(row.title);
             let key = row.key;
@@ -348,7 +359,7 @@ impl Palette {
                                 .gap_2()
                                 .min_w_0()
                                 .when_some(icon.clone(), |this, icon| {
-                                    this.child(row_icon(icon, muted))
+                                    this.child(row_icon(icon, muted, text))
                                 })
                                 .child(title.clone()),
                         )
@@ -394,15 +405,21 @@ struct Row {
     /// For a name prompt, the name this row saves under.
     name: Option<String>,
     /// For a pick with icons, this row's: `Some(None)` for one without.
-    icon: Option<Option<PathBuf>>,
+    icon: Option<Option<RowIcon>>,
 }
 
-/// A pick row's icon, 20 pixels square: the image, or a faint rounded
-/// square standing in for one the row has not.
-fn row_icon(icon: Option<PathBuf>, muted: gpui::Rgba) -> impl IntoElement {
+/// A pick row's icon, 20 pixels square: the image, an embedded icon in
+/// `text`'s color, or a faint rounded square standing in for one the row
+/// has not.
+fn row_icon(icon: Option<RowIcon>, muted: gpui::Rgba, text: gpui::Rgba) -> impl IntoElement {
     let slot = div().flex_none().size(px(20.0));
     match icon {
-        Some(path) => slot.child(img(path).size_full()),
+        Some(RowIcon::Image(path)) => slot.child(img(path).size_full()),
+        Some(RowIcon::Svg(path)) => slot
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(svg().path(path).size(px(16.0)).text_color(text)),
         None => slot.child(
             div()
                 .size_full()

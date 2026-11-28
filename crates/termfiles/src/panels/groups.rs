@@ -99,6 +99,22 @@ impl Groups {
         }
     }
 
+    /// Give the group `node` a button in the bar with `icon`, or with
+    /// `None` take its button out; a group not known here yet is from now.
+    pub(super) fn set_icon(&mut self, node: NodeId, icon: Option<SharedString>) {
+        match self.live.iter_mut().find(|group| group.node == node) {
+            Some(group) => group.icon = icon,
+            None => self.live.push(GroupInfo {
+                node,
+                name: None,
+                keep: false,
+                hidden: false,
+                hide_empty: false,
+                icon,
+            }),
+        }
+    }
+
     /// Forget the groups `nodes`, which the dock no longer has, keeping
     /// their names.
     fn forget(&mut self, nodes: &[NodeId]) {

@@ -10,6 +10,7 @@
 /// Actions on the whole window, bound in the `Workspace` context.
 pub mod workspace {
     use gpui::{Action, EntityId, KeyBindingContextPredicate, SharedString, actions};
+    use gpui_kit::component::dock::NodeId;
 
     actions!(
         workspace,
@@ -55,6 +56,17 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedFiles(pub EntityId);
+
+    /// Choose another icon for a group's button in the bar
+    /// (`panels::bar`), from its right-click menu.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ChangeBarIcon(pub NodeId);
+
+    /// Take a group's button out of the bar, from its right-click menu.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct RemoveFromBar(pub NodeId);
 
     /// Open a terminal linked with the pane that asked, beside it.
     #[derive(Clone, PartialEq, Action)]

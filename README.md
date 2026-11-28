@@ -367,6 +367,9 @@ new-name = "{name} ({number}){extension}"  # the name asked with, or given: {nam
                                            # ".tar.gz"; a folder has none), {number}
                                            # from 2; {{ and }} for a brace
 
+[bar]                                      # the bar along the window's bottom
+default-icon = "app-window"                # a group dropped on it gets this Lucide icon
+
 [theme]                                    # "#rrggbb"
 background = "#101318"                     # the terminal's defaults
 foreground = "#d7dee9"
@@ -394,7 +397,7 @@ action = "terminal::SelectAll"
 context = "Terminal"
 ```
 
-The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]` and `[theme]` values shown are the defaults; the
+The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]`, `[bar]` and `[theme]` values shown are the defaults; the
 `[terminal]` ones are examples, with each default in its comment. The
 actions a keymap row can name:
 
@@ -670,8 +673,17 @@ again shows it, as `workspace::ToggleGroup` does (the keyboard following as
 it does there). The button is lit while its group is shown. A group in the
 window's left half has its button at the bar's left, one in its right half
 at the right; which half is read from where the group is in the layout's
-splits, so a hidden group keeps its side. The bar is there only while a
-group has a button.
+splits, so a hidden group keeps its side. The bar is there while a group
+has a button, and while a tab is being dragged.
+
+Dragging a tab onto the bar (it lights up) puts the tab's group in it,
+with the icon `[bar] default-icon` names (`app-window` unless the config
+file says otherwise); the tab stays where it was. A button's right-click
+menu has **Change Icon…**, which lists every icon in the palette, each
+drawn beside its name, the one it has first, to be searched by name; and
+**Remove from Bar**, which takes the button out (a hidden group with no
+`name` is shown first, as nothing else could show it again). What the bar
+has is saved with the layout, as each group's `icon`.
 
 `icon` is the name of any of [Lucide](https://lucide.dev/icons)'s icons, as
 its site writes them: `"square-terminal"`, `"folder"`, `"bot"`. The tooltip

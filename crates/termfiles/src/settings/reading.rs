@@ -109,6 +109,23 @@ impl Settings {
             taken.finish();
         }
 
+        if let Some(section) = file.section("bar") {
+            let mut bar = Reader::new(Some("bar"), Some(section), &mut *file.problems);
+            let icon = bar.value::<String>("default-icon").filter(|icon| {
+                let known = crate::panels::is_icon(icon);
+                if !known {
+                    bar.problems.push(format!(
+                        "`bar.default-icon`: {icon:?} is not one of Lucide's icons (lucide.dev/icons names them, as \"square-terminal\")"
+                    ));
+                }
+                known
+            });
+            settings.bar = BarSettings {
+                default_icon: icon.unwrap_or_else(|| BarSettings::default().default_icon),
+            };
+            bar.finish();
+        }
+
         if let Some(section) = file.section("theme") {
             let mut theme = Reader::new(Some("theme"), Some(section), &mut *file.problems);
             let t = &mut settings.theme;

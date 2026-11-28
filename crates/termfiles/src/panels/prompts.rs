@@ -28,6 +28,12 @@ pub(super) enum Pick {
     FileLog(Vec<super::file_log::Entry>),
     /// What an entry of the file log did, item by item: nothing to choose.
     FileLogDetails,
+    /// A new icon for a group's button in the bar: the icons, as listed.
+    /// See [`super::bar`].
+    BarIcon {
+        node: gpui_kit::component::dock::NodeId,
+        icons: Vec<String>,
+    },
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -160,6 +166,7 @@ impl Workspace {
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
                 Some(Pick::FileLog(entries)) => self.file_log_picked(entries, ix, window, cx),
+                Some(Pick::BarIcon { node, icons }) => self.bar_icon_picked(node, &icons, ix, cx),
                 Some(Pick::Name(_) | Pick::FileLogDetails) => {}
                 None => {}
             },
