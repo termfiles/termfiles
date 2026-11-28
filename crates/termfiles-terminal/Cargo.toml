@@ -27,6 +27,9 @@ log.workspace = true
 # references `libc::ENOATTR`, which libc removed for Linux targets in 0.2.180.
 # Pin until xattr ships the fix.
 libc = "=0.2.177"
+# The pty's termios, as portable-pty hands it (`Pty::child_at_prompt`): the
+# version and feature portable-pty uses.
+nix = { version = "0.28", default-features = false, features = ["term"] }
 
 [dev-dependencies]
 # The IME path goes through the window's input handler, which needs a real

@@ -248,8 +248,7 @@ fn top_trash(path: &Path, device: u64, mounts: Option<&[PathBuf]>) -> PathBuf {
             top
         }
     };
-    // SAFETY: getuid cannot fail and touches nothing.
-    let uid = unsafe { libc::getuid() };
+    let uid = rustix::process::getuid().as_raw();
     top.join(format!(".Trash-{uid}"))
 }
 
@@ -335,24 +334,7 @@ fn percent_encode(path: &Path) -> String {
 
 /// The time now, local, as `YYYY-MM-DDThh:mm:ss`.
 fn local_time_now() -> String {
-    // SAFETY: `time` with a null pointer only returns the time; `localtime_r`
-    // fills the `tm` given it, which is plain data.
-    unsafe {
-        let now = libc::time(std::ptr::null_mut());
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&now, &mut tm).is_null() {
-            return String::new();
-        }
-        format!(
-            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
-            tm.tm_year + 1900,
-            tm.tm_mon + 1,
-            tm.tm_mday,
-            tm.tm_hour,
-            tm.tm_min,
-            tm.tm_sec
-        )
-    }
+    jiff::Zoned::now().strftime("%Y-%m-%dT%H:%M:%S").to_string()
 }
 
 #[cfg(test)]
@@ -469,8 +451,7 @@ mod tests {
         let home_trash = Path::new("/zz-home/me/.local/share/Trash");
         assert!(same_mount(Path::new("/zz-home/me/a"), home_trash, &mounts));
         assert!(!same_mount(Path::new("/zz-tmp/a"), home_trash, &mounts));
-        // SAFETY: getuid cannot fail and touches nothing.
-        let uid = unsafe { libc::getuid() };
+        let uid = rustix::process::getuid().as_raw();
         assert_eq!(
             top_trash(Path::new("/zz-tmp/dir/a"), 0, Some(&mounts)),
             PathBuf::from(format!("/zz-tmp/.Trash-{uid}"))

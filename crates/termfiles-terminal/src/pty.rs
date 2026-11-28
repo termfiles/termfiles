@@ -171,14 +171,12 @@ impl Pty {
             .master
             .process_group_leader()
             .is_some_and(|leader| u32::try_from(leader) == Ok(pid));
-        let Some(fd) = self.master.as_raw_fd() else {
-            return false;
-        };
-        // SAFETY: `fd` is the master's own descriptor, open for as long as
-        // `self`, and `termios` is plain data tcgetattr fills in.
-        let mut termios: libc::termios = unsafe { std::mem::zeroed() };
-        let read = unsafe { libc::tcgetattr(fd, &mut termios) } == 0;
-        in_foreground && read && termios.c_lflag & libc::ICANON == 0
+        let canonical = self.master.get_termios().is_none_or(|termios| {
+            termios
+                .local_flags
+                .contains(nix::sys::termios::LocalFlags::ICANON)
+        });
+        in_foreground && !canonical
     }
 }
 

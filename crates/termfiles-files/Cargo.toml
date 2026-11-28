@@ -10,5 +10,8 @@ log.workspace = true
 # Watching a listed directory for changes (inotify on Linux). The version
 # the rest of the graph already has.
 notify = "8.2"
-# The user's id and the local time, for the trash (`ops`).
-libc = "0.2"
+# Times in the local time zone: a listing's modified column, the file log,
+# and the trash's records. The version the rest of the graph already has.
+jiff = "0.2.38"
+# The user's id, for a trash at a file system's top (`ops`).
+rustix = { version = "1", features = ["process"] }

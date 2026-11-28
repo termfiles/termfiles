@@ -1127,9 +1127,6 @@ output is parsed; where there is one, it is named.
   shared-mime-info database and `mimeapps.list` itself, and
   `freedesktop-desktop-entry` the `.desktop` files, which would leave only
   the chosen application to run.
-- **The C library**: the local time zone for times shown, and the user's
-  id for the trash (`localtime_r`, `getuid`, through `libc`). `jiff` reads
-  the time zone database itself, and `rustix` asks the id without C.
 - **libghostty-vt** is Ghostty's terminal engine, in Zig, built and linked
   in statically by its crate's build script; it is the emulator by design
   (see the Terminal notes), not a stand-in for a crate.

@@ -9,6 +9,9 @@ use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use jiff::Timestamp;
+use jiff::tz::TimeZone;
+
 /// One entry in a directory listing.
 #[derive(Debug, Clone)]
 pub struct Entry {
@@ -159,78 +162,25 @@ pub fn format_size(len: u64) -> String {
 ///
 /// TODO: format as a relative age ("2 hours ago") for recent files.
 pub fn format_time(time: Option<SystemTime>) -> String {
-    let Some(secs) = time.and_then(epoch_seconds) else {
-        return String::new();
-    };
-    format_at(secs, local_offset(secs))
+    time.map_or_else(String::new, |time| {
+        format_in(time, &TimeZone::system(), "%Y-%m-%d %H:%M")
+    })
 }
 
 /// The time of day of `time`, in the local time zone, to the second:
 /// `14:03:27`. For what happened while termfiles runs, whose day is today.
 pub fn format_time_of_day(time: SystemTime) -> String {
-    let Some(secs) = epoch_seconds(time) else {
-        return String::new();
-    };
-    let local = (secs + local_offset(secs)).rem_euclid(86_400);
-    format!(
-        "{:02}:{:02}:{:02}",
-        local / 3600,
-        (local % 3600) / 60,
-        local % 60
+    format_in(time, &TimeZone::system(), "%H:%M:%S")
+}
+
+/// `time` in `zone`, as `pattern` (strftime's) writes it. The local zone
+/// is jiff's reading of `TZ` and the system's zone files, as the C library
+/// has it; empty for a time beyond what it can say.
+fn format_in(time: SystemTime, zone: &TimeZone, pattern: &str) -> String {
+    Timestamp::try_from(time).map_or_else(
+        |_| String::new(),
+        |time| time.to_zoned(zone.clone()).strftime(pattern).to_string(),
     )
-}
-
-/// `time` as seconds since the Unix epoch; `None` before it.
-fn epoch_seconds(time: SystemTime) -> Option<i64> {
-    let since = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    i64::try_from(since.as_secs()).ok()
-}
-
-/// How far the local time zone was ahead of UTC at `secs`, in seconds, as
-/// the C library has it (and so `TZ` and the system's zone file); 0 when it
-/// cannot say.
-fn local_offset(secs: i64) -> i64 {
-    // A 64-bit `time_t`, as on every platform termfiles builds for.
-    let time = secs as libc::time_t;
-    // SAFETY: `localtime_r` reads `time` and fills `tm`, plain data it owns
-    // nothing of; it is the reentrant form, safe from any thread.
-    unsafe {
-        let mut tm: libc::tm = std::mem::zeroed();
-        if libc::localtime_r(&time, &mut tm).is_null() {
-            return 0;
-        }
-        tm.tm_gmtoff
-    }
-}
-
-/// `secs` since the epoch as a date and time, `offset` seconds ahead of
-/// UTC.
-fn format_at(secs: i64, offset: i64) -> String {
-    let local = secs + offset;
-    let (year, month, day) = civil_from_days(local.div_euclid(86_400));
-    let seconds_of_day = local.rem_euclid(86_400);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        seconds_of_day / 3600,
-        (seconds_of_day % 3600) / 60
-    )
-}
-
-/// Number of days since the Unix epoch to a proleptic Gregorian date.
-///
-/// Howard Hinnant's `civil_from_days`; avoids pulling in a date crate for the
-/// one format the listing needs.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 #[cfg(test)]
@@ -238,27 +188,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn epoch_is_1970() {
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-    }
-
-    #[test]
-    fn known_dates() {
-        assert_eq!(civil_from_days(19_723), (2024, 1, 1));
-        assert_eq!(civil_from_days(11_016), (2000, 2, 29));
-    }
-
-    #[test]
     fn a_time_is_written_in_the_zone_it_is_given() {
         // 2024-01-01 00:00 UTC.
-        let secs = 1_704_067_200;
-        assert_eq!(format_at(secs, 0), "2024-01-01 00:00");
-        assert_eq!(format_at(secs, 9 * 3600), "2024-01-01 09:00");
+        let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_704_067_200);
+        let ahead = |hours| TimeZone::fixed(jiff::tz::offset(hours));
+        let date = "%Y-%m-%d %H:%M";
+        assert_eq!(format_in(time, &TimeZone::UTC, date), "2024-01-01 00:00");
+        assert_eq!(format_in(time, &ahead(9), date), "2024-01-01 09:00");
         assert_eq!(
-            format_at(secs, -3600),
+            format_in(time, &ahead(-1), date),
             "2023-12-31 23:00",
             "back over a year"
         );
+        assert_eq!(format_in(time, &ahead(9), "%H:%M:%S"), "09:00:00");
+        // A leap day, and one before the epoch.
+        let leap = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(951_782_400);
+        assert_eq!(format_in(leap, &TimeZone::UTC, date), "2000-02-29 00:00");
+        let before = SystemTime::UNIX_EPOCH - std::time::Duration::from_secs(86_400);
+        assert_eq!(format_in(before, &TimeZone::UTC, date), "1969-12-31 00:00");
         assert_eq!(format_time(None), "");
     }
 
