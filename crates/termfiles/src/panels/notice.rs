@@ -1,5 +1,6 @@
 //! A short message in the window's corner: how a save went, or why a drop
-//! was refused. It goes by itself after a few seconds.
+//! was refused. It goes by itself after a few seconds; one saying what is
+//! being waited for stays until that is done.
 
 use gpui::prelude::*;
 use gpui::{App, Context, IntoElement, SharedString, Task, div, px, rgb};
@@ -13,8 +14,9 @@ pub(super) struct Notice {
     pub(super) text: SharedString,
     error: bool,
     /// Takes the notice down; dropped with it, so a newer one is not taken
-    /// down early by an older one's timer.
-    _dismiss: Task<()>,
+    /// down early by an older one's timer. `None` for one that stays until
+    /// what it waits for is done (see [`Workspace::show_waiting`]).
+    _dismiss: Option<Task<()>>,
 }
 
 /// How long a notice stays on screen.
@@ -47,10 +49,31 @@ impl Workspace {
         self.notice = Some(Notice {
             text: text.into(),
             error,
-            _dismiss: dismiss,
+            _dismiss: Some(dismiss),
         });
         cx.notify();
         outcome
+    }
+
+    /// Show `text` until [`Self::end_waiting`] takes it down: what is being
+    /// waited for, while it is.
+    pub(super) fn show_waiting(&mut self, text: String, cx: &mut Context<Self>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: false,
+            _dismiss: None,
+        });
+        cx.notify();
+    }
+
+    /// What [`Self::show_waiting`] showed as `text` is done: it goes, unless
+    /// another notice has taken its place.
+    pub(super) fn end_waiting(&mut self, text: &str, cx: &mut Context<Self>) {
+        let waiting = |notice: &Notice| notice._dismiss.is_none() && notice.text == text;
+        if self.notice.as_ref().is_some_and(waiting) {
+            self.notice = None;
+            cx.notify();
+        }
     }
 
     pub(super) fn render_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {

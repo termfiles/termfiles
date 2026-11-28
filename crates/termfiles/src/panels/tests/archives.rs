@@ -7,9 +7,11 @@ use super::*;
 use crate::archives::{Archives, MountError, Mounter};
 
 /// Mounts by filling the mount's directory with what every archive here
-/// holds: `inside.txt` and `sub/deep.txt`. Notes each unmount.
+/// holds: `inside.txt` and `sub/deep.txt`. Counts the mounts, and notes each
+/// unmount.
 #[derive(Default)]
 struct FakeMounts {
+    mounted: Mutex<usize>,
     unmounted: Mutex<Vec<PathBuf>>,
 }
 
@@ -18,6 +20,7 @@ impl Mounter for FakeMounts {
         std::fs::create_dir_all(at.join("sub")).unwrap();
         std::fs::write(at.join("inside.txt"), "").unwrap();
         std::fs::write(at.join("sub/deep.txt"), "").unwrap();
+        *self.mounted.lock().unwrap() += 1;
         Ok(())
     }
 
@@ -452,4 +455,58 @@ fn up_from_an_archive_in_a_terminal_goes_on_to_where_it_is(cx: &mut TestAppConte
 fn up_from_an_archive_can_be_left_where_it_lands(cx: &mut TestAppContext) {
     let (_, asked) = up_from_the_top_in_a_terminal(cx, "terminal-up-off", false);
     assert_eq!(asked, None);
+}
+
+/// Two panes going into an archive while it is being mounted wait on the
+/// one mount, and both go in; while it is mounted, the window says so.
+#[gpui::test]
+fn panes_going_in_while_it_mounts_share_the_mount(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_with(cx, "share", None, ", { files = { dir = \"/\" } }");
+    let panes = file_panels(&setup.workspace, cx);
+    let archive = setup.dir.join("a.zip");
+    let notice = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let workspace = setup.workspace.read(cx);
+            workspace
+                .notice
+                .as_ref()
+                .map(|notice| notice.text.to_string())
+        })
+    };
+    cx.update(|window, cx| {
+        for pane in &panes {
+            pane.update(cx, |files, cx| {
+                files.open_path(archive.clone(), termfiles_files::Kind::File, window, cx);
+            });
+        }
+    });
+    assert_eq!(notice(cx).as_deref(), Some("Opening a.zip…"));
+    cx.run_until_parked();
+
+    let at = mount_of_a(&setup, cx).expect("mounted");
+    assert_eq!(*setup.mounts.mounted.lock().unwrap(), 1, "once");
+    for pane in &panes {
+        assert_eq!(cwd_of(pane, cx), at, "both in");
+    }
+    assert_eq!(notice(cx), None, "and the notice gone");
+}
+
+/// A pane moved elsewhere while the archive is mounted stays where it went,
+/// and the mount no one went into is let go.
+#[gpui::test]
+fn a_pane_that_moved_on_is_not_pulled_in(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "moved-on", None);
+    let files = the_pane(&setup, cx);
+    let elsewhere = std::path::PathBuf::from("/");
+    cx.update(|window, cx| {
+        files.update(cx, |files, cx| {
+            let archive = setup.dir.join("a.zip");
+            files.open_path(archive, termfiles_files::Kind::File, window, cx);
+            files.navigate_to(elsewhere.clone(), cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(cwd_of(&files, cx), elsewhere, "where it went");
+    assert!(mount_of_a(&setup, cx).is_none(), "let go");
+    assert_eq!(setup.mounts.unmounted.lock().unwrap().len(), 1);
 }

@@ -203,6 +203,11 @@ or terminal, is in it any more, and when termfiles quits. A `.rar`, `.iso` or
 `.cab` is read-only, since libarchive cannot write those. A layout saved with
 a pane in an archive mounts it again to start there.
 
+Mounting a large archive can take a while (a compressed tar is read through
+to the end to list it): the window says `Opening a.zip…` until it is done, a
+pane gone elsewhere meanwhile stays there, and another pane going into it
+waits on the same mount.
+
 With `[confirm] archive = true`, leaving an archive whose contents changed
 (by any pane, a terminal too) asks first: write the changes back, throw them
 away (the archive stays as it was), or keep it open to decide the next time

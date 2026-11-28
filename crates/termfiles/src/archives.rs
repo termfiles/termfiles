@@ -24,6 +24,7 @@
 //! - A format libarchive reads but does not write (rar, iso, cab) is
 //!   mounted read-only.
 
+use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::os::unix::fs::MetadataExt as _;
@@ -31,7 +32,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
-use gpui::{App, Global};
+use futures::future::Shared;
+use gpui::{App, Global, Task};
 
 /// archivemount, at the path the flake built in, or else on `PATH`.
 const ARCHIVEMOUNT: &str = match option_env!("TERMFILES_ARCHIVEMOUNT") {
@@ -229,8 +231,14 @@ pub struct Archives {
     /// This process's directory of mounts.
     root: PathBuf,
     mounts: Vec<Mount>,
+    /// The archives being mounted, each with its mount to come and how many
+    /// panes wait on it: one mount, however many go in while it is made.
+    mounting: HashMap<PathBuf, (Mounting, usize)>,
     mounter: Arc<dyn Mounter>,
 }
+
+/// An archive being mounted, off the UI thread: the mount, or why not.
+pub type Mounting = Shared<Task<Result<Mount, MountError>>>;
 
 impl Global for Archives {}
 
@@ -239,8 +247,39 @@ impl Archives {
         Self {
             root,
             mounts: Vec::new(),
+            mounting: HashMap::new(),
             mounter,
         }
+    }
+
+    /// Wait on `archive`'s mount too, if it is being made.
+    pub fn join_mounting(&mut self, archive: &Path) -> Option<Mounting> {
+        let (mounting, waiting) = self.mounting.get_mut(archive)?;
+        *waiting += 1;
+        Some(mounting.clone())
+    }
+
+    /// `archive` is being mounted by `mounting`, waited on by one.
+    pub fn start_mounting(&mut self, archive: PathBuf, mounting: Mounting) {
+        self.mounting.insert(archive, (mounting, 1));
+    }
+
+    /// One waiting on `archive`'s mount is done with it, `mounted` being
+    /// what came of it: added once it is there. Whether it was the last to
+    /// wait, after whom the mount is left to the panes in it.
+    pub fn done_waiting(&mut self, archive: &Path, mounted: &Result<Mount, MountError>) -> bool {
+        if let Ok(mount) = mounted {
+            self.add(mount.clone());
+        }
+        let Some((_, waiting)) = self.mounting.get_mut(archive) else {
+            return true;
+        };
+        *waiting -= 1;
+        let last = *waiting == 0;
+        if last {
+            self.mounting.remove(archive);
+        }
+        last
     }
 
     /// Where every process's mounts go: `$XDG_RUNTIME_DIR/termfiles/archives`.
@@ -334,7 +373,8 @@ impl Archives {
     }
 
     /// The mounts nothing is in: no directory of `dirs` (where the panes
-    /// are), and no other mount's archive.
+    /// are), no other mount's archive, and no archive being mounted; nor
+    /// one panes still wait on to go into.
     pub fn unused(&self, dirs: &[PathBuf]) -> Vec<Mount> {
         self.mounts
             .iter()
@@ -343,7 +383,11 @@ impl Archives {
                     || self
                         .mounts
                         .iter()
-                        .any(|other| other.archive.starts_with(&mount.at));
+                        .any(|other| other.archive.starts_with(&mount.at))
+                    || self
+                        .mounting
+                        .keys()
+                        .any(|archive| *archive == mount.archive || archive.starts_with(&mount.at));
                 !in_use
             })
             .cloned()
