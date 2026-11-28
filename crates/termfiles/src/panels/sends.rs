@@ -10,9 +10,10 @@
 //!
 //! A pane sends its directory both when it moves by itself and when it
 //! gains the keyboard, so focusing a pane brings the panes it sends to round
-//! to it. A pane that moved because something was sent to it does not send
-//! that on, as with links (see [`super::link`]): nothing bounces back, even
-//! between two panes that send to each other.
+//! to it (a terminal still waiting to move as asked sends where it is going,
+//! not where its shell still is). A pane that moved because something was
+//! sent to it does not send that on, as with links (see [`super::link`]):
+//! nothing bounces back, even between two panes that send to each other.
 //!
 //! Sends sit beside links rather than replacing them: a link is the common
 //! case of every pane following every other, and a send the exception that

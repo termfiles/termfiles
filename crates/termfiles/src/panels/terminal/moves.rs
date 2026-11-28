@@ -82,6 +82,12 @@ impl TerminalPanel {
         true
     }
 
+    /// Where the shell has been asked to go and has not yet: a program it
+    /// runs holds the request until the prompt is back.
+    pub(in crate::panels) fn pending_cd(&self) -> Option<PathBuf> {
+        self.shell_cd.pending.clone()
+    }
+
     /// The shell has said it runs the script, so moves can be asked of it.
     pub(in crate::panels) fn shell_ready(&mut self) {
         self.shell_cd.takes_part = true;

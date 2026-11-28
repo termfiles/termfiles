@@ -171,6 +171,11 @@ impl Panel {
         self.member()?.dir(cx)
     }
 
+    /// Where the panel is going: see [`Member::heading`].
+    pub(super) fn heading(&self, cx: &App) -> Option<PathBuf> {
+        self.member()?.heading(cx)
+    }
+
     /// Its title bar's text while it floats.
     pub(super) fn floating_title(&self, cx: &App) -> String {
         each_kind!(self, panel => panel.read(cx).floating_title(cx))

@@ -293,3 +293,29 @@ fn a_pane_sent_to_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
     let Panes { a, .. } = panes(&workspace, cx);
     assert!(cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
 }
+
+/// A terminal asked to move and still waiting for its shell (a program is
+/// running) sends, when it gains the keyboard, where it is going, not
+/// where it still is: the pane that moved it is not sent back.
+#[gpui::test]
+fn a_terminal_waiting_to_move_sends_where_it_is_going(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+    let Panes { a, t, .. } = panes(&workspace, cx);
+    let id = t.entity_id().as_u64().to_string();
+    say(&workspace, &["shell-ready", &id], cx);
+    focus(cx.update(|_window, cx| a.read(cx).focus.clone()), cx);
+
+    cx.update(|_window, cx| a.update(cx, |files, cx| files.navigate_to(PathBuf::from("/var"), cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_window, cx| t.read(cx).pending_cd()),
+        Some(PathBuf::from("/var")),
+        "waiting: the shell is still in /usr"
+    );
+    focus(cx.update(|_window, cx| t.read(cx).focus.clone()), cx);
+    assert_eq!(
+        cwd_of(&a, cx),
+        PathBuf::from("/var"),
+        "not sent back to /usr"
+    );
+}

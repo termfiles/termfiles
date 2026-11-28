@@ -276,7 +276,7 @@ impl Workspace {
         let Some(with) = self.panel(source, cx).and_then(|panel| panel.member()) else {
             return;
         };
-        let dir = with.dir(cx).unwrap_or_else(|| self.new_panel_dir(cx));
+        let dir = with.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
         let panel = Self::spawn(kind, dir, window, cx);
         if let Some(member) = panel.member() {
             join(with, member, cx);
@@ -302,7 +302,7 @@ impl Workspace {
         let Some(source) = self.panel(panel, cx) else {
             return;
         };
-        let dir = source.dir(cx).unwrap_or_else(|| self.new_panel_dir(cx));
+        let dir = source.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
         let new = match &source {
             Panel::Terminal(terminal) => {
                 let shell = terminal.read(cx).layout_shell.clone();

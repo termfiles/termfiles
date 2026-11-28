@@ -180,7 +180,7 @@ impl Workspace {
         cx.on_focus_in(focus, window, move |workspace, _window, cx| {
             let id = member.id();
             workspace.sends.focused(id);
-            if let Some(dir) = member.dir(cx) {
+            if let Some(dir) = member.heading(cx) {
                 workspace.send_on(id, &dir, cx);
             }
         })

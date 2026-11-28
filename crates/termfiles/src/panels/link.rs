@@ -95,6 +95,20 @@ impl Member {
 
     /// Move the member to `dir`, as following another pane: a terminal's
     /// shell is asked to, and neither passes the move on.
+    /// Where the pane is going: for a terminal asked to move and still
+    /// waiting for its shell to take it (a program is running), there; for
+    /// any other, where it is ([`Self::dir`]). What a pane hands on, to the
+    /// panes it sends to or a new one, so that they do not go back to where
+    /// it is about to leave.
+    pub(super) fn heading(&self, cx: &App) -> Option<PathBuf> {
+        if let Self::Terminal(terminal) = self
+            && let Some(pending) = terminal.upgrade()?.read(cx).pending_cd()
+        {
+            return Some(pending);
+        }
+        self.dir(cx)
+    }
+
     pub(super) fn follow(&self, dir: &Path, cx: &mut App) {
         match self {
             Self::Terminal(terminal) => {
