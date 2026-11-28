@@ -5,10 +5,10 @@ use super::*;
 use std::fs;
 
 /// Directories `a` (with `a/note` in it) and `b/sub`, for one test.
-struct Scratch(TempDir);
+pub(super) struct Scratch(TempDir);
 
 impl Scratch {
-    fn new(name: &str) -> Self {
+    pub(super) fn new(name: &str) -> Self {
         let dir = TempDir::new(&format!("drop-{name}"));
         fs::create_dir_all(dir.join("a")).unwrap();
         fs::create_dir_all(dir.join("b/sub")).unwrap();
@@ -16,12 +16,12 @@ impl Scratch {
         Self(dir)
     }
 
-    fn path(&self, rest: &str) -> PathBuf {
+    pub(super) fn path(&self, rest: &str) -> PathBuf {
         self.0.join(rest)
     }
 
     /// A file pane on `a` beside one on `b`.
-    fn layout(&self) -> String {
+    pub(super) fn layout(&self) -> String {
         format!(
             r#"
             version = 1
@@ -41,7 +41,7 @@ impl Scratch {
 /// Drag what `from` draws onto what `to` draws, `modifiers` held.
 /// (`debug_bounds` takes only a `'static` selector, and these are made
 /// from the test's paths, so they are leaked.)
-fn drag(from: String, to: String, modifiers: Modifiers, cx: &mut VisualTestContext) {
+pub(super) fn drag(from: String, to: String, modifiers: Modifiers, cx: &mut VisualTestContext) {
     let (from, to): (&'static str, &'static str) = (from.leak(), to.leak());
     let from = cx.debug_bounds(from).expect("the dragged row").center();
     let to = cx.debug_bounds(to).expect("the drop target").center();
@@ -52,12 +52,16 @@ fn drag(from: String, to: String, modifiers: Modifiers, cx: &mut VisualTestConte
 }
 
 /// The names the file pane on `dir` lists.
-fn listed(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn listed(
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
     let files = files_on(workspace, dir, cx);
     listed_names(&files, cx)
 }
 
-fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+pub(super) fn notice(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_window, cx| {
         workspace
             .read(cx)
@@ -346,7 +350,7 @@ fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
 }
 
 /// Give the keyboard to the file pane on `dir`.
-fn focus_pane(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) {
+pub(super) fn focus_pane(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) {
     let files = files_on(workspace, dir, cx);
     cx.update(|window, cx| {
         let focus = files.read(cx).focus.clone();

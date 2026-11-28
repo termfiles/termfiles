@@ -42,6 +42,8 @@
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), and [`open_with`] choosing the application a file opens
 //!   with;
+//! - [`leaving_archives`] letting an archive go once no pane is in it,
+//!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout.
 //!
 //! Everything here is the window's business, so the parts share their
@@ -64,6 +66,7 @@ mod file_ops;
 mod files;
 mod floating;
 mod groups;
+mod leaving_archives;
 mod link;
 mod messages;
 mod notice;

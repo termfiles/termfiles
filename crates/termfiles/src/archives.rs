@@ -218,6 +218,10 @@ pub struct Mount {
     /// A `<name>.orig` was there before the mount, so is not this mount's to
     /// remove.
     had_backup: bool,
+    /// What was in it when it was mounted (see [`fingerprint`]), to tell
+    /// on leaving whether anything changed: kept only when that is to be
+    /// asked about (`[confirm] archive`), and never for a read-only mount.
+    pub contents: Option<u64>,
 }
 
 /// The archives mounted, and where new ones go.
@@ -304,6 +308,7 @@ impl Archives {
             at: self.root.join(format!("{:016x}", hasher.finish())),
             read_only: had_backup || ending_in(archive, READ_ONLY_ENDINGS).is_some(),
             had_backup,
+            contents: None,
         }
     }
 
@@ -376,6 +381,54 @@ pub fn unmount(mounter: &dyn Mounter, mount: &Mount, lazy: bool) -> Result<(), S
         let _ = std::fs::remove_file(backup);
     }
     Ok(())
+}
+
+/// Unmount `mount` and throw away what changed in it: archivemount writes
+/// the archive back regardless, leaving the one from before as its backup,
+/// which is put back in its place. Blocks. `Err` is that it is still
+/// mounted; `Ok(Some(why))` that it is not, but the archive from before
+/// could not be put back.
+pub fn throw_away(mounter: &dyn Mounter, mount: &Mount) -> Result<Option<String>, String> {
+    mounter.unmount(&mount.at, false)?;
+    let _ = std::fs::remove_dir(&mount.at);
+    let backup = backup_of(&mount.archive);
+    // A read-only mount, or one with a backup of someone else's beside it,
+    // was written into by no one.
+    if !mount.read_only && !mount.had_backup && backup.is_file() {
+        return Ok(std::fs::rename(&backup, &mount.archive).err().map(|err| {
+            format!(
+                "the changes were written, and the archive from before is left as {}: {err}",
+                backup.display()
+            )
+        }));
+    }
+    Ok(None)
+}
+
+/// What is in the directory `at`, as one number that changes when anything
+/// in it does: each entry's path, kind, permissions, size and modification
+/// time. Blocks, reading every directory in it.
+pub fn fingerprint(at: &Path) -> u64 {
+    fn walk(dir: &Path, top: &Path, hasher: &mut DefaultHasher) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
+        paths.sort();
+        for path in paths {
+            let Ok(meta) = path.symlink_metadata() else {
+                continue;
+            };
+            path.strip_prefix(top).unwrap_or(&path).hash(hasher);
+            (meta.mode(), meta.len(), meta.mtime(), meta.mtime_nsec()).hash(hasher);
+            if meta.is_dir() {
+                walk(&path, top, hasher);
+            }
+        }
+    }
+    let mut hasher = DefaultHasher::new();
+    walk(at, at, &mut hasher);
+    hasher.finish()
 }
 
 /// Where `path` goes into an archive: the first ancestor of it that is an
@@ -535,6 +588,20 @@ mod tests {
         );
         assert_eq!(through_archive(&dir), None);
         assert_eq!(nearest_dir(&inside), Some(dir.to_path_buf()));
+    }
+
+    #[test]
+    fn a_fingerprint_changes_with_what_is_in_the_mount() {
+        let dir = crate::scratch::TempDir::new("archives-fingerprint");
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/a"), "a").unwrap();
+        let before = fingerprint(&dir);
+        assert_eq!(fingerprint(&dir), before, "the same, read again");
+        std::fs::write(dir.join("sub/a"), "longer").unwrap();
+        let written = fingerprint(&dir);
+        assert_ne!(written, before, "a file written");
+        std::fs::write(dir.join("b"), "").unwrap();
+        assert_ne!(fingerprint(&dir), written, "a file made");
     }
 
     #[test]

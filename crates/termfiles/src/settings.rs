@@ -19,6 +19,10 @@
 //! [mouse]
 //! hide-while-typing = true
 //!
+//! [confirm]
+//! trash = true
+//! archive = true
+//!
 //! [theme]
 //! background = "#101318"
 //!
@@ -54,6 +58,7 @@ pub struct Settings {
     pub terminal: TerminalSettings,
     pub files: FilesSettings,
     pub mouse: MouseSettings,
+    pub confirm: ConfirmSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
     /// built-in one on the same keys in the same context.
@@ -163,6 +168,40 @@ impl Default for MouseSettings {
     fn default() -> Self {
         Self {
             hide_while_typing: true,
+        }
+    }
+}
+
+/// `[confirm]`: which changes to files ask before they are made. Making a
+/// file or a folder asks its name, which is asking enough, so it is not here.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConfirmSettings {
+    /// Copying files in, by a paste or a drop: files are made.
+    pub copy: bool,
+    /// Moving files, by a paste of a cut or a drop.
+    pub moves: bool,
+    /// Renaming a file, once its new name is typed.
+    pub rename: bool,
+    /// Moving files to the trash.
+    pub trash: bool,
+    /// Deleting files for good.
+    pub delete: bool,
+    /// Writing back an archive whose contents were changed, once no pane is
+    /// in it any more (see [`crate::archives`]); asked only when something
+    /// in it did change.
+    pub archive: bool,
+}
+
+impl Default for ConfirmSettings {
+    /// Only what cannot be undone: deleting for good.
+    fn default() -> Self {
+        Self {
+            copy: false,
+            moves: false,
+            rename: false,
+            trash: false,
+            delete: true,
+            archive: false,
         }
     }
 }
@@ -327,6 +366,20 @@ impl Settings {
                     .unwrap_or(MouseSettings::default().hide_while_typing),
             };
             mouse.finish();
+        }
+
+        if let Some(section) = file.section("confirm") {
+            let mut confirm = Reader::new(Some("confirm"), Some(section), &mut *file.problems);
+            let defaults = ConfirmSettings::default();
+            settings.confirm = ConfirmSettings {
+                copy: confirm.value("copy").unwrap_or(defaults.copy),
+                moves: confirm.value("move").unwrap_or(defaults.moves),
+                rename: confirm.value("rename").unwrap_or(defaults.rename),
+                trash: confirm.value("trash").unwrap_or(defaults.trash),
+                delete: confirm.value("delete").unwrap_or(defaults.delete),
+                archive: confirm.value("archive").unwrap_or(defaults.archive),
+            };
+            confirm.finish();
         }
 
         if let Some(section) = file.section("theme") {
@@ -595,6 +648,10 @@ mod tests {
             [mouse]
             hide-while-typing = false
 
+            [confirm]
+            move = true
+            delete = false
+
             [theme]
             background = "#000000"
             files-directory = "#ABCDEF"
@@ -628,6 +685,8 @@ mod tests {
             }
         );
         assert!(!settings.mouse.hide_while_typing);
+        assert!(settings.confirm.moves && !settings.confirm.delete);
+        assert!(!settings.confirm.copy, "a key left out keeps its default");
         assert_eq!(settings.theme.background, 0x000000);
         assert_eq!(settings.theme.files_directory, 0xabcdef);
         assert_eq!(

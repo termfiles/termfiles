@@ -62,6 +62,8 @@ mod hidden_groups;
 
 mod file_drops;
 
+mod confirming;
+
 mod archives;
 
 mod watching;

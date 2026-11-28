@@ -101,8 +101,8 @@ impl Workspace {
         cx.subscribe_in(
             panel,
             window,
-            |workspace, _terminal, _: &TerminalArrived, _window, cx| {
-                workspace.release_archives(cx);
+            |workspace, _terminal, _: &TerminalArrived, window, cx| {
+                workspace.release_archives(window, cx);
             },
         )
         .detach();

@@ -169,7 +169,7 @@ nothing is selected; they are also in the right-click menu.
 | Ctrl+C / Ctrl+X | Copy / cut, to paste in this pane or another |
 | Ctrl+V | Paste into the directory listed: what was copied moves if it was cut, once |
 | Delete | Move to the trash |
-| Shift+Delete | Delete for good, once asked |
+| Shift+Delete | Delete for good, asked first (see `[confirm]`) |
 | F2 | Rename the row under the cursor, starting from its name |
 | Ctrl+N | Make a file, or a folder for a name ending in `/` (`src/lib.rs` makes `src` too) |
 
@@ -179,6 +179,11 @@ to paste in a terminal; and paths another application put there, as text or
 stops the paste, rename or make, and a notice says why. After a rename or a
 make, the cursor is on the new name. The trash is the desktop's
 (freedesktop.org): what goes there can be put back from Dolphin or Files.
+
+Each of these, and a drop, can ask first, by `[confirm]` in the config file
+(see [Configuration](#configuration)): a palette question naming what is to
+happen, Enter going ahead and Escape cancelling. Only deleting for good asks
+by default. Making a file asks its name already, so nothing more is asked.
 
 ### Archives
 
@@ -197,6 +202,11 @@ into the archive when it is unmounted, which happens once no pane, file pane
 or terminal, is in it any more, and when termfiles quits. A `.rar`, `.iso` or
 `.cab` is read-only, since libarchive cannot write those. A layout saved with
 a pane in an archive mounts it again to start there.
+
+With `[confirm] archive = true`, leaving an archive whose contents changed
+(by any pane, a terminal too) asks first: write the changes back, throw them
+away (the archive stays as it was), or keep it open to decide the next time
+it is left. One left unchanged goes without asking.
 
 ### Dragging files
 
@@ -255,6 +265,15 @@ columns = ["size", "modified"]             # beside the name; [] for names alone
 [mouse]
 hide-while-typing = true                   # hide the pointer while typing text
 
+[confirm]                                  # ask before changing files
+copy = false                               # copying in, by a paste or a drop
+move = false                               # moving, by a paste of a cut or a drop
+rename = false                             # renaming, once the name is typed
+trash = false                              # moving to the trash
+delete = true                              # deleting for good
+archive = false                            # writing back an archive changed inside,
+                                           # on leaving it
+
 [theme]                                    # "#rrggbb"
 background = "#101318"                     # the terminal's defaults
 foreground = "#d7dee9"
@@ -282,7 +301,7 @@ action = "terminal::SelectAll"
 context = "Terminal"
 ```
 
-The `[files]`, `[mouse]` and `[theme]` values shown are the defaults; the
+The `[files]`, `[mouse]`, `[confirm]` and `[theme]` values shown are the defaults; the
 `[terminal]` ones are examples, with each default in its comment. The
 actions a keymap row can name:
 
@@ -782,6 +801,12 @@ message is one line of JSON, a list of strings (`["action",
   unmounted (once no pane is in it, or at quit), and writing it back rewrites
   the whole archive: for a large one, a while after the last pane leaves.
   Another program reading the archive before then sees it unchanged.
+- `[confirm] archive` asks only on leaving an archive: quitting termfiles, or
+  closing its last pane (which closes the window), writes back what changed
+  without asking.
+- `[confirm]` covers what a file pane does; what a program in a terminal
+  does to files is its own business (inside an archive it is still asked
+  about on leaving, as a change).
 - A file in an archive cannot go to the trash (the trash for another file
   system is at its top, which would be inside the archive); it can be
   deleted for good.

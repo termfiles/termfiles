@@ -182,9 +182,9 @@ fn a_file_in_an_archive_is_not_trashed(cx: &mut TestAppContext) {
     open(&files, setup.dir.join("a.zip"), cx);
     let at = mount_of_a(&setup, cx).expect("mounted");
     let inside = at.join("inside.txt");
-    cx.update(|_, cx| {
+    cx.update(|window, cx| {
         setup.workspace.update(cx, |workspace, cx| {
-            workspace.trash_files(vec![inside.clone()], cx)
+            workspace.trash_files(vec![inside.clone()], window, cx)
         })
     });
     cx.run_until_parked();
@@ -245,4 +245,115 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
         "looked at again, and let go"
     );
     assert_eq!(*setup.mounts.unmounted.lock().unwrap(), [at]);
+}
+
+/// [`set_up`], with `[confirm] archive` on.
+fn set_up_asking<'a>(cx: &'a mut TestAppContext, test: &str) -> (Setup, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        cx.set_global(crate::settings::Settings {
+            confirm: crate::settings::ConfirmSettings {
+                archive: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+    });
+    set_up(cx, test, None)
+}
+
+/// Go into `a.zip` in the pane, and give back its mount.
+fn go_in(setup: &Setup, files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> PathBuf {
+    open(files, setup.dir.join("a.zip"), cx);
+    mount_of_a(setup, cx).expect("mounted")
+}
+
+fn go_up(cx: &mut VisualTestContext) {
+    cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::files::GoToParent), cx));
+    cx.run_until_parked();
+}
+
+/// The rows of the question the palette asks, if it is open.
+fn asked(setup: &Setup, cx: &mut VisualTestContext) -> Option<Vec<String>> {
+    cx.update(|_, cx| {
+        let palette = setup.workspace.read(cx).palette.as_ref()?;
+        Some(palette.titles(cx))
+    })
+}
+
+fn answer(setup: &Setup, row: usize, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        setup
+            .workspace
+            .update(cx, |w, cx| w.run_palette(row, window, cx))
+    });
+    cx.run_until_parked();
+}
+
+/// With `[confirm] archive`, an archive left as it was is let go unasked.
+#[gpui::test]
+fn an_unchanged_archive_is_let_go_unasked(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-unchanged");
+    let files = the_pane(&setup, cx);
+    go_in(&setup, &files, cx);
+    go_up(cx);
+    assert_eq!(asked(&setup, cx), None);
+    assert!(mount_of_a(&setup, cx).is_none(), "unmounted");
+}
+
+/// A changed one is asked about on leaving, and stays mounted until the
+/// answer: here, to write it back.
+#[gpui::test]
+fn a_changed_archive_is_asked_about_and_written_back(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-write");
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    std::fs::write(at.join("inside.txt"), "changed").unwrap();
+    go_up(cx);
+
+    let rows = asked(&setup, cx).expect("asked");
+    assert_eq!(rows[0], "Write the changes back into a.zip");
+    assert!(mount_of_a(&setup, cx).is_some(), "not yet");
+    answer(&setup, 0, cx);
+    assert!(mount_of_a(&setup, cx).is_none());
+    assert_eq!(*setup.mounts.unmounted.lock().unwrap(), [at]);
+}
+
+/// Throwing the changes away puts back the archive from before, which
+/// archivemount leaves as `<name>.orig` on writing it back.
+#[gpui::test]
+fn throwing_the_changes_away_puts_the_archive_back(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-throw");
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    std::fs::create_dir(at.join("new")).unwrap();
+    go_up(cx);
+    assert!(asked(&setup, cx).is_some());
+
+    // As archivemount does on the unmount to come.
+    let archive = setup.dir.join("a.zip");
+    std::fs::write(setup.dir.join("a.zip.orig"), "before").unwrap();
+    std::fs::write(&archive, "after").unwrap();
+    answer(&setup, 1, cx);
+    assert!(mount_of_a(&setup, cx).is_none());
+    assert_eq!(std::fs::read_to_string(&archive).unwrap(), "before");
+    assert!(!setup.dir.join("a.zip.orig").exists());
+}
+
+/// Kept open, it is not asked about again until it is gone into and left
+/// once more.
+#[gpui::test]
+fn a_changed_archive_kept_open_is_asked_about_the_next_time_it_is_left(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-keep");
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    std::fs::write(at.join("inside.txt"), "changed").unwrap();
+    go_up(cx);
+    answer(&setup, 2, cx);
+    assert_eq!(asked(&setup, cx), None, "not asked again at once");
+    assert!(mount_of_a(&setup, cx).is_some(), "kept");
+
+    go_in(&setup, &files, cx);
+    assert_eq!(asked(&setup, cx), None);
+    go_up(cx);
+    assert!(asked(&setup, cx).is_some(), "asked again");
 }

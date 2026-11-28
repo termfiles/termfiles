@@ -28,7 +28,6 @@ use crate::actions::workspace::{
     NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
     RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, SplitPane, Step, ToggleGroup,
 };
-use crate::archives::Archives;
 use crate::layout;
 use crate::palette::Palette;
 
@@ -41,6 +40,7 @@ use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
 use super::floating::{FloatingDrag, FloatingPanel, floating_panel};
 use super::groups::Groups;
+use super::leaving_archives::HeldArchives;
 use super::link::join;
 use super::notice::Notice;
 use super::panel::{Panel, PanelKind};
@@ -82,6 +82,9 @@ pub struct Workspace {
     pub(super) pick: Option<Pick>,
     /// The files copied or cut, to paste. See [`super::file_ops`].
     pub(super) clipboard: Option<FileClipboard>,
+    /// Archives no pane is in that are not let go yet. See
+    /// [`super::leaving_archives`].
+    pub(super) held_archives: HeldArchives,
     /// The tab groups a layout named or keeps. See [`super::groups`].
     pub(super) groups: Groups,
     /// The docked panel being dragged by its tab, while one is.
@@ -139,6 +142,7 @@ impl Workspace {
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pick: None,
             clipboard: None,
+            held_archives: HeldArchives::default(),
             groups,
             dragging: None,
             leaving: None,
@@ -235,14 +239,14 @@ impl Workspace {
         &mut self,
         terminal: &Entity<TerminalPanel>,
         TerminalMoved(dir): &TerminalMoved,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(link) = terminal.read(cx).link.clone() {
             link.pass_on(terminal.entity_id(), dir, cx);
         }
         self.send_on(terminal.entity_id(), dir, cx);
-        self.release_archives(cx);
+        self.release_archives(window, cx);
     }
 
     /// A file pane moved by itself: its link and the panes it sends to follow.
@@ -250,60 +254,14 @@ impl Workspace {
         &mut self,
         files: &Entity<FilesPanel>,
         FilesMoved(dir): &FilesMoved,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(link) = files.read(cx).link.clone() {
             link.pass_on(files.entity_id(), dir, cx);
         }
         self.send_on(files.entity_id(), dir, cx);
-        self.release_archives(cx);
-    }
-
-    /// Unmount the archives no pane is in any more, writing back what was
-    /// changed in them, off the UI thread (see [`crate::archives`]). One that
-    /// will not go (something else is still in it) is kept, and tried again
-    /// the next time a pane moves or closes.
-    pub(super) fn release_archives(&mut self, cx: &mut Context<Self>) {
-        let dirs: Vec<PathBuf> = self
-            .all_panels(cx)
-            .iter()
-            .filter_map(|panel| panel.dir(cx))
-            .collect();
-        let Some(archives) = Archives::get(cx) else {
-            return;
-        };
-        let unused = archives.unused(&dirs);
-        if unused.is_empty() {
-            return;
-        }
-        let mounter = archives.mounter();
-        cx.update_global::<Archives, _>(|archives, _| {
-            for mount in &unused {
-                archives.remove(&mount.at);
-            }
-        });
-        for mount in unused {
-            let mounter = mounter.clone();
-            let unmounting = cx.background_executor().spawn(async move {
-                let done = crate::archives::unmount(&*mounter, &mount, false);
-                (mount, done)
-            });
-            cx.spawn(async move |this, cx| {
-                let (mount, done) = unmounting.await;
-                if let Err(err) = done {
-                    let name = mount.archive.file_name().unwrap_or_default();
-                    let why = format!("cannot close {}: {err}", name.to_string_lossy());
-                    cx.update(|cx| {
-                        cx.update_global::<Archives, _>(|archives, _| archives.add(mount));
-                    });
-                    let _ = this.update(cx, |workspace, cx| {
-                        let _ = workspace.show_notice(Err(why), cx);
-                    });
-                }
-            })
-            .detach();
-        }
+        self.release_archives(window, cx);
     }
 
     /// Open a pane of `kind` in `source`'s link group, in its directory,
@@ -494,7 +452,7 @@ impl Workspace {
             window.remove_window();
         }
         // A pane that closed may have been the last in an archive.
-        self.release_archives(cx);
+        self.release_archives(window, cx);
     }
 }
 

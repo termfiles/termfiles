@@ -11,6 +11,11 @@
 //! done off the UI thread; what can fail says why in a notice, and the
 //! panes on a directory changed are read again.
 //!
+//! Each change can ask first, as `[confirm]` says
+//! ([`crate::settings::ConfirmSettings`]): a copy or a move (a paste or a
+//! drop), a rename once its name is typed, the trash, deleting for good.
+//! Making a file asks its name, and nothing more.
+//!
 //! The clipboard is the window's, so a pane pastes what another copied.
 //! Copying also puts the paths, a line each, on the system clipboard as
 //! text, for a terminal or another application; and paths another
@@ -22,9 +27,12 @@ use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
 use termfiles_files::{FileDrop, Transfer, create, delete_for_good, rename, transfer, trash};
 
+use crate::archives::Mount;
 use crate::palette::Palette;
+use crate::settings::Settings;
 
-use super::panel::Panel;
+use super::files::FilesPanel;
+use super::panel::{Panel, home_relative};
 use super::prompts::Pick;
 use super::workspace::Workspace;
 
@@ -46,9 +54,30 @@ pub(super) enum NameFor {
     Create { panel: EntityId, dir: PathBuf },
 }
 
-/// What the palette is asking to go ahead with.
+/// What the palette is asking to go ahead with, as `[confirm]` says to
+/// (see [`crate::settings::ConfirmSettings`]).
 pub(super) enum ConfirmFor {
-    DeleteForGood { paths: Vec<PathBuf> },
+    Transfer {
+        paths: Vec<PathBuf>,
+        into: PathBuf,
+        how: Transfer,
+    },
+    Rename {
+        panel: EntityId,
+        path: PathBuf,
+        name: String,
+    },
+    Trash {
+        paths: Vec<PathBuf>,
+    },
+    DeleteForGood {
+        paths: Vec<PathBuf>,
+    },
+    /// What to do with an archive changed inside, that no pane is in any
+    /// more. See [`super::leaving_archives`].
+    WriteBack {
+        mount: Mount,
+    },
 }
 
 impl Workspace {
@@ -74,7 +103,12 @@ impl Workspace {
 
     /// Paste into `into`: what was copied or cut here, or the paths on the
     /// system clipboard, copied.
-    pub(super) fn paste_files(&mut self, into: PathBuf, cx: &mut Context<Self>) {
+    pub(super) fn paste_files(
+        &mut self,
+        into: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let system = cx.read_from_clipboard().and_then(|item| item.text());
         let ours = self
             .clipboard
@@ -98,11 +132,7 @@ impl Workspace {
             let _ = self.show_notice(Err("nothing to paste".into()), cx);
             return;
         }
-        self.transfer_files(paths, into, how, cx);
-        if how == Transfer::Move {
-            // A cut pastes once: what it moved is no longer where it was.
-            self.clipboard = None;
-        }
+        self.transfer_files(paths, into, how, window, cx);
     }
 
     /// Move or copy what `drop` carries into its directory: copied with
@@ -118,13 +148,48 @@ impl Workspace {
         } else {
             Transfer::Move
         };
-        self.transfer_files(drop.paths, drop.into, how, cx);
+        self.transfer_files(drop.paths, drop.into, how, window, cx);
     }
 
-    /// Move or copy `paths` into `into`, as a paste or a drop does. The
-    /// directories it changes are `into`, and for a move those the files
-    /// came from.
+    /// Move or copy `paths` into `into`, as a paste or a drop does, asking
+    /// first if `[confirm]` says to.
     fn transfer_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        into: PathBuf,
+        how: Transfer,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let confirm = &Settings::get(cx).confirm;
+        let ask = match how {
+            Transfer::Copy => confirm.copy,
+            Transfer::Move => confirm.moves,
+        };
+        // A drop back where the files are does nothing, and is not asked
+        // about.
+        let nothing = paths
+            .iter()
+            .all(|path| *path == into || (how == Transfer::Move && path.parent() == Some(&into)));
+        if !ask || nothing {
+            return self.run_transfer(paths, into, how, cx);
+        }
+        let (prompt, verb) = match how {
+            Transfer::Copy => ("Copy here?", "Copy"),
+            Transfer::Move => ("Move here?", "Move"),
+        };
+        let row = format!(
+            "{verb} {} into {}",
+            naming(&paths),
+            home_relative(&FilesPanel::shown(&into, cx))
+        );
+        let what = ConfirmFor::Transfer { paths, into, how };
+        self.ask_confirm(prompt, row, what, window, cx);
+    }
+
+    /// Move or copy `paths` into `into`. The directories it changes are
+    /// `into`, and for a move those the files came from.
+    fn run_transfer(
         &mut self,
         paths: Vec<PathBuf>,
         into: PathBuf,
@@ -134,14 +199,27 @@ impl Workspace {
         let mut changed = vec![into.clone()];
         if how == Transfer::Move {
             changed.extend(parents(&paths));
+            // A cut pastes once: what it moved is no longer where it was.
+            if self
+                .clipboard
+                .as_ref()
+                .is_some_and(|clip| clip.cut && clip.paths == paths)
+            {
+                self.clipboard = None;
+            }
         }
         self.run_file_op(changed, None, cx, move || {
             transfer(&paths, &into, how).map(|()| None)
         });
     }
 
-    /// Move `paths` to the trash.
-    pub(super) fn trash_files(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    /// Move `paths` to the trash, asking first if `[confirm]` says to.
+    pub(super) fn trash_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if paths.is_empty() {
             return;
         }
@@ -157,11 +235,19 @@ impl Workspace {
             let _ = self.show_notice(Err(why.into()), cx);
             return;
         }
+        if !Settings::get(cx).confirm.trash {
+            return self.run_trash(paths, cx);
+        }
+        let row = format!("Move {} to the trash", naming(&paths));
+        self.ask_confirm("Trash?", row, ConfirmFor::Trash { paths }, window, cx);
+    }
+
+    fn run_trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let changed = parents(&paths);
         self.run_file_op(changed, None, cx, move || trash(&paths).map(|()| None));
     }
 
-    /// Ask before deleting `paths` for good.
+    /// Delete `paths` for good, asking first unless `[confirm]` says not to.
     pub(super) fn ask_delete_for_good(
         &mut self,
         paths: Vec<PathBuf>,
@@ -171,19 +257,37 @@ impl Workspace {
         if paths.is_empty() {
             return;
         }
-        let what = match paths.as_slice() {
-            [one] => one.file_name().map_or_else(
-                || one.display().to_string(),
-                |name| name.to_string_lossy().into(),
-            ),
-            many => count(many.len()),
-        };
-        let rows = vec![
-            format!("Delete {what} for good: there is no getting it back"),
-            "Cancel".to_string(),
-        ];
-        self.palette = Some(Palette::pick("Delete for good?", rows, window, cx));
-        self.pick = Some(Pick::Confirm(ConfirmFor::DeleteForGood { paths }));
+        if !Settings::get(cx).confirm.delete {
+            return self.run_delete_for_good(paths, cx);
+        }
+        let row = format!(
+            "Delete {} for good: there is no getting it back",
+            naming(&paths)
+        );
+        let what = ConfirmFor::DeleteForGood { paths };
+        self.ask_confirm("Delete for good?", row, what, window, cx);
+    }
+
+    fn run_delete_for_good(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let changed = parents(&paths);
+        self.run_file_op(changed, None, cx, move || {
+            delete_for_good(&paths).map(|()| None)
+        });
+    }
+
+    /// Ask whether to go ahead with `what`, `go_ahead` being the row that
+    /// does, over one that cancels.
+    fn ask_confirm(
+        &mut self,
+        prompt: &'static str,
+        go_ahead: String,
+        what: ConfirmFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = vec![go_ahead, "Cancel".to_string()];
+        self.palette = Some(Palette::pick(prompt, rows, window, cx));
+        self.pick = Some(Pick::Confirm(what));
         cx.notify();
     }
 
@@ -248,14 +352,24 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The name typed for `what`.
-    pub(super) fn named(&mut self, what: NameFor, name: String, cx: &mut Context<Self>) {
+    /// The name typed for `what`. A rename asks first if `[confirm]` says
+    /// to; making a file does not, its name being asked already.
+    pub(super) fn named(
+        &mut self,
+        what: NameFor,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match what {
             NameFor::Rename { panel, path } => {
-                let changed = parents(std::slice::from_ref(&path));
-                self.run_file_op(changed, Some(panel), cx, move || {
-                    rename(&path, &name).map(Some)
-                });
+                let old = naming(std::slice::from_ref(&path));
+                if Settings::get(cx).confirm.rename && old != name {
+                    let row = format!("Rename {old} to {name}");
+                    let what = ConfirmFor::Rename { panel, path, name };
+                    return self.ask_confirm("Rename?", row, what, window, cx);
+                }
+                self.run_rename(panel, path, name, cx);
             }
             NameFor::Create { panel, dir } => {
                 let changed = vec![dir.clone()];
@@ -266,18 +380,28 @@ impl Workspace {
         }
     }
 
-    /// A row of a confirmation chosen: the first goes ahead.
+    fn run_rename(&mut self, panel: EntityId, path: PathBuf, name: String, cx: &mut Context<Self>) {
+        let changed = parents(std::slice::from_ref(&path));
+        self.run_file_op(changed, Some(panel), cx, move || {
+            rename(&path, &name).map(Some)
+        });
+    }
+
+    /// A row of a confirmation chosen: the first goes ahead; for an
+    /// archive, the rows are its own.
     pub(super) fn confirmed(&mut self, what: ConfirmFor, row: usize, cx: &mut Context<Self>) {
+        if let ConfirmFor::WriteBack { mount } = what {
+            return self.write_back_chosen(mount, row, cx);
+        }
         if row != 0 {
             return;
         }
         match what {
-            ConfirmFor::DeleteForGood { paths } => {
-                let changed = parents(&paths);
-                self.run_file_op(changed, None, cx, move || {
-                    delete_for_good(&paths).map(|()| None)
-                });
-            }
+            ConfirmFor::Transfer { paths, into, how } => self.run_transfer(paths, into, how, cx),
+            ConfirmFor::Rename { panel, path, name } => self.run_rename(panel, path, name, cx),
+            ConfirmFor::Trash { paths } => self.run_trash(paths, cx),
+            ConfirmFor::DeleteForGood { paths } => self.run_delete_for_good(paths, cx),
+            ConfirmFor::WriteBack { .. } => {}
         }
     }
 
@@ -339,6 +463,17 @@ fn parents(paths: &[PathBuf]) -> Vec<PathBuf> {
         .iter()
         .filter_map(|path| path.parent().map(Path::to_path_buf))
         .collect()
+}
+
+/// What a question calls `paths`: the one's name, or how many.
+fn naming(paths: &[PathBuf]) -> String {
+    match paths {
+        [one] => one.file_name().map_or_else(
+            || one.display().to_string(),
+            |name| name.to_string_lossy().into(),
+        ),
+        many => count(many.len()),
+    }
 }
 
 /// "1 item", "3 items".

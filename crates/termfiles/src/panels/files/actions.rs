@@ -233,14 +233,18 @@ impl FilesPanel {
             .update(cx, |w, cx| w.copy_files(paths, true, cx));
     }
 
-    pub(super) fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let into = self.cwd(cx);
-        let _ = self.workspace.update(cx, |w, cx| w.paste_files(into, cx));
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.paste_files(into, window, cx));
     }
 
-    pub(super) fn trash(&mut self, _: &Trash, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn trash(&mut self, _: &Trash, window: &mut Window, cx: &mut Context<Self>) {
         let paths = self.target_paths(cx);
-        let _ = self.workspace.update(cx, |w, cx| w.trash_files(paths, cx));
+        let _ = self
+            .workspace
+            .update(cx, |w, cx| w.trash_files(paths, window, cx));
     }
 
     pub(super) fn delete_for_good(

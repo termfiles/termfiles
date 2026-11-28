@@ -192,7 +192,7 @@ impl Panel {
 }
 
 /// `dir`, with the home directory spelled `~`.
-fn home_relative(dir: &Path) -> String {
+pub(super) fn home_relative(dir: &Path) -> String {
     match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
         Some(rest) => format!("~/{}", rest.display()),

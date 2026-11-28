@@ -124,10 +124,21 @@ impl Workspace {
     }
 
     fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.pick = None;
+        // Closing the question about a changed archive keeps it open.
+        if let Some(Pick::Confirm(ConfirmFor::WriteBack { mount })) = self.pick.take() {
+            self.write_back_chosen(mount, usize::MAX, cx);
+        }
         if let Some(palette) = self.palette.take() {
             palette.restore_focus(window, cx);
         }
+        self.after_palette(window, cx);
+    }
+
+    /// The palette is closed: what had to wait for it can go on.
+    fn after_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A changed archive left while the palette was open for something
+        // else is asked about now.
+        self.release_archives(window, cx);
         cx.notify();
     }
 
@@ -149,12 +160,19 @@ impl Workspace {
             },
             Some(Chosen::Text(text)) => {
                 if let Some(Pick::Name(what)) = pick {
-                    self.named(what, text, cx);
+                    self.named(what, text, window, cx);
                 }
             }
-            Some(Chosen::Ran) | None => {}
+            Some(Chosen::Ran) => {}
+            // No row there: as good as closed, which a question about a
+            // changed archive still hears.
+            None => {
+                if let Some(Pick::Confirm(what)) = pick {
+                    self.confirmed(what, usize::MAX, cx);
+                }
+            }
         }
-        cx.notify();
+        self.after_palette(window, cx);
     }
 
     /// The open palette, over everything else, and a backdrop whose click

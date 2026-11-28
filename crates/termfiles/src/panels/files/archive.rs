@@ -42,11 +42,17 @@ impl FilesPanel {
             let inside = mount.at.join(&rest);
             return self.go_to(inside, window, cx);
         }
-        let plan = archives.plan(&archive);
+        let mut plan = archives.plan(&archive);
         let mounter = archives.mounter();
-        let mounting = cx
-            .background_executor()
-            .spawn(async move { archives::mount(&*mounter, &plan).map(|()| plan) });
+        // What it holds, to tell on leaving whether it was changed.
+        let remember = Settings::get(cx).confirm.archive && !plan.read_only;
+        let mounting = cx.background_executor().spawn(async move {
+            archives::mount(&*mounter, &plan)?;
+            if remember {
+                plan.contents = Some(archives::fingerprint(&plan.at));
+            }
+            Ok(plan)
+        });
         cx.spawn_in(window, async move |this, cx| {
             let mounted = mounting.await;
             let _ = this.update_in(cx, |panel, window, cx| match mounted {
