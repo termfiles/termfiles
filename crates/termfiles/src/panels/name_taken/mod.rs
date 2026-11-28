@@ -81,6 +81,12 @@ pub(super) struct Settling {
     pub(super) dialog: Entity<NameTakenDialog>,
 }
 
+/// The place settled for an operation of one thing; `None` when it was
+/// left out, cancelled or refused.
+pub(super) fn only(outcome: Outcome) -> Option<Settled> {
+    outcome?.into_iter().next().flatten()
+}
+
 /// Whether `path` is taken: on disk, or by another thing of the same
 /// operation.
 fn is_taken(path: &Path, settled: &[Option<Settled>]) -> bool {
@@ -210,14 +216,13 @@ impl Workspace {
             Answer::Rename(name) => {
                 let each = &settling.wanted[ix];
                 let to = each.to.with_file_name(name);
-                let problem =
-                    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-                        Some(format!("“{name}” is not a name"))
-                    } else if name_taken(each, &to, &settling.settled) {
-                        Some(format!("{name} is taken too"))
-                    } else {
-                        None
-                    };
+                let problem = if !termfiles_files::is_name(name) {
+                    Some(format!("“{name}” is not a name"))
+                } else if name_taken(each, &to, &settling.settled) {
+                    Some(format!("{name} is taken too"))
+                } else {
+                    None
+                };
                 if let Some(problem) = problem {
                     dialog.update(cx, |dialog, cx| dialog.set_problem(problem, cx));
                     self.settling = Some(settling);
@@ -293,34 +298,13 @@ impl Workspace {
         let _ = self.show_notice(Ok(said), cx);
     }
 
-    /// The open name dialog, over everything else, and a backdrop whose
-    /// click cancels, as the Compress modal's does.
-    pub(super) fn render_name_taken_dialog(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl gpui::IntoElement + use<>> {
-        use gpui::prelude::*;
+    /// The open name dialog, a click outside cancelling (see
+    /// [`super::modal`]).
+    pub(super) fn render_name_taken_dialog(&self) -> Option<impl gpui::IntoElement + use<>> {
         let dialog = self.settling.as_ref()?.dialog.clone();
-        let cancel = dialog.clone();
-        Some(
-            gpui::div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(gpui::px(96.0))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |_, _: &gpui::MouseDownEvent, _, cx| {
-                        cancel.update(cx, |dialog, cx| dialog.answer(Answer::Cancel, cx));
-                    }),
-                )
-                .child(dialog),
-        )
+        Some(super::modal::modal(dialog, 96.0, |dialog, cx| {
+            dialog.answer(Answer::Cancel, cx)
+        }))
     }
 }
 

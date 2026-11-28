@@ -32,7 +32,8 @@
 //!   [`floating`] the ones floating over the dock, [`prompts`] what it asks
 //!   through the palette, [`notice`] the message in its corner, and
 //!   [`messages`] its answers to `termfiles msg`;
-//! - [`chrome`] the dock's look and the panels' title-bar controls,
+//! - [`chrome`] the dock's look and the panels' title-bar controls, [`modal`]
+//!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
 //!   holding a kept one), [`shares`] keeping the window's proportions (and
 //!   who takes the keyboard) when a group goes, and [`wide_drop`] dropping a
@@ -74,6 +75,7 @@ mod groups;
 mod leaving_archives;
 mod link;
 mod messages;
+mod modal;
 mod name_taken;
 mod notice;
 mod open_with;

@@ -474,8 +474,8 @@ impl Render for Workspace {
             .map(|floating| floating_panel(floating, cx))
             .collect();
         let palette = self.render_palette(cx);
-        let compress = self.render_compress_dialog(cx);
-        let name_taken = self.render_name_taken_dialog(cx);
+        let compress = self.render_compress_dialog();
+        let name_taken = self.render_name_taken_dialog();
         let notice = self.render_notice(cx);
         div()
             .key_context(self.key_context(cx))

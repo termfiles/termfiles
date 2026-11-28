@@ -222,34 +222,13 @@ impl Workspace {
         }
     }
 
-    /// The open Compress modal, over everything else, and a backdrop whose
-    /// click closes it, as the palette's does.
-    pub(super) fn render_compress_dialog(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<impl gpui::IntoElement + use<>> {
-        use gpui::prelude::*;
+    /// The open Compress modal, a click outside closing it (see
+    /// [`super::modal`]).
+    pub(super) fn render_compress_dialog(&self) -> Option<impl gpui::IntoElement + use<>> {
         let dialog = self.compress_dialog.clone()?;
-        let cancel = dialog.clone();
-        Some(
-            gpui::div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(gpui::px(64.0))
-                .occlude()
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |_, _: &gpui::MouseDownEvent, _, cx| {
-                        cancel.update(cx, |dialog, cx| dialog.cancel(cx));
-                    }),
-                )
-                .child(dialog),
-        )
+        Some(super::modal::modal(dialog, 64.0, |dialog, cx| {
+            dialog.cancel(cx)
+        }))
     }
 
     /// Make the archive `request` says, under another name if its own is
@@ -278,7 +257,7 @@ impl Workspace {
                          outcome: Outcome,
                          _: &mut Window,
                          cx: &mut Context<Self>| {
-            let Some(Some(settled)) = outcome.and_then(|settled| settled.into_iter().next()) else {
+            let Some(settled) = super::name_taken::only(outcome) else {
                 return;
             };
             let mut request = request;

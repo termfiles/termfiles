@@ -68,7 +68,7 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
 pub fn create(dir: &Path, name: &str) -> Result<PathBuf, String> {
     let as_dir = name.ends_with('/');
     let name = name.trim_end_matches('/');
-    if name.is_empty() || name.starts_with('/') || name.split('/').any(|part| part == "..") {
+    if !is_makeable(name) {
         return Err(format!("“{name}” is not a name to make"));
     }
     let path = dir.join(name);
@@ -90,10 +90,21 @@ pub fn create(dir: &Path, name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(first))
 }
 
-/// A name for something in a directory: not empty, no `/`, not `.` or
-/// `..`.
+/// Whether `name` is a name for something in a directory: not empty, no
+/// `/`, not `.` or `..`.
+pub fn is_name(name: &str) -> bool {
+    !(name.is_empty() || name == "." || name == ".." || name.contains('/'))
+}
+
+/// Whether [`create`] can make `path` (its `/` at the end taken off) in a
+/// directory: not empty, inside it, and not going up out of it.
+pub fn is_makeable(path: &str) -> bool {
+    !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|part| part == "..")
+}
+
+/// `name`, if it [`is_name`].
 fn checked_name(name: &str) -> Result<&str, String> {
-    if name.is_empty() || name == "." || name == ".." || name.contains('/') {
+    if !is_name(name) {
         return Err(format!("“{name}” is not a name"));
     }
     Ok(name)
