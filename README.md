@@ -703,16 +703,16 @@ children = [
 
 ### Immutable groups
 
-A group can be made immutable, so that what a layout saves of it stays as
-it is. While it is, nothing changes its tabs or its button in the bar: no
-tab is opened in it (its `+`, a `workspace::NewTerminalIn` key), closed
-(its `×`, or a pane it is attached to closing), floated out, or dragged
-out, in, or along it; and its button is not added to the bar, given
-another icon, or taken out. What is refused says so in a notice. It can
-still be hidden and shown, and its panes are used as ever: a file pane
-moves about, a terminal runs. A terminal in it whose shell ends gets a new
-shell in the same place, in the directory it was last in, so the tab
-stays.
+A group can be made immutable, so that its tabs and its button in the bar
+stay as they are. While it is, no tab is opened in it (its `+`, a
+`workspace::NewTerminalIn` key), closed (its `×`, or a pane it is attached
+to closing), floated out, or dragged out, in, or along it; and its button
+is not added to the bar, given another icon, or taken out. What is refused
+says so in a notice. It can still be hidden and shown, and resized, by the
+line between groups or a Split beside it making room: its size is not
+kept. Its panes are used as ever: a file pane moves about, a terminal
+runs. A terminal in it whose shell ends gets a new shell in the same
+place, in the directory it was last in, so the tab stays.
 
 Its title bar shows a lock in place of `+`, `⇱` and `×`; clicking the lock
 makes the group mutable again. It is made immutable, or mutable, from a
@@ -1214,9 +1214,6 @@ the limit may be gone, and the workaround with it.
   of the dock's drop handlers, and the dock's drop indicator is not drawn
   over it (`crates/termfiles/src/panels/immutable.rs`). The dock still lets
   such a tab be picked up, and draws its drag, until it is let go.
-  Nor can a group's size be held: dragging the line between groups still
-  resizes an immutable one, and splitting a pane beside it (Split) still
-  makes room by narrowing it, so its saved `size` can change.
 - **The dock does not keep proportions when a group goes.** A group that
   loses its last pane leaves its slot to nobody, and the survivors are
   rescaled to fill; a move that dissolves a split can leave the row's sizes
