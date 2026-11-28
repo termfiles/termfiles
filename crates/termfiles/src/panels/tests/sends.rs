@@ -15,7 +15,7 @@ const TWO_TO_ONE: &str = r#"
     children = [
       { tabs = [{ files = { dir = "/", name = "a", sends-to = ["t"] } }] },
       { tabs = [{ files = { dir = "/tmp", name = "b", sends-to = ["t"] } }] },
-      { tabs = [{ terminal = { dir = "/usr", shell = "/bin/cat", name = "t", sends-to = ["a", "b"], send = "last-focused" } }] },
+      { tabs = [{ terminal = { dir = "/usr", shell = "@cat@", name = "t", sends-to = ["a", "b"], send = "last-focused" } }] },
     ]
 "#;
 
@@ -193,7 +193,7 @@ fn sending(to: &str, send: &str) -> String {
         children = [
           {{ tabs = [{{ files = {{ dir = "/tmp", name = "a", sends-to = ["t"] }} }}] }},
           {{ tabs = [{{ files = {{ dir = "/", name = "b" }} }}] }},
-          {{ tabs = [{{ terminal = {{ shell = "/bin/cat", name = "t", sends-to = {to}, send = "{send}" }} }}] }},
+          {{ tabs = [{{ terminal = {{ shell = "@cat@", name = "t", sends-to = {to}, send = "{send}" }} }}] }},
         ]
         "#
     )

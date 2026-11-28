@@ -64,13 +64,33 @@
         # without it being on PATH.
         archivemount = "${pkgs.archivemount}/bin/archivemount";
 
-        commonArgs = {
+        # Makes an archive of files (`crates/termfiles/src/panels/
+        # compress/mod.rs`), in whatever format libarchive writes: built in too.
+        bsdtar = "${pkgs.libarchive}/bin/bsdtar";
+
+        # The programs the tests run, built in so that they run the same
+        # everywhere, rather than whatever the system has in /bin
+        # (`crates/termfiles/src/test_programs.rs` and
+        # `crates/termfiles-terminal/tests/programs/mod.rs`). bash with
+        # readline: a Nix dev shell's own is built without it.
+        testPrograms = {
+          TERMFILES_TEST_SH = "${pkgs.bash}/bin/sh";
+          TERMFILES_TEST_CAT = "${pkgs.coreutils}/bin/cat";
+          TERMFILES_TEST_SLEEP = "${pkgs.coreutils}/bin/sleep";
+          TERMFILES_TEST_BASH = "${pkgs.bashInteractive}/bin/bash";
+          TERMFILES_TEST_ZSH = "${pkgs.zsh}/bin/zsh";
+          TERMFILES_TEST_FISH = "${pkgs.fish}/bin/fish";
+          TERMFILES_TEST_NU = "${pkgs.nushell}/bin/nu";
+        };
+
+        commonArgs = testPrograms // {
           inherit src;
           strictDeps = true;
           buildInputs = gpuiLibs ++ runtimeLibs;
           nativeBuildInputs = [zig];
           ZIG = "${zig}/bin/zig";
           TERMFILES_ARCHIVEMOUNT = archivemount;
+          TERMFILES_BSDTAR = bsdtar;
         };
         cargoArtifacts = craneLib.buildDepsOnly (commonArgs
           // {
@@ -93,7 +113,7 @@
               cargoExtraArgs = "-p ${crate}";
             });
       in {
-        devShells.default = pkgs.mkShell {
+        devShells.default = pkgs.mkShell (testPrograms // {
           packages =
             [custom-rust-bin zig]
             ++ gpuiLibs
@@ -105,11 +125,12 @@
 
           ZIG = "${zig}/bin/zig";
           TERMFILES_ARCHIVEMOUNT = archivemount;
+          TERMFILES_BSDTAR = bsdtar;
 
           shellHook = ''
             export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"
           '';
-        };
+        });
 
         packages = rec {
            default = termfiles;

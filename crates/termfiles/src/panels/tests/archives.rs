@@ -212,7 +212,7 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
         cx,
         "arrived",
         None,
-        ", { terminal = { dir = \"/\", shell = \"/bin/cat\" } }",
+        ", { terminal = { dir = \"/\", shell = \"@cat@\" } }",
     );
     // Mounted with nothing in it, as when the terminal was the last inside
     // and has just been asked out.
@@ -367,7 +367,7 @@ fn up_from_the_top_in_a_terminal(
             ..Default::default()
         })
     });
-    let (setup, cx) = set_up_with(cx, test, None, ", { terminal = { shell = \"/bin/sh\" } }");
+    let (setup, cx) = set_up_with(cx, test, None, ", { terminal = { shell = \"@sh@\" } }");
     cx.executor().allow_parking();
     let files = the_pane(&setup, cx);
     let at = go_in(&setup, &files, cx);

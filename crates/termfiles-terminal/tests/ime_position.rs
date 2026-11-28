@@ -9,6 +9,8 @@
 //! computed the way the app computes it) and then ask the real input handler,
 //! rather than checking arithmetic on made-up numbers.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -68,7 +70,7 @@ fn painted(cx: &mut TestAppContext) -> (Entity<TerminalPane>, VisualTestContext)
     // cursor only once it has parsed output, and `cat` with no input is silent.
     let pane = cx.new(|_| {
         TerminalPane::new(
-            "/bin/sh",
+            programs::SH,
             &["-c".into(), "printf 'hello'; sleep 30".into()],
             None,
             size(),
@@ -174,7 +176,8 @@ fn the_caret_range_is_reported_so_wayland_asks_for_a_position(cx: &mut TestAppCo
 #[gpui::test]
 fn no_caret_means_no_rectangle(cx: &mut TestAppContext) {
     let pane = cx.new(|_| {
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size()).expect("spawn cat")
+        TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size())
+            .expect("spawn cat")
     });
     let window = cx.add_empty_window();
     let bounds = window.update(|window, cx| {

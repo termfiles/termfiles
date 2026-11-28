@@ -19,7 +19,7 @@ fn workspace<'a>(
     cx.update(|cx| {
         cx.set_global(crate::settings::Settings {
             terminal: crate::settings::TerminalSettings {
-                shell: Some("/bin/cat".into()),
+                shell: Some(crate::test_programs::CAT.into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -36,7 +36,7 @@ const SIDE: &str = r#"
     split = "horizontal"
     children = [
       { name = "side", keep = true, tabs = [{ files = { dir = "/" } }] },
-      { tabs = [{ terminal = { shell = "/bin/cat" } }] },
+      { tabs = [{ terminal = { shell = "@cat@" } }] },
     ]
 "#;
 
@@ -120,7 +120,7 @@ fn a_kept_group_can_start_empty(cx: &mut TestAppContext) {
         split = "horizontal"
         children = [
           { name = "side", keep = true, tabs = [] },
-          { tabs = [{ terminal = { shell = "/bin/cat" } }] },
+          { tabs = [{ terminal = { shell = "@cat@" } }] },
         ]
         "#,
     );

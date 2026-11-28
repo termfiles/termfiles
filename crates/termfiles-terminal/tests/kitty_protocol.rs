@@ -6,6 +6,8 @@
 //! handshake — the enable sequence only counts once it is parsed by the same
 //! emulator the encoder is configured from.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Modifiers};
@@ -71,7 +73,7 @@ fn ctrl_letter_becomes_csi_u_after_the_child_enables_the_protocol() {
         cell_height: 16,
     };
     let mut pane = TerminalPane::new(
-        "/bin/sh",
+        programs::SH,
         &["-c".into(), ENABLE_THEN_HEXDUMP.into()],
         None,
         size,

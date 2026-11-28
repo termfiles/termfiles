@@ -322,6 +322,16 @@ impl FilesPanel {
         cx.notify();
     }
 
+    /// Make an archive of the selected entries, or the one under the cursor:
+    /// the workspace asks its format and name (see `panels::compress`).
+    pub(super) fn compress(&mut self, _: &Compress, window: &mut Window, cx: &mut Context<Self>) {
+        let me = cx.entity_id();
+        let paths = self.target_paths(cx);
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            workspace.ask_compress(me, paths, window, cx);
+        });
+    }
+
     /// Backspace. From the search field it reaches here only when the field
     /// is empty (the field passes the key on then), and means nothing: the
     /// bar stays as it is.

@@ -22,17 +22,17 @@ pub(super) fn workspace_with_text<'a>(
     &'a mut VisualTestContext,
 ) {
     init_kit(cx);
-    let layout = Layout::parse(
+    let layout = Layout::parse(&with_programs(
         r#"
         version = 1
         [root]
         split = "horizontal"
         children = [
           { tabs = [{ files = { dir = "/" } }] },
-          { tabs = [{ terminal = { dir = "/", shell = "/bin/cat" } }] },
+          { tabs = [{ terminal = { dir = "/", shell = "@cat@" } }] },
         ]
         "#,
-    )
+    ))
     .unwrap();
     let (workspace, cx) =
         cx.add_window_view(move |window, cx| Workspace::new(&layout.root, window, cx));
@@ -256,7 +256,7 @@ fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
         children[1].1,
         layout::Node::Tabs(layout::Group::of(vec![layout::Tab::terminal(
             "/",
-            Some("/bin/cat")
+            Some(crate::test_programs::CAT)
         )]))
     );
     assert!(
@@ -323,7 +323,7 @@ fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
         children[1].1,
         layout::Node::Tabs(layout::Group::of(vec![layout::Tab::terminal(
             "/",
-            Some("/bin/cat")
+            Some(crate::test_programs::CAT)
         )])),
         "the terminal is saved where it is"
     );

@@ -418,8 +418,8 @@ mod real_shells {
     /// How a test talks to one shell.
     struct Case {
         shell: Shell,
-        /// Where to find it, the first usable one taken.
-        candidates: &'static [&'static str],
+        /// The shell to run: the flake's (see [`crate::test_programs`]).
+        program: &'static str,
         /// The user's own config: each file's path under the home, and what
         /// is in it. It sets `USERCFG`, so its having run shows.
         user: &'static [(&'static str, &'static str)],
@@ -433,18 +433,15 @@ mod real_shells {
     fn follows_a_request(case: Case) {
         let Case {
             shell,
-            candidates,
+            program,
             user,
             show_user,
         } = case;
-        let Some(program) = candidates
-            .iter()
-            .copied()
-            .find(|program| usable(shell, program))
-        else {
-            eprintln!("none of {candidates:?} is installed and usable; skipped");
+        // Built without the flake, a shell not on PATH is passed over.
+        if !usable(shell, program) {
+            eprintln!("{program} is not installed and usable; skipped");
             return;
-        };
+        }
         let name = Path::new(program)
             .file_name()
             .unwrap()
@@ -462,7 +459,8 @@ mod real_shells {
         std::fs::write(
             &bin,
             format!(
-                "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$4\" = take-cd ] && echo '{}'\nexit 0\n",
+                "#!{}\necho \"$*\" >> '{}'\n[ \"$4\" = take-cd ] && echo '{}'\nexit 0\n",
+                crate::test_programs::SH,
                 log.display(),
                 target.display()
             ),
@@ -548,7 +546,7 @@ mod real_shells {
     fn nushell_follows_a_request() {
         follows_a_request(Case {
             shell: Shell::Nushell,
-            candidates: &["nu"],
+            program: crate::test_programs::NU,
             user: &[(
                 ".config/nushell/config.nu",
                 "$env.USERCFG = 'ran'\n$env.config.keybindings = []\n",
@@ -561,9 +559,9 @@ mod real_shells {
     fn bash_follows_a_request() {
         follows_a_request(Case {
             shell: Shell::Bash,
-            // The system's bash before the one on PATH, which under a Nix
-            // dev shell is built without readline.
-            candidates: &["/run/current-system/sw/bin/bash", "/usr/bin/bash", "bash"],
+            // The flake's is built with readline, as a dev shell's own
+            // bash is not.
+            program: crate::test_programs::BASH,
             user: &[(".bashrc", "USERCFG=ran\n")],
             show_user: "echo user=$USERCFG",
         });
@@ -576,7 +574,7 @@ mod real_shells {
     fn zsh_follows_a_request() {
         follows_a_request(Case {
             shell: Shell::Zsh,
-            candidates: &["zsh"],
+            program: crate::test_programs::ZSH,
             user: &[
                 (".zshenv", "export ZDOTDIR=$HOME/zsh\n"),
                 ("zsh/.zshrc", "USERCFG=ran\nbindkey -d\n"),
@@ -589,7 +587,7 @@ mod real_shells {
     fn fish_follows_a_request() {
         follows_a_request(Case {
             shell: Shell::Fish,
-            candidates: &["fish"],
+            program: crate::test_programs::FISH,
             user: &[(".config/fish/config.fish", "set -g USERCFG ran\n")],
             show_user: "echo user=$USERCFG",
         });

@@ -24,6 +24,8 @@ mod scratch;
 mod settings;
 mod shells;
 mod shortcut;
+#[cfg(test)]
+mod test_programs;
 
 const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>]

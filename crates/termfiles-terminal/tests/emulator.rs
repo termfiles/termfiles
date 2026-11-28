@@ -3,6 +3,8 @@
 //! These run a real child process, so they are the cheapest place to catch a
 //! wiring mistake that would otherwise only show up as a blank pane.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use termfiles_terminal::{Size, TerminalPane};
@@ -47,7 +49,7 @@ fn child_output_reaches_the_screen() {
         cell_height: 16,
     };
     let mut pane = TerminalPane::new(
-        "/bin/sh",
+        programs::SH,
         &["-c".into(), "printf hello-termfiles".into()],
         None,
         size,
@@ -78,7 +80,7 @@ fn terminal_replies_reach_the_child() {
 stty -icanon min 6 -echo
 reply=$(head -c 6)
 printf 'GOT:%s' "$(printf %s "$reply" | od -An -tx1 | tr -d ' \n')""#;
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script.into()], None, size)
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), script.into()], None, size)
         .expect("spawn shell");
 
     // `1b` `5b` `31` `3b` `31` `52` is `ESC [ 1 ; 1 R`, a cursor position report
@@ -96,7 +98,7 @@ fn resizing_the_pane_reflects_in_the_screen() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "sleep 5".into()], None, size)
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "sleep 5".into()], None, size)
         .expect("spawn shell");
 
     pane.resize(Size {
@@ -119,7 +121,7 @@ fn child_exit_is_reported() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), "exit 0".into()], None, size)
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "exit 0".into()], None, size)
         .expect("spawn shell");
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -177,7 +179,7 @@ fn the_emulator_is_built_optimized() {
 fn the_cwd_follows_the_shell() {
     let start = std::env::temp_dir().canonicalize().unwrap();
     let mut pane = TerminalPane::new(
-        "/bin/sh",
+        programs::SH,
         &["-c".into(), "cd / && echo moved && sleep 5".into()],
         Some(&start),
         Size::default(),
@@ -192,8 +194,8 @@ fn the_cwd_follows_the_shell() {
 #[cfg(target_os = "linux")]
 #[test]
 fn at_prompt_is_false_while_a_command_runs() {
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-i".into()], None, Size::default()).expect("spawn shell");
+    let mut pane = TerminalPane::new(programs::SH, &["-i".into()], None, Size::default())
+        .expect("spawn shell");
     pane.type_text("PS1='READY> '\r");
     wait_for(&mut pane, "READY> ", Duration::from_secs(10)).expect("a prompt");
     let deadline = Instant::now() + Duration::from_secs(5);

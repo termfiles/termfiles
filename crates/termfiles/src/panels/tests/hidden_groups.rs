@@ -13,7 +13,7 @@ const SIDE: &str = r#"
     split = "horizontal"
     children = [
       { tabs = [{ files = { dir = "/" } }] },
-      { size = "30%", name = "side", tabs = [{ terminal = { shell = "/bin/cat" } }] },
+      { size = "30%", name = "side", tabs = [{ terminal = { shell = "@cat@" } }] },
     ]
 "#;
 
@@ -24,7 +24,7 @@ fn workspace<'a>(
     cx.update(|cx| {
         cx.set_global(crate::settings::Settings {
             terminal: crate::settings::TerminalSettings {
-                shell: Some("/bin/cat".into()),
+                shell: Some(crate::test_programs::CAT.into()),
                 ..Default::default()
             },
             ..Default::default()
@@ -245,7 +245,7 @@ const HIDE_EMPTY: &str = r#"
     split = "horizontal"
     children = [
       { tabs = [{ files = { dir = "/" } }] },
-      { size = "30%", name = "side", keep = true, hide-empty = true, tabs = [{ terminal = { shell = "/bin/cat" } }] },
+      { size = "30%", name = "side", keep = true, hide-empty = true, tabs = [{ terminal = { shell = "@cat@" } }] },
     ]
 "#;
 
@@ -296,7 +296,7 @@ fn an_emptied_group_hides(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_empty_group_starts_hidden(cx: &mut TestAppContext) {
     let text = HIDE_EMPTY.replace(
-        r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+        r#"tabs = [{ terminal = { shell = "@cat@" } }]"#,
         "tabs = []",
     );
     let (workspace, cx) = workspace(cx, &text);
@@ -318,7 +318,7 @@ fn an_empty_group_starts_hidden(cx: &mut TestAppContext) {
 #[gpui::test]
 fn an_empty_group_stays_hidden_through_its_key(cx: &mut TestAppContext) {
     let text = HIDE_EMPTY.replace(
-        r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+        r#"tabs = [{ terminal = { shell = "@cat@" } }]"#,
         "tabs = []",
     );
     let (workspace, cx) = workspace(cx, &text);
@@ -403,7 +403,7 @@ fn side_keys(
 #[gpui::test]
 fn the_key_context_says_how_a_group_is(cx: &mut TestAppContext) {
     let text = HIDE_EMPTY.replace(
-        r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+        r#"tabs = [{ terminal = { shell = "@cat@" } }]"#,
         "tabs = []",
     );
     let (workspace, cx) = workspace(cx, &text);
@@ -450,7 +450,7 @@ fn the_key_context_says_a_group_is_gone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_binding_holds_only_where_its_condition_does(cx: &mut TestAppContext) {
     let text = HIDE_EMPTY.replace(
-        r#"tabs = [{ terminal = { shell = "/bin/cat" } }]"#,
+        r#"tabs = [{ terminal = { shell = "@cat@" } }]"#,
         "tabs = []",
     );
     let (workspace, cx) = workspace(cx, &text);

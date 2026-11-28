@@ -6,6 +6,8 @@
 //! happens once at construction) shows up as an empty image list rather than as a
 //! pane that silently draws nothing.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use termfiles_terminal::{PixelFormat, Size, TerminalPane};
@@ -106,7 +108,7 @@ fn a_printed_image_reaches_the_screen() {
     // survive: write it with printf and an octal escape for ESC.
     let script = format!("printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30");
     let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, placements) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
     assert_eq!(images, 1, "the decoded image should be in the snapshot");
@@ -139,7 +141,7 @@ fn a_placement_lands_at_the_cursor() {
     let script =
         format!("printf '\\033[3;5H'; printf '\\033_Ga=T,f=100,q=2;{RED_PNG}\\033\\\\'; sleep 30");
     let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size()).expect("spawn shell");
 
     wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 
@@ -157,7 +159,7 @@ fn a_placement_lands_at_the_cursor() {
 #[test]
 fn no_image_means_no_placements() {
     let mut pane = TerminalPane::new(
-        "/bin/sh",
+        programs::SH,
         &["-c".into(), "printf 'just text'; sleep 30".into()],
         None,
         size(),
@@ -192,7 +194,7 @@ fn a_chunked_image_is_reassembled() {
         .replace('\x1b', "\\033");
     let script = format!("printf '{escaped}'; sleep 30");
     let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
     assert_eq!(images, 1, "the chunks belong to one image");
@@ -211,7 +213,7 @@ fn a_raw_rgb_image_is_reported_as_rgb() {
         escape_for_printf(&raw_rgb_upload())
     );
     let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size()).expect("spawn shell");
 
     let (images, _) = wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 
@@ -237,7 +239,7 @@ fn a_png_image_is_reported_as_rgba() {
         escape_for_printf(&kitty_upload(RED_PNG))
     );
     let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script], None, size()).expect("spawn shell");
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size()).expect("spawn shell");
 
     wait_for_image(&mut pane, Duration::from_secs(10)).expect("image");
 

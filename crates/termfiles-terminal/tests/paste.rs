@@ -5,6 +5,8 @@
 //! paste is inserted rather than run line by line, and the text itself must
 //! not be able to close that bracket early.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use termfiles_terminal::{Size, TerminalPane, Vt};
@@ -113,8 +115,8 @@ fn a_paste_reaches_a_child_that_asked_for_brackets_bracketed() {
         cell_height: 16,
     };
     let script = r#"printf '\033[?2004hREADY\n'; exec cat -v"#;
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), script.into()], None, size).expect("spawn cat");
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), script.into()], None, size)
+        .expect("spawn cat");
     // The mode is only on once the emulator has parsed the child's request.
     wait_for(&mut pane, "READY");
 

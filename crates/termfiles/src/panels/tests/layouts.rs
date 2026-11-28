@@ -149,7 +149,7 @@ fn the_keyboard_starts_on_the_first_terminal(cx: &mut TestAppContext) {
         split = "horizontal"
         children = [
           { tabs = [{ files = { dir = "/" } }] },
-          { tabs = [{ terminal = { dir = "/", shell = "/bin/cat" } }] },
+          { tabs = [{ terminal = { dir = "/", shell = "@cat@" } }] },
         ]
         "#,
     );

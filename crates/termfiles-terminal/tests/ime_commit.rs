@@ -14,6 +14,8 @@
 //! both types each character twice (`ls` → `llss`). The terminal consumes the
 //! key and stops it propagating.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -77,7 +79,8 @@ impl Render for Harness {
 
 fn spawn(cx: &mut TestAppContext) -> (Entity<TerminalPane>, gpui::AnyWindowHandle) {
     let pane = cx.new(|_| {
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size()).expect("spawn cat")
+        TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size())
+            .expect("spawn cat")
     });
     let window = cx.add_window({
         let pane = pane.clone();
@@ -110,7 +113,8 @@ fn screen_chars(pane: &TerminalPane) -> String {
 #[gpui::test]
 fn an_ime_commit_reaches_the_child(cx: &mut TestAppContext) {
     let pane = cx.new(|_| {
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size()).expect("spawn cat")
+        TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size())
+            .expect("spawn cat")
     });
 
     // A commit is `replace_text_in_range(None, text)` — no range, because the

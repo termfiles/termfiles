@@ -11,6 +11,8 @@
 //! not be typed. A key map unit test does not see this; it passes as soon as the
 //! map returns *something*.
 
+mod programs;
+
 use std::time::{Duration, Instant};
 
 use gpui::{Keystroke, Modifiers};
@@ -68,8 +70,8 @@ fn shifted_and_symbol_characters_reach_the_child() {
         cell_height: 16,
     };
     // `cat` with no argument echoes every line typed at it.
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size)
+        .expect("spawn cat");
 
     let symbols = ["!", "@", "#", "$", "%", "^", "&", "*", "(", ")", "_", "+"];
     for key in symbols {
@@ -97,8 +99,8 @@ fn layout_specific_and_non_ascii_characters_reach_the_child() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size)
+        .expect("spawn cat");
 
     // A brace/pipe row user, a JP-layout `_`, and a non-ASCII character all have
     // to arrive as their own UTF-8 text.
@@ -129,8 +131,8 @@ fn control_chords_are_not_sent_as_text() {
         cell_width: 8,
         cell_height: 16,
     };
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size)
+        .expect("spawn cat");
 
     // Ctrl-C must arrive as 0x03, not as the letter `c` (which is what setting
     // the UTF-8 text alongside CTRL would produce).
@@ -174,9 +176,12 @@ fn a_release_reaches_the_child_that_asked_for_events() {
     // Enable the protocol, then let `cat` echo stdin — canonical mode line
     // buffering would hold the bytes until a newline, so the raw bytes are not
     // readable any other way.
-    let script = "printf '\\033[>3u'; printf 'READY\\n'; /bin/sh -c cat";
-    let mut pane = TerminalPane::new("/bin/sh", &["-c".into(), script.into()], None, size)
-        .expect("spawn child");
+    let script = format!(
+        "printf '\\033[>3u'; printf 'READY\\n'; {} -c cat",
+        programs::SH
+    );
+    let mut pane =
+        TerminalPane::new(programs::SH, &["-c".into(), script], None, size).expect("spawn child");
     wait_for(&mut pane, "READY", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
 
     // Press and release of Ctrl+A. The protocol says `CSI 97;5u` for the press

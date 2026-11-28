@@ -40,8 +40,8 @@
 //! - how panes go together: [`link`] following each other, [`sends`] sending
 //!   their moves one way, [`attach`] closing with others;
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
-//!   making them), and [`open_with`] choosing the application a file opens
-//!   with;
+//!   making them), [`compress`] making an archive of them, and
+//!   [`open_with`] choosing the application a file opens with;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout.
@@ -59,6 +59,7 @@
 mod attach;
 mod building;
 mod chrome;
+mod compress;
 mod docking;
 mod dragging;
 mod empty;

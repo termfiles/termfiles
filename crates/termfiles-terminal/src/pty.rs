@@ -246,8 +246,15 @@ fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Vec<u8>>) {
     }
 }
 
+// The programs the tests run, shared with the integration tests.
+#[cfg(test)]
+#[path = "../tests/programs/mod.rs"]
+mod programs;
+
 #[cfg(test)]
 mod tests {
+    use super::programs;
+
     use super::read_loop;
 
     #[test]
@@ -282,7 +289,7 @@ mod tests {
             "trap '' HUP; echo ready; exec sleep 30",
         ] {
             let pty = Pty::spawn(
-                "/bin/sh",
+                programs::SH,
                 &["-c".into(), script.into()],
                 None,
                 &[],
@@ -328,20 +335,25 @@ mod tests {
         use super::{Pty, Size};
         use std::time::{Duration, Instant};
 
-        let sleep = std::env::var_os("PATH")
-            .and_then(|path| {
-                std::env::split_paths(&path)
-                    .map(|dir| dir.join("sleep"))
-                    .find(|candidate| candidate.is_file())
-            })
-            .expect("sleep on PATH");
-        let sleep = std::fs::canonicalize(sleep).expect("sleep resolves");
-        let shell = std::fs::canonicalize("/bin/sh").expect("/bin/sh resolves");
+        // Both by path, as the flake builds them, to compare what runs with.
+        let found = |program: &str| {
+            std::env::var_os("PATH")
+                .filter(|_| !program.contains('/'))
+                .and_then(|path| {
+                    std::env::split_paths(&path)
+                        .map(|dir| dir.join(program))
+                        .find(|candidate| candidate.is_file())
+                })
+                .unwrap_or_else(|| program.into())
+        };
+        let sleep = std::fs::canonicalize(found(programs::SLEEP)).expect("sleep resolves");
+        let shell = std::fs::canonicalize(found(programs::SH)).expect("sh resolves");
 
         // `set -m` gives the script job control, as an interactive shell has.
         let pty = Pty::spawn(
-            "/bin/sh",
-            &["-c".into(), "set -m; sleep 30".into()],
+            programs::SH,
+            // By its own name: coreutils tells what to be from it.
+            &["-c".into(), format!("set -m; {} 30", programs::SLEEP)],
             None,
             &[],
             Size::default(),

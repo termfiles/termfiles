@@ -64,6 +64,8 @@ mod file_drops;
 
 mod confirming;
 
+mod compressing;
+
 mod archives;
 
 mod watching;

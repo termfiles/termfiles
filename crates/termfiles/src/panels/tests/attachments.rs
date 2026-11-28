@@ -13,7 +13,7 @@ const HELPER: &str = r#"
     split = "horizontal"
     children = [
       { tabs = [{ files = { dir = "/", attached-to = ["term"] } }] },
-      { tabs = [{ terminal = { dir = "/", shell = "/bin/cat", name = "term" } }] },
+      { tabs = [{ terminal = { dir = "/", shell = "@cat@", name = "term" } }] },
       { tabs = [{ files = { dir = "/" } }] },
     ]
 "#;
@@ -24,9 +24,9 @@ const RING: &str = r#"
     [root]
     split = "horizontal"
     children = [
-      { tabs = [{ terminal = { shell = "/bin/cat", name = "a", attached-to = ["b"] } }] },
-      { tabs = [{ terminal = { shell = "/bin/cat", name = "b", attached-to = ["c"] } }] },
-      { tabs = [{ terminal = { shell = "/bin/cat", name = "c", attached-to = ["a"] } }] },
+      { tabs = [{ terminal = { shell = "@cat@", name = "a", attached-to = ["b"] } }] },
+      { tabs = [{ terminal = { shell = "@cat@", name = "b", attached-to = ["c"] } }] },
+      { tabs = [{ terminal = { shell = "@cat@", name = "c", attached-to = ["a"] } }] },
       { tabs = [{ files = { dir = "/" } }] },
     ]
 "#;

@@ -26,7 +26,7 @@ fn workspace(
     cx.update(|cx| {
         cx.set_global(Settings {
             terminal: TerminalSettings {
-                shell: Some("/bin/cat".into()),
+                shell: Some(crate::test_programs::CAT.into()),
                 ..TerminalSettings::default()
             },
             ..Settings::default()
@@ -295,7 +295,7 @@ const LINKED: &str = r#"
     split = "horizontal"
     children = [
       { tabs = [{ files = { dir = "/", link = "x" } }] },
-      { tabs = [{ terminal = { dir = "/", shell = "/bin/cat", link = "x" } }] },
+      { tabs = [{ terminal = { dir = "/", shell = "@cat@", link = "x" } }] },
       { tabs = [{ files = { dir = "/", link = "y" } }] },
       { tabs = [{ files = { dir = "/", link = "y" } }] },
       { tabs = [{ files = { dir = "/" } }] },

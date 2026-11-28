@@ -34,6 +34,7 @@ use crate::palette::Palette;
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
 use super::chrome::dock_area;
+use super::compress::CompressDialog;
 use super::docking::{active_panel_of, insert_panel, remove_from_dock, tab_groups};
 use super::dragging::{Dragged, wide_drop_zone};
 use super::file_ops::FileClipboard;
@@ -82,6 +83,8 @@ pub struct Workspace {
     pub(super) pick: Option<Pick>,
     /// The files copied or cut, to paste. See [`super::file_ops`].
     pub(super) clipboard: Option<FileClipboard>,
+    /// The Compress modal, while it is open. See [`super::compress`].
+    pub(super) compress_dialog: Option<Entity<CompressDialog>>,
     /// Archives no pane is in that are not let go yet. See
     /// [`super::leaving_archives`].
     pub(super) held_archives: HeldArchives,
@@ -142,6 +145,7 @@ impl Workspace {
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pick: None,
             clipboard: None,
+            compress_dialog: None,
             held_archives: HeldArchives::default(),
             groups,
             dragging: None,
@@ -465,6 +469,7 @@ impl Render for Workspace {
             .map(|floating| floating_panel(floating, cx))
             .collect();
         let palette = self.render_palette(cx);
+        let compress = self.render_compress_dialog(cx);
         let notice = self.render_notice(cx);
         div()
             .key_context(self.key_context(cx))
@@ -573,6 +578,7 @@ impl Render for Workspace {
                     )
                     .children(floating)
                     .children(palette)
+                    .children(compress)
                     .children(notice),
             )
     }

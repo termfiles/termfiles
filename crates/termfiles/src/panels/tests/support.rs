@@ -30,7 +30,7 @@ pub(super) fn terminal_showing<'a>(
             args: vec!["-c".into(), "cat".into()],
             env: Vec::new(),
         };
-        TerminalPanel::new("/bin/sh", &start, None, window, cx).expect("spawn cat")
+        TerminalPanel::new(crate::test_programs::SH, &start, None, window, cx).expect("spawn sh")
     });
     cx.update(|_window, cx| {
         panel.update(cx, |panel, cx| {
@@ -162,12 +162,20 @@ impl Render for DockHost {
 }
 
 /// A workspace built from `text`, and the viewport it was built in.
+/// A test layout's text with the programs it names by placeholder (`@cat@`,
+/// `@sh@`) put in as the flake builds them (see [`crate::test_programs`]).
+pub(super) fn with_programs(text: &str) -> String {
+    text.replace("@cat@", crate::test_programs::CAT)
+        .replace("@sh@", crate::test_programs::SH)
+}
+
 pub(super) fn workspace_from<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
     init_kit(cx);
-    let layout = crate::layout::Layout::parse(text).unwrap_or_else(|err| panic!("{err}"));
+    let layout =
+        crate::layout::Layout::parse(&with_programs(text)).unwrap_or_else(|err| panic!("{err}"));
     let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
     let (workspace, cx) = cx.add_window_view({
         let viewport = viewport.clone();

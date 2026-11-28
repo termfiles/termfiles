@@ -27,6 +27,14 @@ path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
 `fusermount3`, which has to be setuid; NixOS's is
 `/run/wrappers/bin/fusermount3`. Built without the flake, termfiles looks
 for `archivemount` on `PATH`, and without it opens an archive as a file.
+Compressing uses libarchive's `bsdtar`, built in the same way
+(`TERMFILES_BSDTAR`), or else found on `PATH`.
+
+The tests run programs the flake builds in too (`TERMFILES_TEST_*`: sh,
+cat, sleep, and bash, zsh, fish and nushell for the shell scripts), so they
+run the same everywhere, not on whatever the system has in `/bin`. Built
+without the flake, each is looked for on `PATH`, and a shell script's test
+whose shell is not there is skipped.
 
 ## Keys and mouse
 
@@ -185,6 +193,28 @@ Each of these, and a drop, can ask first, by `[confirm]` in the config file
 happen, Enter going ahead and Escape cancelling. Only deleting for good asks
 by default. Making a file asks its name already, so nothing more is asked.
 
+Compress… in the right-click menu (`files::Compress`) opens a modal to make
+an archive of the files:
+
+- **Name**, without its ending, which the format adds. It starts as the
+  name of what is picked: one file's without its extension, one folder's,
+  or for several, the name of the folder they are in.
+- **Format**, a row of buttons: zip (the default), tar.gz, tar.xz, tar.zst,
+  7z, and plain tar.
+- **Compression**: Fast, Normal or Best (greyed for plain tar).
+- **Smart contents** (on): a single folder goes in as its contents, not as
+  a folder; anything else as it is. Off, everything goes in as it is. It
+  changes what goes in, not the name.
+- **Password**, for a zip only (AES-256): libarchive encrypts no other
+  format.
+- **Split into parts of N MB**: `a.zip.001`, `a.zip.002`, …, which 7-Zip
+  opens as one, and `cat a.zip.* > a.zip` joins.
+
+Enter in a field or Compress makes it beside the files, the window saying
+`Compressing into a.zip…` until it is done, and the cursor goes to it;
+Escape, Cancel or a click outside closes the modal. A name taken stops it,
+as it stops a copy, and what is wrong with the form is said in the modal.
+
 ### Archives
 
 A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
@@ -325,7 +355,7 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
@@ -1081,6 +1111,15 @@ the limit may be gone, and the workaround with it.
   still shows only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
   let `shortcut.rs` go.
+
+**libarchive 3.8.9** (its `bsdtar`)
+
+- **A zip's password is handed to bsdtar on its command line**
+  (`--passphrase`), the only way it takes one but a terminal: while the
+  archive is being made, another program run as you, or on a system that
+  does not hide processes, any user, can read it in the process list. And
+  only a zip can have one: libarchive's 7z writer encrypts nothing
+  (`crates/termfiles/src/panels/compress/mod.rs`).
 
 **archivemount 1b**
 

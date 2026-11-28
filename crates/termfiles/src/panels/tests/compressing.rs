@@ -1,0 +1,119 @@
+//! Compress…: the modal opened on the files, filled in, and the archive
+//! made beside them by the real bsdtar.
+
+use super::file_drops::{Scratch, focus_pane, notice};
+use super::*;
+use crate::actions::files::Compress;
+use crate::panels::compress::CompressDialog;
+
+/// Open the modal from the file pane on `dir`, with the cursor on `name`.
+fn open_on(
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    name: &str,
+    cx: &mut VisualTestContext,
+) -> Entity<CompressDialog> {
+    focus_pane(workspace, dir, cx);
+    let files = files_on(workspace, dir, cx);
+    cx.update(|_, cx| {
+        let pane = files.read(cx).pane.clone();
+        pane.update(cx, |pane, _| pane.put_cursor_on(name));
+    });
+    cx.update(|window, cx| window.dispatch_action(Box::new(Compress), cx));
+    cx.run_until_parked();
+    cx.update(|_, cx| workspace.read(cx).compress_dialog.clone())
+        .expect("the modal")
+}
+
+fn name_in(dialog: &Entity<CompressDialog>, cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| dialog.read(cx).name_value(cx))
+}
+
+fn submit(dialog: &Entity<CompressDialog>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| dialog.update(cx, |dialog, cx| dialog.submit(window, cx)));
+    cx.run_until_parked();
+}
+
+fn is_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|_, cx| workspace.read(cx).compress_dialog.is_some())
+}
+
+/// The modal offers a name (one file: its own, without its extension),
+/// zip first; Compress makes it beside the file, closes, and puts the
+/// cursor on it.
+#[gpui::test]
+fn the_modal_makes_an_archive_beside_the_files(cx: &mut TestAppContext) {
+    let dir = Scratch::new("compress");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
+    assert_eq!(name_in(&dialog, cx), "note", "its own name");
+
+    submit(&dialog, cx);
+    assert!(!is_open(&workspace, cx), "closed");
+    let made = dir.path("a/note.zip");
+    assert!(made.is_file(), "made");
+    let files = files_on(&workspace, &dir.path("a"), cx);
+    let cursor = cx.update(|_, cx| {
+        let pane = files.read(cx).pane.read(cx);
+        pane.cursor_entry().map(|entry| entry.name.clone())
+    });
+    assert_eq!(cursor.as_deref(), Some("note.zip"), "the cursor on it");
+    let focused = cx.update(|window, cx| files.read(cx).focus.is_focused(window));
+    assert!(focused, "the keyboard back in the pane");
+
+    // Again: the name is taken, and nothing is written over.
+    let before = std::fs::read(&made).unwrap();
+    let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
+    submit(&dialog, cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("already has note.zip"), "{said}");
+    assert_eq!(std::fs::read(&made).unwrap(), before);
+}
+
+/// A lone folder, smart: its contents, under its name. An empty folder,
+/// or a bad name, is said in the modal, which stays open.
+#[gpui::test]
+fn smart_contents_and_what_the_modal_refuses(cx: &mut TestAppContext) {
+    let dir = Scratch::new("compress-smart");
+    std::fs::create_dir(dir.path("b/empty")).unwrap();
+    std::fs::write(dir.path("b/sub/inside"), "in").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+
+    let dialog = open_on(&workspace, &dir.path("b"), "empty", cx);
+    submit(&dialog, cx);
+    assert!(is_open(&workspace, cx), "still open");
+    let problem = cx.update(|_, cx| dialog.read(cx).problem().map(str::to_string));
+    assert!(problem.is_some_and(|problem| problem.contains("empty")));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!is_open(&workspace, cx), "Escape closes it");
+
+    let dialog = open_on(&workspace, &dir.path("b"), "sub", cx);
+    assert_eq!(name_in(&dialog, cx), "sub");
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.pick_format(5, cx);
+            dialog.type_into("name", "a/b", window, cx);
+            dialog.submit(window, cx);
+        })
+    });
+    let problem = cx.update(|_, cx| dialog.read(cx).problem().map(str::to_string));
+    assert!(problem.is_some_and(|problem| problem.contains("no /")));
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.type_into("name", "sub", window, cx);
+            dialog.submit(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    let listed = std::process::Command::new(super::super::compress::bsdtar())
+        .args(["-t", "-f"])
+        .arg(dir.path("b/sub.tar"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&listed.stdout),
+        "inside\n",
+        "its contents"
+    );
+}

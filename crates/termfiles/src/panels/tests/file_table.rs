@@ -56,7 +56,7 @@ fn a_pane_shows_and_hides_each_column(cx: &mut TestAppContext) {
 
 /// The right-click menu's Sort By sorts this pane: driven by the keyboard,
 /// as the menu has no selectors to click. Down from nothing picked reaches
-/// Sort By as the ninth item (Open With…, the seven on files, then it),
+/// Sort By as the tenth item (Open With…, the eight on files, then it),
 /// Right opens it on Name, and Down Enter picks Size; doing it again turns
 /// the order round.
 #[gpui::test]
@@ -69,7 +69,9 @@ fn the_menu_sorts_the_pane(cx: &mut TestAppContext) {
         cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
         cx.run_until_parked();
-        cx.simulate_keystrokes("down down down down down down down down down right down enter");
+        cx.simulate_keystrokes(
+            "down down down down down down down down down down right down enter",
+        );
         cx.run_until_parked();
     };
     assert_eq!(sort(cx).key, termfiles_files::SortKey::Name);
@@ -98,7 +100,7 @@ fn the_sort_menu_shows_whole_key_sequences(cx: &mut TestAppContext) {
     cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
     cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
     cx.run_until_parked();
-    cx.simulate_keystrokes("down down down down down down down down down right");
+    cx.simulate_keystrokes("down down down down down down down down down down right");
     cx.run_until_parked();
     // The hints are looked up in the frame before, so draw once more.
     cx.update(|window, _| window.refresh());

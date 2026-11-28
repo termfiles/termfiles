@@ -4,6 +4,8 @@
 //! the highlight and the copied text are all Ghostty's, so the cheapest place
 //! to catch a wiring mistake is the emulator itself, without a window.
 
+mod programs;
+
 use termfiles_terminal::{PointerPos, Screen, Vt};
 
 const CELL_W: u16 = 8;
@@ -154,8 +156,8 @@ fn typing_clears_the_selection() {
         cell_width: CELL_W,
         cell_height: CELL_H,
     };
-    let mut pane =
-        TerminalPane::new("/bin/sh", &["-c".into(), "cat".into()], None, size).expect("spawn cat");
+    let mut pane = TerminalPane::new(programs::SH, &["-c".into(), "cat".into()], None, size)
+        .expect("spawn cat");
     pane.feed(b"hello world");
     pane.select_press(left(0, 0));
     pane.select_drag(right(4, 0));

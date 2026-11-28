@@ -429,10 +429,29 @@ impl Workspace {
         cx: &mut Context<Self>,
         op: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
     ) {
+        self.run_file_op_saying(None, changed, cursor_in, cx, op);
+    }
+
+    /// [`Self::run_file_op`], showing `waiting` until it is done: for one
+    /// that can take long enough to wonder about, as compressing can.
+    pub(super) fn run_file_op_saying(
+        &mut self,
+        waiting: Option<String>,
+        changed: Vec<PathBuf>,
+        cursor_in: Option<EntityId>,
+        cx: &mut Context<Self>,
+        op: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+    ) {
+        if let Some(waiting) = &waiting {
+            self.show_waiting(waiting.clone(), cx);
+        }
         let done = cx.background_executor().spawn(async move { op() });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |workspace, cx| {
+                if let Some(waiting) = &waiting {
+                    workspace.end_waiting(waiting, cx);
+                }
                 match &done {
                     Err(err) => {
                         let _ = workspace.show_notice(Err(err.clone()), cx);
