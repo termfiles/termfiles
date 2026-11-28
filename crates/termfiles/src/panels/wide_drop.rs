@@ -38,6 +38,9 @@ pub(super) struct DropZones(Rc<Zones>);
 struct Zones {
     bounds: RefCell<HashMap<NodeId, Bounds<Pixels>>>,
     wide: Cell<bool>,
+    /// The immutable groups, over which no drop is shown (see
+    /// [`super::immutable`]).
+    locked: RefCell<Vec<NodeId>>,
 }
 
 impl DropZones {
@@ -57,6 +60,22 @@ impl DropZones {
 
     pub(super) fn set_wide_shown(&self, shown: bool) {
         self.0.wide.set(shown);
+    }
+
+    /// Note which groups are immutable.
+    pub(super) fn set_locked(&self, locked: Vec<NodeId>) {
+        *self.0.locked.borrow_mut() = locked;
+    }
+
+    /// The immutable group drawn at `at`, if one is.
+    pub(super) fn locked_at(&self, at: Point<Pixels>) -> Option<NodeId> {
+        let bounds = self.0.bounds.borrow();
+        self.0
+            .locked
+            .borrow()
+            .iter()
+            .copied()
+            .find(|node| bounds.get(node).is_some_and(|drawn| drawn.contains(&at)))
     }
 }
 

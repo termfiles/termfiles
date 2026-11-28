@@ -10,8 +10,8 @@
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString, Window,
-    div, rgb,
+    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
+    WeakEntity, Window, div, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 
@@ -20,6 +20,7 @@ use crate::settings::Settings;
 
 use super::chrome::empty_title_suffix;
 use super::panel::WindowPanel;
+use super::workspace::Workspace;
 
 pub struct EmptyPanel {
     focus: FocusHandle,
@@ -27,14 +28,21 @@ pub struct EmptyPanel {
     group: Option<SharedString>,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
+    /// For its title bar to tell whether its group is immutable.
+    workspace: WeakEntity<Workspace>,
 }
 
 impl EmptyPanel {
-    pub(super) fn new(group: Option<SharedString>, cx: &mut Context<Self>) -> Self {
+    pub(super) fn new(
+        group: Option<SharedString>,
+        workspace: WeakEntity<Workspace>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             focus: cx.focus_handle(),
             group,
             hidden: false,
+            workspace,
         }
     }
 }
@@ -78,7 +86,12 @@ impl ComponentPanel for EmptyPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        Some(empty_title_suffix(cx.entity_id()))
+        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        Some(empty_title_suffix(
+            cx.entity_id(),
+            locked,
+            &Settings::get(cx).theme,
+        ))
     }
 }
 

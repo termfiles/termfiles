@@ -156,6 +156,10 @@ fn only_a_kept_group_starts_empty_and_names_are_one_each() {
         "split = \"horizontal\"\nicon = \"bot\"\nchildren = [{ tabs = [{ files = {} }] }]",
         "`root.icon`: only a tab group has a button in the bar",
     );
+    refused(
+        "split = \"horizontal\"\nimmutable = true\nchildren = [{ tabs = [{ files = {} }] }]",
+        "`root.immutable`: only a tab group can be immutable",
+    );
 }
 
 /// A group's `icon` gives it a button in the bar, which can show it again,
@@ -169,7 +173,7 @@ fn a_group_with_an_icon_can_start_hidden_without_a_name() {
         split = "horizontal"
         children = [
           { tabs = [{ files = {} }] },
-          { icon = "square-terminal", hidden = true, tabs = [{ terminal = {} }] },
+          { icon = "square-terminal", hidden = true, immutable = true, tabs = [{ terminal = {} }] },
         ]
         "#,
     );
@@ -180,9 +184,11 @@ fn a_group_with_an_icon_can_start_hidden_without_a_name() {
         panic!("a group");
     };
     assert_eq!(group.icon.as_deref(), Some("square-terminal"));
+    assert!(group.immutable);
     assert!(group.hidden && group.name.is_none());
     let text = super::replace_root(BUILTIN, &layout.root).unwrap();
     assert!(text.contains("icon = \"square-terminal\""), "{text}");
+    assert!(text.contains("immutable = true"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 }
 

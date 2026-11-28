@@ -403,7 +403,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::ToggleImmutable`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -546,7 +546,8 @@ children = [
   one can hide while it is empty with `hide-empty = true`
   ([Hidden groups](#hidden-groups)). A group with an `icon` has a button
   in the window's bottom bar that hides and shows it
-  ([The bar](#the-bar)).
+  ([The bar](#the-bar)), and one with `immutable = true` keeps its tabs
+  ([Immutable groups](#immutable-groups)).
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
@@ -576,7 +577,7 @@ pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
 `sort-reverse` or `columns` on a terminal, `tabs = []` in a group not kept, a
-`name`, `keep`, `hidden`, `hide-empty` or `icon` on a split, a group `name`
+`name`, `keep`, `hidden`, `hide-empty`, `icon` or `immutable` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`,
 `hide-empty` on a group with no `name` or not kept, two groups with one
@@ -698,6 +699,31 @@ children = [
   { tabs = [{ terminal = {} }] },
   { size = "30%", name = "side", icon = "square-terminal", hidden = true, tabs = [{ terminal = {} }] },
 ]
+```
+
+### Immutable groups
+
+A group can be made immutable, so that what a layout saves of it stays as
+it is. While it is, nothing changes its tabs or its button in the bar: no
+tab is opened in it (its `+`, a `workspace::NewTerminalIn` key), closed
+(its `×`, or a pane it is attached to closing), floated out, or dragged
+out, in, or along it; and its button is not added to the bar, given
+another icon, or taken out. What is refused says so in a notice. It can
+still be hidden and shown, and its panes are used as ever: a file pane
+moves about, a terminal runs. A terminal in it whose shell ends gets a new
+shell in the same place, in the directory it was last in, so the tab
+stays.
+
+Its title bar shows a lock in place of `+`, `⇱` and `×`; clicking the lock
+makes the group mutable again. It is made immutable, or mutable, from a
+pane's right-click menu (**Make Group Immutable** / **Make Group
+Mutable**), from its button's menu in the bar, or with **Workspace: Toggle
+Immutable Group** in the palette (`workspace::ToggleImmutable`, for the
+group with the keyboard). A layout starts one immutable with
+`immutable = true`, and saving keeps it so.
+
+```toml
+{ size = "30%", name = "side", icon = "square-terminal", immutable = true, tabs = [{ terminal = {} }] }
 ```
 
 ### Saving a layout
@@ -1182,6 +1208,15 @@ the limit may be gone, and the workaround with it.
 
 **gpui-kit 0.7.1** (its dock lives in gpui-base 0.7.2)
 
+- **The dock can be locked only as a whole** (`DockArea::set_locked`), not
+  a group at a time, so an [immutable group](#immutable-groups) is kept by
+  termfiles: a drag out of it or into it is refused at its release, ahead
+  of the dock's drop handlers, and the dock's drop indicator is not drawn
+  over it (`crates/termfiles/src/panels/immutable.rs`). The dock still lets
+  such a tab be picked up, and draws its drag, until it is let go.
+  Nor can a group's size be held: dragging the line between groups still
+  resizes an immutable one, and splitting a pane beside it (Split) still
+  makes room by narrowing it, so its saved `size` can change.
 - **The dock does not keep proportions when a group goes.** A group that
   loses its last pane leaves its slot to nobody, and the survivors are
   rescaled to fill; a move that dissolves a split can leave the row's sizes

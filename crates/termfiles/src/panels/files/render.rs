@@ -114,6 +114,7 @@ impl Render for FilesPanel {
                 let can_split = workspace
                     .upgrade()
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
+                let group_lock = super::super::immutable::group_lock(&workspace, this, cx);
                 let view = pane.read(cx).view_options();
                 let (columns, sort) = (view.columns, view.sort);
                 let sort_focus = focus.clone();
@@ -185,6 +186,12 @@ impl Render for FilesPanel {
                     .separator()
                     .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))
+                    .when_some(group_lock, |menu, (node, immutable)| {
+                        menu.separator().menu(
+                            super::super::immutable::lock_label(immutable),
+                            Box::new(ToggleImmutableGroup(node)),
+                        )
+                    })
             })
     }
 }

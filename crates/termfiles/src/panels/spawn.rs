@@ -91,6 +91,17 @@ impl Workspace {
             panel,
             window,
             |workspace, terminal, _: &TerminalExited, window, cx| {
+                // An immutable group keeps its tabs: the shell starts again.
+                let id = gpui_kit::component::dock::PanelId::from(terminal.entity_id());
+                if workspace.in_immutable(id, cx) {
+                    let restarted =
+                        terminal.update(cx, |terminal, cx| terminal.restart(window, cx));
+                    if let Err(err) = restarted {
+                        log::error!("cannot start the shell again: {err:#}");
+                    } else {
+                        return;
+                    }
+                }
                 workspace.remove_panel(terminal.entity_id(), window, cx);
             },
         )

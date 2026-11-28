@@ -16,12 +16,14 @@ use gpui_kit::component::dock::{
     PanelState, TabGroupContext, TabGroupRenderer,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{IconName, Sizable as _};
+use gpui_kit::component::{Icon, IconName, Sizable as _};
 
 // The title-bar buttons are actions rather than click handlers because a
 // panel has no handle on the workspace: only the workspace holds both the
 // dock and the floating list.
-use crate::actions::workspace::{ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab};
+use crate::actions::workspace::{
+    ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab, ToggleImmutableGroup,
+};
 use crate::settings::Theme;
 
 use super::wide_drop::DropZones;
@@ -155,7 +157,9 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
+        // None over an immutable group, which takes no drop.
         if self.zones.wide_shown()
+            || self.zones.locked_at(indicator.bounds().center()).is_some()
             || !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift)
         {
             return None;
@@ -229,12 +233,57 @@ fn title_controls() -> Div {
     div().flex().flex_row().items_center().gap(px(2.0))
 }
 
-/// A docked panel's title-bar controls: add a tab beside it, pop it out, close.
-pub(super) fn docked_title_suffix(panel: EntityId, theme: &Theme) -> impl IntoElement {
-    title_controls()
-        .child(new_tab_button(panel))
-        .child(title_button(panel, "⇱", FloatPanel(panel), theme))
-        .child(title_button(panel, "×", ClosePanel(panel), theme))
+/// A docked panel's title-bar controls: add a tab beside it, pop it out,
+/// close; in an immutable group (`locked`, its node), only the lock that
+/// makes it mutable again.
+pub(super) fn docked_title_suffix(
+    panel: EntityId,
+    locked: Option<NodeId>,
+    theme: &Theme,
+) -> impl IntoElement {
+    match locked {
+        Some(node) => title_controls().child(lock_button(node, theme)),
+        None => title_controls()
+            .child(new_tab_button(panel))
+            .child(title_button(panel, "⇱", FloatPanel(panel), theme))
+            .child(title_button(panel, "×", ClosePanel(panel), theme)),
+    }
+}
+
+/// The lock an immutable group's title bar shows: clicked, the group is
+/// mutable again (see [`super::immutable`]).
+fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
+    let (hover_bg, hover_text) = (theme.button_hover_background, theme.button_hover_text);
+    div()
+        .id(SharedString::from(format!("title-lock-{node:?}")))
+        .debug_selector(|| "title-lock".to_string())
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.0))
+        .flex_shrink_0()
+        .rounded(px(4.0))
+        .text_color(rgb(theme.button_text))
+        .hover(move |style| style.bg(rgb(hover_bg)).text_color(rgb(hover_text)))
+        .cursor_pointer()
+        .child(Icon::default().path("icons/lock.svg").xsmall())
+        .on_click(move |_event, window, cx| {
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(ToggleImmutableGroup(node)), cx);
+        })
+}
+
+/// The node of `panel`'s group, if that group is immutable: for its title
+/// bar to show a lock.
+pub(super) fn locked_group(
+    workspace: &gpui::WeakEntity<super::workspace::Workspace>,
+    panel: EntityId,
+    cx: &App,
+) -> Option<NodeId> {
+    let workspace = workspace.upgrade()?;
+    let workspace = workspace.read(cx);
+    let node = workspace.group_of(gpui_kit::component::dock::PanelId::from(panel), cx)?;
+    workspace.is_immutable(node).then_some(node)
 }
 
 /// A floating panel's title-bar controls: only a ×. It goes back into the dock
@@ -244,9 +293,17 @@ pub(super) fn floating_title_suffix(panel: EntityId, theme: &Theme) -> impl Into
 }
 
 /// An empty group's title-bar controls: only the `+` to put a tab back in
-/// it. It cannot be popped out or closed: it is what keeps the group.
-pub(super) fn empty_title_suffix(panel: EntityId) -> impl IntoElement {
-    title_controls().child(new_tab_button(panel))
+/// it. It cannot be popped out or closed: it is what keeps the group. An
+/// immutable one has only its lock.
+pub(super) fn empty_title_suffix(
+    panel: EntityId,
+    locked: Option<NodeId>,
+    theme: &Theme,
+) -> impl IntoElement {
+    match locked {
+        Some(node) => title_controls().child(lock_button(node, theme)),
+        None => title_controls().child(new_tab_button(panel)),
+    }
 }
 
 /// The `+` that opens another panel as a tab in this panel's group.

@@ -115,6 +115,7 @@ struct RawNode {
     #[serde(rename = "hide-empty")]
     hide_empty: Option<bool>,
     icon: Option<String>,
+    immutable: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -353,6 +354,11 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
         if raw.hidden.is_some() {
             return Err(format!("`{at}.hidden`: only a tab group can be hidden"));
         }
+        if raw.immutable.is_some() {
+            return Err(format!(
+                "`{at}.immutable`: only a tab group can be immutable"
+            ));
+        }
         if raw.icon.is_some() {
             return Err(format!(
                 "`{at}.icon`: only a tab group has a button in the bar"
@@ -445,6 +451,7 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 hidden,
                 hide_empty,
                 icon: raw.icon,
+                immutable: raw.immutable.unwrap_or(false),
             }))
         }
         (None, None, None) => Err(format!(

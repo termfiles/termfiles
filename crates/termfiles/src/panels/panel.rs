@@ -144,6 +144,11 @@ impl Panel {
         each_kind!(self, panel => panel.read(cx).hidden())
     }
 
+    /// Redraw the panel: its title bar, say, which shows its group's lock.
+    pub(super) fn notify(&self, cx: &mut App) {
+        each_kind!(self, panel => panel.update(cx, |_, cx| cx.notify()))
+    }
+
     /// Mark the panel hidden or shown, which the dock asks it before drawing
     /// its group.
     pub(super) fn set_hidden(&self, hidden: bool, cx: &mut App) {

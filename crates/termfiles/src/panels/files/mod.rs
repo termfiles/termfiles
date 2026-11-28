@@ -35,7 +35,7 @@ use crate::actions::files::{
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::actions::workspace::{
-    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
+    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane, ToggleImmutableGroup,
 };
 use crate::layout;
 use crate::settings::{Settings, Theme};
@@ -300,8 +300,10 @@ impl ComponentPanel for FilesPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
+            locked,
             &Settings::get(cx).theme,
         ))
     }

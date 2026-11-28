@@ -136,6 +136,11 @@ pub struct Group {
     /// (`"square-terminal"`), which hides and shows it: a group without one
     /// has no button. See `panels::bar`.
     pub icon: Option<String>,
+    /// Its tabs, and its button in the bar, kept as they are: no tab
+    /// opened in it, closed, moved in or out, nor its icon changed, until it
+    /// is made mutable again. It can still be hidden and shown. See
+    /// `panels::immutable`.
+    pub immutable: bool,
 }
 
 #[cfg(test)]
@@ -149,6 +154,7 @@ impl Group {
             hidden: false,
             hide_empty: false,
             icon: None,
+            immutable: false,
         }
     }
 }

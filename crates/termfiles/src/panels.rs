@@ -33,7 +33,8 @@
 //!   through the palette, [`notice`] the message in its corner, and
 //!   [`messages`] its answers to `termfiles msg`;
 //! - [`bar`] the bar along the window's bottom, a button for each group
-//!   with an icon;
+//!   with an icon; [`immutable`] groups whose tabs and button stay as they
+//!   are;
 //! - [`chrome`] the dock's look and the panels' title-bar controls, [`modal`]
 //!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
@@ -77,6 +78,7 @@ mod file_ops;
 mod files;
 mod floating;
 mod groups;
+mod immutable;
 mod leaving_archives;
 mod link;
 mod messages;

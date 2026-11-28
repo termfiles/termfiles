@@ -65,6 +65,7 @@ impl Workspace {
                 hidden,
                 hide_empty,
                 icon,
+                immutable,
             }) => {
                 let mut group = DockLayout::tabs();
                 // A kept group that starts with no tabs holds an empty
@@ -123,7 +124,7 @@ impl Workspace {
                     }
                     group = group.panel_view(panel.handle(), cx);
                 }
-                if (name.is_some() || *keep || icon.is_some())
+                if (name.is_some() || *keep || icon.is_some() || *immutable)
                     && let Some(first) = first
                 {
                     let planned = PlannedGroup {
@@ -132,6 +133,7 @@ impl Workspace {
                         hidden: *hidden,
                         hide_empty: *hide_empty,
                         icon: icon.clone(),
+                        immutable: *immutable,
                     };
                     built.groups.push((first, planned));
                 }

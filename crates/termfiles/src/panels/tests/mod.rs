@@ -70,6 +70,8 @@ mod name_taken;
 
 mod bar;
 
+mod immutable;
+
 mod file_log;
 
 mod archives;

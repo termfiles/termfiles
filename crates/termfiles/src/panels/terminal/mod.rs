@@ -31,7 +31,7 @@ use termfiles_terminal::{
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::actions::workspace::{
-    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane,
+    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane, ToggleImmutableGroup,
 };
 use crate::layout;
 use crate::settings::{Settings, TerminalSettings};
@@ -244,6 +244,43 @@ impl TerminalPanel {
         })
     }
 
+    /// Start its shell again, in the directory it was last in, in place of
+    /// the one that ended: for a tab an immutable group keeps (see
+    /// `panels::immutable`). The panel stays the same, with its links and
+    /// the panes attached to it.
+    pub(in crate::panels) fn restart(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), anyhow::Error> {
+        let start = crate::shells::start_for(&self.shell);
+        let link_env = ShellCd::env(cx.entity_id());
+        let env: Vec<_> = link_env
+            .iter()
+            .chain(&start.env)
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .collect();
+        let cwd = self.last_cwd.clone().or_else(|| self.start_dir.clone());
+        let mut pane = TerminalPane::with_env(
+            &self.shell,
+            &start.args,
+            cwd.as_deref(),
+            &env,
+            self.pty_size,
+        )?;
+        let theme = &Settings::get(cx).theme;
+        pane.set_default_colors(
+            rgb8(theme.foreground),
+            rgb8(theme.background),
+            rgb8(theme.cursor),
+        );
+        self.pane = cx.new(|_| pane);
+        self.shell_cd = ShellCd::default();
+        self.start_pump(window, cx);
+        cx.notify();
+        Ok(())
+    }
+
     /// The tab's title: [`Self::label`], with the link's marker when linked.
     fn title_text(&self, cx: &Context<Self>) -> String {
         let me = cx.entity_id();
@@ -374,8 +411,10 @@ impl ComponentPanel for TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
+        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
+            locked,
             &Settings::get(cx).theme,
         ))
     }
@@ -465,6 +504,7 @@ impl Render for TerminalPanel {
                 let can_split = workspace
                     .upgrade()
                     .is_some_and(|workspace| workspace.read(cx).can_split(this));
+                let group_lock = super::immutable::group_lock(&workspace, this, cx);
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
                 menu.action_context(focus.clone())
@@ -479,6 +519,12 @@ impl Render for TerminalPanel {
                     .separator()
                     .menu("Send Moves To…", Box::new(SendMovesTo(this)))
                     .menu("Attach To…", Box::new(AttachTo(this)))
+                    .when_some(group_lock, |menu, (node, immutable)| {
+                        menu.separator().menu(
+                            super::immutable::lock_label(immutable),
+                            Box::new(ToggleImmutableGroup(node)),
+                        )
+                    })
             })
             .into_any_element()
     }

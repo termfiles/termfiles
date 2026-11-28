@@ -38,7 +38,7 @@ impl Render for Probe {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _ = cx;
         let suffix: gpui::AnyElement = if self.docked {
-            docked_title_suffix(self.label, &Theme::default()).into_any_element()
+            docked_title_suffix(self.label, None, &Theme::default()).into_any_element()
         } else {
             floating_title_suffix(self.label, &Theme::default()).into_any_element()
         };

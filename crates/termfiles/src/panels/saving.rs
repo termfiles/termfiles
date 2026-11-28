@@ -191,6 +191,7 @@ fn layout_node(
                     hidden: info.is_some_and(|group| group.hidden),
                     hide_empty: info.is_some_and(|group| group.hide_empty),
                     icon: info.and_then(|group| group.icon.as_ref().map(ToString::to_string)),
+                    immutable: info.is_some_and(|group| group.immutable),
                 })
             })
         }

@@ -27,7 +27,7 @@ use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab,
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
-    ShowFileLog, SplitPane, Step, ToggleGroup,
+    ShowFileLog, SplitPane, Step, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
 };
 use crate::layout;
 use crate::palette::Palette;
@@ -94,6 +94,9 @@ pub struct Workspace {
     /// An archive's password being asked, while one is. See
     /// [`super::extract`].
     pub(super) asking_password: Option<AskingPassword>,
+    /// A floating panel is being dragged, as far as the last move said:
+    /// with Shift it docks, which an immutable group refuses.
+    pub(super) dragging_floating: bool,
     /// Archives no pane is in that are not let go yet. See
     /// [`super::leaving_archives`].
     pub(super) held_archives: HeldArchives,
@@ -157,6 +160,7 @@ impl Workspace {
             compress_dialog: None,
             settling: None,
             asking_password: None,
+            dragging_floating: false,
             held_archives: HeldArchives::default(),
             groups,
             dragging: None,
@@ -176,6 +180,7 @@ impl Workspace {
         }
         // A group that hides when empty and starts empty starts hidden.
         workspace.hide_empty_groups(window, cx);
+        workspace.sync_immutable(cx);
         workspace
     }
 
@@ -206,6 +211,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A tab beside another is a tab in its group.
+        if beside.is_some_and(|beside| self.in_immutable(PanelId::from(beside), cx)) {
+            self.refuse_immutable(cx);
+            return;
+        }
         let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
         let landing = beside.and_then(|beside| self.landing_at(beside, None, cx));
         self.dock.update(cx, |dock, cx| {
@@ -416,6 +426,10 @@ impl Workspace {
             cx.notify();
             return;
         }
+        if self.in_immutable(PanelId::from(panel), cx) {
+            self.refuse_immutable(cx);
+            return;
+        }
         let heir = self.heir_if_focused(PanelId::from(panel), window, cx);
         self.hold_group(PanelId::from(panel), window, cx);
         self.dock.update(cx, |dock, cx| {
@@ -488,8 +502,8 @@ impl Render for Workspace {
         div()
             .key_context(self.key_context(cx))
             .size_full()
-            .capture_any_mouse_up(cx.listener(|workspace, _: &MouseUpEvent, window, cx| {
-                workspace.on_release(window, cx);
+            .capture_any_mouse_up(cx.listener(|workspace, event: &MouseUpEvent, window, cx| {
+                workspace.on_release(event.position, window, cx);
             }))
             .on_drag_move(cx.listener(
                 |workspace, event: &DragMoveEvent<DragPanel>, _window, cx| {
@@ -513,8 +527,9 @@ impl Render for Workspace {
                         .drag(cx)
                         .value()
                         .downcast_ref::<FloatingDrag>()
-                        .map(|drag| drag.panel)
-                        .filter(|_| window.modifiers().shift);
+                        .map(|drag| drag.panel);
+                    workspace.dragging_floating = panel.is_some();
+                    let panel = panel.filter(|_| window.modifiers().shift);
                     workspace.track_wide_drop(
                         event.event.position,
                         panel.map(Dragged::Floating),
@@ -539,6 +554,14 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|workspace, action: &ChangeBarIcon, window, cx| {
                     workspace.ask_bar_icon(action.0, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|workspace, _: &ToggleImmutable, window, cx| {
+                workspace.toggle_focused_immutable(window, cx);
+            }))
+            .on_action(
+                cx.listener(|workspace, action: &ToggleImmutableGroup, _window, cx| {
+                    workspace.toggle_immutable(action.0, cx);
                 }),
             )
             .on_action(

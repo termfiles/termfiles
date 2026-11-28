@@ -86,6 +86,9 @@ fn group_fields(group: &Group) -> Vec<String> {
     if let Some(icon) = &group.icon {
         fields.push(format!("icon = {}", string_value(icon)));
     }
+    if group.immutable {
+        fields.push("immutable = true".to_string());
+    }
     fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
     fields
 }

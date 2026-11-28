@@ -76,6 +76,10 @@ impl Workspace {
         if self.floating_index(panel).is_some() {
             return;
         }
+        if self.in_immutable(PanelId::from(panel), cx) {
+            self.refuse_immutable(cx);
+            return;
+        }
         self.hold_group(PanelId::from(panel), window, cx);
         let Some(handle) = self
             .dock

@@ -28,7 +28,7 @@ use gpui_kit::component::dock::{DockPlacement, DragPanel, NodeId, PaneNode, Pane
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 
-use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar};
+use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGroup};
 use crate::palette::{Palette, RowIcon};
 use crate::settings::Settings;
 
@@ -98,6 +98,7 @@ struct Shown {
     hidden: bool,
     /// Nothing in it to show (an empty `hide-empty` group).
     off: bool,
+    immutable: bool,
     end: End,
 }
 
@@ -128,6 +129,10 @@ impl Workspace {
         else {
             return;
         };
+        if self.is_immutable(node) {
+            self.refuse_immutable(cx);
+            return;
+        }
         if self
             .groups
             .at(node)
@@ -149,6 +154,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.is_immutable(node) {
+            self.refuse_immutable(cx);
+            return;
+        }
         let Some(now) = self.groups.at(node).and_then(|group| group.icon.clone()) else {
             return;
         };
@@ -184,6 +193,10 @@ impl Workspace {
         ix: usize,
         cx: &mut Context<Self>,
     ) {
+        if self.is_immutable(node) {
+            self.refuse_immutable(cx);
+            return;
+        }
         if let Some(icon) = icons.get(ix) {
             self.groups.set_icon(node, Some(icon.clone().into()));
             cx.notify();
@@ -201,6 +214,10 @@ impl Workspace {
         let Some(group) = self.groups.at(node).cloned() else {
             return;
         };
+        if group.immutable {
+            self.refuse_immutable(cx);
+            return;
+        }
         if group.hidden && group.name.is_none() {
             self.set_group_hidden(node, false, window, cx);
         }
@@ -226,6 +243,7 @@ impl Workspace {
                     icon,
                     hidden: group.hidden,
                     off: group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx),
+                    immutable: group.immutable,
                     end: end_of(tree.root(), group.node),
                 })
             })
@@ -297,7 +315,7 @@ impl Workspace {
 /// A group's button, with its right-click menu: another icon, or out of
 /// the bar.
 fn bar_button(shown: &Shown, cx: &mut Context<Workspace>) -> impl IntoElement + use<> {
-    let node = shown.node;
+    let (node, immutable) = (shown.node, shown.immutable);
     let tooltip = if shown.hidden {
         format!("Show {}", shown.label)
     } else {
@@ -321,8 +339,15 @@ fn bar_button(shown: &Shown, cx: &mut Context<Workspace>) -> impl IntoElement + 
         .id(SharedString::from(format!("bar-menu-{node:?}")))
         .child(button)
         .context_menu(move |menu, _window, _cx| {
-            menu.menu("Change Icon…", Box::new(ChangeBarIcon(node)))
-                .menu("Remove from Bar", Box::new(RemoveFromBar(node)))
+            let lock = if immutable {
+                "Make Group Mutable"
+            } else {
+                "Make Group Immutable"
+            };
+            menu.menu_with_disabled("Change Icon…", Box::new(ChangeBarIcon(node)), immutable)
+                .menu_with_disabled("Remove from Bar", Box::new(RemoveFromBar(node)), immutable)
+                .separator()
+                .menu(lock, Box::new(ToggleImmutableGroup(node)))
         })
 }
 

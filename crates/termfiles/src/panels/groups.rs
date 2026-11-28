@@ -31,6 +31,8 @@ pub(super) struct GroupInfo {
     pub(super) hide_empty: bool,
     /// Its button's icon in the bar (see [`super::bar`]).
     pub(super) icon: Option<SharedString>,
+    /// Its tabs and its button kept as they are (see [`super::immutable`]).
+    pub(super) immutable: bool,
 }
 
 /// A group as a layout asks for it, before the dock has numbered it.
@@ -41,6 +43,7 @@ pub(super) struct PlannedGroup {
     pub(super) hidden: bool,
     pub(super) hide_empty: bool,
     pub(super) icon: Option<String>,
+    pub(super) immutable: bool,
 }
 
 /// The groups a layout named or keeps, while the dock has them, and the
@@ -69,6 +72,7 @@ impl Groups {
                     hidden: planned.hidden,
                     hide_empty: planned.hide_empty,
                     icon: planned.icon.clone().map(SharedString::from),
+                    immutable: planned.immutable,
                 })
             })
             .collect();
@@ -111,6 +115,24 @@ impl Groups {
                 hidden: false,
                 hide_empty: false,
                 icon,
+                immutable: false,
+            }),
+        }
+    }
+
+    /// Make the group `node` immutable, or mutable again; a group not
+    /// known here yet is from now.
+    pub(super) fn set_immutable(&mut self, node: NodeId, immutable: bool) {
+        match self.live.iter_mut().find(|group| group.node == node) {
+            Some(group) => group.immutable = immutable,
+            None => self.live.push(GroupInfo {
+                node,
+                name: None,
+                keep: false,
+                hidden: false,
+                hide_empty: false,
+                icon: None,
+                immutable,
             }),
         }
     }
@@ -131,7 +153,8 @@ impl Workspace {
     /// An empty panel for a kept group named `name`.
     pub(super) fn spawn_empty(name: Option<&str>, cx: &mut Context<Self>) -> Entity<EmptyPanel> {
         let name = name.map(|name| SharedString::from(name.to_string()));
-        cx.new(|cx| EmptyPanel::new(name, cx))
+        let workspace = cx.weak_entity();
+        cx.new(|cx| EmptyPanel::new(name, workspace, cx))
     }
 
     /// The panels in the tab group `node`, if the dock still has it.
@@ -363,6 +386,10 @@ impl Workspace {
             log::warn!("no tab group is named {name:?}");
             return;
         };
+        if group.immutable {
+            self.refuse_immutable(cx);
+            return;
+        }
         let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
         // The dock draws a group while any pane in it is visible.
         panel.set_hidden(group.hidden, cx);

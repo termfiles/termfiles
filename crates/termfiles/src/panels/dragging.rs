@@ -73,7 +73,15 @@ impl Workspace {
 
     /// A mouse button was released, seen in the capture phase, ahead of the
     /// dock's own drop handlers.
-    pub(super) fn on_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn on_release(
+        &mut self,
+        at: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.refuse_immutable_drop(at, window, cx) {
+            return;
+        }
         self.measure_before_drop(window, cx);
         // A tab dropped anywhere leaves its group: a kept group whose last
         // tab it is holds an empty panel first. The empty panel itself is
@@ -106,6 +114,33 @@ impl Workspace {
         if self.drop_wide(window, cx) {
             cx.stop_propagation();
         }
+    }
+
+    /// A drag that would change an immutable group, released at `at`: a
+    /// tab out of one (or along it), or a tab, or a floating panel docked
+    /// with Shift, into one. Taken here, ahead of the dock, and dropped
+    /// nowhere. Whether it was one.
+    fn refuse_immutable_drop(
+        &mut self,
+        at: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let floating = std::mem::take(&mut self.dragging_floating);
+        let docking = self.dragging.is_some() || (floating && window.modifiers().shift);
+        let from = self
+            .dragging
+            .is_some_and(|panel| self.in_immutable(panel, cx));
+        let onto = docking && self.drop_zones.locked_at(at).is_some();
+        if !cx.has_active_drag() || !(from || onto) {
+            return false;
+        }
+        self.dragging = None;
+        self.drop_zones.set_wide_shown(false);
+        self.wide_drop = None;
+        self.refuse_immutable(cx);
+        cx.stop_propagation();
+        true
     }
 
     /// The drag was released over a wide drop: put the panel there, in
