@@ -961,7 +961,8 @@ layout is `default`.
 `action` takes the names in [Configuration](#configuration)'s table and
 runs the action where the keyboard is, so a terminal's action acts on the
 terminal that has it. An action that nothing there handles is refused
-instead of doing nothing. A word after the name is the action's `args`,
+instead of doing nothing, and one that goes wrong as it runs (no pane of
+that name, an immutable group) replies with what its notice says. A word after the name is the action's `args`,
 written as a keymap row writes them, braces and all or without them
 (`'pane = { shown-in = "side" }'`): a pane or a group to
 [act on](#a-pane-or-a-group-to-act-on), or the group of
@@ -1206,6 +1207,10 @@ message is one line of JSON, a list of strings (`["action",
 
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
   nothing can reach it, and `msg` says so.
+- **An action's reply says only what went wrong as it started.** One
+  that goes on afterwards (asking in the palette, as Attach To… does, or
+  finding something off the UI thread, as Open With… does) has replied
+  `ok` by then; what goes wrong later shows only as a notice.
 - **Any process of yours can send to it.** The sockets are in a directory
   only you can open, and nothing checks beyond that.
 - **A socket left by a crash stays until the next `msg`**, which removes the

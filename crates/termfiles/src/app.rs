@@ -201,6 +201,11 @@ fn listen_for_messages(window: WindowHandle<Workspace>, info: ipc::Info, cx: &mu
                     workspace.handle_message(&request.args, window, cx)
                 })
                 .unwrap_or_else(|_| Err("the window is gone".into()));
+            // An action dispatched above has run by now (gpui runs it as
+            // that update ends); its reply says what went wrong in it.
+            let reply = window
+                .update(cx, |workspace, _, _| workspace.message_ran(reply.clone()))
+                .unwrap_or(reply);
             request.answer(reply);
         }
     })

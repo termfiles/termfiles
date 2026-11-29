@@ -87,6 +87,9 @@ pub struct Workspace {
     /// The names a layout gave its panes, for a key to name one. See
     /// [`super::targets`].
     pub(super) pane_names: PaneNames,
+    /// What went wrong while the action of a `termfiles msg` ran, for its
+    /// reply; `None` while no such action runs. See [`super::messages`].
+    pub(super) heard: Option<Vec<String>>,
     /// What the palette is choosing, while it is.
     pub(super) pick: Option<Pick>,
     /// The files copied or cut, to paste. See [`super::file_ops`].
@@ -159,6 +162,7 @@ impl Workspace {
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pane_names: PaneNames::new(&built.names),
+            heard: None,
             pick: None,
             clipboard: None,
             compress_dialog: None,

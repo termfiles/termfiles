@@ -14,6 +14,10 @@ impl Workspace {
     /// refused, rather than sent off to do nothing, when nothing there
     /// handles it. A word after the name is its `args`, written as a keymap
     /// row writes them (`{ pane = "shell" }`; see [`parse_args`]).
+    ///
+    /// The action runs once this is done, as gpui dispatches it; what it
+    /// says went wrong (no pane of a name, a group immutable) is heard
+    /// meanwhile, for [`Self::message_ran`] to reply with.
     pub fn handle_message(
         &mut self,
         message: &[String],
@@ -35,6 +39,7 @@ impl Workspace {
                 if !available {
                     return Err(format!("nothing where the keyboard is handles {name} now"));
                 }
+                self.heard = Some(Vec::new());
                 window.dispatch_action(action, cx);
                 Ok(String::new())
             }
@@ -61,6 +66,16 @@ impl Workspace {
                  `save-layout [name]`, `close` and `info`",
                 message.join(" ")
             )),
+        }
+    }
+
+    /// The reply to a message whose `reply` [`Self::handle_message`] gave,
+    /// once what it dispatched has run: what went wrong meanwhile, if
+    /// anything did, as an error.
+    pub fn message_ran(&mut self, reply: Result<String, String>) -> Result<String, String> {
+        match self.heard.take() {
+            Some(heard) if !heard.is_empty() => Err(heard.join("\n")),
+            _ => reply,
         }
     }
 

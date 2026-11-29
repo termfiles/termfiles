@@ -34,6 +34,9 @@ impl Workspace {
             Ok(text) => (text, false),
             Err(text) => {
                 log::warn!("{text}");
+                if let Some(heard) = &mut self.heard {
+                    heard.push(text.clone());
+                }
                 (text, true)
             }
         };

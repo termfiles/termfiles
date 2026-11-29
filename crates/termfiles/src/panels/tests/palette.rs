@@ -337,11 +337,14 @@ fn message(
     cx: &mut VisualTestContext,
 ) -> Result<String, String> {
     let words: Vec<String> = words.iter().map(|word| word.to_string()).collect();
+    // As the app answers one: the reply once what it dispatched has run.
     let reply = cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
             workspace.handle_message(&words, window, cx)
         })
     });
+    let reply =
+        cx.update(|_, cx| workspace.update(cx, |workspace, _| workspace.message_ran(reply)));
     cx.run_until_parked();
     reply
 }
@@ -436,21 +439,24 @@ fn a_message_saves_the_layout(cx: &mut TestAppContext) {
 }
 
 /// A message's args name what the action acts on, as a keymap row's do:
-/// a pane of no such name is said in a notice; with none, the action acts
-/// on the pane with the keyboard.
+/// a pane of no such name is said in the reply, and a notice; with none,
+/// the action acts on the pane with the keyboard.
 #[gpui::test]
 fn a_message_names_what_its_action_acts_on(cx: &mut TestAppContext) {
     let (workspace, files, terminal, cx) = workspace_with_text(cx, b"");
     cx.update(|window, cx| files.read(cx).focus.clone().focus(window, cx));
     cx.run_until_parked();
 
-    assert_eq!(
-        message(
-            &workspace,
-            &["action", "workspace::ClosePanel", "pane = \"nobody\""],
-            cx
-        ),
-        Ok(String::new())
+    let reply = message(
+        &workspace,
+        &["action", "workspace::ClosePanel", "pane = \"nobody\""],
+        cx,
+    );
+    assert!(
+        reply
+            .as_ref()
+            .is_err_and(|err| err.contains("no pane is named")),
+        "{reply:?}"
     );
     let said = super::file_drops::notice(&workspace, cx).unwrap_or_default();
     assert!(said.contains("no pane is named"), "{said}");
