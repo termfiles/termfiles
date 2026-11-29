@@ -14,6 +14,16 @@
 //! before it leave: a file no longer where the operation left it, or a place
 //! taken since, refuses the undo with nothing done. An undo goes in the log
 //! too, and an entry undone says so and is not undone twice.
+//!
+//! Workspace: Undo Last File Operation (`workspace::UndoFileOperation`,
+//! Ctrl+Z in a file pane) undoes the newest one that can be undone and has
+//! not been, so that again goes further back.
+//!
+//! An undo notes what redoes it, as an operation notes what undoes it: its
+//! entry offers Redo, and Workspace: Redo Last File Operation
+//! (`workspace::RedoFileOperation`, Ctrl+Shift+Z in a file pane) redoes the
+//! newest undo not redone yet. A redo is undone again as an operation is.
+//! An operation done after an undo ends what there is to redo before it.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -21,7 +31,7 @@ use std::path::{Path, PathBuf};
 use gpui::Context;
 use termfiles_files::Trashed;
 
-use super::file_log::{FileLog, Logged};
+use super::file_log::{FileLog, Kind, Logged};
 use super::workspace::Workspace;
 
 /// One step taking an operation back.
@@ -94,24 +104,35 @@ impl Undo {
         Ok(())
     }
 
-    /// Take the steps, once [`Self::check`] has said they can be. Blocks.
-    pub(super) fn run(&self) -> Result<(), String> {
+    /// Take the steps, once [`Self::check`] has said they can be, and hand
+    /// back the steps that take them back in turn (what redoes an undo).
+    /// Blocks.
+    pub(super) fn run(&self) -> Result<Undo, String> {
         self.check()?;
+        let mut back = Vec::with_capacity(self.0.len());
         for step in &self.0 {
             match step {
                 UndoStep::Trash(paths) => {
-                    termfiles_files::trash(paths)?;
+                    back.push(UndoStep::Restore(termfiles_files::trash(paths)?));
                 }
                 UndoStep::MoveBack(pairs) => {
                     for (now, back) in pairs {
                         std::fs::rename(now, back)
                             .map_err(|err| format!("cannot move {} back: {err}", now.display()))?;
                     }
+                    let pairs = pairs.iter().map(|(now, was)| (was.clone(), now.clone()));
+                    back.push(UndoStep::MoveBack(pairs.collect()));
                 }
-                UndoStep::Restore(trashed) => termfiles_files::restore(trashed)?,
+                UndoStep::Restore(trashed) => {
+                    termfiles_files::restore(trashed)?;
+                    let paths = trashed.iter().map(|item| item.from.clone()).collect();
+                    back.push(UndoStep::Trash(paths));
+                }
             }
         }
-        Ok(())
+        // Taken back last step first.
+        back.reverse();
+        Ok(Undo(back))
     }
 
     /// The directories its steps change, to read again.
@@ -182,9 +203,56 @@ impl Planned {
 }
 
 impl Workspace {
-    /// Undo the file log's entry `seq`, if it can be: off the UI thread, as
-    /// any file operation, and logged as one. Why it cannot shows as a
-    /// notice.
+    /// `workspace::UndoFileOperation`: undo the newest operation (or redo)
+    /// that can be undone and has not been, so that undoing again goes
+    /// further back. One that cannot be undone (deleting for good, say) is
+    /// passed over.
+    pub(super) fn undo_last(&mut self, cx: &mut Context<Self>) {
+        let last = FileLog::newest_first(cx).into_iter().find(|entry| {
+            !matches!(entry.kind, Kind::Undid(_))
+                && entry.undo.is_some()
+                && !entry.undone
+                && entry.failed.is_none()
+        });
+        match last {
+            Some(entry) => self.undo_logged(entry.seq, cx),
+            None => {
+                let _ = self.show_notice(Err("there is no file operation to undo".into()), cx);
+            }
+        }
+    }
+
+    /// `workspace::RedoFileOperation`: redo the newest undo not redone yet,
+    /// so that redoing again comes forward. An operation done since (not an
+    /// undo, and not undone) ends what there is to redo, as in an editor.
+    pub(super) fn redo_last(&mut self, cx: &mut Context<Self>) {
+        let mut redo = None;
+        for entry in FileLog::newest_first(cx) {
+            match entry.kind {
+                Kind::Undid(_) if entry.undone => {}
+                Kind::Undid(_) => {
+                    redo = entry.undo.is_some().then_some(entry.seq);
+                    break;
+                }
+                // A redo is the redoing itself, which goes on to the undo
+                // before: undo, undo, redo, redo redoes both.
+                Kind::Redid(_) => {}
+                _ if entry.undone => {}
+                _ => break,
+            }
+        }
+        match redo {
+            Some(seq) => self.undo_logged(seq, cx),
+            None => {
+                let _ = self.show_notice(Err("there is no undo to redo".into()), cx);
+            }
+        }
+    }
+
+    /// Take back the file log's entry `seq`, if it can be: undo an
+    /// operation or a redo, or redo an undo. Off the UI thread, as any file
+    /// operation, and logged as one, with what takes it back in turn. Why it
+    /// cannot shows as a notice.
     pub(super) fn undo_logged(&mut self, seq: u64, cx: &mut Context<Self>) {
         let Some(entry) = FileLog::newest_first(cx)
             .into_iter()
@@ -192,24 +260,45 @@ impl Workspace {
         else {
             return;
         };
+        let redo = matches!(entry.kind, Kind::Undid(_));
+        let (verb, done) = if redo {
+            ("redo", "redone")
+        } else {
+            ("undo", "undone")
+        };
         let Some(undo) = entry.undo.clone() else {
-            let _ = self.show_notice(Err("that cannot be undone".into()), cx);
+            let _ = self.show_notice(Err(format!("that cannot be {done}")), cx);
             return;
         };
         if entry.undone {
-            let _ = self.show_notice(Err("that has been undone already".into()), cx);
+            let _ = self.show_notice(Err(format!("that has been {done} already")), cx);
             return;
         }
         if let Err(why) = undo.check() {
-            let _ = self.show_notice(Err(format!("cannot undo it: {why}")), cx);
+            let _ = self.show_notice(Err(format!("cannot {verb} it: {why}")), cx);
             return;
         }
-        let logged = Logged::new(format!("Undid: {}", entry.logged.what));
+        // Said of the operation itself, however often it is taken back.
+        let what = operation(&entry.logged.what);
+        let (logged, kind) = if redo {
+            (Logged::new(format!("Redid: {what}")), Kind::Redid(seq))
+        } else {
+            (Logged::new(format!("Undid: {what}")), Kind::Undid(seq))
+        };
         let changed = undo.dirs();
         self.run_file_op(logged, changed, None, cx, move || {
-            undo.run().map(|()| super::file_ops::Done::undoing(seq))
+            undo.run()
+                .map(|back| super::file_ops::Done::taking_back(kind, back))
         });
     }
+}
+
+/// The operation an entry's line says, without the `Undid: ` or `Redid: `
+/// of an undo or a redo.
+fn operation(what: &str) -> &str {
+    what.strip_prefix("Undid: ")
+        .or_else(|| what.strip_prefix("Redid: "))
+        .unwrap_or(what)
 }
 
 #[cfg(test)]

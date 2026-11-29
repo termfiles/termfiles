@@ -162,6 +162,8 @@ The keys above keep working beside these.
 | `y` / `x` / `p` | Copy / cut / paste (see [Working on files](#working-on-files)) |
 | `d` / `D` | Move to the trash / delete for good |
 | `r` / `a` | Rename / make a file or folder |
+| `u` | Undo the newest file operation not undone yet (as Ctrl+Z) |
+| `Ctrl+r` | Redo the newest undo not redone yet (as Ctrl+Shift+Z) |
 | `/`, `f` | Search |
 
 In the search bar, Enter goes back to the listing with the rows it found
@@ -184,6 +186,8 @@ nothing is selected; they are also in the right-click menu.
 | Shift+Delete | Delete for good, asked first (see `[confirm]`) |
 | F2 | Rename the row under the cursor, starting from its name |
 | Ctrl+N | Make a file, or a folder for a name ending in `/` (`src/lib.rs` makes `src` too) |
+| Ctrl+Z | Undo the newest file operation not undone yet; again, the one before (see the file log below) |
+| Ctrl+Shift+Z | Redo the newest undo not redone yet |
 
 A copy also puts the paths, a line each, on the system clipboard as text,
 to paste in a terminal; and paths another application put there, as text or
@@ -268,7 +272,18 @@ by the trash or to make room for a name taken, comes back from it.
 Deleting for good, and an archive written back or its changes thrown away,
 have no undo. The files are checked first: one no longer where the
 operation left it, or a place taken since, refuses the undo with nothing
-done. The undo goes in the log, and the entry says `undone`.
+done. The undo goes in the log, and the entry says `undone`. Ctrl+Z in a
+file pane, or Workspace: Undo Last File Operation
+(`workspace::UndoFileOperation`), undoes the newest entry not undone yet,
+and again the one before it.
+
+An undo has a **Redo** at its end, which does the operation again: what
+the undo put in the trash comes back, what it moved moves forward again,
+what it brought back from the trash goes there again. Ctrl+Shift+Z, or
+Workspace: Redo Last File Operation (`workspace::RedoFileOperation`),
+redoes the newest undo not redone yet. A redo is undone again as an
+operation is. As in an editor, an operation done after an undo ends what
+there is to redo: the undos before it stay undone.
 
 ### Archives
 
@@ -419,7 +434,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -1042,13 +1057,13 @@ message is one line of JSON, a list of strings (`["action",
 - The file log is kept only while termfiles runs (nothing is written to
   disk), its latest 1000 entries, and only for what a file pane does: what
   a program in a terminal does to files is not in it.
-- **Undo is one level, and all or nothing at its start.** An undo is not
-  itself undone, an operation that failed partway offers no undo for the
-  part it did, and one undone stops at the first step that fails if the
-  files change while it runs (it checks them all first). A file made with
-  folders on the way to it (`src/new.rs`) takes only the file when undone;
-  the folders stay. In an archive there is no trash, so what was copied or
-  made there cannot be undone.
+- **Undo is all or nothing at its start.** An operation that failed
+  partway offers no undo for the part it did, and one undone (or redone)
+  stops at the first step that fails if the files change while it runs
+  (it checks them all first). A file made with folders on the way to it
+  (`src/new.rs`) takes only the file when undone; the folders stay. In an
+  archive there is no trash, so what was copied or made there cannot be
+  undone.
 - `[name-taken]`'s Replace is not offered in an archive (there is no trash
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file
@@ -1079,8 +1094,9 @@ message is one line of JSON, a list of strings (`["action",
 - vim's keys cover moving about, opening, selecting, searching and working
   on files, not the rest of yazi's: no visual mode, no `n`/`N` through the
   matches, and no history to go back and forth in.
-- An undo is only on a file log pane's entries: there is no key, nor a
-  palette command, that undoes the last operation.
+- Ctrl+Z undoes the newest operation that can be undone, passing over
+  one that cannot (deleting for good, say) for the one before it: it does
+  not stop to say so.
 - The system clipboard gets the paths as text only, so another file
   manager pastes them as text, not as files.
 - A file on another filesystem goes to the trash at that filesystem's top

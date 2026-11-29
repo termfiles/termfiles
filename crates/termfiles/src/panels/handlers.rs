@@ -9,8 +9,9 @@ use gpui::{Context, Div, InteractiveElement};
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, GroupTarget, NewFileLog, NewFiles, NewFilesIn,
     NewFilesTab, NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
-    OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
-    ShowFileLog, SplitPane, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
+    OpenLinkedTerminal, RedoFileOperation, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs,
+    SendMovesTo, ShowFileLog, SplitPane, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
+    UndoFileOperation,
 };
 
 use super::panel::PanelKind;
@@ -70,6 +71,16 @@ impl WorkspaceActions for Div {
         .on_action(cx.listener(|workspace, _: &NewFileLog, window, cx| {
             workspace.open_new(PanelKind::FileLog, None, window, cx);
         }))
+        .on_action(
+            cx.listener(|workspace, _: &UndoFileOperation, _window, cx| {
+                workspace.undo_last(cx);
+            }),
+        )
+        .on_action(
+            cx.listener(|workspace, _: &RedoFileOperation, _window, cx| {
+                workspace.redo_last(cx);
+            }),
+        )
         .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
             workspace.open_new(PanelKind::Files, None, window, cx);
         }))

@@ -46,7 +46,7 @@ use crate::archives::Mount;
 use crate::palette::Palette;
 use crate::settings::Settings;
 
-use super::file_log::{FileLog, Logged, on_paths, shown, transferred};
+use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
 use super::name_taken::{Outcome, Settled, Wanted, make_room, only};
 use super::panel::{Panel, home_relative};
@@ -62,8 +62,9 @@ pub(super) use clipboard::FileClipboard;
 pub(in crate::panels) struct Done {
     made: Option<PathBuf>,
     undo: Option<Undo>,
-    /// The file log entry it undid, when it is an undo.
-    undoes: Option<u64>,
+    /// What it is in the file log: an operation, or the undo or redo of
+    /// the entry it names.
+    kind: Kind,
 }
 
 impl Done {
@@ -81,12 +82,14 @@ impl Done {
         self
     }
 
-    /// The undo of the file log entry `seq`.
-    pub(in crate::panels) fn undoing(seq: u64) -> Self {
+    /// Taking back the file log's entry the way `kind` says, which
+    /// `undo` takes back in turn.
+    pub(in crate::panels) fn taking_back(kind: Kind, undo: Undo) -> Self {
         Self {
-            undoes: Some(seq),
+            kind,
             ..Self::default()
         }
+        .with_undo(undo)
     }
 }
 pub(super) use naming::NameFor;
@@ -213,12 +216,12 @@ impl Workspace {
                 if let Some(waiting) = &waiting {
                     workspace.end_waiting(waiting, cx);
                 }
-                let (failed, undo, undoes) = match &done {
-                    Ok(done) => (None, done.undo.clone(), done.undoes),
-                    Err(err) => (Some(err.clone()), None, None),
+                let (failed, undo, kind) = match &done {
+                    Ok(done) => (None, done.undo.clone(), done.kind),
+                    Err(err) => (Some(err.clone()), None, Kind::Done),
                 };
-                FileLog::record_undoable(cx, logged, failed, undo);
-                if let Some(seq) = undoes {
+                FileLog::record_as(cx, logged, failed, undo, kind);
+                if let Kind::Undid(seq) | Kind::Redid(seq) = kind {
                     FileLog::mark_undone(cx, seq);
                 }
                 let made = done.as_ref().ok().and_then(|done| done.made.as_ref());

@@ -3,7 +3,7 @@
 //! done. A row that did more than its line says (a copy of many items, say)
 //! opens with a click to list it item by item, and closes with another.
 //! One that can be undone has an Undo at its end (see [`super::undo`]),
-//! and says `undone` once it is.
+//! and says `undone` once it is; an undo has a Redo, and says `redone`.
 //!
 //! It is in no directory and follows none, so it takes no part in links or
 //! sends; it can be named, attached and closed with others, and floated,
@@ -23,7 +23,7 @@ use crate::layout;
 use crate::settings::Settings;
 
 use super::chrome::docked_title_suffix;
-use super::file_log::{Entry, FileLog, row};
+use super::file_log::{Entry, FileLog, Kind, row};
 use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
@@ -197,13 +197,11 @@ impl FileLogPanel {
         if entry.undo.is_none() || entry.failed.is_some() {
             return None;
         }
+        // An undo's own is its redo.
+        let redo = matches!(entry.kind, Kind::Undid(_));
         if entry.undone {
-            return Some(
-                div()
-                    .text_color(rgb(muted))
-                    .child("undone")
-                    .into_any_element(),
-            );
+            let said = if redo { "redone" } else { "undone" };
+            return Some(div().text_color(rgb(muted)).child(said).into_any_element());
         }
         let seq = entry.seq;
         let workspace = self.workspace.clone();
@@ -216,7 +214,7 @@ impl FileLogPanel {
                 .text_color(rgb(muted))
                 .cursor_pointer()
                 .hover(move |style| style.bg(rgb(hover)))
-                .child("Undo")
+                .child(if redo { "Redo" } else { "Undo" })
                 .on_click(move |_, _, cx| {
                     // Not the row's click, which opens it.
                     cx.stop_propagation();

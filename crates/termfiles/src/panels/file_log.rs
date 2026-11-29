@@ -64,8 +64,23 @@ pub(super) struct Entry {
     /// What takes it back, for one that went through and can be undone
     /// (see [`super::undo`]).
     pub(super) undo: Option<Undo>,
-    /// Undone already.
+    /// Undone already; for an undo, redone.
     pub(super) undone: bool,
+    /// Whether it is an operation, or the undo or redo of one.
+    pub(super) kind: Kind,
+}
+
+/// What an entry is: an operation, or taking one back.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// An operation done on files.
+    #[default]
+    Done,
+    /// The undo of the entry of this number; its `undo` redoes it.
+    Undid(u64),
+    /// The redo of the entry of this number, an undo; its `undo` undoes it
+    /// again, as an operation's does.
+    Redid(u64),
 }
 
 /// The log.
@@ -93,6 +108,17 @@ impl FileLog {
         failed: Option<String>,
         undo: Option<Undo>,
     ) {
+        Self::record_as(cx, logged, failed, undo, Kind::Done);
+    }
+
+    /// [`Self::record_undoable`], as an entry of `kind`.
+    pub(super) fn record_as(
+        cx: &mut App,
+        logged: Logged,
+        failed: Option<String>,
+        undo: Option<Undo>,
+        kind: Kind,
+    ) {
         let log = cx.default_global::<FileLog>();
         let seq = log.next;
         log.next += 1;
@@ -103,6 +129,7 @@ impl FileLog {
             failed,
             undo,
             undone: false,
+            kind,
         });
         while log.entries.len() > KEPT {
             log.entries.pop_front();

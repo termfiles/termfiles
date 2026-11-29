@@ -32,6 +32,12 @@ pub mod workspace {
             /// Open a pane showing the file log, kept up to date
             /// (`panels::log_pane`).
             NewFileLog,
+            /// Undo the newest file operation that can be undone and has not
+            /// been (`panels::undo`).
+            UndoFileOperation,
+            /// Redo the newest undo of a file operation not redone yet
+            /// (`panels::undo`).
+            RedoFileOperation,
         ]
     );
 
@@ -342,6 +348,14 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::SaveLayoutAs", "Workspace: Save Layout As…"),
     command("workspace::ShowFileLog", "Workspace: Show File Log"),
     command("workspace::NewFileLog", "Workspace: Open File Log Pane"),
+    command(
+        "workspace::UndoFileOperation",
+        "Workspace: Undo Last File Operation",
+    ),
+    command(
+        "workspace::RedoFileOperation",
+        "Workspace: Redo Last File Operation",
+    ),
     command(
         "workspace::ToggleImmutable",
         "Workspace: Toggle Immutable Group",

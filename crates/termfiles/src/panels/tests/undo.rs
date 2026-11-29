@@ -17,15 +17,26 @@ fn open<'a>(
     cx: &'a mut TestAppContext,
     dir: &Scratch,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_with(cx, dir, false)
+}
+
+/// [`open`], with vim's keys if `vim`.
+fn open_with<'a>(
+    cx: &'a mut TestAppContext,
+    dir: &Scratch,
+    vim: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     termfiles_files::use_trash_on_this_thread(Some(dir.path("trash")));
     cx.update(|cx| {
-        cx.set_global(Settings {
+        let mut settings = Settings {
             confirm: ConfirmSettings {
                 trash: false,
                 ..Default::default()
             },
             ..Default::default()
-        })
+        };
+        settings.files.vim_keys = vim;
+        cx.set_global(settings)
     });
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     (workspace, cx)
@@ -156,4 +167,192 @@ fn a_rename_and_a_file_made_are_undone(cx: &mut TestAppContext) {
     undo(&workspace, newest(cx), cx);
     assert!(!dir.path("a/made").exists(), "what was made went");
     assert!(dir.path("trash/files/made").is_dir());
+}
+
+/// Ctrl+Z in a file pane undoes the newest operation not undone yet, and
+/// again the one before it; with none left, it says so.
+#[gpui::test]
+fn ctrl_z_undoes_the_newest_and_then_the_one_before(cx: &mut TestAppContext) {
+    let dir = Scratch::new("undo-last");
+    let (workspace, cx) = open(cx, &dir);
+    paste(&workspace, &dir.path("a"), &dir.path("b"), false, cx);
+    let files = files_on(&workspace, &dir.path("b"), cx);
+    let panel = files.entity_id();
+    cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| {
+            w.named(
+                NameFor::Rename {
+                    panel,
+                    path: dir.path("b/note"),
+                },
+                "renamed".to_string(),
+                window,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    assert!(dir.path("b/renamed").exists());
+
+    focus_pane(&workspace, &dir.path("b"), cx);
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    assert!(
+        dir.path("b/note").exists() && !dir.path("b/renamed").exists(),
+        "the rename first"
+    );
+
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    assert!(!dir.path("b/note").exists(), "then the copy");
+
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("no file operation to undo"), "{said}");
+}
+
+/// With vim's keys, `u` undoes as Ctrl+Z does.
+#[gpui::test]
+fn u_undoes_with_vims_keys(cx: &mut TestAppContext) {
+    let dir = Scratch::new("undo-vim");
+    let (workspace, cx) = open_with(cx, &dir, true);
+    paste(&workspace, &dir.path("a"), &dir.path("b"), false, cx);
+    assert!(dir.path("b/note").exists());
+    focus_pane(&workspace, &dir.path("b"), cx);
+    cx.simulate_keystrokes("u");
+    cx.run_until_parked();
+    assert!(!dir.path("b/note").exists(), "the copy undone");
+}
+
+/// Ctrl+Shift+Z redoes what Ctrl+Z undid, and that is undone again as an
+/// operation is; an operation done after an undo ends the redo.
+#[gpui::test]
+fn ctrl_shift_z_redoes_an_undo(cx: &mut TestAppContext) {
+    let dir = Scratch::new("redo");
+    let (workspace, cx) = open(cx, &dir);
+    paste(&workspace, &dir.path("a"), &dir.path("b"), true, cx);
+    assert!(dir.path("b/note").exists(), "moved");
+    focus_pane(&workspace, &dir.path("b"), cx);
+    let key = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+
+    key("ctrl-z", cx);
+    assert!(
+        dir.path("a/note").exists() && !dir.path("b/note").exists(),
+        "moved back"
+    );
+    key("ctrl-shift-z", cx);
+    assert!(
+        dir.path("b/note").exists() && !dir.path("a/note").exists(),
+        "moved again"
+    );
+    let what = cx.update(|_, cx| FileLog::newest_first(cx)[0].logged.what.clone());
+    assert!(what.starts_with("Redid: Moved"), "{what}");
+
+    key("ctrl-shift-z", cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("no undo to redo"), "redone once: {said}");
+
+    // The redo undone again, as an operation is, and redone again.
+    key("ctrl-z", cx);
+    assert!(dir.path("a/note").exists(), "back again");
+    let what = cx.update(|_, cx| FileLog::newest_first(cx)[0].logged.what.clone());
+    assert!(what.starts_with("Undid: Moved"), "said of the move: {what}");
+    key("ctrl-shift-z", cx);
+    assert!(dir.path("b/note").exists(), "and forward again");
+
+    // Undone, then something else done: nothing to redo.
+    key("ctrl-z", cx);
+    assert!(dir.path("a/note").exists());
+    let files = files_on(&workspace, &dir.path("b"), cx);
+    let panel = files.entity_id();
+    cx.update(|window, cx| {
+        workspace.update(cx, |w, cx| {
+            w.named(
+                NameFor::Create {
+                    panel,
+                    dir: dir.path("b"),
+                },
+                "new".to_string(),
+                window,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    key("ctrl-shift-z", cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("no undo to redo"), "{said}");
+    assert!(dir.path("a/note").exists(), "the undo stays");
+}
+
+/// A trash undone and redone goes to the trash again, and comes back again.
+#[gpui::test]
+fn a_trash_is_redone_and_undone_again(cx: &mut TestAppContext) {
+    let dir = Scratch::new("redo-trash");
+    let (workspace, cx) = open(cx, &dir);
+    focus_pane(&workspace, &dir.path("a"), cx);
+    let key = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    key("delete", cx);
+    assert!(!dir.path("a/note").exists());
+    key("ctrl-z", cx);
+    assert!(dir.path("a/note").exists(), "back");
+    key("ctrl-shift-z", cx);
+    assert!(!dir.path("a/note").exists(), "trashed again");
+    key("ctrl-z", cx);
+    assert_eq!(
+        fs::read_to_string(dir.path("a/note")).unwrap(),
+        "hi",
+        "back again"
+    );
+}
+
+/// Two undone, two redone: both come back, newest undo first, as in an
+/// editor.
+#[gpui::test]
+fn two_undos_are_both_redone(cx: &mut TestAppContext) {
+    let dir = Scratch::new("redo-two");
+    let (workspace, cx) = open(cx, &dir);
+    let files = files_on(&workspace, &dir.path("a"), cx);
+    let panel = files.entity_id();
+    for name in ["x", "y"] {
+        cx.update(|window, cx| {
+            workspace.update(cx, |w, cx| {
+                w.named(
+                    NameFor::Create {
+                        panel,
+                        dir: dir.path("a"),
+                    },
+                    name.to_string(),
+                    window,
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+    }
+    focus_pane(&workspace, &dir.path("a"), cx);
+    let key = |keys: &str, cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+    };
+    key("ctrl-z", cx);
+    key("ctrl-z", cx);
+    assert!(!dir.path("a/x").exists() && !dir.path("a/y").exists());
+    key("ctrl-shift-z", cx);
+    assert!(
+        dir.path("a/x").exists() && !dir.path("a/y").exists(),
+        "x first"
+    );
+    key("ctrl-shift-z", cx);
+    assert!(dir.path("a/y").exists(), "then y");
+    key("ctrl-shift-z", cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("no undo to redo"), "{said}");
 }
