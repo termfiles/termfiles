@@ -26,12 +26,13 @@
 //!
 //! - the two panels, [`terminal`] and [`files`] (each split into the parts
 //!   its module names), and [`panel`] any panel of the window as one type;
-//! - [`workspace`] the window holding them, with [`building`] building it
-//!   from a layout, [`spawn`] building the panels, [`docking`] putting them in
-//!   the dock and taking them out, [`dragging`] the drags that move them,
-//!   [`floating`] the ones floating over the dock, [`prompts`] what it asks
-//!   through the palette, [`notice`] the message in its corner, and
-//!   [`messages`] its answers to `termfiles msg`;
+//! - [`workspace`] the window holding them, with [`handlers`] the actions it
+//!   handles, [`building`] building it from a layout, [`spawn`] building the
+//!   panels, [`docking`] putting them in the dock and taking them out,
+//!   [`dragging`] the drags that move them, [`floating`] the ones floating
+//!   over the dock, [`prompts`] what it asks through the palette, [`notice`]
+//!   the message in its corner, and [`messages`] its answers to `termfiles
+//!   msg`;
 //! - [`bar`] the bar along the window's bottom, a button for each group
 //!   with an icon; [`immutable`] groups whose tabs and button stay as they
 //!   are;
@@ -80,6 +81,7 @@ mod file_ops;
 mod files;
 mod floating;
 mod groups;
+mod handlers;
 mod immutable;
 mod leaving_archives;
 mod link;

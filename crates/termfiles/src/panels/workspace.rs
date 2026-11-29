@@ -23,13 +23,7 @@ use gpui_kit::component::dock::{
 use termfiles_files::home_dir;
 
 use crate::actions::context;
-use crate::actions::workspace::{
-    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, NewFileLog, NewFiles, NewFilesIn, NewFilesTab,
-    NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
-    OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
-    ShowFileLog, SplitPane, Step, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
-};
-use crate::actions::workspace::{GroupTarget, PaneTarget};
+use crate::actions::workspace::{PaneTarget, Step};
 use crate::layout;
 use crate::palette::Palette;
 
@@ -44,12 +38,13 @@ use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
 use super::floating::{FloatingDrag, FloatingPanel, floating_panel};
 use super::groups::Groups;
+use super::handlers::WorkspaceActions as _;
 use super::leaving_archives::HeldArchives;
 use super::link::join;
 use super::name_taken::Settling;
 use super::notice::Notice;
 use super::panel::{Panel, PanelKind};
-use super::prompts::{Pick, PickFor};
+use super::prompts::Pick;
 use super::saving::Saving;
 use super::sends::Sends;
 use super::shares::{Shares, heir_of};
@@ -223,7 +218,7 @@ impl Workspace {
     /// Open a pane of `kind`, as a tab in `beside`'s group, or in a group of
     /// its own when there is no `beside` or the dock no longer holds it (it
     /// was closed between the click and the action).
-    fn open_new(
+    pub(super) fn open_new(
         &mut self,
         kind: PanelKind,
         beside: Option<EntityId>,
@@ -247,7 +242,7 @@ impl Workspace {
     /// tab a group shows, it is a tab in that group, opened as
     /// `workspace::NewTerminalIn` opens one: a hidden group or an empty
     /// one it keeps takes it too.
-    fn open_tab(
+    pub(super) fn open_tab(
         &mut self,
         kind: PanelKind,
         target: &PaneTarget,
@@ -330,7 +325,7 @@ impl Workspace {
 
     /// Open a pane of `kind` in `source`'s link group, in its directory,
     /// beside it.
-    fn open_linked(
+    pub(super) fn open_linked(
         &mut self,
         kind: PanelKind,
         source: EntityId,
@@ -359,7 +354,7 @@ impl Workspace {
     /// [`Sends::split`]). A terminal starts the shell `pane`'s layout named,
     /// if any; a file pane shows its rows as `pane` does (hidden names,
     /// order, columns). Nothing happens when it cannot be split.
-    fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if !self.can_split(panel) {
             return;
         }
@@ -416,7 +411,7 @@ impl Workspace {
     /// before it have acted. The window's context is gpui's last drawn one,
     /// which a step may have changed since; so its `Workspace` part is made
     /// anew, from the groups as they are now (see [`Self::key_context`]).
-    fn run_steps(
+    pub(super) fn run_steps(
         &mut self,
         mut steps: VecDeque<Step>,
         window: &mut Window,
@@ -577,116 +572,7 @@ impl Render for Workspace {
                     );
                 }),
             )
-            .on_action(
-                cx.listener(|workspace, _: &OpenCommandPalette, window, cx| {
-                    workspace.toggle_palette(window, cx);
-                }),
-            )
-            .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
-                workspace.open_new(PanelKind::Terminal, None, window, cx);
-            }))
-            .on_action(cx.listener(|workspace, _: &SaveLayout, _window, cx| {
-                let _ = workspace.save_layout(cx);
-            }))
-            .on_action(cx.listener(|workspace, _: &SaveLayoutAs, window, cx| {
-                workspace.ask_layout_name(window, cx);
-            }))
-            .on_action(
-                cx.listener(|workspace, action: &ChangeBarIcon, window, cx| {
-                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
-                        workspace.ask_bar_icon(node, window, cx);
-                    }
-                }),
-            )
-            .on_action(cx.listener(|workspace, _: &ToggleImmutable, window, cx| {
-                if let Some(node) = workspace.group_target(&GroupTarget::Focused, window, cx) {
-                    workspace.toggle_immutable(node, cx);
-                }
-            }))
-            .on_action(
-                cx.listener(|workspace, action: &ToggleImmutableGroup, window, cx| {
-                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
-                        workspace.toggle_immutable(node, cx);
-                    }
-                }),
-            )
-            .on_action(
-                cx.listener(|workspace, action: &RemoveFromBar, window, cx| {
-                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
-                        workspace.remove_from_bar(node, window, cx);
-                    }
-                }),
-            )
-            .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
-                workspace.show_file_log(window, cx);
-            }))
-            .on_action(cx.listener(|workspace, _: &NewFileLog, window, cx| {
-                workspace.open_new(PanelKind::FileLog, None, window, cx);
-            }))
-            .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
-                workspace.open_new(PanelKind::Files, None, window, cx);
-            }))
-            .on_action(
-                cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
-                    workspace.open_tab(PanelKind::Terminal, &action.0, window, cx);
-                }),
-            )
-            .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
-                workspace.open_tab(PanelKind::Files, &action.0, window, cx);
-            }))
-            .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
-                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                    workspace.remove_panel(panel, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
-                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                    workspace.float_panel(panel, window, cx);
-                }
-            }))
-            .on_action(
-                cx.listener(|workspace, action: &OpenLinkedFiles, window, cx| {
-                    if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                        workspace.open_linked(PanelKind::Files, panel, window, cx);
-                    }
-                }),
-            )
-            .on_action(
-                cx.listener(|workspace, action: &OpenLinkedTerminal, window, cx| {
-                    if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                        workspace.open_linked(PanelKind::Terminal, panel, window, cx);
-                    }
-                }),
-            )
-            .on_action(cx.listener(|workspace, action: &AttachTo, window, cx| {
-                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                    workspace.ask_panel_pick(PickFor::Attach, panel, window, cx);
-                }
-            }))
-            .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
-                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                    workspace.ask_panel_pick(PickFor::Send, panel, window, cx);
-                }
-            }))
-            .on_action(
-                cx.listener(|workspace, action: &NewTerminalIn, window, cx| {
-                    workspace.open_in_group(&action.group, PanelKind::Terminal, window, cx);
-                }),
-            )
-            .on_action(cx.listener(|workspace, action: &NewFilesIn, window, cx| {
-                workspace.open_in_group(&action.group, PanelKind::Files, window, cx);
-            }))
-            .on_action(cx.listener(|workspace, action: &ToggleGroup, window, cx| {
-                workspace.toggle_group(&action.group, window, cx);
-            }))
-            .on_action(cx.listener(|workspace, action: &RunSteps, window, cx| {
-                workspace.run_steps(action.0.iter().cloned().collect(), window, cx);
-            }))
-            .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
-                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
-                    workspace.split(panel, window, cx);
-                }
-            }))
+            .workspace_actions(cx)
             // The dock over the bar; what is drawn over the window (the
             // palette, a modal) covers the bar too.
             .relative()
