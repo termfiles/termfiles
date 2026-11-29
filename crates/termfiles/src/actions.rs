@@ -24,7 +24,8 @@ pub mod workspace {
             /// Write the arrangement on screen as a layout of a name to be asked.
             SaveLayoutAs,
             /// Make the group of the pane with the keyboard immutable, or mutable
-            /// again (`panels::immutable`).
+            /// again (`panels::immutable`): [`ToggleImmutableGroup`] with no
+            /// `args`, under the name the palette has always had for it.
             ToggleImmutable,
             /// List what has been done to files since termfiles started.
             ShowFileLog,
@@ -74,65 +75,65 @@ pub mod workspace {
         }
     }
 
-    /// Close one panel.
+    /// Close the pane.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct ClosePanel(pub PaneTarget);
 
-    /// Pop one panel out of the dock so it floats over the others.
+    /// Pop the pane out of the dock so it floats over the others.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct FloatPanel(pub PaneTarget);
 
-    /// Open another terminal as a tab in the group of the panel that asked.
+    /// Open another terminal as a tab beside the pane, in its group.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct NewTerminalTab(pub PaneTarget);
 
-    /// Open another file pane as a tab in the group of the panel that asked.
+    /// Open another file pane as a tab beside the pane, in its group.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct NewFilesTab(pub PaneTarget);
 
-    /// Open a file pane linked with the pane that asked, beside it.
+    /// Open a file pane linked with the pane, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedFiles(pub PaneTarget);
 
-    /// Choose another icon for a group's button in the bar
-    /// (`panels::bar`), from its right-click menu.
+    /// Choose another icon for the group's button in the bar
+    /// (`panels::bar`).
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct ChangeBarIcon(pub GroupTarget);
 
-    /// Make a group immutable, or mutable again, from a menu or its lock.
+    /// Make the group immutable, or mutable again.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct ToggleImmutableGroup(pub GroupTarget);
 
-    /// Take a group's button out of the bar, from its right-click menu.
+    /// Take the group's button out of the bar.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct RemoveFromBar(pub GroupTarget);
 
-    /// Open a terminal linked with the pane that asked, beside it.
+    /// Open a terminal linked with the pane, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedTerminal(pub PaneTarget);
 
-    /// Choose the panes the pane that asked closes with: it is attached to
+    /// Choose the panes the pane closes with: it is attached to
     /// each, and closes when any of them does.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct AttachTo(pub PaneTarget);
 
-    /// Choose the panes the pane that asked sends its moves to, and whether
+    /// Choose the panes the pane sends its moves to, and whether
     /// they reach only the one focused last.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct SendMovesTo(pub PaneTarget);
 
-    /// Open another pane like the one that asked, beside it, in its place in
+    /// Open another pane like the pane, beside it, in its place in
     /// the sends: each pane sending there sends to both, to the one focused
     /// last, and the new pane sends where the first does.
     #[derive(Clone, PartialEq, Action)]

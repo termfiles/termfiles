@@ -360,10 +360,10 @@ impl Workspace {
     /// Hide the group named `name` if it is shown, show it if it is hidden.
     /// A group that hides when empty is not shown while it is: there is
     /// nothing in it to show. A name no group has does nothing, and says so
-    /// in the log.
+    /// in a notice.
     pub(super) fn toggle_group(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(group) = self.named_group(name, cx) else {
-            log::warn!("no tab group is named {name:?}");
+            let _ = self.show_notice(Err(format!("no tab group is named {name:?}")), cx);
             return;
         };
         self.toggle_group_info(&group, window, cx);
@@ -374,7 +374,7 @@ impl Workspace {
     /// keyboard stays where it is: opening a pane there does not show the
     /// group, which a key can do as a next step (`actions`, with
     /// `workspace::ToggleGroup`). A name no group has does nothing, and says
-    /// so in the log.
+    /// so in a notice.
     pub(super) fn open_in_group(
         &mut self,
         name: &str,
@@ -383,7 +383,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(group) = self.named_group(name, cx) else {
-            log::warn!("no tab group is named {name:?}");
+            let _ = self.show_notice(Err(format!("no tab group is named {name:?}")), cx);
             return;
         };
         if group.immutable {

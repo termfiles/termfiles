@@ -431,7 +431,7 @@ args = { group = "side" }
 
 These need a group name, so the command palette and `termfiles msg action`
 do not offer them; a keymap row is the way to reach them. A row for a group
-no layout names, or that has gone, does nothing.
+no layout names, or that has gone, does nothing, and says so in a notice.
 
 ### A pane or a group to act on
 
