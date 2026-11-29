@@ -1352,6 +1352,15 @@ the limit may be gone, and the workaround with it.
   still shows only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
   let `shortcut.rs` go.
+- **There is no web pane.** gpui-component 0.7.2 has no webview (earlier
+  versions had one, around wry), and gpui-pre 0.3.8 draws no native child
+  window in a pane. wry 0.57, the webview crate Tauri uses, embeds one in
+  another window only on X11 (`build_as_child`), not on Wayland, which
+  termfiles runs on; there it needs a GTK window (`build_gtk`) and GTK's
+  event loop run beside gpui's, and it brings in WebKitGTK and GTK (C
+  libraries). A pane that shows web pages waits for one of these: wry or
+  gpui-component embedding on Wayland, or a Rust engine (Servo, Blitz)
+  drawing into a pane.
 
 **libarchive 3.8.9** (its `bsdtar`)
 
