@@ -105,6 +105,7 @@ impl Workspace {
                                 Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
                             Panel::Terminal(terminal)
                         }
+                        layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
                     };
                     let id = panel.id();
                     first.get_or_insert(id);

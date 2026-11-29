@@ -29,6 +29,9 @@ pub mod workspace {
             ToggleImmutable,
             /// List what has been done to files since termfiles started.
             ShowFileLog,
+            /// Open a pane showing the file log, kept up to date
+            /// (`panels::log_pane`).
+            NewFileLog,
         ]
     );
 
@@ -338,6 +341,7 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::SaveLayout", "Workspace: Save Layout"),
     command("workspace::SaveLayoutAs", "Workspace: Save Layout As…"),
     command("workspace::ShowFileLog", "Workspace: Show File Log"),
+    command("workspace::NewFileLog", "Workspace: Open File Log Pane"),
     command(
         "workspace::ToggleImmutable",
         "Workspace: Toggle Immutable Group",

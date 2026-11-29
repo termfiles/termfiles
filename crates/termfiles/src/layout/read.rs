@@ -124,6 +124,7 @@ struct RawNode {
 struct RawTab {
     files: Option<RawPane>,
     terminal: Option<RawPane>,
+    log: Option<RawPane>,
 }
 
 /// A pane's fields, as written.
@@ -313,6 +314,15 @@ fn check_tabs(root: &Node) -> Result<(), String> {
                     .any(|(other, _)| other.name.as_ref() == Some(to))
                 {
                     return Err(format!("`{at}.{key}[{ix}]`: no pane is named {to:?}"));
+                }
+                if key == "sends-to"
+                    && tabs.iter().any(|(other, _)| {
+                        other.name.as_ref() == Some(to) && other.pane == Pane::FileLog
+                    })
+                {
+                    return Err(format!(
+                        "`{at}.{key}[{ix}]`: {to:?} is a file log, which follows no directory"
+                    ));
                 }
             }
         }
@@ -541,21 +551,46 @@ fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
 
 /// A tab, and whether it is the one its group shows at first.
 fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
-    let (kind, raw) = match (raw.files, raw.terminal) {
-        (Some(files), None) => ("files", files),
-        (None, Some(terminal)) => ("terminal", terminal),
-        (None, None) => {
+    let mut given: Vec<(&str, RawPane)> = [
+        ("files", raw.files),
+        ("terminal", raw.terminal),
+        ("log", raw.log),
+    ]
+    .into_iter()
+    .filter_map(|(kind, pane)| Some((kind, pane?)))
+    .collect();
+    let (kind, raw) = match given.len() {
+        1 => given.remove(0),
+        0 => {
             return Err(format!(
-                "`{at}` is empty: a tab is `files = {{ ... }}` or `terminal = {{ ... }}`"
+                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}` or `log = {{}}`"
             ));
         }
-        (Some(_), Some(_)) => {
+        _ => {
             return Err(format!(
-                "`{at}` has both `files` and `terminal`: a tab is one pane"
+                "`{at}` has both `{}` and `{}`: a tab is one pane",
+                given[0].0, given[1].0
             ));
         }
     };
     let at = format!("{at}.{kind}");
+    // A file log is in no directory, and follows none.
+    if kind == "log" {
+        let refused = [
+            ("dir", raw.dir.is_some()),
+            ("shell", raw.shell.is_some()),
+            ("link", raw.link.is_some()),
+            ("sends-to", !raw.sends_to.is_empty()),
+            ("send", raw.send.is_some()),
+        ]
+        .into_iter()
+        .find_map(|(key, given)| given.then_some(key));
+        if let Some(key) = refused {
+            return Err(format!(
+                "`{at}.{key}`: a file log is in no directory and follows none"
+            ));
+        }
+    }
     let dir = tab_dir(raw.dir);
     let view_key = [
         ("show-hidden", raw.show_hidden.is_some()),
@@ -565,10 +600,12 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
     ]
     .into_iter()
     .find_map(|(key, given)| given.then_some(key));
-    if kind == "terminal"
+    if kind != "files"
         && let Some(key) = view_key
     {
-        return Err(format!("`{at}.{key}`: a terminal has no rows to show"));
+        return Err(format!(
+            "`{at}.{key}`: only a file pane shows a directory's rows"
+        ));
     }
     let pane = match kind {
         "files" if raw.shell.is_some() => {
@@ -583,6 +620,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
                 columns: raw.columns.as_deref().map(columns_of),
             },
         },
+        "log" => Pane::FileLog,
         _ => Pane::Terminal {
             dir,
             shell: raw.shell,

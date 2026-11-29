@@ -209,6 +209,9 @@ pub enum Pane {
         /// `None` is the configured or default shell.
         shell: Option<String>,
     },
+    /// What has been done to files since termfiles started (see
+    /// `panels::file_log`): `log = {}`.
+    FileLog,
 }
 
 /// What a layout's file pane says of how it shows its rows (see
@@ -288,6 +291,7 @@ impl Tab {
         match self.pane {
             Pane::Files { .. } => "files",
             Pane::Terminal { .. } => "terminal",
+            Pane::FileLog => "log",
         }
     }
 }

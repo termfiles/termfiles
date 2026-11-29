@@ -158,7 +158,12 @@ fn drop_default_focus(root: &mut layout::Node) {
         group
             .tabs
             .get(group.shown)
-            .is_some_and(|tab| matches!(tab.pane, layout::Pane::Terminal { .. }) == terminal)
+            .is_some_and(|tab| match tab.pane {
+                layout::Pane::Terminal { .. } => terminal,
+                layout::Pane::Files { .. } => !terminal,
+                // The keyboard never starts on a file log of itself.
+                layout::Pane::FileLog => false,
+            })
     };
     let default = found
         .iter()

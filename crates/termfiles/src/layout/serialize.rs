@@ -116,6 +116,7 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
                         fields.push(format!("shell = {}", string_value(shell)));
                     }
                 }
+                Pane::FileLog => {}
             }
             if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));
@@ -138,7 +139,11 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
             if shown == Some(ix) {
                 fields.push("shown = true".to_string());
             }
-            format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
+            if fields.is_empty() {
+                format!("{{ {} = {{}} }}", tab.kind())
+            } else {
+                format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
+            }
         })
         .collect();
     format!("[{}]", tabs.join(", "))

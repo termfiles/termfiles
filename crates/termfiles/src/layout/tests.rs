@@ -230,6 +230,58 @@ fn a_group_says_which_tab_it_shows_and_one_takes_the_keyboard() {
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 }
 
+/// A file log tab is `log = {}`, naming it and attaching it as any pane;
+/// it is in no directory, so what a directory is for is refused on it.
+#[test]
+fn a_file_log_tab_is_read_and_saved() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { name = "shell" } }] },
+          { tabs = [{ log = {} }, { log = { name = "log", attached-to = ["shell"] } }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let Node::Tabs(group) = &children[1].1 else {
+        panic!("a group");
+    };
+    assert!(group.tabs.iter().all(|tab| tab.pane == Pane::FileLog));
+    assert_eq!(group.tabs[1].name.as_deref(), Some("log"));
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert!(text.contains("{ log = {} }"), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+
+    let refused = |root: &str, why: &str| {
+        let err = error(&format!("version = 1\n[root]\n{root}"));
+        assert!(err.contains(why), "{root}: {err}");
+    };
+    for key in [
+        "dir = \"/\"",
+        "shell = \"sh\"",
+        "link = \"a\"",
+        "show-hidden = true",
+    ] {
+        let err = error(&format!(
+            "version = 1\n[root]\ntabs = [{{ log = {{ {key} }} }}]"
+        ));
+        assert!(err.starts_with("`root.tabs[0].log."), "{key}: {err}");
+    }
+    refused(
+        "tabs = [{ log = {}, files = {} }]",
+        "has both `files` and `log`",
+    );
+    refused(
+        "tabs = [{ files = { sends-to = [\"log\"] } }, { log = { name = \"log\" } }]",
+        "\"log\" is a file log, which follows no directory",
+    );
+}
+
 #[test]
 fn shown_and_focus_mistakes_are_refused() {
     let refused = |root: &str, why: &str| {

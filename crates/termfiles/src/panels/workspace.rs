@@ -24,7 +24,7 @@ use termfiles_files::home_dir;
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, NewFiles, NewFilesIn, NewFilesTab,
+    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, NewFileLog, NewFiles, NewFilesIn, NewFilesTab,
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
     ShowFileLog, SplitPane, Step, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
@@ -380,6 +380,7 @@ impl Workspace {
                 new.update(cx, |new, cx| new.set_view_options(view, cx));
                 Panel::Files(new)
             }
+            Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
             Panel::Empty(_) => return,
         };
         self.sends.split(panel, new.id());
@@ -618,6 +619,9 @@ impl Render for Workspace {
             )
             .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
                 workspace.show_file_log(window, cx);
+            }))
+            .on_action(cx.listener(|workspace, _: &NewFileLog, window, cx| {
+                workspace.open_new(PanelKind::FileLog, None, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
                 workspace.open_new(PanelKind::Files, None, window, cx);

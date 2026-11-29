@@ -1,5 +1,5 @@
 //! Building the panels: a terminal running the user's shell or a program,
-//! a file pane, and the wiring every one gets (closing with its child,
+//! a file pane, a file log, and the wiring every one gets (closing with its child,
 //! following the keyboard, passing on its moves).
 
 use std::path::{Path, PathBuf};
@@ -10,6 +10,7 @@ use crate::shells::Start;
 
 use super::files::FilesPanel;
 use super::link::Member;
+use super::log_pane::FileLogPanel;
 use super::panel::{Panel, PanelKind};
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use super::workspace::Workspace;
@@ -134,7 +135,28 @@ impl Workspace {
         match kind {
             PanelKind::Terminal => Panel::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
             PanelKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
+            PanelKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
         }
+    }
+
+    /// Build a pane showing the file log. It is in no directory, so it
+    /// follows none and sends nothing; gaining the keyboard is still noted,
+    /// for a save to say where the keyboard was.
+    pub(super) fn spawn_file_log(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<FileLogPanel> {
+        let log = cx.new(FileLogPanel::new);
+        Self::watch_close(&log, window, cx);
+        let workspace = cx.weak_entity();
+        log.update(cx, |log, _| log.workspace = workspace);
+        let id = log.entity_id();
+        let focus = log.read(cx).focus.clone();
+        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
+            workspace.sends.focused(id);
+        })
+        .detach();
+        log
     }
 
     /// Build a file pane showing `dir`, start reading it, and watch it for

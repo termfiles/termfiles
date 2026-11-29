@@ -3,7 +3,9 @@
 //! apart, and archive written back, in the order they ended, with whether
 //! each went through. Workspace: Show File Log (`workspace::ShowFileLog`)
 //! lists them in the palette, newest first; choosing one lists what it
-//! did item by item.
+//! did item by item. A file log pane (`log = {}` in a layout, or
+//! Workspace: Open File Log) shows them as they come; see
+//! [`super::log_pane`].
 //!
 //! The log is the process's (a gpui global), shared by its windows, and
 //! goes with it: nothing is written to disk. It keeps the latest
@@ -51,6 +53,9 @@ impl Logged {
 /// One operation done, or tried.
 #[derive(Clone, Debug)]
 pub(super) struct Entry {
+    /// Its number in the log, from the first: what a pane showing the log
+    /// keeps an entry it has opened by, as entries come and go.
+    pub(super) seq: u64,
     pub(super) at: SystemTime,
     pub(super) logged: Logged,
     /// Why it failed, if it did (a part may have been done).
@@ -62,15 +67,21 @@ pub(super) struct Entry {
 pub(super) struct FileLog {
     /// Oldest first.
     entries: VecDeque<Entry>,
+    /// The `seq` the next entry gets.
+    next: u64,
 }
 
 impl Global for FileLog {}
 
 impl FileLog {
-    /// Note `logged` as done, or as failed with `failed`.
+    /// Note `logged` as done, or as failed with `failed`. Whoever observes
+    /// the log (`cx.observe_global::<FileLog>`) hears of it.
     pub(super) fn record(cx: &mut App, logged: Logged, failed: Option<String>) {
         let log = cx.default_global::<FileLog>();
+        let seq = log.next;
+        log.next += 1;
         log.entries.push_back(Entry {
+            seq,
             at: SystemTime::now(),
             logged,
             failed,
@@ -88,9 +99,9 @@ impl FileLog {
     }
 }
 
-/// An entry as a row of the palette: its time, a mark if it failed, and
-/// its line (with why, if it failed).
-fn row(entry: &Entry) -> String {
+/// An entry as a row of the palette, or of a file log pane: its time, a
+/// mark if it failed, and its line (with why, if it failed).
+pub(super) fn row(entry: &Entry) -> String {
     let time = termfiles_files::format_time_of_day(entry.at);
     match &entry.failed {
         None => format!("{time}  {}", entry.logged.what),

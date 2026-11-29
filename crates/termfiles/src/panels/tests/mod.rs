@@ -83,3 +83,5 @@ mod palette_backdrop;
 mod closing_focus;
 
 mod targets;
+
+mod log_pane;

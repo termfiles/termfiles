@@ -254,6 +254,13 @@ Choosing an entry that worked on several items lists them, each with where
 it went, and what was put in the trash to make room. The log is shared by
 the windows of one termfiles, and goes when it quits.
 
+A file log pane shows the same, kept up to date as files are worked on:
+Workspace: Open File Log Pane (`workspace::NewFileLog`) opens one, and a
+layout places one with `log = {}`. An entry that worked on several items
+opens with a click to list them, and closes with another. It is a pane
+like the others, to put in a group, float, close or save in a layout,
+but in no directory: it takes no part in links or sends.
+
 ### Archives
 
 A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
@@ -403,7 +410,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -595,7 +602,8 @@ children = [
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
-  `send` and `shown`. Every field is optional. `dir` defaults to the home directory,
+  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, which
+  takes `name`, `attached-to` and `shown`. Every field is optional. `dir` defaults to the home directory,
   and `shell` to the configured one.
 - A file pane also takes `[files]`' keys for how it shows its rows:
   `files = { dir = "~", sort-by = "modified", sort-reverse = true,
@@ -618,7 +626,8 @@ things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
-`sort-reverse` or `columns` on a terminal, `tabs = []` in a group not kept, a
+`sort-reverse` or `columns` on a terminal or a file log, a `dir`, `shell`,
+`link`, `sends-to` or `send` on a file log, or a `sends-to` naming one, `tabs = []` in a group not kept, a
 `name`, `keep`, `hidden`, `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`,
@@ -1023,8 +1032,7 @@ message is one line of JSON, a list of strings (`["action",
   about on leaving, as a change).
 - The file log is kept only while termfiles runs (nothing is written to
   disk), its latest 1000 entries, and only for what a file pane does: what
-  a program in a terminal does to files is not in it. It is a palette list
-  for now, not a pane.
+  a program in a terminal does to files is not in it.
 - `[name-taken]`'s Replace is not offered in an archive (there is no trash
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file
