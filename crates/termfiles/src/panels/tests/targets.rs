@@ -54,15 +54,6 @@ fn side(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (NodeId, E
     })
 }
 
-/// The window built from `NAMED`, the keyboard in the file pane of no
-/// name.
-fn start(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
-    let (workspace, _, cx) = workspace_from(cx, NAMED);
-    let other = *open(&workspace, cx).last().expect("a pane");
-    focus(&workspace, other, cx);
-    (workspace, cx)
-}
-
 fn focus(workspace: &Entity<Workspace>, panel: EntityId, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         let panel = workspace.read(cx).panel(panel, cx).expect("open");
@@ -78,7 +69,7 @@ fn dispatch(action: impl gpui::Action, cx: &mut VisualTestContext) {
 
 #[gpui::test]
 fn a_named_pane_is_the_one_acted_on(cx: &mut TestAppContext) {
-    let (workspace, cx) = start(cx);
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
     let shell = named(&workspace, "shell", cx);
     let before = open(&workspace, cx).len();
 
@@ -100,7 +91,7 @@ fn a_named_pane_is_the_one_acted_on(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_groups_shown_tab_is_the_one_acted_on(cx: &mut TestAppContext) {
-    let (workspace, cx) = start(cx);
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
     let (_, shown) = side(&workspace, cx);
     let before = open(&workspace, cx).len();
 
@@ -136,7 +127,7 @@ fn a_groups_shown_tab_is_the_one_acted_on(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn with_no_target_the_pane_with_the_keyboard_is_acted_on(cx: &mut TestAppContext) {
-    let (workspace, cx) = start(cx);
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
     let left = named(&workspace, "left", cx);
     focus(&workspace, left, cx);
 
@@ -149,7 +140,7 @@ fn with_no_target_the_pane_with_the_keyboard_is_acted_on(cx: &mut TestAppContext
 
 #[gpui::test]
 fn a_group_is_named_or_the_keyboards(cx: &mut TestAppContext) {
-    let (workspace, cx) = start(cx);
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
     let (node, _) = side(&workspace, cx);
     let immutable =
         |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).is_immutable(node));
@@ -174,7 +165,7 @@ fn a_group_is_named_or_the_keyboards(cx: &mut TestAppContext) {
 /// A floating pane is in no group, for a group's action to act on.
 #[gpui::test]
 fn a_floating_pane_has_no_group(cx: &mut TestAppContext) {
-    let (workspace, cx) = start(cx);
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
     let left = named(&workspace, "left", cx);
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| workspace.float_panel(left, window, cx));
