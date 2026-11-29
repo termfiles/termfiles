@@ -70,10 +70,10 @@ fn an_immutable_group_keeps_its_tabs_and_its_button(cx: &mut TestAppContext) {
     assert_eq!(tabs(&workspace, cx), [1, 1]);
 
     for action in [
-        Box::new(ClosePanel(panel)) as Box<dyn gpui::Action>,
-        Box::new(NewFilesTab(panel)),
-        Box::new(FloatPanel(panel)),
-        Box::new(ChangeBarIcon(node)),
+        Box::new(ClosePanel(panel.into())) as Box<dyn gpui::Action>,
+        Box::new(NewFilesTab(panel.into())),
+        Box::new(FloatPanel(panel.into())),
+        Box::new(ChangeBarIcon(node.into())),
     ] {
         cx.update(|window, cx| window.dispatch_action(action.boxed_clone(), cx));
         cx.run_until_parked();
@@ -95,10 +95,10 @@ fn an_immutable_group_keeps_its_tabs_and_its_button(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     // Mutable again, its tab can float out.
-    cx.dispatch_action(ToggleImmutableGroup(node));
+    cx.dispatch_action(ToggleImmutableGroup(node.into()));
     cx.run_until_parked();
     assert!(!cx.update(|_, cx| workspace.read(cx).is_immutable(node)));
-    cx.update(|window, cx| window.dispatch_action(Box::new(FloatPanel(panel)), cx));
+    cx.update(|window, cx| window.dispatch_action(Box::new(FloatPanel(panel.into())), cx));
     cx.run_until_parked();
     assert_eq!(tabs(&workspace, cx), [1], "floated out");
 }
@@ -132,7 +132,7 @@ fn a_drag_out_of_it_or_into_it_is_refused(cx: &mut TestAppContext) {
 
     // The same drag moves the tab once the group is mutable: the drags
     // above were real ones.
-    cx.dispatch_action(ToggleImmutableGroup(node));
+    cx.dispatch_action(ToggleImmutableGroup(node.into()));
     cx.run_until_parked();
     drag_and_release(cx, grab(other), locked.center(), Modifiers::none());
     assert_eq!(tabs(&workspace, cx), [2], "dropped in");

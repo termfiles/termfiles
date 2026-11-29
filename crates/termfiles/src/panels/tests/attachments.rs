@@ -92,7 +92,7 @@ fn attach_to_toggles_the_chosen_pane(cx: &mut TestAppContext) {
         cx.update(|_window, cx| workspace.read(cx).attachments.is_attached(helper, to))
     };
 
-    cx.dispatch_action(AttachTo(helper));
+    cx.dispatch_action(AttachTo(helper.into()));
     cx.run_until_parked();
     let titles = offered(cx).expect("the palette is open");
     assert_eq!(titles.len(), 2, "the others: {titles:?}");
@@ -105,7 +105,7 @@ fn attach_to_toggles_the_chosen_pane(cx: &mut TestAppContext) {
     assert!(attached(other, cx), "attached to the other file pane");
     assert!(attached(terminal, cx), "and still to the terminal");
 
-    cx.dispatch_action(AttachTo(helper));
+    cx.dispatch_action(AttachTo(helper.into()));
     cx.run_until_parked();
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| workspace.run_palette(0, window, cx))
@@ -138,8 +138,8 @@ fn saved(
     found
 }
 
-/// A save names only the panes attached to, numbered in reading order,
-/// and reads back as the same attachments.
+/// A save keeps the names the layout gave the panes, and reads back as
+/// the same attachments.
 #[gpui::test]
 fn a_save_keeps_the_attachments(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, RING);
@@ -148,9 +148,9 @@ fn a_save_keeps_the_attachments(cx: &mut TestAppContext) {
     assert_eq!(
         saved(&workspace, cx),
         [
-            (name("1"), list("2")),
-            (name("2"), list("3")),
-            (name("3"), list("1")),
+            (name("a"), list("b")),
+            (name("b"), list("c")),
+            (name("c"), list("a")),
             (None, vec![]),
         ]
     );

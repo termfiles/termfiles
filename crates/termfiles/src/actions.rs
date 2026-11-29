@@ -31,74 +31,113 @@ pub mod workspace {
         ]
     );
 
-    // The title-bar buttons and right-click menus name the panel they were
-    // used on. That is nothing a key can say, so these are not built from a
-    // keymap (`no_json`).
+    // These act on one pane, or one group: the one a title-bar button or a
+    // right-click menu was used on, or, from a key, the palette or a
+    // message, the one with the keyboard or the one a keymap row's `args`
+    // names (see [`PaneTarget`], [`GroupTarget`]). gpui cannot build them
+    // from JSON (`no_json`); `crate::keymap::build_action` builds them.
+
+    /// The pane an action acts on.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum PaneTarget {
+        /// The one with the keyboard: a key's, the palette's, a message's.
+        Focused,
+        /// The one a button or a menu was used on.
+        Panel(EntityId),
+        /// The one a layout gave this `name` (`args = { pane = "shell" }`).
+        Named(SharedString),
+        /// The tab the group a layout named so shows
+        /// (`args = { pane = { shown-in = "side" } }`).
+        ShownIn(SharedString),
+    }
+
+    impl From<EntityId> for PaneTarget {
+        fn from(panel: EntityId) -> Self {
+            Self::Panel(panel)
+        }
+    }
+
+    /// The tab group an action acts on, as a whole.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum GroupTarget {
+        /// The group of the pane with the keyboard.
+        Focused,
+        /// The one a button or a menu was used on.
+        Node(NodeId),
+        /// The one a layout named so (`args = { group = "side" }`).
+        Named(SharedString),
+    }
+
+    impl From<NodeId> for GroupTarget {
+        fn from(node: NodeId) -> Self {
+            Self::Node(node)
+        }
+    }
 
     /// Close one panel.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct ClosePanel(pub EntityId);
+    pub struct ClosePanel(pub PaneTarget);
 
     /// Pop one panel out of the dock so it floats over the others.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct FloatPanel(pub EntityId);
+    pub struct FloatPanel(pub PaneTarget);
 
     /// Open another terminal as a tab in the group of the panel that asked.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct NewTerminalTab(pub EntityId);
+    pub struct NewTerminalTab(pub PaneTarget);
 
     /// Open another file pane as a tab in the group of the panel that asked.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct NewFilesTab(pub EntityId);
+    pub struct NewFilesTab(pub PaneTarget);
 
     /// Open a file pane linked with the pane that asked, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct OpenLinkedFiles(pub EntityId);
+    pub struct OpenLinkedFiles(pub PaneTarget);
 
     /// Choose another icon for a group's button in the bar
     /// (`panels::bar`), from its right-click menu.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct ChangeBarIcon(pub NodeId);
+    pub struct ChangeBarIcon(pub GroupTarget);
 
     /// Make a group immutable, or mutable again, from a menu or its lock.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct ToggleImmutableGroup(pub NodeId);
+    pub struct ToggleImmutableGroup(pub GroupTarget);
 
     /// Take a group's button out of the bar, from its right-click menu.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct RemoveFromBar(pub NodeId);
+    pub struct RemoveFromBar(pub GroupTarget);
 
     /// Open a terminal linked with the pane that asked, beside it.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct OpenLinkedTerminal(pub EntityId);
+    pub struct OpenLinkedTerminal(pub PaneTarget);
 
     /// Choose the panes the pane that asked closes with: it is attached to
     /// each, and closes when any of them does.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct AttachTo(pub EntityId);
+    pub struct AttachTo(pub PaneTarget);
 
     /// Choose the panes the pane that asked sends its moves to, and whether
     /// they reach only the one focused last.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct SendMovesTo(pub EntityId);
+    pub struct SendMovesTo(pub PaneTarget);
 
     /// Open another pane like the one that asked, beside it, in its place in
     /// the sends: each pane sending there sends to both, to the one focused
     /// last, and the new pane sends where the first does.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct SplitPane(pub EntityId);
+    pub struct SplitPane(pub PaneTarget);
 
     /// Open a terminal as a tab in the tab group a layout named `group`, even
     /// one it keeps with no tabs left. Bound from a keymap row's
@@ -301,6 +340,26 @@ pub const COMMANDS: &[Command] = &[
     command(
         "workspace::ToggleImmutable",
         "Workspace: Toggle Immutable Group",
+    ),
+    command("workspace::ClosePanel", "Workspace: Close Pane"),
+    command("workspace::FloatPanel", "Workspace: Float Pane"),
+    command("workspace::NewTerminalTab", "Workspace: New Terminal Tab"),
+    command("workspace::NewFilesTab", "Workspace: New File Pane Tab"),
+    command(
+        "workspace::OpenLinkedTerminal",
+        "Workspace: Open Linked Terminal",
+    ),
+    command(
+        "workspace::OpenLinkedFiles",
+        "Workspace: Open Linked File Pane",
+    ),
+    command("workspace::SplitPane", "Workspace: Split Pane"),
+    command("workspace::AttachTo", "Workspace: Attach To…"),
+    command("workspace::SendMovesTo", "Workspace: Send Moves To…"),
+    command("workspace::ChangeBarIcon", "Workspace: Change Bar Icon…"),
+    command(
+        "workspace::RemoveFromBar",
+        "Workspace: Remove Group from Bar",
     ),
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),

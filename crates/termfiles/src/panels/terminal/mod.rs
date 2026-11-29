@@ -513,16 +513,22 @@ impl Render for TerminalPanel {
                     .separator()
                     .menu("Select All", Box::new(SelectAll))
                     .separator()
-                    .menu("Open Linked Terminal", Box::new(OpenLinkedTerminal(this)))
-                    .menu("Open Linked File Pane", Box::new(OpenLinkedFiles(this)))
-                    .menu_with_disabled("Split", Box::new(SplitPane(this)), !can_split)
+                    .menu(
+                        "Open Linked Terminal",
+                        Box::new(OpenLinkedTerminal(this.into())),
+                    )
+                    .menu(
+                        "Open Linked File Pane",
+                        Box::new(OpenLinkedFiles(this.into())),
+                    )
+                    .menu_with_disabled("Split", Box::new(SplitPane(this.into())), !can_split)
                     .separator()
-                    .menu("Send Moves To…", Box::new(SendMovesTo(this)))
-                    .menu("Attach To…", Box::new(AttachTo(this)))
+                    .menu("Send Moves To…", Box::new(SendMovesTo(this.into())))
+                    .menu("Attach To…", Box::new(AttachTo(this.into())))
                     .when_some(group_lock, |menu, (node, immutable)| {
                         menu.separator().menu(
                             super::immutable::lock_label(immutable),
-                            Box::new(ToggleImmutableGroup(node)),
+                            Box::new(ToggleImmutableGroup(node.into())),
                         )
                     })
             })

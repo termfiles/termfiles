@@ -17,7 +17,7 @@ use super::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
 use super::wide_drop::DropZones;
 use super::workspace::Workspace;
 use crate::actions::terminal::{Copy, SelectAll};
-use crate::actions::workspace::{ClosePanel, FloatPanel};
+use crate::actions::workspace::{ClosePanel, FloatPanel, PaneTarget};
 use crate::settings::Theme;
 use gpui::{
     App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
@@ -81,3 +81,5 @@ mod watching;
 mod palette_backdrop;
 
 mod closing_focus;
+
+mod targets;

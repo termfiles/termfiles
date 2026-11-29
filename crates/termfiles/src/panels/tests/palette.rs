@@ -404,8 +404,8 @@ fn a_message_that_cannot_run_is_refused(cx: &mut TestAppContext) {
         "a file pane's action, while a terminal has the keyboard"
     );
     assert!(
-        error(&["action", "workspace::ClosePanel"], cx).contains("no action"),
-        "an action that needs a pane named cannot be sent"
+        error(&["action", "workspace::NewTerminalIn"], cx).contains("needs `args"),
+        "an action that needs a group named cannot be sent"
     );
     assert!(error(&["dance"], cx).contains("unknown message"));
 }

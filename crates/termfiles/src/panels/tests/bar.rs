@@ -148,7 +148,7 @@ fn a_buttons_menu_changes_its_icon_or_takes_it_out(cx: &mut TestAppContext) {
     let (node, icon, _) = with_icons(&workspace, cx)[1].clone();
     assert_eq!(icon, "square-terminal");
 
-    cx.dispatch_action(ChangeBarIcon(node));
+    cx.dispatch_action(ChangeBarIcon(node.into()));
     cx.run_until_parked();
     let rows = cx.update(|_, cx| {
         workspace
@@ -169,7 +169,7 @@ fn a_buttons_menu_changes_its_icon_or_takes_it_out(cx: &mut TestAppContext) {
     assert_eq!(with_icons(&workspace, cx)[1].1, "bot");
 
     assert!(with_icons(&workspace, cx)[1].2, "hidden");
-    cx.dispatch_action(RemoveFromBar(node));
+    cx.dispatch_action(RemoveFromBar(node.into()));
     cx.run_until_parked();
     let left: Vec<String> = with_icons(&workspace, cx)
         .into_iter()

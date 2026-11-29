@@ -245,8 +245,8 @@ pub(super) fn docked_title_suffix(
         Some(node) => title_controls().child(lock_button(node, theme)),
         None => title_controls()
             .child(new_tab_button(panel))
-            .child(title_button(panel, "⇱", FloatPanel(panel), theme))
-            .child(title_button(panel, "×", ClosePanel(panel), theme)),
+            .child(title_button(panel, "⇱", FloatPanel(panel.into()), theme))
+            .child(title_button(panel, "×", ClosePanel(panel.into()), theme)),
     }
 }
 
@@ -269,7 +269,7 @@ fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
         .child(Icon::default().path("icons/lock.svg").xsmall())
         .on_click(move |_event, window, cx| {
             cx.stop_propagation();
-            window.dispatch_action(Box::new(ToggleImmutableGroup(node)), cx);
+            window.dispatch_action(Box::new(ToggleImmutableGroup(node.into())), cx);
         })
 }
 
@@ -289,7 +289,7 @@ pub(super) fn locked_group(
 /// A floating panel's title-bar controls: only a ×. It goes back into the dock
 /// by Shift-dragging its title bar, which also says *where* it lands.
 pub(super) fn floating_title_suffix(panel: EntityId, theme: &Theme) -> impl IntoElement {
-    title_controls().child(title_button(panel, "×", ClosePanel(panel), theme))
+    title_controls().child(title_button(panel, "×", ClosePanel(panel.into()), theme))
 }
 
 /// An empty group's title-bar controls: only the `+` to put a tab back in
@@ -316,7 +316,7 @@ fn new_tab_button(panel: EntityId) -> impl IntoElement {
         .debug_selector(|| "new-tab-button".to_string())
         // Under the button, like the dock's own ellipsis menu.
         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _window, _cx| {
-            menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel))))
-                .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel))))
+            menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel.into()))))
+                .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel.into()))))
         })
 }

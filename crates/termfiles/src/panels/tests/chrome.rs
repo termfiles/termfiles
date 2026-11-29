@@ -49,12 +49,16 @@ impl Render for Probe {
             .track_focus(&self.focus)
             .on_action(
                 cx.listener(move |_probe, action: &ClosePanel, _window, _cx| {
-                    seen_close.set(Some((CLOSE, action.0)));
+                    if let PaneTarget::Panel(id) = action.0 {
+                        seen_close.set(Some((CLOSE, id)));
+                    }
                 }),
             )
             .on_action(
                 cx.listener(move |_probe, action: &FloatPanel, _window, _cx| {
-                    seen_float.set(Some((FLOAT, action.0)));
+                    if let PaneTarget::Panel(id) = action.0 {
+                        seen_float.set(Some((FLOAT, id)));
+                    }
                 }),
             )
             .child(suffix)

@@ -71,7 +71,7 @@ fn open_linked_files(
     cx: &mut VisualTestContext,
 ) -> Entity<FilesPanel> {
     let before = files_panels(workspace, cx);
-    cx.dispatch_action(OpenLinkedFiles(source));
+    cx.dispatch_action(OpenLinkedFiles(source.into()));
     cx.run_until_parked();
     files_panels(workspace, cx)
         .into_iter()
@@ -87,7 +87,7 @@ fn open_linked_terminal(
     cx: &mut VisualTestContext,
 ) -> Entity<TerminalPanel> {
     let before = terminal_panels(workspace, cx);
-    cx.dispatch_action(OpenLinkedTerminal(source));
+    cx.dispatch_action(OpenLinkedTerminal(source.into()));
     cx.run_until_parked();
     terminal_panels(workspace, cx)
         .into_iter()

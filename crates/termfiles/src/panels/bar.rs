@@ -344,10 +344,18 @@ fn bar_button(shown: &Shown, cx: &mut Context<Workspace>) -> impl IntoElement + 
             } else {
                 "Make Group Immutable"
             };
-            menu.menu_with_disabled("Change Icon…", Box::new(ChangeBarIcon(node)), immutable)
-                .menu_with_disabled("Remove from Bar", Box::new(RemoveFromBar(node)), immutable)
-                .separator()
-                .menu(lock, Box::new(ToggleImmutableGroup(node)))
+            menu.menu_with_disabled(
+                "Change Icon…",
+                Box::new(ChangeBarIcon(node.into())),
+                immutable,
+            )
+            .menu_with_disabled(
+                "Remove from Bar",
+                Box::new(RemoveFromBar(node.into())),
+                immutable,
+            )
+            .separator()
+            .menu(lock, Box::new(ToggleImmutableGroup(node.into())))
         })
 }
 

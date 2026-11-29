@@ -20,7 +20,7 @@
 //! immutable through [`super::wide_drop::DropZones`], so it draws no drop
 //! indicator over one.
 
-use gpui::{App, Context, Window};
+use gpui::{App, Context};
 use gpui_kit::component::dock::{NodeId, PanelId};
 
 use super::workspace::Workspace;
@@ -80,22 +80,6 @@ impl Workspace {
             "The group is mutable again"
         };
         let _ = self.show_notice(Ok(said.into()), cx);
-    }
-
-    /// `workspace::ToggleImmutable`: for the group of the pane with the
-    /// keyboard, docked.
-    pub(super) fn toggle_focused_immutable(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let focused = self
-            .all_panels(cx)
-            .into_iter()
-            .find(|panel| panel.focus(cx).contains_focused(window, cx))
-            .map(|panel| PanelId::from(panel.id()));
-        match focused.and_then(|panel| self.group_of(panel, cx)) {
-            Some(node) => self.toggle_immutable(node, cx),
-            None => {
-                let _ = self.show_notice(Err("no docked pane has the keyboard".into()), cx);
-            }
-        }
     }
 
     /// Tell the dock which groups are immutable, and redraw their title

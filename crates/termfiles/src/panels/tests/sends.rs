@@ -121,7 +121,7 @@ fn send_moves_to_toggles_its_rows(cx: &mut TestAppContext) {
         });
     };
 
-    cx.dispatch_action(SendMovesTo(t.entity_id()));
+    cx.dispatch_action(SendMovesTo(t.entity_id().into()));
     cx.run_until_parked();
     let rows = titles(cx);
     assert_eq!(rows.len(), 3, "{rows:?}");
@@ -140,7 +140,7 @@ fn send_moves_to_toggles_its_rows(cx: &mut TestAppContext) {
     assert!(!only, "now to all of them");
     assert!(to_a);
 
-    cx.dispatch_action(SendMovesTo(t.entity_id()));
+    cx.dispatch_action(SendMovesTo(t.entity_id().into()));
     cx.run_until_parked();
     choose(1, cx);
     let to_a = cx.update(|_window, cx| {
@@ -171,10 +171,10 @@ fn a_save_keeps_the_sends(cx: &mut TestAppContext) {
         })
         .collect();
     let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
-    assert_eq!(tabs[0].name.as_deref(), Some("1"));
-    assert_eq!(tabs[0].sends_to, names(&["3"]));
-    assert_eq!(tabs[1].sends_to, names(&["3"]));
-    assert_eq!(tabs[2].sends_to, names(&["1", "2"]));
+    assert_eq!(tabs[0].name.as_deref(), Some("a"), "the layout's name");
+    assert_eq!(tabs[0].sends_to, names(&["t"]));
+    assert_eq!(tabs[1].sends_to, names(&["t"]));
+    assert_eq!(tabs[2].sends_to, names(&["a", "b"]));
     assert_eq!(tabs[2].send, layout::Send::LastFocused);
     assert_eq!(tabs[0].send, layout::Send::All);
 
@@ -207,7 +207,7 @@ fn sending(to: &str, send: &str) -> String {
 fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a"]"#, "all"));
     let Panes { a, b, t } = panes(&workspace, cx);
-    cx.dispatch_action(SplitPane(a.entity_id()));
+    cx.dispatch_action(SplitPane(a.entity_id().into()));
     cx.run_until_parked();
 
     let ids = group_panels(&workspace, cx);
@@ -256,7 +256,7 @@ fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
         },
     };
     a.update(cx, |a, cx| a.set_view_options(shown, cx));
-    cx.dispatch_action(SplitPane(a.entity_id()));
+    cx.dispatch_action(SplitPane(a.entity_id().into()));
     cx.run_until_parked();
 
     let new = group_panels(&workspace, cx)[1];
@@ -285,7 +285,7 @@ fn a_pane_sent_to_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a", "b"]"#, "all"));
     let Panes { a, .. } = panes(&workspace, cx);
     assert!(!cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
-    cx.dispatch_action(SplitPane(a.entity_id()));
+    cx.dispatch_action(SplitPane(a.entity_id().into()));
     cx.run_until_parked();
     assert_eq!(group_panels(&workspace, cx).len(), 3, "nothing opened");
 

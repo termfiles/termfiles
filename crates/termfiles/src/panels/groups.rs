@@ -199,7 +199,7 @@ impl Workspace {
     }
 
     /// The group named `name`, while the dock still has it.
-    fn named_group(&self, name: &str, cx: &App) -> Option<GroupInfo> {
+    pub(super) fn named_group(&self, name: &str, cx: &App) -> Option<GroupInfo> {
         self.groups
             .named(name)
             .filter(|group| self.group_contents(group.node, cx).is_some())

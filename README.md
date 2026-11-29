@@ -403,7 +403,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::ToggleImmutable`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -432,6 +432,41 @@ args = { group = "side" }
 These need a group name, so the command palette and `termfiles msg action`
 do not offer them; a keymap row is the way to reach them. A row for a group
 no layout names, or that has gone, does nothing.
+
+### A pane or a group to act on
+
+What a pane's title bar and right-click menu do (close it, float it, open a
+tab beside it, a linked pane, Split, Attach To…, Send Moves To…) and what a
+bar button's menu does to its group (another icon, out of the bar,
+immutable or mutable) are actions a key can run too. With no `args`, one
+acts on the pane with the keyboard, or that pane's group; the command
+palette and `termfiles msg action` run them so. A row's `args` can name
+another:
+
+| `args` | Acts on |
+|---|---|
+| none | the pane with the keyboard, or its group |
+| `{ pane = "shell" }` | the pane a layout gave `name = "shell"` |
+| `{ pane = { shown-in = "side" } }` | the tab the group named `side` shows |
+| `{ group = "side" }` | the group named `side`, as a whole (a group's actions only) |
+
+```toml
+[[keymap]]
+keys = "ctrl-alt-w"
+action = "workspace::ClosePanel"
+context = "Workspace"
+args = { pane = { shown-in = "side" } }
+```
+
+A pane's action is always given a pane: a group only says where to find
+one, so nothing acts on the whole of it by mistake. A new tab beside the tab
+a group shows (`workspace::NewTerminalTab`, `workspace::NewFilesTab`) goes
+into that group as `workspace::NewTerminalIn` puts one there, so a hidden or
+empty group takes it too. What names nothing there now says so in a notice
+and does nothing: no pane of that name open, a hidden group or one with no
+tab, a floating pane with the keyboard for a group's action.
+`workspace::ToggleImmutable` is `workspace::ToggleImmutableGroup` with no
+`args`.
 
 ### Conditions
 
@@ -564,7 +599,8 @@ children = [
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
   `dir`, and they follow each other from the first move on.
-- `name` gives a pane a name for `attached-to` and `sends-to` to use.
+- `name` gives a pane a name for `attached-to` and `sends-to` to use, and
+  for a key to [act on it](#a-pane-or-a-group-to-act-on) by.
   `attached-to` lists the panes it [closes with](#attached-panes):
   `files = { attached-to = ["shell"] }` closes when the pane with
   `name = "shell"` does. `sends-to` lists the panes its moves are
@@ -748,8 +784,9 @@ Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
 Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
 link whose other panes are floating is left out, since they are. A pane
-that others are attached to gets a `name`, numbered the same way, and each
-pane its `attached-to`; an attachment to a floating pane is left out. Sends
+its layout gave a `name` keeps it, for the keys that name it; one that
+others are attached to and has none gets a `name`, numbered the same way
+past the names kept, and each pane its `attached-to`; an attachment to a floating pane is left out. Sends
 are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
 saved as `tabs = []`. A hidden group is saved `hidden = true`.

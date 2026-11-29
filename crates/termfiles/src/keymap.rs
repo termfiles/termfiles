@@ -17,7 +17,11 @@ use gpui::{
 };
 
 use crate::actions::context;
-use crate::actions::workspace::{NewFilesIn, NewTerminalIn, RunSteps, Step, ToggleGroup};
+use crate::actions::workspace::{
+    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, GroupTarget, NewFilesIn, NewFilesTab,
+    NewTerminalIn, NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar,
+    RunSteps, SendMovesTo, SplitPane, Step, ToggleGroup, ToggleImmutableGroup,
+};
 use crate::settings::Settings;
 
 /// One keymap row: borrowed for the built-in ones, owned for a user's.
@@ -31,8 +35,9 @@ pub struct Binding {
     /// The key context it is bound in; see [`crate::actions::context`].
     pub context: Cow<'static, str>,
     /// What the action is given, for the ones that take something: the
-    /// tab group of [`NewTerminalIn`], [`NewFilesIn`] and [`ToggleGroup`]. See
-    /// [`build_action`].
+    /// tab group of [`NewTerminalIn`], [`NewFilesIn`] and [`ToggleGroup`], or
+    /// the pane or group one acts on in place of the one with the keyboard.
+    /// See [`build_action`].
     pub args: Option<toml::Table>,
     /// The actions a row with `actions = [...]` runs in place of `action`,
     /// one after another; empty for a row of one action.
@@ -189,11 +194,17 @@ pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     (bindings, errors)
 }
 
-/// The action `name` with `args`. Most are built by name, through the
-/// registry; the ones that take a tab group are built here from the args,
-/// since gpui builds an action with arguments only from JSON it can describe,
-/// which these do not.
-fn build_action(
+/// The action `name` with `args`, for a keymap row, the palette or a
+/// message. Most are built by name, through the registry; the ones that take
+/// a tab group or a pane are built here from the args, since gpui builds an
+/// action with arguments only from JSON it can describe, which these do not.
+///
+/// One that acts on a pane takes no args for the pane with the keyboard,
+/// `pane = "shell"` for the pane a layout named so, or
+/// `pane = { shown-in = "side" }` for the tab the group named so shows. One
+/// that acts on a whole group takes no args for the group with the
+/// keyboard, or `group = "side"`.
+pub(crate) fn build_action(
     name: &str,
     args: Option<&toml::Table>,
     cx: &App,
@@ -209,7 +220,26 @@ fn build_action(
             .map(|group| SharedString::from(group.to_string()))
             .ok_or_else(|| "`args.group` has to be a tab group's name".to_string())
     };
+    let pane = || pane_target(name, args);
+    let whole_group = || -> Result<GroupTarget, String> {
+        match args {
+            None => Ok(GroupTarget::Focused),
+            Some(_) => group().map(GroupTarget::Named),
+        }
+    };
     match name {
+        "workspace::ClosePanel" => Ok(Box::new(ClosePanel(pane()?))),
+        "workspace::FloatPanel" => Ok(Box::new(FloatPanel(pane()?))),
+        "workspace::NewTerminalTab" => Ok(Box::new(NewTerminalTab(pane()?))),
+        "workspace::NewFilesTab" => Ok(Box::new(NewFilesTab(pane()?))),
+        "workspace::OpenLinkedFiles" => Ok(Box::new(OpenLinkedFiles(pane()?))),
+        "workspace::OpenLinkedTerminal" => Ok(Box::new(OpenLinkedTerminal(pane()?))),
+        "workspace::AttachTo" => Ok(Box::new(AttachTo(pane()?))),
+        "workspace::SendMovesTo" => Ok(Box::new(SendMovesTo(pane()?))),
+        "workspace::SplitPane" => Ok(Box::new(SplitPane(pane()?))),
+        "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
+        "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),
+        "workspace::ToggleImmutableGroup" => Ok(Box::new(ToggleImmutableGroup(whole_group()?))),
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
         "workspace::ToggleGroup" => Ok(Box::new(ToggleGroup { group: group()? })),
@@ -220,6 +250,42 @@ fn build_action(
             cx.build_action(name, None)
                 .map_err(|err| format!("unknown action: {err}"))
         }
+    }
+}
+
+/// The pane `args` name for the action `name`: see [`build_action`].
+fn pane_target(name: &str, args: Option<&toml::Table>) -> Result<PaneTarget, String> {
+    let Some(args) = args else {
+        return Ok(PaneTarget::Focused);
+    };
+    if let Some(other) = args.keys().find(|key| *key != "pane") {
+        return Err(format!("unknown arg `{other}`: `{name}` takes only `pane`"));
+    }
+    let named = |value: &toml::Value| {
+        value
+            .as_str()
+            .filter(|name| !name.trim().is_empty())
+            .map(|name| SharedString::from(name.to_string()))
+    };
+    let bad = || {
+        "`args.pane` has to be a pane's name, or `{ shown-in = \"...\" }` with a tab group's name"
+            .to_string()
+    };
+    match args.get("pane") {
+        Some(toml::Value::Table(within)) => {
+            if let Some(other) = within.keys().find(|key| *key != "shown-in") {
+                return Err(format!(
+                    "unknown arg `pane.{other}`: it takes only `shown-in`"
+                ));
+            }
+            within
+                .get("shown-in")
+                .and_then(named)
+                .map(PaneTarget::ShownIn)
+                .ok_or_else(bad)
+        }
+        Some(value) => named(value).map(PaneTarget::Named).ok_or_else(bad),
+        None => Err(bad()),
     }
 }
 
@@ -317,6 +383,65 @@ mod tests {
         let (bindings, errors) = cx.update(|cx| load(DEFAULT, cx));
         assert_eq!(errors, Vec::new());
         assert_eq!(bindings.len(), DEFAULT.len());
+    }
+
+    /// A pane's action is built for the pane with the keyboard, the pane
+    /// named, or the tab a group shows; a group's for the group with the
+    /// keyboard or the one named. Anything else in `args` is refused.
+    #[gpui::test]
+    fn a_pane_or_group_action_is_built_for_its_target(cx: &mut TestAppContext) {
+        use crate::actions::workspace::{ClosePanel, GroupTarget, PaneTarget, RemoveFromBar};
+
+        let built = |action: &str, args: Option<&str>, cx: &mut TestAppContext| {
+            let args: Option<toml::Table> = args.map(|args| toml::from_str(args).expect("a table"));
+            cx.update(|cx| super::build_action(action, args.as_ref(), cx))
+        };
+        let pane = |args: Option<&str>, cx: &mut TestAppContext| {
+            let action = built("workspace::ClosePanel", args, cx).expect("built");
+            action
+                .as_any()
+                .downcast_ref::<ClosePanel>()
+                .expect("ClosePanel")
+                .0
+                .clone()
+        };
+        assert_eq!(pane(None, cx), PaneTarget::Focused);
+        assert_eq!(
+            pane(Some("pane = \"shell\""), cx),
+            PaneTarget::Named("shell".into())
+        );
+        assert_eq!(
+            pane(Some("pane = { shown-in = \"side\" }"), cx),
+            PaneTarget::ShownIn("side".into())
+        );
+        for bad in [
+            "group = \"side\"",
+            "pane = 3",
+            "pane = \"\"",
+            "pane = { in = \"side\" }",
+            "pane = {}",
+        ] {
+            assert!(
+                built("workspace::ClosePanel", Some(bad), cx).is_err(),
+                "{bad} is refused"
+            );
+        }
+
+        let group = |args: Option<&str>, cx: &mut TestAppContext| {
+            let action = built("workspace::RemoveFromBar", args, cx).expect("built");
+            action
+                .as_any()
+                .downcast_ref::<RemoveFromBar>()
+                .expect("RemoveFromBar")
+                .0
+                .clone()
+        };
+        assert_eq!(group(None, cx), GroupTarget::Focused);
+        assert_eq!(
+            group(Some("group = \"side\""), cx),
+            GroupTarget::Named("side".into())
+        );
+        assert!(built("workspace::RemoveFromBar", Some("pane = \"shell\""), cx).is_err());
     }
 
     /// A row's `args` build the actions that take a group, and only those:
@@ -420,7 +545,7 @@ mod tests {
         }
         for command in COMMANDS {
             assert!(
-                cx.update(|cx| cx.build_action(command.action, None))
+                cx.update(|cx| super::build_action(command.action, None, cx))
                     .is_ok(),
                 "`{}` in actions::COMMANDS is not an action",
                 command.action

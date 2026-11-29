@@ -54,8 +54,9 @@ fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
 /// its others are floating, which a layout leaves out. The same goes for
 /// attachments and sends: a pane is named only if another is attached to it
 /// or sends to it, the names numbered the same way, and one to a floating
-/// pane is dropped.
-fn name_tabs(root: &mut layout::Node) {
+/// pane is dropped. A pane its layout gave a name (`given`, by id) keeps it,
+/// for the keys that name it; the numbers skip those names.
+fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     // In reading order: each link id with how many panes have it, and each
     // pane's id.
     let mut links: Vec<(String, usize)> = Vec::new();
@@ -94,7 +95,24 @@ fn name_tabs(root: &mut layout::Node) {
             .map(|(id, _)| id)
             .collect(),
     );
-    let pane_names = numbered(targets);
+    let mut pane_names: Vec<(String, String)> = panes
+        .iter()
+        .filter_map(|id| Some((id.clone(), given(id)?)))
+        .collect();
+    let mut number = 0;
+    for id in targets {
+        if pane_names.iter().any(|(each, _)| each == id) {
+            continue;
+        }
+        let name = loop {
+            number += 1;
+            let name = number.to_string();
+            if !pane_names.iter().any(|(_, each)| *each == name) {
+                break name;
+            }
+        };
+        pane_names.push((id.clone(), name));
+    }
     let rename = |names: &[(String, String)], id: &str| {
         names
             .iter()
@@ -267,7 +285,10 @@ impl Workspace {
             },
             cx,
         )?;
-        name_tabs(&mut root);
+        name_tabs(&mut root, |id| {
+            let id = EntityId::from(id.parse::<u64>().ok()?);
+            Some(self.pane_names.name_of(id)?.to_string())
+        });
         Some(root)
     }
 
@@ -358,5 +379,48 @@ impl Workspace {
             }
             Err(err) => self.show_notice(Err(format!("Could not save the layout: {err}")), cx),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names of the tabs in `root`, and what each is attached to, in
+    /// reading order.
+    fn names(root: &mut layout::Node) -> Vec<(Option<String>, Vec<String>)> {
+        let mut found = Vec::new();
+        each_tab(root, &mut |tab| {
+            found.push((tab.name.clone(), tab.attached_to.clone()))
+        });
+        found
+    }
+
+    /// A name the layout gave is kept; the others attached to are numbered
+    /// in reading order, past the names kept; one attached to by none, and
+    /// given none, has none.
+    #[test]
+    fn a_given_name_is_kept_and_the_numbers_skip_it() {
+        let text = r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { tabs = [{ files = { dir = "/", name = "p", attached-to = ["q"] } }] },
+              { tabs = [{ files = { dir = "/", name = "q", attached-to = ["r"] } }] },
+              { tabs = [{ files = { dir = "/", name = "r" } }] },
+            ]
+        "#;
+        let mut root = layout::Layout::parse(text).expect("a layout").root;
+        name_tabs(&mut root, |id| (id == "r").then(|| "1".to_string()));
+        let list = |name: &str| vec![name.to_string()];
+        assert_eq!(
+            names(&mut root),
+            [
+                (None, list("2")),
+                (Some("2".to_string()), list("1")),
+                (Some("1".to_string()), vec![]),
+            ]
+        );
     }
 }

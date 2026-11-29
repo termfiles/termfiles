@@ -42,7 +42,8 @@
 //!   who takes the keyboard) when a group goes, and [`wide_drop`] dropping a
 //!   pane beside a whole split;
 //! - how panes go together: [`link`] following each other, [`sends`] sending
-//!   their moves one way, [`attach`] closing with others;
+//!   their moves one way, [`attach`] closing with others; [`targets`] which
+//!   pane or group an action acts on;
 //! - [`bsdtar`] running bsdtar, which makes archives and takes them apart;
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), [`compress`] making an archive of them, [`extract`]
@@ -92,6 +93,7 @@ mod saving;
 mod sends;
 mod shares;
 mod spawn;
+mod targets;
 mod terminal;
 mod wide_drop;
 mod workspace;

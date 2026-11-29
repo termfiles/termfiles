@@ -29,6 +29,7 @@ use crate::actions::workspace::{
     OpenLinkedTerminal, RemoveFromBar, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
     ShowFileLog, SplitPane, Step, ToggleGroup, ToggleImmutable, ToggleImmutableGroup,
 };
+use crate::actions::workspace::{GroupTarget, PaneTarget};
 use crate::layout;
 use crate::palette::Palette;
 
@@ -52,6 +53,7 @@ use super::prompts::{Pick, PickFor};
 use super::saving::Saving;
 use super::sends::Sends;
 use super::shares::{Shares, heir_of};
+use super::targets::PaneNames;
 use super::terminal::{TerminalMoved, TerminalPanel};
 use super::wide_drop::{DropZones, WideDrop};
 
@@ -82,6 +84,9 @@ pub struct Workspace {
     pub(super) attachments: Attachments,
     /// Which pane sends its moves to which. See [`super::sends`].
     pub(super) sends: Sends,
+    /// The names a layout gave its panes, for a key to name one. See
+    /// [`super::targets`].
+    pub(super) pane_names: PaneNames,
     /// What the palette is choosing, while it is.
     pub(super) pick: Option<Pick>,
     /// The files copied or cut, to paste. See [`super::file_ops`].
@@ -155,6 +160,7 @@ impl Workspace {
             wide_drop: None,
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
+            pane_names: PaneNames::new(&built.names),
             pick: None,
             clipboard: None,
             compress_dialog: None,
@@ -221,6 +227,26 @@ impl Workspace {
         self.dock.update(cx, |dock, cx| {
             insert_panel(dock, panel.handle(), landing, window, cx);
         });
+    }
+
+    /// A pane of `kind` as a tab beside the pane `target` names
+    /// (`workspace::NewTerminalTab`, `workspace::NewFilesTab`). Beside the
+    /// tab a group shows, it is a tab in that group, opened as
+    /// `workspace::NewTerminalIn` opens one: a hidden group or an empty
+    /// one it keeps takes it too.
+    fn open_tab(
+        &mut self,
+        kind: PanelKind,
+        target: &PaneTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let PaneTarget::ShownIn(group) = target {
+            return self.open_in_group(group, kind, window, cx);
+        }
+        if let Some(beside) = self.pane_target(target, window, cx) {
+            self.open_new(kind, Some(beside), window, cx);
+        }
     }
 
     /// Every pane in the window, docked (each tab of each group, in reading
@@ -553,20 +579,28 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|workspace, action: &ChangeBarIcon, window, cx| {
-                    workspace.ask_bar_icon(action.0, window, cx);
+                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
+                        workspace.ask_bar_icon(node, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|workspace, _: &ToggleImmutable, window, cx| {
-                workspace.toggle_focused_immutable(window, cx);
+                if let Some(node) = workspace.group_target(&GroupTarget::Focused, window, cx) {
+                    workspace.toggle_immutable(node, cx);
+                }
             }))
             .on_action(
-                cx.listener(|workspace, action: &ToggleImmutableGroup, _window, cx| {
-                    workspace.toggle_immutable(action.0, cx);
+                cx.listener(|workspace, action: &ToggleImmutableGroup, window, cx| {
+                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
+                        workspace.toggle_immutable(node, cx);
+                    }
                 }),
             )
             .on_action(
                 cx.listener(|workspace, action: &RemoveFromBar, window, cx| {
-                    workspace.remove_from_bar(action.0, window, cx);
+                    if let Some(node) = workspace.group_target(&action.0, window, cx) {
+                        workspace.remove_from_bar(node, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
@@ -577,33 +611,45 @@ impl Render for Workspace {
             }))
             .on_action(
                 cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
-                    workspace.open_new(PanelKind::Terminal, Some(action.0), window, cx);
+                    workspace.open_tab(PanelKind::Terminal, &action.0, window, cx);
                 }),
             )
             .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
-                workspace.open_new(PanelKind::Files, Some(action.0), window, cx);
+                workspace.open_tab(PanelKind::Files, &action.0, window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &ClosePanel, window, cx| {
-                workspace.remove_panel(action.0, window, cx);
+                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                    workspace.remove_panel(panel, window, cx);
+                }
             }))
             .on_action(cx.listener(|workspace, action: &FloatPanel, window, cx| {
-                workspace.float_panel(action.0, window, cx);
+                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                    workspace.float_panel(panel, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|workspace, action: &OpenLinkedFiles, window, cx| {
-                    workspace.open_linked(PanelKind::Files, action.0, window, cx);
+                    if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                        workspace.open_linked(PanelKind::Files, panel, window, cx);
+                    }
                 }),
             )
             .on_action(
                 cx.listener(|workspace, action: &OpenLinkedTerminal, window, cx| {
-                    workspace.open_linked(PanelKind::Terminal, action.0, window, cx);
+                    if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                        workspace.open_linked(PanelKind::Terminal, panel, window, cx);
+                    }
                 }),
             )
             .on_action(cx.listener(|workspace, action: &AttachTo, window, cx| {
-                workspace.ask_panel_pick(PickFor::Attach, action.0, window, cx);
+                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                    workspace.ask_panel_pick(PickFor::Attach, panel, window, cx);
+                }
             }))
             .on_action(cx.listener(|workspace, action: &SendMovesTo, window, cx| {
-                workspace.ask_panel_pick(PickFor::Send, action.0, window, cx);
+                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                    workspace.ask_panel_pick(PickFor::Send, panel, window, cx);
+                }
             }))
             .on_action(
                 cx.listener(|workspace, action: &NewTerminalIn, window, cx| {
@@ -620,7 +666,9 @@ impl Render for Workspace {
                 workspace.run_steps(action.0.iter().cloned().collect(), window, cx);
             }))
             .on_action(cx.listener(|workspace, action: &SplitPane, window, cx| {
-                workspace.split(action.0, window, cx);
+                if let Some(panel) = workspace.pane_target(&action.0, window, cx) {
+                    workspace.split(panel, window, cx);
+                }
             }))
             // The dock over the bar; what is drawn over the window (the
             // palette, a modal) covers the bar too.

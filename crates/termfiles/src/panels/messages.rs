@@ -22,9 +22,9 @@ impl Workspace {
         let words: Vec<&str> = message.iter().map(String::as_str).collect();
         match words.as_slice() {
             ["action", name] => {
-                let action = cx
-                    .build_action(name, None)
-                    .map_err(|_| format!("there is no action {name:?} that a message can run"))?;
+                let action = crate::keymap::build_action(name, None, cx).map_err(|err| {
+                    format!("there is no action {name:?} that a message can run ({err})")
+                })?;
                 let available = match window.focused(cx) {
                     Some(focused) => window.is_action_available_in(action.as_ref(), &focused),
                     None => name.starts_with("workspace::"),
