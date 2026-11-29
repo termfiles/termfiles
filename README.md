@@ -261,6 +261,15 @@ opens with a click to list them, and closes with another. It is a pane
 like the others, to put in a group, float, close or save in a layout,
 but in no directory: it takes no part in links or sends.
 
+An entry there that can be undone has an **Undo** at its end. What was
+made (a file or folder, a copy, an archive made or taken apart) goes to
+the trash; what was moved or renamed moves back; what went to the trash,
+by the trash or to make room for a name taken, comes back from it.
+Deleting for good, and an archive written back or its changes thrown away,
+have no undo. The files are checked first: one no longer where the
+operation left it, or a place taken since, refuses the undo with nothing
+done. The undo goes in the log, and the entry says `undone`.
+
 ### Archives
 
 A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
@@ -1033,6 +1042,13 @@ message is one line of JSON, a list of strings (`["action",
 - The file log is kept only while termfiles runs (nothing is written to
   disk), its latest 1000 entries, and only for what a file pane does: what
   a program in a terminal does to files is not in it.
+- **Undo is one level, and all or nothing at its start.** An undo is not
+  itself undone, an operation that failed partway offers no undo for the
+  part it did, and one undone stops at the first step that fails if the
+  files change while it runs (it checks them all first). A file made with
+  folders on the way to it (`src/new.rs`) takes only the file when undone;
+  the folders stay. In an archive there is no trash, so what was copied or
+  made there cannot be undone.
 - `[name-taken]`'s Replace is not offered in an archive (there is no trash
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file
@@ -1063,9 +1079,8 @@ message is one line of JSON, a list of strings (`["action",
 - vim's keys cover moving about, opening, selecting, searching and working
   on files, not the rest of yazi's: no visual mode, no `n`/`N` through the
   matches, and no history to go back and forth in.
-- Nothing done to a file can be undone in termfiles: what went to the trash
-  is put back from another file manager, and a paste, rename or deletion
-  stays done.
+- An undo is only on a file log pane's entries: there is no key, nor a
+  palette command, that undoes the last operation.
 - The system clipboard gets the paths as text only, so another file
   manager pastes them as text, not as files.
 - A file on another filesystem goes to the trash at that filesystem's top

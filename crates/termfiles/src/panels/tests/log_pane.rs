@@ -85,3 +85,31 @@ fn the_palette_command_opens_a_log_pane(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(logs(&workspace, cx).len(), 2, "another opened");
 }
+
+/// An entry that can be undone has an Undo, which undoes it; then it says
+/// it is undone.
+#[gpui::test]
+fn an_entrys_undo_undoes_it(cx: &mut TestAppContext) {
+    use crate::panels::undo::{Undo, UndoStep};
+
+    let dir = crate::scratch::TempDir::new("log-undo");
+    let made = dir.join("made");
+    std::fs::write(&made, "").unwrap();
+    termfiles_files::use_trash_on_this_thread(Some(dir.join("trash")));
+    let (_workspace, _, cx) = workspace_from(cx, WITH_LOG);
+    cx.update(|_, cx| {
+        let undo = Undo::default().then(UndoStep::Trash(vec![made.clone()]));
+        FileLog::record_undoable(cx, Logged::new("Made made"), None, Some(undo));
+    });
+    cx.run_until_parked();
+    let button = cx.debug_bounds("log-undo-0").expect("its Undo drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert!(!made.exists(), "undone: to the trash");
+    assert!(cx.update(|_, cx| FileLog::newest_first(cx)[1].undone));
+    assert!(
+        cx.debug_bounds("log-undo-0").is_none(),
+        "no Undo once undone"
+    );
+    termfiles_files::use_trash_on_this_thread(None);
+}

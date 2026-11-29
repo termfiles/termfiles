@@ -16,7 +16,9 @@ use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 pub(super) use dialog::CompressDialog;
 use dialog::DialogEvent;
 
+use super::file_ops::Done;
 use super::name_taken::{Outcome, Settled, Wanted, make_room};
+use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
 // For the tests, which make and read archives with it themselves.
@@ -292,12 +294,25 @@ impl Workspace {
             .details
             .extend(super::file_log::made_room([&settled], cx));
         self.run_file_op_saying(Some(saying), logged, changed, Some(panel), cx, move || {
-            make_room([&settled])?;
+            let room = make_room([&settled])?;
             make_archive(&request, &to)?;
-            match request.part_size {
-                Some(size) => split(&to, size).map(Some),
-                None => Ok(Some(to)),
-            }
+            // Undone, the archive goes, or each of its parts, and what was
+            // put in the trash to make room comes back.
+            let (first, made) = match request.part_size {
+                Some(size) => {
+                    let first = split(&to, size)?;
+                    let parts = (1..)
+                        .map(|n| part_path(&to, n))
+                        .take_while(|part| part.exists())
+                        .collect();
+                    (first, parts)
+                }
+                None => (to.clone(), vec![to]),
+            };
+            let undo = Undo::default()
+                .then(UndoStep::Trash(made))
+                .then(UndoStep::Restore(room));
+            Ok(Done::made(Some(first)).with_undo(undo))
         });
     }
 }

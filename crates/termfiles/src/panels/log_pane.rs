@@ -2,6 +2,8 @@
 //! termfiles has done to files, newest first, kept up to date as more is
 //! done. A row that did more than its line says (a copy of many items, say)
 //! opens with a click to list it item by item, and closes with another.
+//! One that can be undone has an Undo at its end (see [`super::undo`]),
+//! and says `undone` once it is.
 //!
 //! It is in no directory and follows none, so it takes no part in links or
 //! sends; it can be named, attached and closed with others, and floated,
@@ -173,7 +175,8 @@ impl FileLogPanel {
                     .on_click(cx.listener(move |panel, _, _, cx| panel.toggle(seq, cx)))
             })
             .child(div().text_color(rgb(muted)).child(mark))
-            .child(row(entry));
+            .child(div().flex_1().child(row(entry)))
+            .children(self.undo_control(entry, muted, hover));
         let details = open.then(|| {
             div().flex().flex_col().pl(px(28.0)).pb(px(2.0)).children(
                 entry
@@ -184,6 +187,45 @@ impl FileLogPanel {
             )
         });
         div().flex().flex_col().child(line).children(details)
+    }
+}
+
+impl FileLogPanel {
+    /// Its entry's Undo, for one that can be undone and has not been; or
+    /// that it has been.
+    fn undo_control(&self, entry: &Entry, muted: u32, hover: u32) -> Option<gpui::AnyElement> {
+        if entry.undo.is_none() || entry.failed.is_some() {
+            return None;
+        }
+        if entry.undone {
+            return Some(
+                div()
+                    .text_color(rgb(muted))
+                    .child("undone")
+                    .into_any_element(),
+            );
+        }
+        let seq = entry.seq;
+        let workspace = self.workspace.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("log-undo-{seq}")))
+                .debug_selector(move || format!("log-undo-{seq}"))
+                .px(px(6.0))
+                .rounded(px(4.0))
+                .text_color(rgb(muted))
+                .cursor_pointer()
+                .hover(move |style| style.bg(rgb(hover)))
+                .child("Undo")
+                .on_click(move |_, _, cx| {
+                    // Not the row's click, which opens it.
+                    cx.stop_propagation();
+                    if let Some(workspace) = workspace.upgrade() {
+                        workspace.update(cx, |workspace, cx| workspace.undo_logged(seq, cx));
+                    }
+                })
+                .into_any_element(),
+        )
     }
 }
 

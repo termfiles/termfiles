@@ -98,16 +98,19 @@ fn name_taken(wanted: &Wanted, to: &Path, settled: &[Option<Settled>]) -> bool {
     is_taken(to, settled) || wanted.also.is_some_and(|also| is_taken(&also(to), settled))
 }
 
-/// Move what is at each replacing [`Settled`]'s place to the trash. Blocks;
-/// for the work to do first.
-pub(super) fn make_room<'a>(settled: impl IntoIterator<Item = &'a Settled>) -> Result<(), String> {
+/// Move what is at each replacing [`Settled`]'s place to the trash, saying
+/// where each went, for an undo to put it back. Blocks; for the work to do
+/// first.
+pub(super) fn make_room<'a>(
+    settled: impl IntoIterator<Item = &'a Settled>,
+) -> Result<Vec<termfiles_files::Trashed>, String> {
     let room: Vec<PathBuf> = settled
         .into_iter()
         .filter(|settled| settled.replace)
         .map(|settled| settled.to.clone())
         .collect();
     if room.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     termfiles_files::trash(&room)
 }

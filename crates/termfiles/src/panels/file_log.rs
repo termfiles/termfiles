@@ -23,6 +23,7 @@ use super::files::FilesPanel;
 use super::name_taken::Settled;
 use super::panel::home_relative;
 use super::prompts::Pick;
+use super::undo::Undo;
 use super::workspace::Workspace;
 
 /// How many entries the log keeps; older ones go.
@@ -60,6 +61,11 @@ pub(super) struct Entry {
     pub(super) logged: Logged,
     /// Why it failed, if it did (a part may have been done).
     pub(super) failed: Option<String>,
+    /// What takes it back, for one that went through and can be undone
+    /// (see [`super::undo`]).
+    pub(super) undo: Option<Undo>,
+    /// Undone already.
+    pub(super) undone: bool,
 }
 
 /// The log.
@@ -77,6 +83,16 @@ impl FileLog {
     /// Note `logged` as done, or as failed with `failed`. Whoever observes
     /// the log (`cx.observe_global::<FileLog>`) hears of it.
     pub(super) fn record(cx: &mut App, logged: Logged, failed: Option<String>) {
+        Self::record_undoable(cx, logged, failed, None);
+    }
+
+    /// [`Self::record`], with what undoes it.
+    pub(super) fn record_undoable(
+        cx: &mut App,
+        logged: Logged,
+        failed: Option<String>,
+        undo: Option<Undo>,
+    ) {
         let log = cx.default_global::<FileLog>();
         let seq = log.next;
         log.next += 1;
@@ -85,9 +101,19 @@ impl FileLog {
             at: SystemTime::now(),
             logged,
             failed,
+            undo,
+            undone: false,
         });
         while log.entries.len() > KEPT {
             log.entries.pop_front();
+        }
+    }
+
+    /// Mark the entry `seq` undone.
+    pub(super) fn mark_undone(cx: &mut App, seq: u64) {
+        let log = cx.default_global::<FileLog>();
+        if let Some(entry) = log.entries.iter_mut().find(|entry| entry.seq == seq) {
+            entry.undone = true;
         }
     }
 

@@ -41,7 +41,8 @@ impl Workspace {
             cx,
         );
         self.run_file_op(logged, changed, None, cx, move || {
-            trash(&paths).map(|()| None)
+            let trashed = trash(&paths)?;
+            Ok(Done::default().with_undo(Undo::default().then(UndoStep::Restore(trashed))))
         });
     }
 
@@ -75,7 +76,7 @@ impl Workspace {
             cx,
         );
         self.run_file_op(logged, changed, None, cx, move || {
-            delete_for_good(&paths).map(|()| None)
+            delete_for_good(&paths).map(|()| Done::default())
         });
     }
 }

@@ -15,13 +15,49 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Move each of `paths` to the trash. Each goes on its own: one that cannot
-/// stops there, with those before it trashed.
-pub fn trash(paths: &[PathBuf]) -> Result<(), String> {
+/// Where a file went in the trash, to put it back from (see [`restore`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trashed {
+    /// Where it was.
+    pub from: PathBuf,
+    /// Where it is now, in a trash's `files`.
+    pub stored: PathBuf,
+    /// Its `.trashinfo`, which goes when it is put back.
+    pub info: PathBuf,
+}
+
+/// Move each of `paths` to the trash, saying where each went. Each goes on
+/// its own: one that cannot stops there, with those before it trashed.
+pub fn trash(paths: &[PathBuf]) -> Result<Vec<Trashed>, String> {
     let home_trash = home_trash().ok_or("there is no home directory to keep a trash in")?;
-    for path in paths {
-        trash_one(path, &home_trash)
-            .map_err(|err| format!("cannot move {} to the trash: {err}", path.display()))?;
+    paths
+        .iter()
+        .map(|path| {
+            trash_one(path, &home_trash)
+                .map_err(|err| format!("cannot move {} to the trash: {err}", path.display()))
+        })
+        .collect()
+}
+
+/// Put each of `trashed` back where it was, if it is still in the trash and
+/// its place is free: all are checked before any goes, so it is all or
+/// nothing unless a move itself fails.
+pub fn restore(trashed: &[Trashed]) -> Result<(), String> {
+    for item in trashed {
+        if item.stored.symlink_metadata().is_err() {
+            return Err(format!("{} is no longer in the trash", item.from.display()));
+        }
+        if item.from.symlink_metadata().is_ok() {
+            return Err(format!(
+                "{} is there again; nothing was put back",
+                item.from.display()
+            ));
+        }
+    }
+    for item in trashed {
+        fs::rename(&item.stored, &item.from)
+            .map_err(|err| format!("cannot put {} back: {err}", item.from.display()))?;
+        let _ = fs::remove_file(&item.info);
     }
     Ok(())
 }
@@ -143,7 +179,7 @@ fn home_trash() -> Option<PathBuf> {
 /// is on, say) shares the device, but a rename across it still fails with
 /// `EXDEV`. If the rename says so all the same, the file goes to its
 /// mount's own trash.
-fn trash_one(path: &Path, home_trash: &Path) -> io::Result<()> {
+fn trash_one(path: &Path, home_trash: &Path) -> io::Result<Trashed> {
     let path = std::path::absolute(path)?;
     let meta = path.symlink_metadata()?;
     let mounts = fs::read("/proc/self/mountinfo")
@@ -165,7 +201,7 @@ fn trash_one(path: &Path, home_trash: &Path) -> io::Result<()> {
 
 /// Move `path`, absolute, into `trash`, making the trash if it is not there
 /// yet.
-fn trash_into(path: &Path, trash: &Path) -> io::Result<()> {
+fn trash_into(path: &Path, trash: &Path) -> io::Result<Trashed> {
     let files = trash.join("files");
     let info = trash.join("info");
     for dir in [trash, &files, &info] {
@@ -210,8 +246,14 @@ fn trash_into(path: &Path, trash: &Path) -> io::Result<()> {
                     let _ = fs::remove_file(&info_file);
                     continue;
                 }
-                return fs::rename(path, files.join(&stored)).inspect_err(|_| {
+                let to = files.join(&stored);
+                fs::rename(path, &to).inspect_err(|_| {
                     let _ = fs::remove_file(&info_file);
+                })?;
+                return Ok(Trashed {
+                    from: path.to_path_buf(),
+                    stored: to,
+                    info: info_file,
                 });
             }
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -369,6 +411,30 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o700);
+    }
+
+    /// What was trashed goes back where it was, its info with it; not
+    /// over what has taken its place since, nor when it has left the trash.
+    #[test]
+    fn a_trashed_file_is_put_back() {
+        let dir = TempDir::new("ops-restore");
+        let trash = dir.join("Trash");
+        fs::write(dir.join("note"), "kept").unwrap();
+        let trashed = trash_one(&dir.join("note"), &trash).unwrap();
+        assert_eq!(trashed.from, dir.join("note"));
+        assert!(trashed.stored.exists() && trashed.info.exists());
+
+        fs::write(dir.join("note"), "new").unwrap();
+        assert!(
+            restore(std::slice::from_ref(&trashed)).is_err(),
+            "its place is taken"
+        );
+        fs::remove_file(dir.join("note")).unwrap();
+
+        restore(std::slice::from_ref(&trashed)).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("note")).unwrap(), "kept");
+        assert!(!trashed.stored.exists() && !trashed.info.exists());
+        assert!(restore(&[trashed]).is_err(), "no longer in the trash");
     }
 
     #[test]

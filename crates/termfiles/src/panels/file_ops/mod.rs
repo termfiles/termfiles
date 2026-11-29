@@ -51,9 +51,44 @@ use super::files::FilesPanel;
 use super::name_taken::{Outcome, Settled, Wanted, make_room, only};
 use super::panel::{Panel, home_relative};
 use super::prompts::Pick;
+use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
 pub(super) use clipboard::FileClipboard;
+
+/// What a file operation did, as its work off the UI thread hands back:
+/// what it made or renamed, for the cursor to go to, and what undoes it.
+#[derive(Default)]
+pub(in crate::panels) struct Done {
+    made: Option<PathBuf>,
+    undo: Option<Undo>,
+    /// The file log entry it undid, when it is an undo.
+    undoes: Option<u64>,
+}
+
+impl Done {
+    /// Done, with `made` for the cursor if it says.
+    pub(in crate::panels) fn made(made: Option<PathBuf>) -> Self {
+        Self {
+            made,
+            ..Self::default()
+        }
+    }
+
+    /// Undone by `undo`, if it has a step.
+    pub(in crate::panels) fn with_undo(mut self, undo: Undo) -> Self {
+        self.undo = undo.some();
+        self
+    }
+
+    /// The undo of the file log entry `seq`.
+    pub(in crate::panels) fn undoing(seq: u64) -> Self {
+        Self {
+            undoes: Some(seq),
+            ..Self::default()
+        }
+    }
+}
 pub(super) use naming::NameFor;
 
 /// What the palette is asking to go ahead with, as `[confirm]` says to
@@ -144,14 +179,15 @@ impl Workspace {
     /// filesystems is one), then say why if it failed, read the panes
     /// on `changed` again, and put the cursor of pane `cursor_in` on what
     /// it made or renamed, if it says. It goes in the file log
-    /// ([`super::file_log`]) as `logged`, done or failed.
-    pub(super) fn run_file_op(
+    /// ([`super::file_log`]) as `logged`, done or failed, with what undoes
+    /// it if it says (see [`super::undo`]).
+    pub(in crate::panels) fn run_file_op(
         &mut self,
         logged: Logged,
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
-        op: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+        op: impl FnOnce() -> Result<Done, String> + Send + 'static,
     ) {
         self.run_file_op_saying(None, logged, changed, cursor_in, cx, op);
     }
@@ -165,7 +201,7 @@ impl Workspace {
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
-        op: impl FnOnce() -> Result<Option<PathBuf>, String> + Send + 'static,
+        op: impl FnOnce() -> Result<Done, String> + Send + 'static,
     ) {
         if let Some(waiting) = &waiting {
             self.show_waiting(waiting.clone(), cx);
@@ -177,12 +213,20 @@ impl Workspace {
                 if let Some(waiting) = &waiting {
                     workspace.end_waiting(waiting, cx);
                 }
-                FileLog::record(cx, logged, done.as_ref().err().cloned());
-                match &done {
-                    Err(err) => {
+                let (failed, undo, undoes) = match &done {
+                    Ok(done) => (None, done.undo.clone(), done.undoes),
+                    Err(err) => (Some(err.clone()), None, None),
+                };
+                FileLog::record_undoable(cx, logged, failed, undo);
+                if let Some(seq) = undoes {
+                    FileLog::mark_undone(cx, seq);
+                }
+                let made = done.as_ref().ok().and_then(|done| done.made.as_ref());
+                match (&done, made) {
+                    (Err(err), _) => {
                         let _ = workspace.show_notice(Err(err.clone()), cx);
                     }
-                    Ok(Some(made)) => {
+                    (Ok(_), Some(made)) => {
                         let panel = cursor_in.and_then(|id| workspace.panel(id, cx));
                         if let (Some(Panel::Files(files)), Some(name)) = (panel, made.file_name()) {
                             let name = name.to_string_lossy().into_owned();
@@ -192,7 +236,7 @@ impl Workspace {
                             });
                         }
                     }
-                    Ok(None) => {}
+                    (Ok(_), None) => {}
                 }
                 // Also after an error: one halfway has done part of it.
                 workspace.reload_listings(&changed, cx);

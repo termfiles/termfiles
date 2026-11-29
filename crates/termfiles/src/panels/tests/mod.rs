@@ -85,3 +85,5 @@ mod closing_focus;
 mod targets;
 
 mod log_pane;
+
+mod undo;

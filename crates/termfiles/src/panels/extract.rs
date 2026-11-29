@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 use gpui::{AppContext as _, Context, Entity, EntityId, Window};
 
 use super::file_log::{FileLog, Logged};
+use super::file_ops::Done;
 use super::name_taken::{Outcome, Wanted, make_room};
+use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
 use super::bsdtar::Failed;
@@ -235,11 +237,19 @@ impl Workspace {
             }
             let logged = super::file_log::Logged::new(what);
             workspace.run_file_op(logged, changed, Some(panel), cx, move || {
-                let placed = make_room([&settled]).and_then(|()| unpacked.place(&settled.to));
+                let placed = make_room([&settled])
+                    .and_then(|room| unpacked.place(&settled.to).map(|placed| (placed, room)));
                 if placed.is_err() {
                     let _ = std::fs::remove_dir_all(&unpacked.work);
                 }
-                placed.map(Some)
+                // Undone, what was taken out goes, and what was put in the
+                // trash to make room comes back.
+                placed.map(|(placed, room)| {
+                    let undo = Undo::default()
+                        .then(UndoStep::Trash(vec![placed.clone()]))
+                        .then(UndoStep::Restore(room));
+                    Done::made(Some(placed)).with_undo(undo)
+                })
             });
             workspace.extract_next(panel, rest, window, cx);
         };

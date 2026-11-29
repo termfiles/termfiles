@@ -116,12 +116,23 @@ impl Workspace {
             };
             let logged = transferred(verb, &work, cx);
             workspace.run_file_op(logged, changed, None, cx, move || {
-                make_room(work.iter().map(|(_, settled)| settled))?;
+                let room = make_room(work.iter().map(|(_, settled)| settled))?;
                 let pairs: Vec<(PathBuf, PathBuf)> = work
                     .into_iter()
                     .map(|(from, settled)| (from, settled.to))
                     .collect();
-                transfer_each(&pairs, how).map(|()| None)
+                transfer_each(&pairs, how)?;
+                // A copy's copies go; a move moves back. Then what was put
+                // in the trash to make room comes back.
+                let undo = match how {
+                    Transfer::Copy => Undo::default().then(UndoStep::Trash(
+                        pairs.into_iter().map(|(_, to)| to).collect(),
+                    )),
+                    Transfer::Move => Undo::default().then(UndoStep::MoveBack(
+                        pairs.into_iter().map(|(from, to)| (to, from)).collect(),
+                    )),
+                };
+                Ok(Done::default().with_undo(undo.then(UndoStep::Restore(room))))
             });
         };
         self.settle_names(wanted, verb, window, cx, Box::new(then));

@@ -50,7 +50,7 @@
 //!   taking one apart beside it, and [`open_with`] choosing the
 //!   application a file opens with; [`name_taken`] what they do when a
 //!   name they would give is taken; [`file_log`] the log of what they did, which
-//!   [`log_pane`] shows as a pane;
+//!   [`log_pane`] shows as a pane, and [`undo`] taking one back from it;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout.
@@ -97,6 +97,7 @@ mod shares;
 mod spawn;
 mod targets;
 mod terminal;
+mod undo;
 mod wide_drop;
 mod workspace;
 

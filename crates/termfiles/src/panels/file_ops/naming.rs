@@ -117,7 +117,7 @@ impl Workspace {
             // Nothing to settle: the rename says what is wrong.
             let logged = Logged::new(format!("Renamed {} to {name}", shown(&path, cx)));
             return self.run_file_op(logged, changed, Some(panel), cx, move || {
-                rename(&path, &name).map(Some)
+                rename(&path, &name).map(|to| Done::made(Some(to)))
             });
         };
         let wanted = Wanted {
@@ -140,9 +140,13 @@ impl Workspace {
                 what.push_str(", the one there to the trash");
             }
             workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
-                make_room([&settled])?;
+                let room = make_room([&settled])?;
                 let name = settled.to.file_name().unwrap_or_default().to_string_lossy();
-                rename(&path, &name).map(Some)
+                let to = rename(&path, &name)?;
+                let undo = Undo::default()
+                    .then(UndoStep::MoveBack(vec![(to.clone(), path)]))
+                    .then(UndoStep::Restore(room));
+                Ok(Done::made(Some(to)).with_undo(undo))
             });
         };
         self.settle_names(vec![wanted], "renamed", window, cx, Box::new(then));
@@ -165,7 +169,7 @@ impl Workspace {
             // `create` says what is wrong.
             let logged = Logged::new(format!("Made {name} in {}", shown(&dir, cx)));
             return self.run_file_op(logged, changed, Some(panel), cx, move || {
-                create(&dir, &name).map(Some)
+                create(&dir, &name).map(|made| Done::made(Some(made)))
             });
         }
         let wanted = Wanted::new(dir.join(path), as_dir);
@@ -192,8 +196,14 @@ impl Workspace {
                 what.push_str(", the one there to the trash");
             }
             workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
-                make_room([&settled])?;
-                create(&dir, &name).map(Some)
+                let room = make_room([&settled])?;
+                let made = create(&dir, &name)?;
+                // What the name names goes; folders made on the way to it
+                // stay.
+                let undo = Undo::default()
+                    .then(UndoStep::Trash(vec![settled.to.clone()]))
+                    .then(UndoStep::Restore(room));
+                Ok(Done::made(Some(made)).with_undo(undo))
             });
         };
         self.settle_names(vec![wanted], "made", window, cx, Box::new(then));

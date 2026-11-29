@@ -24,7 +24,8 @@ pub use fs::{
 pub use fuzzy::{Match, fuzzy_match};
 pub use listing::{FilesPane, Listing, Row, read_listing};
 pub use ops::{
-    create, delete_for_good, is_makeable, is_name, rename, trash, use_trash_on_this_thread,
+    Trashed, create, delete_for_good, is_makeable, is_name, rename, restore, trash,
+    use_trash_on_this_thread,
 };
 pub use style::FilesStyle;
 pub use transfer::{Transfer, destinations, transfer, transfer_each};
