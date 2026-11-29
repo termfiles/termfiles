@@ -6,7 +6,7 @@
 use super::file_drops::notice;
 use super::*;
 use crate::actions::workspace::{
-    ClosePanel, GroupTarget, NewFilesTab, ToggleGroup, ToggleImmutableGroup,
+    ClosePanel, FloatPanel, GroupTarget, NewFilesTab, ToggleGroup, ToggleImmutableGroup,
 };
 use crate::panels::docking::active_panel_of;
 
@@ -185,4 +185,32 @@ fn a_floating_pane_has_no_group(cx: &mut TestAppContext) {
     dispatch(ToggleImmutableGroup(GroupTarget::Focused), cx);
     let said = notice(&workspace, cx).unwrap_or_default();
     assert!(said.contains("floats"), "{said}");
+}
+
+/// The keyboard starts on a tab a group shows: the first terminal of the
+/// layout is behind another tab here, so it goes to a shown one, where the
+/// window's keys and messages reach the workspace.
+#[gpui::test]
+fn the_keyboard_starts_on_a_shown_tab(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, NAMED);
+    let (focused, shown) = cx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        let focused = workspace.focused_panel(window, cx).map(|panel| panel.id());
+        let shown: Vec<EntityId> = tab_groups(workspace.dock.read(cx))
+            .into_iter()
+            .filter_map(|node| active_panel_of(workspace.dock.read(cx), node))
+            .filter_map(|panel| workspace.docked_panel(panel, cx))
+            .map(|panel| panel.id())
+            .collect();
+        (focused, shown)
+    });
+    let focused = focused.expect("a pane has the keyboard");
+    assert!(shown.contains(&focused), "{focused:?} is shown");
+
+    dispatch(FloatPanel(PaneTarget::Named("left".into())), cx);
+    let floats = cx.update(|_, cx| {
+        let left = workspace.read(cx).pane_names.panel("left").unwrap();
+        workspace.read(cx).floating_index(left).is_some()
+    });
+    assert!(floats, "the action reached the workspace");
 }

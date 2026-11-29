@@ -17,17 +17,14 @@ use super::groups::PlannedGroup;
 use super::link::{Member, join};
 use super::panel::Panel;
 use super::sends::Sends;
-use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
-/// What building a layout collects on the way: the first panel of each
-/// kind, in reading order (the keyboard starts on one of them, and new
-/// panels start in the file pane's directory), and the panes the layout
-/// links, by link name, to be joined once all are built.
+/// What building a layout collects on the way: the first file pane, in
+/// reading order (new panels start in its directory), and the panes the
+/// layout links, by link name, to be joined once all are built.
 #[derive(Default)]
 pub(super) struct Built {
     pub(super) files: Option<Entity<FilesPanel>>,
-    pub(super) terminal: Option<Entity<TerminalPanel>>,
     pub(super) links: Vec<(String, Member)>,
     /// Each named pane, and each pane's `attached-to`, by name: put
     /// together once every pane is built, since a pane can name one after it.
@@ -101,7 +98,6 @@ impl Workspace {
                             // mounted yet, and a shell cannot wait for it.
                             let terminal =
                                 Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
-                            built.terminal.get_or_insert_with(|| terminal.clone());
                             Panel::Terminal(terminal)
                         }
                     };

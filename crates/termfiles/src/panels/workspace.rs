@@ -130,17 +130,15 @@ impl Workspace {
         let groups = Groups::numbered(dock.read(cx), &built.groups);
 
         // The keyboard starts on the first terminal, or else the first file
-        // pane, in reading order.
-        let focus = built
-            .terminal
-            .as_ref()
-            .map(|terminal| terminal.read(cx).focus.clone())
-            .or_else(|| {
-                built
-                    .files
-                    .as_ref()
-                    .map(|files| files.read(cx).focus.clone())
-            });
+        // pane, in reading order, of the tabs the groups show: one behind
+        // another tab is not drawn, and the window's keys would not reach
+        // it there.
+        let shown = shown_tabs(dock.read(cx));
+        let focus = shown
+            .iter()
+            .find(|panel| matches!(panel, Panel::Terminal(_)))
+            .or_else(|| shown.iter().find(|panel| matches!(panel, Panel::Files(_))))
+            .map(|panel| panel.focus(cx));
         if let Some(focus) = focus {
             focus.focus(window, cx);
         }
@@ -695,4 +693,20 @@ impl Render for Workspace {
             .children(name_taken)
             .children(password)
     }
+}
+
+/// The tab each group of `dock` shows, in reading order.
+fn shown_tabs(dock: &DockArea) -> Vec<Panel> {
+    let mut shown = Vec::new();
+    if let Some(tree) = dock.layout(DockPlacement::Center) {
+        tree.root().walk(&mut |node| {
+            if let PaneRef::Tabs { panels, active_ix } = node.kind()
+                && let Some(panel) = panels.get(active_ix)
+                && let Some(panel) = dock.panel(*panel)
+            {
+                shown.extend(Panel::of(panel.view()));
+            }
+        });
+    }
+    shown
 }
