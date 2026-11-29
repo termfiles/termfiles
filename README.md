@@ -1267,6 +1267,11 @@ output is parsed; where there is one, it is named.
   (`crates/termfiles/src/archives/mounter.rs`). The `fuser` crate could
   serve the archive's contents itself, from the crates above; mounting as
   a user still needs the setuid `fusermount3`, which is the kernel's rule.
+  So no archive opens in a termfiles started with no_new_privs, as some apps
+  and sandboxes start the programs they run (Claude Desktop's terminal, for
+  one): a setuid program gains nothing there. archivemount can say it
+  mounted all the same, so what is mounted is checked, and the failure says
+  why.
 - **xdg-mime** tells a file's type and its default application
   (`crates/termfiles/src/apps.rs`), and **xdg-open** opens it
   (`crates/termfiles/src/opener.rs`). The `xdg-mime` crate reads the
