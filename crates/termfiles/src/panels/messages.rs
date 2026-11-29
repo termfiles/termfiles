@@ -12,7 +12,8 @@ impl Workspace {
     /// `action` runs an action as a key bound to it would: from wherever the
     /// keyboard is, so a panel's action acts on the panel that has it. It is
     /// refused, rather than sent off to do nothing, when nothing there
-    /// handles it.
+    /// handles it. A word after the name is its `args`, written as a keymap
+    /// row writes them (`{ pane = "shell" }`; see [`parse_args`]).
     pub fn handle_message(
         &mut self,
         message: &[String],
@@ -21,10 +22,12 @@ impl Workspace {
     ) -> Result<String, String> {
         let words: Vec<&str> = message.iter().map(String::as_str).collect();
         match words.as_slice() {
-            ["action", name] => {
-                let action = crate::keymap::build_action(name, None, cx).map_err(|err| {
-                    format!("there is no action {name:?} that a message can run ({err})")
-                })?;
+            ["action", name] | ["action", name, _] => {
+                let args = words.get(2).map(|args| parse_args(args)).transpose()?;
+                let action =
+                    crate::keymap::build_action(name, args.as_ref(), cx).map_err(|err| {
+                        format!("there is no action {name:?} that a message can run ({err})")
+                    })?;
                 let available = match window.focused(cx) {
                     Some(focused) => window.is_action_available_in(action.as_ref(), &focused),
                     None => name.starts_with("workspace::"),
@@ -54,7 +57,7 @@ impl Workspace {
                 Ok(dir.map(|dir| dir.display().to_string()).unwrap_or_default())
             }
             _ => Err(format!(
-                "unknown message {:?}; the messages are `action <name>`, \
+                "unknown message {:?}; the messages are `action <name> [args]`, \
                  `save-layout [name]`, `close` and `info`",
                 message.join(" ")
             )),
@@ -69,5 +72,48 @@ impl Workspace {
             .and_then(|id| self.panel_view(EntityId::from(id), cx))
             .and_then(|view| view.downcast::<TerminalPanel>().ok())
             .ok_or_else(|| format!("there is no terminal {id}"))
+    }
+}
+
+/// The `args` of an `action` message, as a keymap row writes them: a TOML
+/// inline table, `{ pane = "shell" }`; the braces may be left out.
+fn parse_args(text: &str) -> Result<toml::Table, String> {
+    let text = text.trim();
+    let table = if text.starts_with('{') {
+        text.to_string()
+    } else {
+        format!("{{ {text} }}")
+    };
+    let mut parsed: toml::Table = toml::from_str(&format!("args = {table}"))
+        .map_err(|err| format!("bad args {text:?}: {}", err.message()))?;
+    match parsed.remove("args") {
+        Some(toml::Value::Table(args)) => Ok(args),
+        _ => Err(format!(
+            "bad args {text:?}: they are a table, as `{{ pane = \"shell\" }}`"
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_args;
+
+    #[test]
+    fn args_are_read_as_a_keymap_row_writes_them() {
+        let table = |text: &str| toml::from_str::<toml::Table>(text).unwrap();
+        assert_eq!(
+            parse_args("{ pane = \"shell\" }"),
+            Ok(table("pane = \"shell\""))
+        );
+        assert_eq!(
+            parse_args("pane = \"shell\""),
+            Ok(table("pane = \"shell\""))
+        );
+        assert_eq!(
+            parse_args("pane = { shown-in = \"side\" }"),
+            Ok(table("pane = { shown-in = \"side\" }"))
+        );
+        assert!(parse_args("pane = shell").is_err(), "a string is quoted");
+        assert!(parse_args("{ pane = ").is_err());
     }
 }

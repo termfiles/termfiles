@@ -407,6 +407,15 @@ fn a_message_that_cannot_run_is_refused(cx: &mut TestAppContext) {
         error(&["action", "workspace::NewTerminalIn"], cx).contains("needs `args"),
         "an action that needs a group named cannot be sent"
     );
+    assert!(
+        error(&["action", "workspace::SaveLayout", "{ pane = \"x\" }"], cx)
+            .contains("takes no args"),
+        "args for an action that takes none"
+    );
+    assert!(
+        error(&["action", "workspace::ClosePanel", "pane = x"], cx).contains("bad args"),
+        "a name not quoted"
+    );
     assert!(error(&["dance"], cx).contains("unknown message"));
 }
 
@@ -424,4 +433,36 @@ fn a_message_saves_the_layout(cx: &mut TestAppContext) {
     assert!(reply.contains("from-msg.toml"), "{reply}");
     assert!(dir.join("from-msg.toml").is_file());
     assert!(message(&workspace, &["save-layout", "../out"], cx).is_err());
+}
+
+/// A message's args name what the action acts on, as a keymap row's do:
+/// a pane of no such name is said in a notice; with none, the action acts
+/// on the pane with the keyboard.
+#[gpui::test]
+fn a_message_names_what_its_action_acts_on(cx: &mut TestAppContext) {
+    let (workspace, files, terminal, cx) = workspace_with_text(cx, b"");
+    cx.update(|window, cx| files.read(cx).focus.clone().focus(window, cx));
+    cx.run_until_parked();
+
+    assert_eq!(
+        message(
+            &workspace,
+            &["action", "workspace::ClosePanel", "pane = \"nobody\""],
+            cx
+        ),
+        Ok(String::new())
+    );
+    let said = super::file_drops::notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("no pane is named"), "{said}");
+
+    // With no args, the pane with the keyboard.
+    let terminal_id = terminal.entity_id();
+    cx.update(|window, cx| terminal.read(cx).focus.clone().focus(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        message(&workspace, &["action", "workspace::FloatPanel"], cx),
+        Ok(String::new())
+    );
+    let floats = cx.update(|_, cx| workspace.read(cx).floating_index(terminal_id).is_some());
+    assert!(floats, "the terminal with the keyboard floats");
 }

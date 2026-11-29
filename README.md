@@ -429,8 +429,9 @@ context = "Workspace"
 args = { group = "side" }
 ```
 
-These need a group name, so the command palette and `termfiles msg action`
-do not offer them; a keymap row is the way to reach them. A row for a group
+These need a group name, so the command palette does not offer them; a
+keymap row, or `termfiles msg action` with the args, is the way to reach
+them. A row for a group
 no layout names, or that has gone, does nothing, and says so in a notice.
 
 ### A pane or a group to act on
@@ -940,6 +941,7 @@ compositor key binding:
 
 ```sh
 termfiles msg action workspace::NewTerminal  # run an action, as its key would
+termfiles msg action workspace::ClosePanel '{ pane = "shell" }'  # with args
 termfiles msg save-layout                    # Save Layout
 termfiles msg save-layout dropdown           # Save Layout As, without asking
 termfiles msg close                          # close the window
@@ -959,7 +961,12 @@ layout is `default`.
 `action` takes the names in [Configuration](#configuration)'s table and
 runs the action where the keyboard is, so a terminal's action acts on the
 terminal that has it. An action that nothing there handles is refused
-instead of doing nothing. `msg` prints what the window replied and exits 0
+instead of doing nothing. A word after the name is the action's `args`,
+written as a keymap row writes them, braces and all or without them
+(`'pane = { shown-in = "side" }'`): a pane or a group to
+[act on](#a-pane-or-a-group-to-act-on), or the group of
+`workspace::NewTerminalIn`, `workspace::NewFilesIn` and
+`workspace::ToggleGroup`. One word, so quote it for the shell. `msg` prints what the window replied and exits 0
 when it worked, 1 when it did not.
 
 Each termfiles listens on `$XDG_RUNTIME_DIR/termfiles/<pid>.sock`. A
@@ -1199,8 +1206,6 @@ message is one line of JSON, a list of strings (`["action",
 
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
   nothing can reach it, and `msg` says so.
-- **`action` runs only actions a key could.** The title-bar actions that
-  name a pane (`workspace::ClosePanel` and the like) cannot be sent.
 - **Any process of yours can send to it.** The sockets are in a directory
   only you can open, and nothing checks beyond that.
 - **A socket left by a crash stays until the next `msg`**, which removes the

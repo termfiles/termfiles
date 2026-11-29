@@ -43,7 +43,10 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
   layout list          print the names of the layouts there are
   msg <message>...     send a message to the running termfiles, or with
                        -t/--to to the one running that layout or pid:
-                         action <name>       run an action, as a key would
+                         action <name> [args]
+                                             run an action, as a key would;
+                                             args as a keymap row's:
+                                             '{ pane = \"shell\" }'
                          save-layout [name]  save the layout (as <name>)
                          close               close the window
                          info                its pid, layout and app id
