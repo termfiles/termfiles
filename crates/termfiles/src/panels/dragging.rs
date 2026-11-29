@@ -1,6 +1,6 @@
 //! The drags that move panels, as the workspace sees them: measuring the
 //! dock's slots before it acts on a drop, the wide drop beside a whole
-//! stack (see [`super::wide_drop`]), a tab leaving a kept group, and a
+//! split (see [`super::wide_drop`]), a tab leaving a kept group, and a
 //! floating panel docked by a release with Shift.
 
 use gpui::prelude::*;

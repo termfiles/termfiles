@@ -459,16 +459,16 @@ fn closing_a_tab_leaves_the_sizes_alone(cx: &mut TestAppContext) {
 }
 
 mod wide_drops {
-    //! A tab dragged by the real pointer onto a group in a stack: near
-    //! the group's outer edge it lands beside the whole stack, further
+    //! A tab dragged by the real pointer onto a group in a split: near
+    //! the group's outer edge it lands beside the whole split, further
     //! in beside the group alone.
 
     use super::*;
     use gpui::{Axis, Bounds, Pixels, Point};
     use gpui_kit::component::dock::PaneNode;
 
-    /// A file pane left of a stack of two.
-    const STACK: &str = r#"
+    /// A file pane left of a split of two.
+    const SPLIT: &str = r#"
         version = 1
         [root]
         split = "horizontal"
@@ -549,7 +549,7 @@ mod wide_drops {
         group.origin + Point::new(px(24.0), close.center().y - own.top())
     }
 
-    /// Drag group `from`'s tab to `to` within the stack's top group.
+    /// Drag group `from`'s tab to `to` within the split's top group.
     fn drag_to(
         workspace: &Entity<Workspace>,
         to: impl FnOnce(Bounds<Pixels>) -> Point<Pixels>,
@@ -571,8 +571,8 @@ mod wide_drops {
     }
 
     #[gpui::test]
-    fn at_the_outer_edge_a_pane_lands_beside_the_stack(cx: &mut TestAppContext) {
-        let (workspace, _, cx) = workspace_from(cx, STACK);
+    fn at_the_outer_edge_a_pane_lands_beside_the_split(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, SPLIT);
         let names = names(&workspace, cx);
         assert_eq!(shape(&workspace, &names, cx), "H(a, V(b, c))");
 
@@ -591,7 +591,7 @@ mod wide_drops {
 
     #[gpui::test]
     fn further_in_a_pane_lands_beside_the_group(cx: &mut TestAppContext) {
-        let (workspace, _, cx) = workspace_from(cx, STACK);
+        let (workspace, _, cx) = workspace_from(cx, SPLIT);
         let names = names(&workspace, cx);
         drag_to(
             &workspace,
@@ -601,10 +601,10 @@ mod wide_drops {
         assert_eq!(shape(&workspace, &names, cx), "H(V(H(b, a), c))");
     }
 
-    /// A floating pane docked with Shift lands beside the stack too.
+    /// A floating pane docked with Shift lands beside the split too.
     #[gpui::test]
-    fn a_floating_pane_docks_beside_the_stack(cx: &mut TestAppContext) {
-        let (workspace, _, cx) = workspace_from(cx, STACK);
+    fn a_floating_pane_docks_beside_the_split(cx: &mut TestAppContext) {
+        let (workspace, _, cx) = workspace_from(cx, SPLIT);
         let names = names(&workspace, cx);
         cx.update(|window, cx| {
             workspace.update(cx, |workspace, cx| {
@@ -628,11 +628,11 @@ mod wide_drops {
     /// group's own is not; away from it, the other way round.
     #[gpui::test]
     fn the_wide_zone_shows_only_in_the_band(cx: &mut TestAppContext) {
-        let (workspace, _, cx) = workspace_from(cx, STACK);
+        let (workspace, _, cx) = workspace_from(cx, SPLIT);
         let groups = group_bounds(&workspace, cx);
         let grab = first_tab(groups[0], &groups, cx);
         let top = groups[1];
-        let stack = top.union(&groups[2]);
+        let split = top.union(&groups[2]);
 
         cx.simulate_mouse_down(grab, MouseButton::Left, Modifiers::none());
         let move_to = |at: Point<Pixels>, cx: &mut VisualTestContext| {
@@ -649,10 +649,10 @@ mod wide_drops {
             )
         });
         let half = Bounds::new(
-            Point::new(stack.center().x, stack.top()),
-            gpui::size(stack.size.width / 2.0, stack.size.height),
+            Point::new(split.center().x, split.top()),
+            gpui::size(split.size.width / 2.0, split.size.height),
         );
-        assert_eq!(shown, (Some(half), true), "the right half of the stack");
+        assert_eq!(shown, (Some(half), true), "the right half of the split");
 
         move_to(top.center(), cx);
         let shown = cx.update(|_window, cx| {

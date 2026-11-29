@@ -1,10 +1,10 @@
-//! Dropping a pane beside a whole stack of groups, not just one of them.
+//! Dropping a pane beside a whole split of groups, not just one of them.
 //!
 //! The dock splits only the group a pane is dropped on, so a pane dropped at
-//! the right edge of the top group of a stack lands beside that group alone,
-//! leaving the stack's other groups where they were. Near a group's outer
+//! the right edge of the top group of a split lands beside that group alone,
+//! leaving the split's other groups where they were. Near a group's outer
 //! edge, then, a drop goes one level out instead: beside the split the group
-//! is stacked in, across the placement. The edge of the group must be the
+//! is in, across the placement. The edge of the group must be the
 //! edge of that split too, or the pane would land somewhere other than where
 //! the pointer is.
 //!

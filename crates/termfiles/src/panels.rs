@@ -40,7 +40,7 @@
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
 //!   holding a kept one), [`shares`] keeping the window's proportions (and
 //!   who takes the keyboard) when a group goes, and [`wide_drop`] dropping a
-//!   pane beside a whole stack;
+//!   pane beside a whole split;
 //! - how panes go together: [`link`] following each other, [`sends`] sending
 //!   their moves one way, [`attach`] closing with others;
 //! - [`bsdtar`] running bsdtar, which makes archives and takes them apart;
