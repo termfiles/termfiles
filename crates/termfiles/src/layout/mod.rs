@@ -141,6 +141,13 @@ pub struct Group {
     /// is made mutable again. It can still be hidden and shown. See
     /// `panels::immutable`.
     pub immutable: bool,
+    /// The tab it shows at first, by its place in `tabs`: the first, unless
+    /// one says `shown = true`.
+    pub shown: usize,
+    /// The keyboard starts here, on the tab it shows (`focus = true`); one
+    /// group at most. With none, it starts on the first terminal shown, or
+    /// else the first file pane.
+    pub focus: bool,
 }
 
 #[cfg(test)]
@@ -155,6 +162,8 @@ impl Group {
             hide_empty: false,
             icon: None,
             immutable: false,
+            shown: 0,
+            focus: false,
         }
     }
 }

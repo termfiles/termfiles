@@ -214,3 +214,45 @@ fn the_keyboard_starts_on_a_shown_tab(cx: &mut TestAppContext) {
     });
     assert!(floats, "the action reached the workspace");
 }
+
+/// A layout says which tab a group shows and which group takes the
+/// keyboard; a save says so again.
+#[gpui::test]
+fn a_layout_chooses_the_shown_tabs_and_the_keyboards_group(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { shell = "@cat@" } }] },
+          { name = "side", focus = true, tabs = [
+              { files = { dir = "/" } },
+              { files = { dir = "/tmp", name = "picked", shown = true } },
+          ] },
+        ]
+        "#,
+    );
+    let picked = named(&workspace, "picked", cx);
+    let (_, shown) = side(&workspace, cx);
+    assert_eq!(shown, picked, "side shows its second tab");
+    let focused = cx.update(|window, cx| {
+        workspace
+            .read(cx)
+            .focused_panel(window, cx)
+            .map(|panel| panel.id())
+    });
+    assert_eq!(focused, Some(picked), "the keyboard starts in side, on it");
+
+    let root = cx
+        .update(|_, cx| workspace.read(cx).layout_root(cx))
+        .expect("a root");
+    let crate::layout::Node::Split { children, .. } = root else {
+        panic!("a split");
+    };
+    let crate::layout::Node::Tabs(group) = &children[1].1 else {
+        panic!("a group");
+    };
+    assert_eq!((group.shown, group.focus), (1, true), "saved again");
+}

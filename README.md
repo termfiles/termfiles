@@ -584,13 +584,18 @@ children = [
   in the window's bottom bar that hides and shows it
   ([The bar](#the-bar)), and one with `immutable = true` keeps its tabs
   ([Immutable groups](#immutable-groups)).
+- A group shows its first tab, unless a tab says `shown = true`:
+  `tabs = [{ files = {} }, { terminal = { shown = true } }]`. The keyboard
+  starts on the tab the group with `focus = true` shows; one group at
+  most has it. With none, it starts on the first terminal a group shows, in
+  reading order, or else the first file pane.
 - A split's child can have a `size`: pixels, or a percentage of that split.
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
-  shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`
-  and `send`. Every field is optional. `dir` defaults to the home directory,
+  shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
+  `send` and `shown`. Every field is optional. `dir` defaults to the home directory,
   and `shell` to the configured one.
 - A file pane also takes `[files]`' keys for how it shows its rows:
   `files = { dir = "~", sort-by = "modified", sort-reverse = true,
@@ -614,11 +619,12 @@ pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
 `sort-reverse` or `columns` on a terminal, `tabs = []` in a group not kept, a
-`name`, `keep`, `hidden`, `hide-empty`, `icon` or `immutable` on a split, a group `name`
+`name`, `keep`, `hidden`, `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`,
 `hide-empty` on a group with no `name` or not kept, two groups with one
-`name`, a `[[keymap]]` row with a key it does not know or missing one, or an
+`name`, two tabs `shown` in a group, `focus` on two groups, or on one hidden
+or with no tabs, a `[[keymap]]` row with a key it does not know or missing one, or an
 unknown version stops termfiles with an error that says where the mistake
 is. So does naming a layout that does not exist.
 
@@ -790,7 +796,10 @@ others are attached to and has none gets a `name`, numbered the same way
 past the names kept, and each pane its `attached-to`; an attachment to a floating pane is left out. Sends
 are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
-saved as `tabs = []`. A hidden group is saved `hidden = true`.
+saved as `tabs = []`. A hidden group is saved `hidden = true`. The tab each
+group shows is saved `shown = true`, unless it is the first, and the group
+of the pane that had the keyboard last `focus = true`, unless the keyboard
+would start there anyway.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
 it, comments included: `app-id`, `[window]`, `[window.layer-shell]`.

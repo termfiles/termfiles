@@ -116,6 +116,7 @@ struct RawNode {
     hide_empty: Option<bool>,
     icon: Option<String>,
     immutable: Option<bool>,
+    focus: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -142,6 +143,8 @@ struct RawPane {
     #[serde(default)]
     sends_to: Vec<String>,
     send: Option<Send>,
+    /// The tab its group shows at first.
+    shown: Option<bool>,
     // How a file pane shows its rows, as `[files]` says it for a new one.
     show_hidden: Option<bool>,
     sort_by: Option<SortBy>,
@@ -200,6 +203,29 @@ impl Layout {
     }
 }
 
+/// No two groups take the keyboard at start (`focus`). `found` says whether
+/// one has been found so far.
+fn check_focus(node: &Node, at: &str, found: &mut bool) -> Result<(), String> {
+    match node {
+        Node::Tabs(group) if group.focus => {
+            if *found {
+                return Err(format!(
+                    "`{at}.focus`: another group takes the keyboard at start already"
+                ));
+            }
+            *found = true;
+            Ok(())
+        }
+        Node::Tabs(_) => Ok(()),
+        Node::Split { children, .. } => {
+            for (ix, (_, child)) in children.iter().enumerate() {
+                check_focus(child, &format!("{at}.children[{ix}]"), found)?;
+            }
+            Ok(())
+        }
+    }
+}
+
 /// No two tab groups have the same `name`, since a key binding finds a group
 /// by it. `seen` holds the names found so far.
 fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> Result<(), String> {
@@ -230,6 +256,7 @@ fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> R
 /// `sends-to` names another pane.
 fn check_tabs(root: &Node) -> Result<(), String> {
     check_group_names(root, "root", &mut Vec::new())?;
+    check_focus(root, "root", &mut false)?;
     fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a Tab, String)>) {
         match node {
             Node::Tabs(group) => {
@@ -364,6 +391,9 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 "`{at}.icon`: only a tab group has a button in the bar"
             ));
         }
+        if raw.focus.is_some() {
+            return Err(format!("`{at}.focus`: only a tab group takes the keyboard"));
+        }
     }
     if let Some(icon) = &raw.icon
         && !crate::panels::is_icon(icon)
@@ -424,11 +454,34 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                     "`{at}.tabs` is empty: only a group with `keep = true` can start with none"
                 ));
             }
-            let tabs = tabs
-                .into_iter()
-                .enumerate()
-                .map(|(ix, raw)| tab(raw, &format!("{at}.tabs[{ix}]")))
-                .collect::<Result<_, _>>()?;
+            let mut shown = None;
+            let mut built = Vec::with_capacity(tabs.len());
+            for (ix, raw) in tabs.into_iter().enumerate() {
+                let tab_at = format!("{at}.tabs[{ix}]");
+                let (tab, is_shown) = tab(raw, &tab_at)?;
+                if is_shown {
+                    if shown.is_some() {
+                        return Err(format!(
+                            "`{tab_at}.{}.shown`: another tab of the group is shown already; a group shows one",
+                            tab.kind()
+                        ));
+                    }
+                    shown = Some(ix);
+                }
+                built.push(tab);
+            }
+            let tabs: Vec<Tab> = built;
+            let focus = raw.focus.unwrap_or(false);
+            if focus && hidden {
+                return Err(format!(
+                    "`{at}.focus`: a hidden group is not shown to take the keyboard"
+                ));
+            }
+            if focus && tabs.is_empty() {
+                return Err(format!(
+                    "`{at}.focus`: the group has no tab to take the keyboard"
+                ));
+            }
             if hidden && name.is_none() && raw.icon.is_none() {
                 return Err(format!(
                     "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by, or an `icon`, for its button in the bar"
@@ -452,6 +505,8 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
                 hide_empty,
                 icon: raw.icon,
                 immutable: raw.immutable.unwrap_or(false),
+                shown: shown.unwrap_or(0),
+                focus,
             }))
         }
         (None, None, None) => Err(format!(
@@ -484,7 +539,8 @@ fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
     }
 }
 
-fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
+/// A tab, and whether it is the one its group shows at first.
+fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
     let (kind, raw) = match (raw.files, raw.terminal) {
         (Some(files), None) => ("files", files),
         (None, Some(terminal)) => ("terminal", terminal),
@@ -547,12 +603,13 @@ fn tab(raw: RawTab, at: &str) -> Result<Tab, String> {
             "`{at}.send` says which panes a move reaches, but there is no `sends-to`"
         ));
     }
-    Ok(Tab {
+    let tab = Tab {
         pane,
         link: tab_name(raw.link, &format!("{at}.link"))?,
         name: tab_name(raw.name, &format!("{at}.name"))?,
         attached_to,
         sends_to,
         send: raw.send.unwrap_or_default(),
-    })
+    };
+    Ok((tab, raw.shown.unwrap_or(false)))
 }

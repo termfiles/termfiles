@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use gpui::{AnyView, App, Axis, Context, EntityId, Window};
 use gpui_kit::component::dock::{
-    DockArea, DockPlacement, PaneNode, PaneRef, PanelInfo, PanelState,
+    DockArea, DockPlacement, PaneNode, PaneRef, PanelId, PanelInfo, PanelState,
 };
 
 use crate::layout;
@@ -138,6 +138,37 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     });
 }
 
+/// Leave `focus` out where the keyboard would start anyway: on the group
+/// whose shown tab is the first terminal shown, or else the first file
+/// pane (see `Workspace::new`), so a save says it only when it differs.
+fn drop_default_focus(root: &mut layout::Node) {
+    fn groups<'a>(node: &'a mut layout::Node, found: &mut Vec<&'a mut layout::Group>) {
+        match node {
+            layout::Node::Tabs(group) => found.push(group),
+            layout::Node::Split { children, .. } => {
+                for (_, child) in children {
+                    groups(child, found);
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    groups(root, &mut found);
+    let shows = |group: &layout::Group, terminal: bool| {
+        group
+            .tabs
+            .get(group.shown)
+            .is_some_and(|tab| matches!(tab.pane, layout::Pane::Terminal { .. }) == terminal)
+    };
+    let default = found
+        .iter()
+        .position(|group| shows(group, true))
+        .or_else(|| found.iter().position(|group| shows(group, false)));
+    if let Some(default) = default {
+        found[default].focus = false;
+    }
+}
+
 /// A layout tab for a docked panel, if it is one of this app's panels. Its
 /// link, its name, what it is attached to and sends to are given as ids, which
 /// [`name_tabs`] turns into names once the whole layout is known.
@@ -174,6 +205,9 @@ struct Relations<'a> {
     attachments: &'a Attachments,
     sends: &'a Sends,
     groups: &'a Groups,
+    /// The docked pane that had the keyboard last, whose group a save
+    /// gives `focus`.
+    focused: Option<PanelId>,
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -192,11 +226,23 @@ fn layout_node(
     cx: &App,
 ) -> Option<layout::Node> {
     match node.kind() {
-        PaneRef::Tabs { panels, .. } => {
-            let tabs: Vec<_> = panels
-                .iter()
-                .filter_map(|panel| layout_tab(dock.panel(*panel)?.view(), relations, cx))
-                .collect();
+        PaneRef::Tabs { panels, active_ix } => {
+            let mut tabs = Vec::new();
+            let mut shown = 0;
+            let mut focus = false;
+            for (ix, panel) in panels.iter().enumerate() {
+                let Some(tab) = dock
+                    .panel(*panel)
+                    .and_then(|view| layout_tab(view.view(), relations, cx))
+                else {
+                    continue;
+                };
+                if ix == active_ix {
+                    shown = tabs.len();
+                }
+                focus |= relations.focused == Some(*panel);
+                tabs.push(tab);
+            }
             // A group the layout named or keeps says so again; a kept one
             // is saved even with no tabs, as it is on screen.
             let info = relations.groups.at(node.id());
@@ -210,6 +256,9 @@ fn layout_node(
                     hide_empty: info.is_some_and(|group| group.hide_empty),
                     icon: info.and_then(|group| group.icon.as_ref().map(ToString::to_string)),
                     immutable: info.is_some_and(|group| group.immutable),
+                    shown,
+                    // A hidden group is not shown to take the keyboard.
+                    focus: focus && !info.is_some_and(|group| group.hidden),
                 })
             })
         }
@@ -282,9 +331,14 @@ impl Workspace {
                 attachments: &self.attachments,
                 sends: &self.sends,
                 groups: &self.groups,
+                focused: self
+                    .sends
+                    .most_recent(|panel| self.group_of(PanelId::from(panel), cx).is_some())
+                    .map(PanelId::from),
             },
             cx,
         )?;
+        drop_default_focus(&mut root);
         name_tabs(&mut root, |id| {
             let id = EntityId::from(id.parse::<u64>().ok()?);
             Some(self.pane_names.name_of(id)?.to_string())

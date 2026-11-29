@@ -67,8 +67,8 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
     text
 }
 
-/// A tab group's keys: its name and whether it is kept, when it says so,
-/// then its tabs.
+/// A tab group's keys: its name and whether it is kept, and the rest, when
+/// it says so, then its tabs.
 fn group_fields(group: &Group) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(name) = &group.name {
@@ -89,14 +89,21 @@ fn group_fields(group: &Group) -> Vec<String> {
     if group.immutable {
         fields.push("immutable = true".to_string());
     }
-    fields.push(format!("tabs = {}", tabs_value(&group.tabs)));
+    if group.focus {
+        fields.push("focus = true".to_string());
+    }
+    // The first tab is shown unless another says so.
+    let shown = (group.shown != 0).then_some(group.shown);
+    fields.push(format!("tabs = {}", tabs_value(&group.tabs, shown)));
     fields
 }
 
-fn tabs_value(tabs: &[Tab]) -> String {
+/// The tabs, the one at `shown` saying it is the one shown.
+fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
     let tabs: Vec<String> = tabs
         .iter()
-        .map(|tab| {
+        .enumerate()
+        .map(|(ix, tab)| {
             let mut fields = Vec::new();
             match &tab.pane {
                 Pane::Files { dir, view } => {
@@ -127,6 +134,9 @@ fn tabs_value(tabs: &[Tab]) -> String {
             }
             if tab.send == Send::LastFocused && !tab.sends_to.is_empty() {
                 fields.push("send = \"last-focused\"".to_string());
+            }
+            if shown == Some(ix) {
+                fields.push("shown = true".to_string());
             }
             format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
         })

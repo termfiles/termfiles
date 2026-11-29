@@ -192,6 +192,72 @@ fn a_group_with_an_icon_can_start_hidden_without_a_name() {
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 }
 
+/// A tab says it is the one its group shows (`shown`), and a group that it
+/// takes the keyboard at start (`focus`); saved as they were read, with
+/// nothing written for a group showing its first tab.
+#[test]
+fn a_group_says_which_tab_it_shows_and_one_takes_the_keyboard() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = {} }, { terminal = {} }] },
+          { focus = true, tabs = [{ files = {} }, { terminal = { shown = true } }, { files = {} }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let groups: Vec<&Group> = children
+        .iter()
+        .map(|(_, node)| match node {
+            Node::Tabs(group) => group,
+            Node::Split { .. } => panic!("groups"),
+        })
+        .collect();
+    assert_eq!(
+        (groups[0].shown, groups[0].focus),
+        (0, false),
+        "the first, by default"
+    );
+    assert_eq!((groups[1].shown, groups[1].focus), (1, true));
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert_eq!(text.matches("shown = true").count(), 1, "{text}");
+    assert!(text.contains("focus = true"), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+}
+
+#[test]
+fn shown_and_focus_mistakes_are_refused() {
+    let refused = |root: &str, why: &str| {
+        let err = error(&format!("version = 1\n[root]\n{root}"));
+        assert!(err.contains(why), "{root}: {err}");
+    };
+    refused(
+        "tabs = [{ files = { shown = true } }, { terminal = { shown = true } }]",
+        "`root.tabs[1].terminal.shown`: another tab of the group is shown already",
+    );
+    refused(
+        "split = \"horizontal\"\nchildren = [{ focus = true, tabs = [{ files = {} }] }, { focus = true, tabs = [{ files = {} }] }]",
+        "`root.children[1].focus`: another group takes the keyboard at start already",
+    );
+    refused(
+        "split = \"horizontal\"\nfocus = true\nchildren = [{ tabs = [{ files = {} }] }]",
+        "`root.focus`: only a tab group takes the keyboard",
+    );
+    refused(
+        "name = \"side\"\nhidden = true\nfocus = true\ntabs = [{ files = {} }]",
+        "`root.focus`: a hidden group is not shown to take the keyboard",
+    );
+    refused(
+        "keep = true\nfocus = true\ntabs = []",
+        "`root.focus`: the group has no tab to take the keyboard",
+    );
+}
+
 /// A layout's `[[keymap]]` rows are read as the config file's are, and
 /// as strictly as the rest of the layout.
 #[test]

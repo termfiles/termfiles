@@ -38,6 +38,9 @@ pub(super) struct Built {
     /// dock numbers its groups itself, so a group is found by its panel
     /// once the dock has been built.
     pub(super) groups: Vec<(EntityId, PlannedGroup)>,
+    /// The tab the keyboard starts on: the one shown by the group with
+    /// `focus`, if one has it.
+    pub(super) focus: Option<EntityId>,
 }
 
 impl Workspace {
@@ -63,6 +66,8 @@ impl Workspace {
                 hide_empty,
                 icon,
                 immutable,
+                shown,
+                focus,
             }) => {
                 let mut group = DockLayout::tabs();
                 // A kept group that starts with no tabs holds an empty
@@ -73,7 +78,7 @@ impl Workspace {
                     first = Some(empty.entity_id());
                     group = group.panel_view(panel_handle(empty), cx);
                 }
-                for tab in tabs {
+                for (ix, tab) in tabs.iter().enumerate() {
                     // `panel_view` + `panel_handle`, not `panel`: the dock
                     // needs the skin's own presentation handle to draw a
                     // panel's title.
@@ -118,7 +123,13 @@ impl Workspace {
                     if tab.send == layout::Send::LastFocused {
                         built.last_focused_only.push(id);
                     }
+                    if *focus && ix == *shown {
+                        built.focus = Some(id);
+                    }
                     group = group.panel_view(panel.handle(), cx);
+                }
+                if !tabs.is_empty() {
+                    group = group.active_index(*shown);
                 }
                 if (name.is_some() || *keep || icon.is_some() || *immutable)
                     && let Some(first) = first

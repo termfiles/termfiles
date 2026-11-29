@@ -132,18 +132,23 @@ impl Workspace {
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
         let groups = Groups::numbered(dock.read(cx), &built.groups);
 
-        // The keyboard starts on the first terminal, or else the first file
-        // pane, in reading order, of the tabs the groups show: one behind
-        // another tab is not drawn, and the window's keys would not reach
-        // it there.
+        // The keyboard starts on the tab the group with `focus` shows, or
+        // else the first terminal, or else the first file pane, in reading
+        // order, of the tabs the groups show: one behind another tab is not
+        // drawn, and the window's keys would not reach it there.
         let shown = shown_tabs(dock.read(cx));
-        let focus = shown
-            .iter()
-            .find(|panel| matches!(panel, Panel::Terminal(_)))
+        let focus = built
+            .focus
+            .and_then(|focus| shown.iter().find(|panel| panel.id() == focus))
+            .or_else(|| {
+                shown
+                    .iter()
+                    .find(|panel| matches!(panel, Panel::Terminal(_)))
+            })
             .or_else(|| shown.iter().find(|panel| matches!(panel, Panel::Files(_))))
-            .map(|panel| panel.focus(cx));
-        if let Some(focus) = focus {
-            focus.focus(window, cx);
+            .cloned();
+        if let Some(focus) = &focus {
+            focus.focus(cx).focus(window, cx);
         }
 
         let mut workspace = Self {
@@ -174,6 +179,12 @@ impl Workspace {
             dragging: None,
             leaving: None,
         };
+        // Gaining the keyboard is noted as a pane gains it later (see
+        // `Self::watch_focus`), which it is not for this first one, set
+        // before the window is drawn.
+        if let Some(member) = focus.and_then(|panel| panel.member()) {
+            workspace.sends.focused(member.id());
+        }
         workspace.watch_dock(window, cx);
         // Groups the layout hides start hidden, the keyboard going to a
         // pane that is shown.
