@@ -31,6 +31,11 @@
 //! [bar]
 //! default-icon = "square-terminal"
 //!
+//! [layouts.default]
+//! start = "work"
+//! pick = "~/layouts/picker.toml"
+//! pick-save = "saving"
+//!
 //! [theme]
 //! background = "#101318"
 //!
@@ -73,6 +78,7 @@ pub struct Settings {
     pub confirm: ConfirmSettings,
     pub name_taken: NameTakenSettings,
     pub bar: BarSettings,
+    pub layouts: LayoutSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
     /// built-in one on the same keys in the same context.
@@ -276,6 +282,57 @@ impl Default for BarSettings {
     fn default() -> Self {
         Self {
             default_icon: "app-window".into(),
+        }
+    }
+}
+
+/// `[layouts]`: what is set of layouts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LayoutSettings {
+    /// `[layouts.default]`
+    pub default: DefaultLayouts,
+}
+
+/// `[layouts.default]`: the layout each way of starting opens when
+/// `--layout` names none, as a layout's name or a path to a layout file
+/// (as `--layout` takes). `None` is what termfiles opens of itself: `default.toml` or the
+/// built-in layout to start, a file pane of its own to pick.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DefaultLayouts {
+    /// `start`: `termfiles` on its own.
+    pub start: Option<String>,
+    /// `pick`: every `termfiles pick` the keys below leave out.
+    pub pick: Option<String>,
+    /// `pick-multiple`: `pick --multiple`, files.
+    pub pick_multiple: Option<String>,
+    /// `pick-directory`: `pick --directory`, a folder.
+    pub pick_directory: Option<String>,
+    /// `pick-multiple-directory`: `pick --multiple --directory`.
+    pub pick_multiple_directory: Option<String>,
+    /// `pick-save`: `pick --save`.
+    pub pick_save: Option<String>,
+}
+
+impl DefaultLayouts {
+    /// The layout for a pick, and the key that named it: the one for its
+    /// kind, else `pick`; `None` with neither set.
+    pub fn for_pick(
+        &self,
+        multiple: bool,
+        directory: bool,
+        save: bool,
+    ) -> Option<(&'static str, &str)> {
+        let (key, kind) = match (save, multiple, directory) {
+            (true, _, _) => ("pick-save", &self.pick_save),
+            (false, true, true) => ("pick-multiple-directory", &self.pick_multiple_directory),
+            (false, false, true) => ("pick-directory", &self.pick_directory),
+            (false, true, false) => ("pick-multiple", &self.pick_multiple),
+            (false, false, false) => ("pick", &self.pick),
+        };
+        match (kind, &self.pick) {
+            (Some(name), _) => Some((key, name)),
+            (None, Some(name)) => Some(("pick", name)),
+            (None, None) => None,
         }
     }
 }

@@ -407,6 +407,17 @@ new-name = "{name} ({number}){extension}"  # the name asked with, or given: {nam
 [bar]                                      # the bar along the window's bottom
 default-icon = "app-window"                # a group dropped on it gets this Lucide icon
 
+[layouts.default]                          # the layout each start opens, with no --layout:
+                                           # a name, or a path to a layout file
+start = "default"                          # termfiles on its own (unset: default.toml,
+                                           # else the built-in one)
+pick = "picker"                            # termfiles pick, any kind left out below
+                                           # (unset: a file pane of its own)
+pick-multiple = "picker-many"              # pick --multiple
+pick-directory = "folder"                  # pick --directory
+pick-multiple-directory = "folders"        # pick --multiple --directory
+pick-save = "saving"                       # pick --save
+
 [theme]                                    # colors as "#rrggbb"; the lengths in px
 background = "#000000"                     # the terminal's defaults
 foreground = "#e8e8e8"
@@ -586,7 +597,8 @@ one is a file in `$XDG_CONFIG_HOME/termfiles/layouts/`, named by its file name:
 termfiles --layout terminal     # layouts/terminal.toml; also -l terminal
 termfiles --layout ./mine.toml  # a layout file anywhere: anything with a /
 termfiles layout list           # the names there are
-termfiles                       # layouts/default.toml if there is one,
+termfiles                       # the config's `[layouts.default] start`,
+                                # else layouts/default.toml if there is one,
                                 # a file pane beside a terminal otherwise
 ```
 
@@ -1065,7 +1077,11 @@ The path given is where to start: a folder, or a file to start in its
 folder (for a save, the name offered). The window is one file pane (with a chosen
 pane, for `--multiple`), under the app id `termfiles-picker`, for a
 compositor rule to float it by; `--layout` opens a layout instead,
-choosing from the file pane used last. Choose, Cancel, Add, Clear and
+choosing from the file pane used last, and so does the config's
+`[layouts.default]`, a layout for each kind of pick: `pick-save`,
+`pick-directory`, `pick-multiple`, `pick-multiple-directory`, and `pick`
+for any left out (see [Configuration](#configuration)). A layout with a
+chosen pane has to place it, `chosen = {}`. Choose, Cancel, Add, Clear and
 Open Chosen Pane are `picker::Choose`, `picker::Cancel`, `picker::Add`,
 `picker::ClearAdded` and `picker::OpenChosen`, bound in the `Picking`
 context, which the window has only while choosing.

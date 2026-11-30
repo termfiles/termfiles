@@ -198,3 +198,62 @@ fn the_panes_shape_is_a_length_of_zero_or_more() {
         "{problems:#?}"
     );
 }
+
+#[test]
+fn layouts_name_the_layout_for_each_way_of_starting() {
+    let (settings, problems) = Settings::parse(
+        r#"
+        [layouts.default]
+        start = "work"
+        pick = "picker"
+        pick-save = "~/saving.toml"
+        pick-multiple-directory = "folders"
+        "#,
+    );
+    assert!(problems.is_empty(), "{problems:?}");
+    let layouts = &settings.layouts.default;
+    assert_eq!(layouts.start.as_deref(), Some("work"));
+    // (multiple, directory, save)
+    assert_eq!(
+        layouts.for_pick(false, false, true),
+        Some(("pick-save", "~/saving.toml"))
+    );
+    assert_eq!(
+        layouts.for_pick(true, true, false),
+        Some(("pick-multiple-directory", "folders"))
+    );
+    assert_eq!(
+        layouts.for_pick(true, false, false),
+        Some(("pick", "picker")),
+        "one left out is pick's"
+    );
+    assert_eq!(
+        layouts.for_pick(false, true, false),
+        Some(("pick", "picker"))
+    );
+    assert_eq!(
+        layouts.for_pick(false, false, false),
+        Some(("pick", "picker"))
+    );
+    assert_eq!(
+        Settings::default()
+            .layouts
+            .default
+            .for_pick(false, false, false),
+        None
+    );
+
+    let (settings, problems) =
+        Settings::parse("[layouts.default]\npick-directory = \" \"\nstarts = \"x\"\n");
+    assert_eq!(settings.layouts.default.pick_directory, None);
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("`layouts.default.pick-directory` is empty")),
+        "{problems:?}"
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("starts")),
+        "{problems:?}"
+    );
+}

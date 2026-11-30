@@ -64,8 +64,11 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
                          -s, --save       a place to save to
                          -o, --output     the file to write the paths to
 
-With no --layout, default.toml is used if there is one, and a file pane
-beside a terminal otherwise.";
+With no --layout, the config's [layouts.default] names the layout (start, and for
+pick, pick-save, pick-directory, pick-multiple, pick-multiple-directory,
+any left out being pick's). Else default.toml is used if there is one,
+and a file pane beside a terminal otherwise; pick opens a file pane of
+its own.";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
@@ -292,24 +295,8 @@ fn main() {
     // Decided before the window opens: a layout or a config file that was
     // asked for and cannot be used ends the run, rather than starting with
     // something else.
-    // `pick` opens on a file pane of its own, unless a layout is named.
-    let (layout, source) = match (&picking, &layout) {
-        (Some(request), None) => (
-            layout::Layout::parse(&request.layout_text()).unwrap_or_else(|err| fail(&err)),
-            layout::Source {
-                path: None,
-                text: request.layout_text(),
-            },
-        ),
-        _ => layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
-            .unwrap_or_else(|err| fail(&err)),
-    };
-    // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
-    // display, and its X11 backend opens an ordinary window for a layer
-    // surface instead of refusing, so the check is made here.
-    if layout.layer_shell.is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        fail("the layout asks for a layer-shell window, which needs a Wayland session");
-    }
+    // The config first, as it says which layout to open when none is
+    // named.
     let config = config.map(|path| {
         // `~` for a path the shell did not expand, as when it was quoted.
         let path = termfiles_files::expand_user_path(&path.to_string_lossy());
@@ -330,6 +317,44 @@ fn main() {
             eprintln!("termfiles: {problem}");
         }
         fail("the config file has to be fixed before termfiles starts");
+    }
+    // `pick` opens on a file pane of its own, unless a layout is named
+    // (`--layout`, or the config's `[layouts.default]` for its kind).
+    let configured = match &picking {
+        Some(request) => {
+            settings
+                .layouts
+                .default
+                .for_pick(request.multiple, request.directory, request.save)
+        }
+        None => settings
+            .layouts
+            .default
+            .start
+            .as_deref()
+            .map(|name| ("start", name)),
+    };
+    let (layout, source) = match (&picking, &layout, configured) {
+        (_, None, Some((key, name))) => {
+            layout::resolve(Some(name), layout::layouts_dir().as_deref()).unwrap_or_else(|err| {
+                fail(&format!("`layouts.default.{key}` in the config: {err}"))
+            })
+        }
+        (Some(request), None, None) => (
+            layout::Layout::parse(&request.layout_text()).unwrap_or_else(|err| fail(&err)),
+            layout::Source {
+                path: None,
+                text: request.layout_text(),
+            },
+        ),
+        (_, layout, _) => layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
+            .unwrap_or_else(|err| fail(&err)),
+    };
+    // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
+    // display, and its X11 backend opens an ordinary window for a layer
+    // surface instead of refusing, so the check is made here.
+    if layout.layer_shell.is_some() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        fail("the layout asks for a layer-shell window, which needs a Wayland session");
     }
 
     // `gpui_platform::application()` (the `gpui-pre-platform` crate) is what

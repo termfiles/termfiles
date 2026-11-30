@@ -126,6 +126,20 @@ impl Settings {
             bar.finish();
         }
 
+        if let Some(section) = file.section("layouts") {
+            let mut layouts = Reader::new(Some("layouts"), Some(section), &mut *file.problems);
+            if let Some(section) = layouts.section("default") {
+                let mut default = Reader::new(
+                    Some("layouts.default"),
+                    Some(section),
+                    &mut *layouts.problems,
+                );
+                settings.layouts.default = default_layouts(&mut default);
+                default.finish();
+            }
+            layouts.finish();
+        }
+
         if let Some(section) = file.section("theme") {
             let mut theme = Reader::new(Some("theme"), Some(section), &mut *file.problems);
             let t = &mut settings.theme;
@@ -170,6 +184,30 @@ impl Settings {
         settings.keymap = file.keymap("keymap");
         file.finish();
         (settings, problems)
+    }
+}
+
+/// `[layouts.default]`: the layout each way of starting opens.
+fn default_layouts(default: &mut Reader) -> DefaultLayouts {
+    let mut layout = |key: &'static str| {
+        default.value::<String>(key).filter(|name| {
+            let given = !name.trim().is_empty();
+            if !given {
+                let path = default.path(key);
+                default.problems.push(format!(
+                    "`{path}` is empty: it is a layout's name, or a path to a layout file"
+                ));
+            }
+            given
+        })
+    };
+    DefaultLayouts {
+        start: layout("start"),
+        pick: layout("pick"),
+        pick_multiple: layout("pick-multiple"),
+        pick_directory: layout("pick-directory"),
+        pick_multiple_directory: layout("pick-multiple-directory"),
+        pick_save: layout("pick-save"),
     }
 }
 
@@ -284,8 +322,9 @@ impl<'a, 'p> Reader<'a, 'p> {
         match value.as_table() {
             Some(table) => Some(table),
             None => {
+                let path = self.path(key);
                 self.problems
-                    .push(format!("`{key}`: expected a [{key}] section"));
+                    .push(format!("`{path}`: expected a [{path}] section"));
                 None
             }
         }
