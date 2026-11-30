@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use super::file_drops::{Scratch, focus_pane, notice};
 use super::*;
-use crate::actions::picker::{Add, Choose};
+use crate::actions::picker::{Add, Choose, OpenChosen};
 use crate::picking::PickRequest;
 
 /// The window on `dir`'s `a` and `b`, choosing as `request` says, into
@@ -167,4 +167,103 @@ fn with_multiple_files_added_in_one_folder_are_chosen_with_another(cx: &mut Test
     cx.dispatch_action(Choose);
     cx.run_until_parked();
     assert_eq!(chosen(&dir), [dir.path("a/note"), dir.path("b/other")]);
+}
+
+/// `dir`'s `a` and `b` file panes, and a chosen pane.
+fn with_chosen_pane(dir: &Scratch) -> String {
+    format!(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          {{ tabs = [{{ files = {{ dir = "{}" }} }}] }},
+          {{ tabs = [{{ files = {{ dir = "{}" }} }}] }},
+          {{ tabs = [{{ chosen = {{}} }}] }},
+        ]
+        "#,
+        dir.path("a").display(),
+        dir.path("b").display()
+    )
+}
+
+#[gpui::test]
+fn the_chosen_pane_lists_what_was_added_to_remove_or_show(cx: &mut TestAppContext) {
+    let dir = Scratch::new("pick-chosen-pane");
+    fs::write(dir.path("b/other"), "o").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &with_chosen_pane(&dir));
+    // Gaining the keyboard is noted only in an active window.
+    cx.update(|window, _| window.activate_window());
+    let request = PickRequest {
+        multiple: true,
+        output: Some(dir.path("out")),
+        ..PickRequest::default()
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.start_picking(request, window, cx)
+        })
+    });
+    let b = files_on(&workspace, &dir.path("b"), cx);
+    cx.update(|_, cx| b.update(cx, |files, cx| files.reload(cx)));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chosen-0").is_none(), "nothing added yet");
+
+    focus_pane(&workspace, &dir.path("a"), cx);
+    cx.dispatch_action(Add);
+    focus_pane(&workspace, &dir.path("b"), cx);
+    cx.simulate_keystrokes("ctrl-a");
+    cx.dispatch_action(Add);
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("chosen-1").is_some(), "both listed");
+
+    // Remove takes the first back, and the row does not show it too.
+    let remove = cx.debug_bounds("chosen-remove-0").expect("a Remove");
+    cx.simulate_click(remove.center(), Modifiers::none());
+    cx.run_until_parked();
+    let added = cx.update(|_, cx| workspace.read(cx).picker.as_ref().unwrap().added.clone());
+    assert_eq!(added, [dir.path("b/other")]);
+    assert!(cx.debug_bounds("chosen-1").is_none(), "one left");
+
+    // A click on a row shows it in the file pane, the cursor on it.
+    cx.update(|_, cx| {
+        b.update(cx, |files, cx| {
+            files.pane.update(cx, |pane, _| pane.cursor = None)
+        })
+    });
+    let row = cx.debug_bounds("chosen-0").expect("the one left");
+    cx.simulate_click(row.center(), Modifiers::none());
+    cx.run_until_parked();
+    let cursor = cx.update(|_, cx| {
+        b.read(cx)
+            .pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| entry.path.clone())
+    });
+    assert_eq!(cursor, Some(dir.path("b/other")));
+}
+
+#[gpui::test]
+fn open_chosen_opens_a_chosen_pane(cx: &mut TestAppContext) {
+    let dir = Scratch::new("pick-open-chosen");
+    let request = PickRequest {
+        multiple: true,
+        ..PickRequest::default()
+    };
+    let (workspace, cx) = picking(cx, &dir, request);
+    let chosen = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            workspace
+                .read(cx)
+                .all_panels(cx)
+                .into_iter()
+                .filter(|panel| matches!(panel, crate::panels::panel::Panel::Chosen(_)))
+                .count()
+        })
+    };
+    assert_eq!(chosen(cx), 0);
+    cx.dispatch_action(OpenChosen);
+    cx.run_until_parked();
+    assert_eq!(chosen(cx), 1);
 }

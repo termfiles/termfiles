@@ -67,12 +67,19 @@ impl PickRequest {
 
     /// The layout `pick` opens with when none is named: one file pane in
     /// [`Self::start_dir`], under an app id of its own, for a compositor to
-    /// float it by.
+    /// float it by. A pick of many has a chosen pane to its right, listing
+    /// what was added.
     pub fn layout_text(&self) -> String {
         let dir = toml::Value::String(self.start_dir().to_string_lossy().into_owned());
-        format!(
-            "version = 1\napp-id = \"termfiles-picker\"\n\n[root]\ntabs = [{{ files = {{ dir = {dir} }} }}]\n"
-        )
+        let files = format!("tabs = [{{ files = {{ dir = {dir} }} }}]");
+        let root = if self.multiple && !self.save {
+            format!(
+                "split = \"horizontal\"\nchildren = [\n  {{ {files} }},\n  {{ size = \"30%\", tabs = [{{ chosen = {{}} }}] }},\n]"
+            )
+        } else {
+            files
+        };
+        format!("version = 1\napp-id = \"termfiles-picker\"\n\n[root]\n{root}\n")
     }
 }
 
@@ -145,6 +152,27 @@ mod tests {
             &group.tabs[0].pane,
             crate::layout::Pane::Files { dir: at, .. } if at == &request.start_dir()
         ));
+    }
+
+    #[test]
+    fn a_pick_of_many_has_a_chosen_pane_beside_its_file_pane() {
+        let request = PickRequest {
+            multiple: true,
+            ..PickRequest::default()
+        };
+        let layout = crate::layout::Layout::parse(&request.layout_text()).unwrap();
+        let crate::layout::Node::Split { children, .. } = layout.root else {
+            panic!("a split");
+        };
+        let panes: Vec<_> = children
+            .iter()
+            .map(|(_, node)| match node {
+                crate::layout::Node::Tabs(group) => group.tabs[0].pane.clone(),
+                crate::layout::Node::Split { .. } => panic!("two groups"),
+            })
+            .collect();
+        assert!(matches!(panes[0], crate::layout::Pane::Files { .. }));
+        assert_eq!(panes[1], crate::layout::Pane::Chosen);
     }
 
     #[test]

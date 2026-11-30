@@ -223,6 +223,8 @@ pub mod picker {
             Add,
             /// With `--multiple`, take back everything added.
             ClearAdded,
+            /// Open a pane listing what was added (`panels::chosen_pane`).
+            OpenChosen,
         ]
     );
 }
@@ -408,6 +410,7 @@ pub const COMMANDS: &[Command] = &[
     command("picker::Cancel", "Picker: Cancel"),
     command("picker::Add", "Picker: Add to Chosen"),
     command("picker::ClearAdded", "Picker: Clear Added"),
+    command("picker::OpenChosen", "Picker: Open Chosen Pane"),
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),

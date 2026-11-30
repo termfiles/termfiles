@@ -626,8 +626,9 @@ children = [
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
-  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, which
-  takes `name`, `attached-to` and `shown`. Every field is optional. `dir` defaults to the home directory,
+  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, or a
+  [chosen pane](#choosing-files), `chosen = {}`, each of which takes
+  `name`, `attached-to` and `shown`. Every field is optional. `dir` defaults to the home directory,
   and `shell` to the configured one.
 - A file pane also takes `[files]`' keys for how it shows its rows:
   `files = { dir = "~", sort-by = "modified", sort-reverse = true,
@@ -1041,19 +1042,23 @@ termfiles pick --save ~/notes/new.md   # a place to save, new.md offered
 - **From more than one folder**, with `--multiple`: Add (Shift+Enter) keeps
   what the pane has, files or folders, and choosing goes on elsewhere. The
   bar shows what was added (Clear takes it back), and what is chosen at the
-  end comes with it.
+  end comes with it. A **chosen pane**, to the file pane's right, lists
+  each one added: Remove takes it back, and a click on it shows it in the
+  file pane. A layout places one with `chosen = {}`, and Picker: Open
+  Chosen Pane (`picker::OpenChosen`) opens one.
 - **A place to save** (`--save`, `-s`): type the name in the bar (Enter on
   a file puts its name there), and Save (or Enter in the name) takes it in
   the folder the pane is in. A name taken says so, and Save again replaces
   it.
 
 The path given is where to start: a folder, or a file to start in its
-folder (for a save, the name offered). The window is one file pane, under
-the app id `termfiles-picker`, for a compositor rule to float it by;
-`--layout` opens a layout instead, choosing from the file pane used last.
-Choose, Cancel, Add and Clear are `picker::Choose`, `picker::Cancel`,
-`picker::Add` and `picker::ClearAdded`, bound in the
-`Picking` context, which the window has only while choosing.
+folder (for a save, the name offered). The window is one file pane (with a chosen
+pane, for `--multiple`), under the app id `termfiles-picker`, for a
+compositor rule to float it by; `--layout` opens a layout instead,
+choosing from the file pane used last. Choose, Cancel, Add, Clear and
+Open Chosen Pane are `picker::Choose`, `picker::Cancel`, `picker::Add`,
+`picker::ClearAdded` and `picker::OpenChosen`, bound in the `Picking`
+context, which the window has only while choosing.
 
 ### As the desktop's file chooser
 

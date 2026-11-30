@@ -106,6 +106,7 @@ impl Workspace {
                             Panel::Terminal(terminal)
                         }
                         layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
+                        layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
                     };
                     let id = panel.id();
                     first.get_or_insert(id);

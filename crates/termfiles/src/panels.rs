@@ -71,6 +71,7 @@ mod attach;
 mod bar;
 mod bsdtar;
 mod building;
+mod chosen_pane;
 mod chrome;
 mod compress;
 mod docking;

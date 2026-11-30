@@ -19,7 +19,7 @@
 //! Nothing inside an archive can be chosen: its mount goes when termfiles
 //! closes. Ctrl+Enter is Choose. Closing the window is Cancel.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
 use gpui::{Context, Entity, EntityId, IntoElement, Subscription, Window, div, px, rgb, rgba};
@@ -240,6 +240,39 @@ impl Workspace {
                 let _ = self.show_notice(Err(why), cx);
             }
         }
+    }
+
+    /// What was added, for the chosen pane: `None` outside a pick of many.
+    pub(super) fn added_to_choose(&self) -> Option<Vec<PathBuf>> {
+        let picker = self.picker.as_ref()?;
+        (picker.request.multiple && !picker.request.save).then(|| picker.added.clone())
+    }
+
+    /// Take `path` back from what was added (the chosen pane's Remove).
+    pub(super) fn remove_added(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if let Some(picker) = &mut self.picker {
+            picker.added.retain(|added| added != path);
+        }
+        cx.notify();
+    }
+
+    /// Show `path`, one added, in the file pane last used: its folder, the
+    /// cursor on it.
+    pub(super) fn show_added(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(pane), Some(dir), Some(name)) = (
+            self.picking_pane(None, window, cx),
+            path.parent(),
+            path.file_name(),
+        ) else {
+            return;
+        };
+        let (dir, name) = (dir.to_path_buf(), name.to_string_lossy().into_owned());
+        pane.update(cx, |files, cx| {
+            files.go_to(dir, window, cx);
+            files.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+            cx.notify();
+        });
+        Panel::Files(pane).focus(cx).focus(window, cx);
     }
 
     /// Clear (`picker::ClearAdded`, the bar's Clear): take back all added.

@@ -212,6 +212,9 @@ pub enum Pane {
     /// What has been done to files since termfiles started (see
     /// `panels::file_log`): `log = {}`.
     FileLog,
+    /// What `termfiles pick --multiple` has added (see
+    /// `panels::chosen_pane`): `chosen = {}`.
+    Chosen,
 }
 
 /// What a layout's file pane says of how it shows its rows (see
@@ -286,12 +289,14 @@ impl Tab {
 }
 
 impl Tab {
-    /// The key the pane is written under: `files` or `terminal`.
-    fn kind(&self) -> &'static str {
+    /// The key the pane is written under: `files`, `terminal`, `log` or
+    /// `chosen`.
+    pub(super) fn kind(&self) -> &'static str {
         match self.pane {
             Pane::Files { .. } => "files",
             Pane::Terminal { .. } => "terminal",
             Pane::FileLog => "log",
+            Pane::Chosen => "chosen",
         }
     }
 }

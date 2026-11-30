@@ -25,7 +25,7 @@ use termfiles_files::home_dir;
 use crate::actions::context;
 use crate::actions::picker::{
     Add as PickerAdd, Cancel as PickerCancel, Choose as PickerChoose,
-    ClearAdded as PickerClearAdded,
+    ClearAdded as PickerClearAdded, OpenChosen as PickerOpenChosen,
 };
 use crate::actions::workspace::{PaneTarget, Step};
 use crate::layout;
@@ -385,6 +385,7 @@ impl Workspace {
                 Panel::Files(new)
             }
             Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
             Panel::Empty(_) => return,
         };
         self.sends.split(panel, new.id());
@@ -601,9 +602,12 @@ impl Render for Workspace {
                 .on_action(cx.listener(|workspace, _: &PickerAdd, window, cx| {
                     workspace.add_to_chosen(None, window, cx);
                 }))
+                .on_action(cx.listener(|workspace, _: &PickerClearAdded, _window, cx| {
+                    workspace.clear_added(cx);
+                }))
                 .on_action(cx.listener(
-                    |workspace, _: &PickerClearAdded, _window, cx| {
-                        workspace.clear_added(cx);
+                    |workspace, _: &PickerOpenChosen, window, cx| {
+                        workspace.open_new(PanelKind::Chosen, None, window, cx);
                     },
                 ))
             })

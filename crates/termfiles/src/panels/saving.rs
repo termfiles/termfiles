@@ -162,7 +162,7 @@ fn drop_default_focus(root: &mut layout::Node) {
                 layout::Pane::Terminal { .. } => terminal,
                 layout::Pane::Files { .. } => !terminal,
                 // The keyboard never starts on a file log of itself.
-                layout::Pane::FileLog => false,
+                layout::Pane::FileLog | layout::Pane::Chosen => false,
             })
     };
     let default = found

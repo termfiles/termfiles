@@ -923,3 +923,42 @@ fn the_builtin_layout_saves_to_default_toml() {
     assert_eq!(source.path, Some(dir.join("default.toml")));
     assert_eq!(parse(&source.text), parse(BUILTIN));
 }
+
+#[test]
+fn a_chosen_pane_is_written_and_saved_as_chosen() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { name = "files" } }] },
+          { tabs = [{ chosen = {} }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let Node::Tabs(group) = &children[1].1 else {
+        panic!("a group");
+    };
+    assert_eq!(group.tabs[0].pane, Pane::Chosen);
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert!(text.contains("{ chosen = {} }"), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+
+    for (root, why) in [
+        (
+            "tabs = [{ chosen = { dir = \"/\" } }]",
+            "a chosen pane is in no directory",
+        ),
+        (
+            "tabs = [{ files = { sends-to = [\"c\"] } }, { chosen = { name = \"c\" } }]",
+            "\"c\" is a chosen pane, which follows no directory",
+        ),
+    ] {
+        let err = error(&format!("version = 1\n[root]\n{root}"));
+        assert!(err.contains(why), "{root}: {err}");
+    }
+}

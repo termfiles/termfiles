@@ -8,6 +8,7 @@ use gpui::{AppContext, Context, Entity, FocusHandle, Window};
 
 use crate::shells::Start;
 
+use super::chosen_pane::ChosenPanel;
 use super::files::FilesPanel;
 use super::link::Member;
 use super::log_pane::FileLogPanel;
@@ -136,6 +137,7 @@ impl Workspace {
             PanelKind::Terminal => Panel::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
             PanelKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
             PanelKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            PanelKind::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
         }
     }
 
@@ -157,6 +159,25 @@ impl Workspace {
         })
         .detach();
         log
+    }
+
+    /// Build a pane listing what a pick of many has added. Like a file
+    /// log it is in no directory; it is redrawn as the workspace changes.
+    pub(super) fn spawn_chosen(window: &mut Window, cx: &mut Context<Self>) -> Entity<ChosenPanel> {
+        let chosen = cx.new(ChosenPanel::new);
+        Self::watch_close(&chosen, window, cx);
+        let workspace = cx.entity();
+        chosen.update(cx, |chosen, cx| {
+            chosen.workspace = workspace.downgrade();
+            chosen._workspace = Some(cx.observe(&workspace, |_, _, cx| cx.notify()));
+        });
+        let id = chosen.entity_id();
+        let focus = chosen.read(cx).focus.clone();
+        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
+            workspace.sends.focused(id);
+        })
+        .detach();
+        chosen
     }
 
     /// Build a file pane showing `dir`, start reading it, and watch it for
