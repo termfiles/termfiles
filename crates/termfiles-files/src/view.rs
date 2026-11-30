@@ -16,10 +16,17 @@ use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
 use crate::fs::{self, Entry, Kind};
 use crate::listing::{FilesPane, Listing, Row};
 use crate::style::FilesStyle;
-use crate::view_options::SortKey;
+use crate::view_options::{Columns, SortKey};
 
 /// Row height, shared so the list and any click mapping cannot disagree.
 pub(crate) const ROW_HEIGHT: f32 = 24.0;
+
+/// The room left at each side of a row, so its selection color stops short of
+/// the pane's edges. The column names take it too, to stay over their columns.
+const ROW_INSET: f32 = 6.0;
+
+/// The corners of a row's selection.
+const ROW_RADIUS: f32 = 6.0;
 
 /// The file pane, ready to place in an element tree.
 ///
@@ -208,6 +215,8 @@ struct ColumnWidths {
     name: Pixels,
     size: Pixels,
     time: Pixels,
+    /// The window's rem, for the room a row's padding and gaps take.
+    rem: Pixels,
 }
 
 impl ColumnWidths {
@@ -231,8 +240,25 @@ impl ColumnWidths {
             name: longest.map_or(px(0.0), |(_, name)| text_width(window, name)),
             size: text_width(window, "000.0 M"),
             time: text_width(window, "0000-00-00 00:00"),
+            rem: window.rem_size(),
         };
         (widths, longest.map(|(place, _)| place))
+    }
+
+    /// The width a row's content takes: the columns, the gaps between them,
+    /// the row's padding and its (unseen) border. `px_3` and `gap_3` are
+    /// 0.75 rem. A row and the line of column names are both at least this
+    /// wide, so each is as wide as what scrolls and the two stay aligned.
+    fn natural_width(&self, columns: Columns) -> Pixels {
+        let space = self.rem * 0.75;
+        let mut width = self.name + space * 2.0 + px(2.0);
+        if columns.size {
+            width += space + self.size;
+        }
+        if columns.modified {
+            width += space + self.time;
+        }
+        width
     }
 }
 
@@ -324,14 +350,33 @@ impl Rows {
             _ => row,
         };
         // The whole width, so the name takes what the columns leave and they
-        // sit at the same x in every row.
+        // sit at the same x in every row; at least as wide as its content, so
+        // in a pane narrower than the longest name the selection reaches the
+        // end of what scrolls, not just the pane's width.
         row.w_full()
+            .min_w(self.widths.natural_width(columns))
             .flex()
             .items_center()
             .gap_3()
             .px_3()
             .h(px(ROW_HEIGHT))
-            .when(picked.is_selected(ix), |this| this.bg(rgb(style.selection)))
+            .relative()
+            // The selection is drawn inset from the row's sides, under its text:
+            // the row keeps the whole width (the columns line up on it), the
+            // color stops short of the pane's edges.
+            .when(picked.is_selected(ix), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(px(ROW_INSET))
+                        .right(px(ROW_INSET))
+                        .rounded(px(ROW_RADIUS))
+                        .bg(rgb(style.selection)),
+                )
+            })
+            .rounded(px(ROW_RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
             .when(outline_cursor && picked.cursor == Some(ix), |this| {
@@ -469,6 +514,7 @@ fn column_names(
                 .relative()
                 .left(scrolled)
                 .w_full()
+                .min_w(widths.natural_width(view.columns))
                 .flex()
                 .items_center()
                 .gap_3()

@@ -26,13 +26,13 @@ pub struct FilesStyle {
 impl Default for FilesStyle {
     fn default() -> Self {
         Self {
-            directory: 0x8ab4f8,
-            executable: 0x9ece6a,
-            selection: 0x1f2f46,
-            border: 0x232a35,
-            text: 0xd7dee9,
-            text_muted: 0x7d8899,
-            error: 0xe06c75,
+            directory: 0x7cb0ff,
+            executable: 0x7ee0a1,
+            selection: 0x1f1f1f,
+            border: 0x1c1c1c,
+            text: 0xe8e8e8,
+            text_muted: 0x808080,
+            error: 0xff6b7a,
         }
     }
 }

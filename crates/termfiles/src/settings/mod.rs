@@ -280,7 +280,8 @@ impl Default for BarSettings {
     }
 }
 
-/// `[theme]`: every color the app draws with, as `0xRRGGBB`.
+/// `[theme]`: every color the app draws with, as `0xRRGGBB`, and the shape
+/// of the panes.
 ///
 /// Written in the file as `"#rrggbb"`.
 #[derive(Clone, Debug, PartialEq)]
@@ -300,6 +301,14 @@ pub struct Theme {
     // The chrome around the panes.
     pub pane_background: u32,
     pub pane_border: u32,
+    pub pane_gap: u32,
+    // The panes' shape, in pixels.
+    /// The distance between two docked panes, and from them to the window's edge.
+    pub pane_spacing: f32,
+    /// The corners of a pane, a floating pane and a dialog.
+    pub pane_radius: f32,
+    /// A line between two docked panes, in `pane-border`.
+    pub pane_divider: bool,
     pub title_background: u32,
     pub title_text: u32,
     pub button_text: u32,
@@ -307,26 +316,38 @@ pub struct Theme {
     pub button_hover_text: u32,
 }
 
+impl Theme {
+    /// What each docked pane keeps around itself: half the spacing, so two
+    /// sit a whole spacing apart.
+    pub fn card_gap(&self) -> f32 {
+        self.pane_spacing / 2.0
+    }
+}
+
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            background: 0x101318,
-            foreground: 0xd7dee9,
-            cursor: 0x62a0ea,
-            files_directory: 0x8ab4f8,
-            files_executable: 0x9ece6a,
-            files_selection: 0x1f2f46,
-            files_border: 0x232a35,
-            files_text: 0xd7dee9,
-            files_text_muted: 0x7d8899,
-            files_error: 0xe06c75,
-            pane_background: 0x1b1b21,
-            pane_border: 0x4a4a56,
-            title_background: 0x26262e,
-            title_text: 0xc8c8d2,
-            button_text: 0x9a9aa5,
-            button_hover_background: 0x3a3a44,
-            button_hover_text: 0xe4e4ea,
+            background: 0x000000,
+            foreground: 0xe8e8e8,
+            cursor: 0x7cb0ff,
+            files_directory: 0x7cb0ff,
+            files_executable: 0x7ee0a1,
+            files_selection: 0x1f1f1f,
+            files_border: 0x1c1c1c,
+            files_text: 0xe8e8e8,
+            files_text_muted: 0x808080,
+            files_error: 0xff6b7a,
+            pane_background: 0x000000,
+            pane_border: 0x262626,
+            pane_gap: 0x121212,
+            pane_spacing: 6.0,
+            pane_radius: 10.0,
+            pane_divider: false,
+            title_background: 0x000000,
+            title_text: 0xbdbdbd,
+            button_text: 0x707070,
+            button_hover_background: 0x1c1c1c,
+            button_hover_text: 0xffffff,
         }
     }
 }

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use gpui::prelude::*;
 use gpui::{
     AnyView, App, Context, DragMoveEvent, Entity, EntityId, IntoElement, MouseUpEvent, Render,
-    WeakEntity, Window, div,
+    WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::component::dock::{
     AnyDrag, DockArea, DockPlacement, DragPanel, NodeId, PaneRef, PanelId,
@@ -30,6 +30,7 @@ use crate::actions::picker::{
 use crate::actions::workspace::{PaneTarget, Step};
 use crate::layout;
 use crate::palette::Palette;
+use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
@@ -546,9 +547,14 @@ impl Render for Workspace {
         let bar = self.render_bar(cx);
         let picker = self.render_picker(cx);
         let picking = self.picker.is_some();
+        // The window's background: the one layer under everything. The docked
+        // groups are islands on it, and the bar is drawn straight on it, so
+        // none of them paints a margin of its own.
+        let backdrop = rgb(Settings::get(cx).theme.pane_gap);
         div()
             .key_context(self.key_context(cx))
             .size_full()
+            .bg(backdrop)
             .capture_any_mouse_up(cx.listener(|workspace, event: &MouseUpEvent, window, cx| {
                 workspace.on_release(event.position, window, cx);
             }))
@@ -618,6 +624,9 @@ impl Render for Workspace {
                     .w_full()
                     .flex_1()
                     .min_h_0()
+                    // The window's edge is as far from the cards as they are
+                    // from each other (each keeps half of the spacing).
+                    .p(px(Settings::get(cx).theme.card_gap()))
                     .child(self.dock.clone())
                     .children(
                         self.wide_drop

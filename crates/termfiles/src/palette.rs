@@ -382,7 +382,7 @@ impl Palette {
             .on_cancel(cancel);
         div()
             .w(px(560.0))
-            .rounded(px(8.0))
+            .rounded(px(theme.pane_radius))
             .border_1()
             .border_color(rgb(theme.pane_border))
             .bg(rgb(theme.pane_background))

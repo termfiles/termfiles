@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Div, Entity, EntityId, IntoElement,
-    SharedString, Stateful, Window, div, px, rgb,
+    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, Div, Entity, EntityId,
+    IntoElement, SharedString, Stateful, Window, div, px, rgb,
 };
 use gpui_kit::base::{ElementExt as _, ResizeHandleContext};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -24,7 +24,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _};
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab, ToggleImmutableGroup,
 };
-use crate::settings::Theme;
+use crate::settings::{Settings, Theme};
 
 use super::wide_drop::DropZones;
 
@@ -64,6 +64,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
         let zones = self.zones.clone();
         self.inner
             .split_frame(node, axis, window, cx)
+            .bg(gpui::transparent_black())
             .on_prepaint(move |bounds, _, _| zones.record(node, bounds))
     }
 
@@ -77,7 +78,20 @@ impl DockAreaRenderer for ShiftGatedSkin {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyElement> {
-        self.inner.render_split_handle(handle, window, cx)
+        // Off, the gap between the cards already tells the groups apart, so the
+        // handle draws nothing: the same 1px band the dock's hairline fills,
+        // still dragged by (base owns the hit area and the cursor).
+        if Settings::get(cx).theme.pane_divider {
+            return self.inner.render_split_handle(handle, window, cx);
+        }
+        let band = div().flex_none();
+        Some(
+            match handle.axis() {
+                Axis::Horizontal => band.w(px(1.0)).h_full(),
+                _ => band.h(px(1.0)).w_full(),
+            }
+            .into_any_element(),
+        )
     }
 
     fn render_dock(
@@ -116,9 +130,37 @@ struct ShiftGatedTabs {
 impl TabGroupRenderer for ShiftGatedTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let (zones, node) = (self.zones.clone(), group.node());
+        let theme = &Settings::get(cx).theme;
+        let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
+        let collapsed = group.is_collapsed();
+        // The group is the island's margin: transparent (the dock paints
+        // its own black here by default), so the window's background shows
+        // all round the island. The island itself is the tab bar above and
+        // the content below, each filled and rounded at its end.
         self.inner
             .frame(group, window, cx)
-            .on_prepaint(move |bounds, _, _| zones.record(node, bounds))
+            .bg(gpui::transparent_black())
+            .p(gap)
+            // The island's lower corners, over what the panel painted into
+            // them. Deferred, to paint after the whole group: a wrapper round
+            // the panel would change how it is laid out.
+            .when(!collapsed, |frame| {
+                frame.child(gpui::deferred(
+                    div()
+                        .absolute()
+                        .top(gap)
+                        .left(gap)
+                        .right(gap)
+                        .bottom(gap)
+                        .child(corner_notches(false, true, radius, backdrop)),
+                ))
+            })
+            // gpui reports the origin inside the padding but the size of the
+            // whole frame: the zone is the frame itself.
+            .on_prepaint(move |bounds, _, _| {
+                let origin = bounds.origin - gpui::point(gap, gap);
+                zones.record(node, Bounds::new(origin, bounds.size))
+            })
     }
 
     fn content_frame(
@@ -127,7 +169,14 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        self.inner.content_frame(group, window, cx)
+        let theme = &Settings::get(cx).theme;
+        let (fill, radius) = (rgb(theme.pane_background), theme.pane_radius);
+        // The card's lower half. A collapsed group has no content, and its
+        // tab bar rounds the card alone (below).
+        self.inner
+            .content_frame(group, window, cx)
+            .bg(fill)
+            .rounded_b(px(radius))
     }
 
     fn render_tab_bar(
@@ -136,7 +185,25 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        self.inner.render_tab_bar(group, window, cx)
+        let theme = &Settings::get(cx).theme;
+        let (fill, backdrop, radius) = (
+            rgb(theme.title_background),
+            theme.pane_gap,
+            theme.pane_radius,
+        );
+        let bar = self.inner.render_tab_bar(group, window, cx);
+        let collapsed = group.is_collapsed();
+        // The card's upper half, rounded and clipped.
+        div()
+            .relative()
+            .flex_none()
+            .overflow_hidden()
+            .bg(fill)
+            .rounded_t(px(radius))
+            .when(collapsed, |bar| bar.rounded_b(px(radius)))
+            .child(bar)
+            .child(corner_notches(true, collapsed, radius, backdrop))
+            .into_any_element()
     }
 
     fn render_active_panel(
@@ -319,4 +386,52 @@ fn new_tab_button(panel: EntityId) -> impl IntoElement {
             menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel.into()))))
                 .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel.into()))))
         })
+}
+
+/// Fills the corners of the card (the parent, which must be `relative`) that
+/// its rounded shape leaves out, in the `backdrop` color, so whatever a child
+/// painted square into them is covered.
+///
+/// gpui clips children to a rectangle, never to a corner radius, so a
+/// rounded frame does not round what is inside it (gpui-kit's own
+/// `RoundedFrameCover` does the same, for scroll viewports). Painted last in
+/// the card, over its children, on its `top` and/or `bottom` corners.
+fn corner_notches(top: bool, bottom: bool, radius: f32, backdrop: u32) -> impl IntoElement {
+    let color: gpui::Hsla = rgb(backdrop).into();
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let radius = px(radius);
+            // The corner, and the way to the card's inside from it.
+            let corners = [
+                (top, bounds.origin, 1.0, 1.0),
+                (top, bounds.top_right(), -1.0, 1.0),
+                (bottom, bounds.bottom_right(), -1.0, -1.0),
+                (bottom, bounds.bottom_left(), 1.0, -1.0),
+            ];
+            for (shown, corner, x_dir, y_dir) in corners {
+                if !shown {
+                    continue;
+                }
+                // The square of side `radius` at the corner, less the quarter
+                // disc the card's rounded corner keeps.
+                let mut path = gpui::PathBuilder::fill();
+                path.move_to(corner);
+                path.line_to(gpui::point(corner.x + radius * x_dir, corner.y));
+                path.arc_to(
+                    gpui::point(radius, radius),
+                    px(0.0),
+                    false,
+                    x_dir * y_dir < 0.0,
+                    gpui::point(corner.x, corner.y + radius * y_dir),
+                );
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, color);
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }

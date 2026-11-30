@@ -29,6 +29,38 @@ use crate::panels::Workspace;
 use crate::picking::PickRequest;
 use crate::settings::Settings;
 
+/// Paint the dock's own parts (tab bar, dividers, drop zones, which gpui-kit
+/// draws from its theme) in the `[theme]` colors, so they sit flush with the
+/// panes instead of showing gpui-kit's gray.
+fn paint_dock(settings: &Settings, cx: &mut App) {
+    use gpui::{Hsla, rgb, rgba};
+
+    let theme = &settings.theme;
+    let solid = |color: u32| -> Hsla { rgb(color).into() };
+    // The accent (the directory color) at a given alpha: drop zones and the
+    // drag outline are laid over panes, so they must let them show.
+    let accent = |alpha: u32| -> Hsla { rgba(theme.files_directory << 8 | alpha).into() };
+    gpui_kit::component::Theme::update(cx, |dock| {
+        dock.background = solid(theme.pane_background);
+        dock.foreground = solid(theme.foreground);
+        dock.border = solid(theme.pane_border);
+        dock.tab_bar = solid(theme.title_background);
+        dock.tab = solid(theme.title_background);
+        dock.tab_active = solid(theme.pane_background);
+        dock.tab_foreground = solid(theme.button_text);
+        dock.tab_active_foreground = solid(theme.title_text);
+        dock.title_bar = solid(theme.title_background);
+        dock.title_bar_border = solid(theme.pane_border);
+        dock.secondary = solid(theme.title_background);
+        dock.secondary_hover = solid(theme.button_hover_background);
+        dock.secondary_active = solid(theme.button_hover_background);
+        dock.secondary_foreground = solid(theme.button_text);
+        dock.muted_foreground = solid(theme.files_text_muted);
+        dock.drag_border = accent(0xff);
+        dock.drop_target = accent(0x24);
+    });
+}
+
 /// The window's size when a layout does not give one.
 const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
@@ -47,6 +79,8 @@ pub fn open(
     // its light palette, which does not match the panels.
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
+
+    paint_dock(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
     cx.set_global(settings);

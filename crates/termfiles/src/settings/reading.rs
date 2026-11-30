@@ -142,6 +142,7 @@ impl Settings {
                 ("files-error", &mut t.files_error),
                 ("pane-background", &mut t.pane_background),
                 ("pane-border", &mut t.pane_border),
+                ("pane-gap", &mut t.pane_gap),
                 ("title-background", &mut t.title_background),
                 ("title-text", &mut t.title_text),
                 ("button-text", &mut t.button_text),
@@ -151,6 +152,17 @@ impl Settings {
                 if let Some(color) = theme.color(key) {
                     *slot = color;
                 }
+            }
+            for (key, slot) in [
+                ("pane-spacing", &mut t.pane_spacing),
+                ("pane-radius", &mut t.pane_radius),
+            ] {
+                if let Some(length) = theme.length(key) {
+                    *slot = length;
+                }
+            }
+            if let Some(on) = theme.value("pane-divider") {
+                t.pane_divider = on;
             }
             theme.finish();
         }
@@ -224,6 +236,25 @@ impl<'a, 'p> Reader<'a, 'p> {
             let path = self.path(key);
             self.problems.push(format!(
                 "`{path}`: expected a number above zero, got {value}"
+            ));
+            None
+        }
+    }
+
+    /// A length in pixels: zero or more (`pane-spacing = 0` is no space).
+    fn length(&mut self, key: &'static str) -> Option<f32> {
+        let value = self.raw(key)?;
+        let number = match value {
+            Value::Float(number) => *number as f32,
+            Value::Integer(number) => *number as f32,
+            _ => f32::NAN,
+        };
+        if number >= 0.0 && number.is_finite() {
+            Some(number)
+        } else {
+            let path = self.path(key);
+            self.problems.push(format!(
+                "`{path}`: expected a number, zero or more, got {value}"
             ));
             None
         }

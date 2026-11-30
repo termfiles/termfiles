@@ -179,3 +179,22 @@ fn a_section_written_twice_is_a_problem() {
     );
     assert_eq!(settings, Settings::default(), "none of it applies");
 }
+
+#[test]
+fn the_panes_shape_is_a_length_of_zero_or_more() {
+    let (settings, problems) = Settings::parse(
+        r##"
+        [theme]
+        pane-spacing = 0
+        pane-radius = -2
+        pane-divider = true
+        "##,
+    );
+    assert_eq!(settings.theme.pane_spacing, 0.0, "zero is no space");
+    assert!(settings.theme.pane_divider);
+    assert_eq!(settings.theme.pane_radius, Theme::default().pane_radius);
+    assert!(
+        problems.iter().any(|p| p.contains("theme.pane-radius")),
+        "{problems:#?}"
+    );
+}

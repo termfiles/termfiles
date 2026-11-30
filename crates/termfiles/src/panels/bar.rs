@@ -256,21 +256,17 @@ impl Workspace {
         !self.bar_buttons(cx).is_empty() || self.dragging.is_some()
     }
 
-    /// The bar: while a group has a button, or a tab is being dragged, to be
+    /// The bar, drawn straight on the window's background (it has none of its own):
+    /// while a group has a button, or a tab is being dragged, to be
     /// dropped on it.
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let buttons = self.bar_buttons(cx);
         if buttons.is_empty() && self.dragging.is_none() {
             return None;
         }
-        let (border, background, muted, over) = {
+        let (muted, over) = {
             let theme = &Settings::get(cx).theme;
-            (
-                theme.pane_border,
-                theme.title_background,
-                theme.files_text_muted,
-                theme.files_selection,
-            )
+            (theme.files_text_muted, theme.files_selection)
         };
         let side = |end: End, cx: &mut Context<Self>| {
             buttons.iter().filter(|shown| shown.end == end).fold(
@@ -297,9 +293,6 @@ impl Workspace {
                 .w_full()
                 .h(px(30.0))
                 .px(px(6.0))
-                .border_t_1()
-                .border_color(rgb(border))
-                .bg(rgb(background))
                 .drag_over::<DragPanel>(move |style, _, _, _| style.bg(rgb(over)))
                 .on_drop(cx.listener(|workspace, drag: &DragPanel, _window, cx| {
                     workspace.add_to_bar(drag.panel(), cx);

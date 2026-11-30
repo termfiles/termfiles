@@ -401,24 +401,28 @@ new-name = "{name} ({number}){extension}"  # the name asked with, or given: {nam
 [bar]                                      # the bar along the window's bottom
 default-icon = "app-window"                # a group dropped on it gets this Lucide icon
 
-[theme]                                    # "#rrggbb"
-background = "#101318"                     # the terminal's defaults
-foreground = "#d7dee9"
-cursor = "#62a0ea"
-files-directory = "#8ab4f8"                # the file pane
-files-executable = "#9ece6a"
-files-selection = "#1f2f46"
-files-border = "#232a35"
-files-text = "#d7dee9"
-files-text-muted = "#7d8899"
-files-error = "#e06c75"
-pane-background = "#1b1b21"                # the chrome around the panes
-pane-border = "#4a4a56"
-title-background = "#26262e"
-title-text = "#c8c8d2"
-button-text = "#9a9aa5"
-button-hover-background = "#3a3a44"
-button-hover-text = "#e4e4ea"
+[theme]                                    # colors as "#rrggbb"; the lengths in px
+background = "#000000"                     # the terminal's defaults
+foreground = "#e8e8e8"
+cursor = "#7cb0ff"
+files-directory = "#7cb0ff"                # the file pane
+files-executable = "#7ee0a1"
+files-selection = "#1f1f1f"
+files-border = "#1c1c1c"
+files-text = "#e8e8e8"
+files-text-muted = "#808080"
+files-error = "#ff6b7a"
+pane-background = "#000000"                # the chrome around the panes
+pane-border = "#262626"                    # a floating pane or dialog's outline
+pane-gap = "#121212"                       # the margin around the docked panes
+pane-spacing = 6                           # px between panes, and from them to the window's edge
+pane-radius = 10                           # px, the corners of a pane, a floating pane and a dialog
+pane-divider = false                       # a line between docked panes, in pane-border
+title-background = "#000000"
+title-text = "#bdbdbd"
+button-text = "#707070"
+button-hover-background = "#1c1c1c"
+button-hover-text = "#ffffff"
 
 # Rows laid over the built-in keymap. A row wins over a built-in one on the
 # same keys in the same context.
@@ -1092,9 +1096,17 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **Changes apply on the next start.** The file is read once, at startup.
 - **A built-in binding cannot be removed**, only bound to another action by
   a row of your own.
+- **The panes' rounded corners are painted over, not clipped.** gpui clips
+  to rectangles only, so each docked group's four corners are covered in the
+  `pane-gap` color, as gpui-kit's own `RoundedFrameCover` does for scroll
+  viewports (gpui-kit 0.7.1). The color is solid: a background that is not
+  one color (a gradient) would show the corners as notches of `pane-gap`.
+  A collapsed group (only its tab bar) is rounded by its bar alone.
 - **Not everything can be themed yet.** The dock's own tab bar and dividers
-  are drawn by gpui-kit in its dark theme, and the terminal's 256-color
-  palette is the built-in one.
+  are drawn by gpui-kit (0.7.1), which takes only part of the `[theme]`
+  colors: its tab bar, dividers and drop zones follow `pane-*`, `title-*` and
+  `button-*`, the rest of its palette stays its own dark one. The terminal's
+  256-color palette is the built-in one.
 
 ### Terminal
 
