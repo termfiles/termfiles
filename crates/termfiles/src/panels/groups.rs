@@ -423,6 +423,9 @@ impl Workspace {
     pub(super) fn key_context(&self, cx: &App) -> KeyContext {
         let mut keys = KeyContext::default();
         keys.add(context::WORKSPACE);
+        if self.picker.is_some() {
+            keys.add(context::PICKING);
+        }
         let mut set = |name: &str, tabs: usize, state: &str| {
             keys.set(format!("{name}-tabs"), tabs.to_string());
             if tabs == 0 {

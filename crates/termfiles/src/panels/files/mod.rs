@@ -246,8 +246,13 @@ impl FilesPanel {
         if kind.is_dir() {
             return self.navigate_to(path, cx);
         }
-        // An archive opens as a folder.
-        if crate::archives::is_archive(&path) {
+        // An archive opens as a folder, unless files are being chosen,
+        // when it is one.
+        let picking = self
+            .workspace
+            .upgrade()
+            .is_some_and(|workspace| workspace.read(cx).picks_files());
+        if crate::archives::is_archive(&path) && !picking {
             return self.enter_archive(path, PathBuf::new(), window, cx);
         }
         self.open_as_file(path, window, cx);

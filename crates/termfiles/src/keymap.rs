@@ -91,6 +91,9 @@ pub const DEFAULT: &[Binding] = &[
         "workspace::OpenCommandPalette",
         context::WORKSPACE,
     ),
+    // While choosing files (`termfiles pick`).
+    bind("ctrl-enter", "picker::Choose", context::PICKING),
+    bind("shift-enter", "picker::Add", context::PICKING),
     // In a terminal, every unbound key goes to the program, and plain
     // Ctrl+C, Ctrl+V and Ctrl+A are keystrokes of its own there (interrupt,
     // readline's quoted insert, start of line) — so the terminal's own

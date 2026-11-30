@@ -26,6 +26,7 @@ use crate::ipc;
 use crate::keymap;
 use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
 use crate::panels::Workspace;
+use crate::picking::PickRequest;
 use crate::settings::Settings;
 
 /// The window's size when a layout does not give one.
@@ -33,8 +34,15 @@ const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
 /// Open the window, arranged as `layout` says, with `settings` (read from
 /// the config file, already checked). `source` is where the layout came
-/// from, which saving it writes back to.
-pub fn open(layout: Layout, source: Source, settings: Settings, cx: &mut App) {
+/// from, which saving it writes back to. With `picking`, the window is a
+/// file chooser (`termfiles pick`).
+pub fn open(
+    layout: Layout,
+    source: Source,
+    settings: Settings,
+    picking: Option<PickRequest>,
+    cx: &mut App,
+) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panels.
     gpui_kit::init(cx);
@@ -151,6 +159,11 @@ pub fn open(layout: Layout, source: Source, settings: Settings, cx: &mut App) {
             std::process::exit(1);
         }
     };
+    if let Some(request) = picking {
+        let _ = window.update(cx, |workspace, window, cx| {
+            workspace.start_picking(request, window, cx);
+        });
+    }
     listen_for_messages(window, info, cx);
     cx.activate(true);
 }

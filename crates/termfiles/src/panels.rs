@@ -54,7 +54,8 @@
 //!   [`log_pane`] shows as a pane, and [`undo`] taking one back from it;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
-//! - [`saving`] turning what is on screen back into a layout.
+//! - [`saving`] turning what is on screen back into a layout;
+//! - [`picker`] the window as a file chooser (`termfiles pick`).
 //!
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
@@ -92,6 +93,7 @@ mod name_taken;
 mod notice;
 mod open_with;
 mod panel;
+mod picker;
 mod prompts;
 mod saving;
 mod sends;

@@ -139,6 +139,13 @@
               # GL, Vulkan and Wayland are opened at run time (dlopen), so the
               # binary is not linked to them: they are put on its library path,
               # as the dev shell does.
+              # The wrapper that makes termfiles the file chooser of
+              # xdg-desktop-portal-termfilechooser, running this termfiles.
+              postInstall = ''
+                install -Dm755 shell/termfilechooser-wrapper.sh $out/share/termfiles/termfilechooser-wrapper.sh
+                substituteInPlace $out/share/termfiles/termfilechooser-wrapper.sh \
+                  --replace-fail '"''${TERMFILES:-termfiles}"' "\"\''${TERMFILES:-$out/bin/termfiles}\""
+              '';
               postFixup = ''
                 for bin in $out/bin/*; do
                   wrapProgram "$bin" --prefix LD_LIBRARY_PATH : "${lib.makeLibraryPath (runtimeLibs ++ [pkgs.libxkbcommon])}"

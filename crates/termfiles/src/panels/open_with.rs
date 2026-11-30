@@ -172,6 +172,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Choosing files, a file is chosen, not opened.
+        if self.picker.is_some() {
+            return self.picked_file(path, from, window, cx);
+        }
         let opener = Settings::get(cx).files.opener.clone();
         if opener != OPENER {
             // Another opener chooses the application, a terminal one too.

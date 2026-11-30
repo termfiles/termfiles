@@ -51,6 +51,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             groups: Default::default(),
             dragging: None,
             leaving: None,
+            picker: None,
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -136,6 +137,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             groups: Default::default(),
             dragging: None,
             leaving: None,
+            picker: None,
         })
     });
     cx.run_until_parked();
@@ -296,6 +298,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             groups: Default::default(),
             dragging: None,
             leaving: None,
+            picker: None,
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -370,6 +373,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             groups: Default::default(),
             dragging: None,
             leaving: None,
+            picker: None,
         });
         window.refresh();
         workspace

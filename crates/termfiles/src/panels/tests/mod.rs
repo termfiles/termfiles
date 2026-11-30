@@ -87,3 +87,5 @@ mod targets;
 mod log_pane;
 
 mod undo;
+
+mod picker;

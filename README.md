@@ -1017,6 +1017,69 @@ message is one line of JSON, a list of strings (`["action",
 "workspace::NewTerminal"]`), and the reply is one line too:
 `{"ok":true,"output":""}`.
 
+## Choosing files
+
+`termfiles pick` opens termfiles as a file chooser: a window on a file
+pane, with a bar above it saying what is being chosen. What is chosen is
+printed, a path a line, or written to `--output`, and the window closes;
+closed without choosing, it prints nothing and exits 1.
+
+```sh
+termfiles pick                         # a file, starting here
+termfiles pick --multiple ~/Pictures   # files, starting in ~/Pictures
+termfiles pick --directory             # a folder
+termfiles pick --save ~/notes/new.md   # a place to save, new.md offered
+```
+
+- **A file**: Enter or a double click on one chooses it; with `--multiple`
+  (`-m`), the selection's files with it (Ctrl+A, Space with vim's keys).
+  Ctrl+Enter, or Choose, chooses what the pane has. An archive is chosen as
+  a file, not gone into (Open as Folder still goes in).
+- **A folder** (`--directory`, `-d`): go into it, and Choose (Ctrl+Enter)
+  takes the folder the pane is in; with `--multiple`, the folders selected,
+  if any are.
+- **From more than one folder**, with `--multiple`: Add (Shift+Enter) keeps
+  what the pane has, files or folders, and choosing goes on elsewhere. The
+  bar shows what was added (Clear takes it back), and what is chosen at the
+  end comes with it.
+- **A place to save** (`--save`, `-s`): type the name in the bar (Enter on
+  a file puts its name there), and Save (or Enter in the name) takes it in
+  the folder the pane is in. A name taken says so, and Save again replaces
+  it.
+
+The path given is where to start: a folder, or a file to start in its
+folder (for a save, the name offered). The window is one file pane, under
+the app id `termfiles-picker`, for a compositor rule to float it by;
+`--layout` opens a layout instead, choosing from the file pane used last.
+Choose, Cancel, Add and Clear are `picker::Choose`, `picker::Cancel`,
+`picker::Add` and `picker::ClearAdded`, bound in the
+`Picking` context, which the window has only while choosing.
+
+### As the desktop's file chooser
+
+An app asking for a file through the desktop portal (a browser's Open or
+Save dialog, say) can get termfiles through
+[xdg-desktop-portal-termfilechooser](https://github.com/boydaihungst/xdg-desktop-portal-termfilechooser),
+which runs a wrapper script. termfiles has one,
+`shell/termfilechooser-wrapper.sh`, installed by the flake as
+`share/termfiles/termfilechooser-wrapper.sh` (running that termfiles). In
+`~/.config/xdg-desktop-portal-termfilechooser/config`:
+
+```ini
+[filechooser]
+cmd=/path/to/termfilechooser-wrapper.sh
+default_dir=$HOME
+```
+
+and the portal chosen for file choosing, in
+`~/.config/xdg-desktop-portal/portals.conf` (or your desktop's
+`<desktop>-portals.conf`):
+
+```ini
+[preferred]
+org.freedesktop.impl.portal.FileChooser=termfilechooser
+```
+
 ## Known limitations
 
 ### Configuration
@@ -1251,6 +1314,17 @@ message is one line of JSON, a list of strings (`["action",
 - **Attach To… tells panes apart only by kind, title and directory**, so
   two terminals with the same title in the same directory look alike there.
 
+### Choosing files (`termfiles pick`)
+
+- **Nothing inside an archive can be chosen**: the archive's mount goes
+  when termfiles closes, and the path with it.
+- **An app's filters are not offered.** The portal's wrapper is given
+  neither the file types an app asks for nor its choices (the
+  termfilechooser interface has only `multiple`, `directory`, `save`, a path
+  and where to write), so every file shows.
+- **A save asks again only over a name taken**; what to do with the file
+  is the app's.
+
 ### Messages (`termfiles msg`)
 
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
@@ -1288,6 +1362,11 @@ output is parsed; where there is one, it is named.
   one): a setuid program gains nothing there. archivemount can say it
   mounted all the same, so what is mounted is checked, and the failure says
   why.
+- **xdg-desktop-portal-termfilechooser**, optional, runs termfiles as the
+  desktop's file chooser through `shell/termfilechooser-wrapper.sh` (see
+  [As the desktop's file chooser](#as-the-desktops-file-chooser)). A portal
+  of termfiles' own, on D-Bus with the `zbus` crate, would take it and its
+  wrapper away, and could pass an app's filters on.
 - **xdg-mime** tells a file's type and its default application
   (`crates/termfiles/src/apps.rs`), and **xdg-open** opens it
   (`crates/termfiles/src/opener.rs`). The `xdg-mime` crate reads the

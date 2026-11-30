@@ -206,6 +206,27 @@ pub mod workspace {
     }
 }
 
+/// Actions of the window as a file chooser (`termfiles pick`), bound in the
+/// `Picking` context, which it has only then.
+pub mod picker {
+    use gpui::actions;
+
+    actions!(
+        picker,
+        [
+            /// Choose what the file pane has, as `pick` asks (`panels::picker`).
+            Choose,
+            /// Close, choosing nothing.
+            Cancel,
+            /// With `--multiple`, add what the file pane has to what is
+            /// chosen, to go on choosing in another folder.
+            Add,
+            /// With `--multiple`, take back everything added.
+            ClearAdded,
+        ]
+    );
+}
+
 /// Actions on the focused terminal, bound in the `Terminal` context.
 pub mod terminal {
     use gpui::actions;
@@ -314,6 +335,9 @@ pub mod context {
     pub const WORKSPACE: &str = "Workspace";
     pub const TERMINAL: &str = "Terminal";
     pub const FILES: &str = "Files";
+    /// The window while it is a file chooser (`termfiles pick`), inside
+    /// `Workspace`.
+    pub const PICKING: &str = "Picking";
     /// A file pane's search bar, inside `Files`.
     pub const FILES_SEARCH: &str = "FilesSearch";
     /// While vim's keys move about a file pane (`[files] vim-keys`): on its
@@ -380,6 +404,10 @@ pub const COMMANDS: &[Command] = &[
         "workspace::RemoveFromBar",
         "Workspace: Remove Group from Bar",
     ),
+    command("picker::Choose", "Picker: Choose"),
+    command("picker::Cancel", "Picker: Cancel"),
+    command("picker::Add", "Picker: Add to Chosen"),
+    command("picker::ClearAdded", "Picker: Clear Added"),
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),

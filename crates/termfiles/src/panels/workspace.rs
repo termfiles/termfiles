@@ -23,6 +23,10 @@ use gpui_kit::component::dock::{
 use termfiles_files::home_dir;
 
 use crate::actions::context;
+use crate::actions::picker::{
+    Add as PickerAdd, Cancel as PickerCancel, Choose as PickerChoose,
+    ClearAdded as PickerClearAdded,
+};
 use crate::actions::workspace::{PaneTarget, Step};
 use crate::layout;
 use crate::palette::Palette;
@@ -44,6 +48,7 @@ use super::link::join;
 use super::name_taken::Settling;
 use super::notice::Notice;
 use super::panel::{Panel, PanelKind};
+use super::picker::Picker;
 use super::prompts::Pick;
 use super::saving::Saving;
 use super::sends::Sends;
@@ -111,6 +116,9 @@ pub struct Workspace {
     /// still in its old group while the dock moves it, which must not count
     /// as that group having a tab. See [`Self::tidy_kept`].
     pub(super) leaving: Option<PanelId>,
+    /// What is being chosen, when termfiles runs as a file chooser
+    /// (`termfiles pick`). See [`super::picker`].
+    pub(super) picker: Option<Picker>,
 }
 
 impl Workspace {
@@ -173,6 +181,7 @@ impl Workspace {
             groups,
             dragging: None,
             leaving: None,
+            picker: None,
         };
         // Gaining the keyboard is noted as a pane gains it later (see
         // `Self::watch_focus`), which it is not for this first one, set
@@ -534,6 +543,8 @@ impl Render for Workspace {
         let password = self.render_password_dialog();
         let notice = self.render_notice(cx);
         let bar = self.render_bar(cx);
+        let picker = self.render_picker(cx);
+        let picking = self.picker.is_some();
         div()
             .key_context(self.key_context(cx))
             .size_full()
@@ -578,6 +589,25 @@ impl Render for Workspace {
             .relative()
             .flex()
             .flex_col()
+            // Its actions only while choosing, so the palette offers them
+            // only then.
+            .when(picking, |root| {
+                root.on_action(cx.listener(|workspace, _: &PickerChoose, window, cx| {
+                    workspace.choose(None, window, cx);
+                }))
+                .on_action(cx.listener(|workspace, _: &PickerCancel, _window, cx| {
+                    workspace.cancel_picking(cx);
+                }))
+                .on_action(cx.listener(|workspace, _: &PickerAdd, window, cx| {
+                    workspace.add_to_chosen(None, window, cx);
+                }))
+                .on_action(cx.listener(
+                    |workspace, _: &PickerClearAdded, _window, cx| {
+                        workspace.clear_added(cx);
+                    },
+                ))
+            })
+            .children(picker)
             .child(
                 div()
                     .relative()

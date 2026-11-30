@@ -20,6 +20,7 @@ mod new_names;
 mod opener;
 mod palette;
 mod panels;
+mod picking;
 #[cfg(test)]
 mod scratch;
 mod settings;
@@ -33,6 +34,8 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
        termfiles layout list
        termfiles msg [--to <layout>|<pid>] <message>...
        termfiles msg list
+       termfiles pick [--multiple] [--directory] [--save] [--output <file>]
+                      [--layout <name>|<path>] [--config <path>] [<path>]
 
   -l, --layout <name>  start with <config>/termfiles/layouts/<name>.toml
   -l, --layout <path>  start with the layout file at <path> (anything with a /)
@@ -51,6 +54,14 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
                          close               close the window
                          info                its pid, layout and app id
   msg list             print the termfiles running: pid, layout, app id
+  pick [<path>]        choose files in a window, and print their paths, a
+                       line each, or write them to --output; exit 1 with
+                       none chosen. <path> is where to start (or to save,
+                       the name offered):
+                         -m, --multiple   more than one
+                         -d, --directory  folders, not files
+                         -s, --save       a place to save to
+                         -o, --output     the file to write the paths to
 
 With no --layout, default.toml is used if there is one, and a file pane
 beside a terminal otherwise.";
@@ -75,6 +86,14 @@ enum Invocation {
     },
     /// `msg list`
     ListInstances,
+    /// `pick [options] [<path>]`
+    Pick {
+        request: picking::PickRequest,
+        /// A layout's name, or a path to a layout file, in place of a file
+        /// pane of its own.
+        layout: Option<String>,
+        config: Option<PathBuf>,
+    },
     Help,
 }
 
@@ -104,6 +123,49 @@ fn parse_msg(mut args: impl Iterator<Item = String>) -> Result<Invocation, Strin
     }
 }
 
+/// `termfiles pick`'s options and the path to start at.
+fn parse_pick(mut args: impl Iterator<Item = String>) -> Result<Invocation, String> {
+    let mut request = picking::PickRequest::default();
+    let mut layout = None;
+    let mut config = None;
+    while let Some(arg) = args.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if flag.starts_with("--") => (flag, Some(value.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let mut value = |what: &str| {
+            inline
+                .clone()
+                .or_else(|| args.next())
+                .ok_or_else(|| format!("{flag} needs {what}"))
+        };
+        match flag {
+            "-h" | "--help" => return Ok(Invocation::Help),
+            "-m" | "--multiple" => request.multiple = true,
+            "-d" | "--directory" => request.directory = true,
+            "-s" | "--save" => request.save = true,
+            "-o" | "--output" => request.output = Some(PathBuf::from(value("a file")?)),
+            "-l" | "--layout" => layout = Some(value("a layout name or path")?),
+            "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
+            _ if !arg.starts_with('-') || arg == "-" => {
+                if request.path.is_some() {
+                    return Err("`pick` takes one path to start at".into());
+                }
+                request.path = Some(PathBuf::from(arg));
+            }
+            _ => return Err(format!("unknown argument {arg:?}")),
+        }
+    }
+    if request.save && request.directory {
+        return Err("`pick` saves a file: --save and --directory do not go together".into());
+    }
+    Ok(Invocation::Pick {
+        request,
+        layout,
+        config,
+    })
+}
+
 /// `termfiles msg`: send, print the reply, and exit 0 for a message that
 /// worked and 1 for one that did not.
 fn send_message(to: Option<&str>, message: &[String]) {
@@ -131,6 +193,10 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, String> 
     if args.peek().is_some_and(|first| first == "msg") {
         args.next();
         return parse_msg(args);
+    }
+    if args.peek().is_some_and(|first| first == "pick") {
+        args.next();
+        return parse_pick(args);
     }
     if args.peek().is_some_and(|first| !first.starts_with('-')) {
         let noun = args.next().unwrap_or_default();
@@ -210,18 +276,33 @@ fn main() {
             }
             return;
         }
-        Ok(Invocation::Run { layout, config }) => (layout, config),
+        Ok(Invocation::Run { layout, config }) => (layout, config, None),
+        Ok(Invocation::Pick {
+            request,
+            layout,
+            config,
+        }) => (layout, config, Some(request)),
         Err(err) => {
             eprintln!("termfiles: {err}\n\n{USAGE}");
             std::process::exit(2);
         }
     };
-    let (layout, config) = layout;
+    let (layout, config, picking) = layout;
     // Decided before the window opens: a layout or a config file that was
     // asked for and cannot be used ends the run, rather than starting with
     // something else.
-    let (layout, source) = layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
-        .unwrap_or_else(|err| fail(&err));
+    // `pick` opens on a file pane of its own, unless a layout is named.
+    let (layout, source) = match (&picking, &layout) {
+        (Some(request), None) => (
+            layout::Layout::parse(&request.layout_text()).unwrap_or_else(|err| fail(&err)),
+            layout::Source {
+                path: None,
+                text: request.layout_text(),
+            },
+        ),
+        _ => layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
+            .unwrap_or_else(|err| fail(&err)),
+    };
     // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
     // display, and its X11 backend opens an ordinary window for a layer
     // surface instead of refusing, so the check is made here.
@@ -264,8 +345,26 @@ fn main() {
     // (`panels::bar`).
     gpui_platform::application()
         .with_assets(gpui_kit::assets::AllAssets::new(""))
-        .run(move |cx| app::open(layout, source, settings, cx));
+        .run(move |cx| app::open(layout, source, settings, picking_run(picking), cx));
+    // The window has gone. `pick` says by its status whether it chose.
+    if picked_nothing() {
+        std::process::exit(1);
+    }
 }
+
+/// The request `pick` runs with, noted for [`picked_nothing`].
+fn picking_run(picking: Option<picking::PickRequest>) -> Option<picking::PickRequest> {
+    PICKING.store(picking.is_some(), std::sync::atomic::Ordering::SeqCst);
+    picking
+}
+
+/// Whether this was `pick`, and nothing was chosen.
+fn picked_nothing() -> bool {
+    PICKING.load(std::sync::atomic::Ordering::SeqCst) && !picking::chosen()
+}
+
+/// Whether this run is `pick`.
+static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn fail(err: &str) -> ! {
     eprintln!("termfiles: {err}");
@@ -381,5 +480,49 @@ mod tests {
             error(&["-l", "x", "layout", "list"]).contains("subcommand comes first"),
             "a subcommand after an option"
         );
+    }
+}
+
+#[cfg(test)]
+mod pick_tests {
+    use super::{Invocation, parse_args};
+    use crate::picking::PickRequest;
+    use std::path::PathBuf;
+
+    fn parse(args: &[&str]) -> Result<Invocation, String> {
+        parse_args(args.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn pick_takes_what_to_choose_and_where_to_start() {
+        assert_eq!(
+            parse(&["pick", "-m", "--output", "/tmp/out", "~/docs"]),
+            Ok(Invocation::Pick {
+                request: PickRequest {
+                    multiple: true,
+                    output: Some(PathBuf::from("/tmp/out")),
+                    path: Some(PathBuf::from("~/docs")),
+                    ..PickRequest::default()
+                },
+                layout: None,
+                config: None,
+            })
+        );
+        assert_eq!(
+            parse(&["pick", "--save", "--output=/tmp/out", "-l", "side"]),
+            Ok(Invocation::Pick {
+                request: PickRequest {
+                    save: true,
+                    output: Some(PathBuf::from("/tmp/out")),
+                    ..PickRequest::default()
+                },
+                layout: Some("side".into()),
+                config: None,
+            })
+        );
+        assert!(parse(&["pick", "a", "b"]).is_err(), "one path");
+        assert!(parse(&["pick", "--save", "--directory"]).is_err());
+        assert!(parse(&["pick", "--nope"]).is_err());
+        assert_eq!(parse(&["pick", "--help"]), Ok(Invocation::Help));
     }
 }
