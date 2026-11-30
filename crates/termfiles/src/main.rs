@@ -10,6 +10,7 @@ use settings::Settings;
 
 mod actions;
 mod app;
+mod app_icon;
 mod apps;
 mod archives;
 mod icons;

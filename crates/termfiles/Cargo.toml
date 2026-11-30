@@ -29,6 +29,11 @@ flume = "0.11"
 portable-pty = "0.9"
 # One archive mount waited on by every pane going into it.
 futures = "0.3"
+# The window's icon on X11 (`app_icon`): gpui takes an `image::RgbaImage`,
+# drawn from the SVG by resvg. Both are the versions gpui itself uses, so
+# they add nothing to the build; resvg without its text and font features.
+image = { version = "0.25", default-features = false }
+resvg = { version = "0.46", default-features = false }
 
 [dev-dependencies]
 # The resize tests drive the real view through a real window (a mouse-down on

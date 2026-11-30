@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="front" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#454953"/><stop offset="1" stop-color="#30333b"/></linearGradient>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feGaussianBlur in="SourceAlpha" stdDeviation="7"/><feOffset dy="8"/><feComponentTransfer><feFuncA type="linear" slope="0.35"/></feComponentTransfer><feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <g transform="translate(-36.6,-37) scale(1.2857)"><g filter="url(#sh)">
+    <path d="M44 84 v-16 a12 12 0 0 1 12 -12 h40 a12 12 0 0 1 9 4 l12 14 h83 a12 12 0 0 1 12 12 v100 a12 12 0 0 1 -12 12 h-144 a12 12 0 0 1 -12 -12 z" fill="#2a2c33"/>
+    <rect x="62" y="70" width="132" height="70" rx="6" fill="#7c818f"/><rect x="70" y="62" width="30" height="14" rx="4" fill="#7c818f"/>
+    <rect x="62" y="78" width="132" height="62" rx="6" fill="#b3b8c4"/><rect x="112" y="70" width="30" height="14" rx="4" fill="#b3b8c4"/>
+    <rect x="62" y="86" width="132" height="54" rx="6" fill="#eef0f4"/><rect x="154" y="78" width="30" height="14" rx="4" fill="#eef0f4"/>
+    <path d="M44 108 a12 12 0 0 1 12 -12 h52 c18 0 20 -16 38 -16 h54 a12 12 0 0 1 12 12 v94 a12 12 0 0 1 -12 12 h-144 a12 12 0 0 1 -12 -12 z" fill="url(#front)"/>
+  </g>
+  <defs>
+    <linearGradient id="cw" gradientUnits="userSpaceOnUse" x1="0" y1="118" x2="0" y2="174"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#b9bec9"/></linearGradient>
+    <linearGradient id="co" gradientUnits="userSpaceOnUse" x1="116" y1="0" x2="168" y2="0"><stop offset="0" stop-color="#ffd166"/><stop offset="1" stop-color="#ff8f1f"/></linearGradient>
+  </defs>
+  <path d="M76 124 l26 22 l-26 22" fill="none" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" stroke="url(#cw)"/>
+  <rect x="116" y="160" width="52" height="12" rx="6" fill="url(#co)"/>
+</g></svg>

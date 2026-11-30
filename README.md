@@ -26,6 +26,12 @@ the flake's `ghostty` input (the commit its build script pins), with their
 Zig packages fetched ahead (Ghostty's `build.zig.zon.nix`), as a Nix build
 has no network. The tests are not run in it; run them in the dev shell.
 
+The package also installs `assets/termfiles.desktop` and the icon,
+`assets/termfiles.svg`, into `share/applications` and
+`share/icons/hicolor/scalable/apps`, by which a desktop lists termfiles
+and finds the icon of its windows. Built without the flake, copy the two
+there yourself (under `~/.local/share`, say).
+
 Going into archives (see [Archives](#archives)) uses archivemount, whose
 path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
 `fusermount3`, which has to be setuid; NixOS's is
@@ -1258,6 +1264,12 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   windows, not layer-shell surfaces. Until it does, a compositor key can
   start the layout and `termfiles msg --to <layout> close` can close it,
   shells and all.
+- **A layout with an `app-id` of its own has no icon on Wayland.** A
+  Wayland desktop finds a window's icon through the `.desktop` file named
+  after its app id, and only `termfiles.desktop` is installed. A
+  `<app-id>.desktop` beside it, with `Icon=termfiles` and `NoDisplay=true`,
+  gives the layout's windows the icon. On X11 the icon is on the window
+  itself, so every layout has it.
 
 ### Kept and hidden groups
 
@@ -1507,6 +1519,11 @@ the limit may be gone, and the workaround with it.
   (`flake.nix`); a system whose driver does not suit them is where it
   fails. None is termfiles' own to replace.
 - **A window cannot be hidden and shown again** (see Layouts above).
+- **A window's own icon is set only on X11** (`WindowOptions::icon`, an
+  `image::RgbaImage`); there termfiles draws `assets/termfiles.svg` with
+  resvg 0.46 at start (`crates/termfiles/src/app_icon.rs`). Wayland has no
+  such property: the desktop takes the icon from the app id's `.desktop`
+  file (see Layouts above).
 - **A drag leaves the window only on Wayland.** gpui hands a drag that
   leaves the window to the platform (`external_drag_payload`), and only its
   Wayland backend can take one; on X11 a file dragged out of the window

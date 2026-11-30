@@ -66,6 +66,9 @@
             (craneLib.fileset.commonCargoSources root)
             # The shell integration, built in (`crates/termfiles/src/shells.rs`).
             ./shell
+            # The icon, built in for X11 (`crates/termfiles/src/app_icon.rs`),
+            # and with the .desktop file installed below.
+            ./assets
           ];
         };
 
@@ -141,7 +144,11 @@
               # as the dev shell does.
               # The wrapper that makes termfiles the file chooser of
               # xdg-desktop-portal-termfilechooser, running this termfiles.
+              # The .desktop file and its icon, by which a desktop lists
+              # termfiles and finds the icon of its windows (by app id).
               postInstall = ''
+                install -Dm644 assets/termfiles.desktop $out/share/applications/termfiles.desktop
+                install -Dm644 assets/termfiles.svg $out/share/icons/hicolor/scalable/apps/termfiles.svg
                 install -Dm755 shell/termfilechooser-wrapper.sh $out/share/termfiles/termfilechooser-wrapper.sh
                 substituteInPlace $out/share/termfiles/termfilechooser-wrapper.sh \
                   --replace-fail '"''${TERMFILES:-termfiles}"' "\"\''${TERMFILES:-$out/bin/termfiles}\""

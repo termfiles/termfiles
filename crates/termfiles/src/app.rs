@@ -157,6 +157,9 @@ pub fn open(
         // What desktops group windows and pick icons by: a layout can name
         // its own, to stand as an app of its own.
         app_id: Some(layout.app_id.clone()),
+        // Wayland takes the icon from the app id's `.desktop` file; X11's
+        // window managers read it off the window.
+        icon: crate::app_icon::window_icon(),
         ..Default::default()
     };
     if let Some(shell) = &layout.layer_shell {

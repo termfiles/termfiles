@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=termfiles
+GenericName=File Manager
+Comment=A file manager with a terminal built into it
+Exec=termfiles
+Icon=termfiles
+Terminal=false
+Categories=System;FileTools;FileManager;
+Keywords=files;folder;terminal;shell;
+StartupWMClass=termfiles
