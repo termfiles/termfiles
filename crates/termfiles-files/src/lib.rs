@@ -23,7 +23,7 @@ pub use fs::{
     Entry, Kind, expand_user_path, format_size, format_time, format_time_of_day, home_dir,
 };
 pub use fuzzy::{Match, fuzzy_match};
-pub use icon::icon_path;
+pub use icon::{FILES_ICON, icon_path};
 pub use listing::{FilesPane, Listing, Row, read_listing};
 pub use ops::{
     Trashed, create, delete_for_good, is_makeable, is_name, rename, restore, trash,

@@ -5,6 +5,8 @@
 //! look, for an application that has none. Colors are `0xRRGGBB`, drawn with
 //! gpui's `rgb()`.
 
+use crate::fs::Kind;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FilesStyle {
     /// Directories in the file list.
@@ -21,6 +23,17 @@ pub struct FilesStyle {
     pub text_muted: u32,
     /// The error shown in place of the list.
     pub error: u32,
+}
+
+impl FilesStyle {
+    /// The color a name of `kind` is drawn in, and its icon.
+    pub fn name_color(&self, kind: Kind) -> u32 {
+        match kind {
+            Kind::Directory => self.directory,
+            Kind::Executable => self.executable,
+            _ => self.text,
+        }
+    }
 }
 
 impl Default for FilesStyle {

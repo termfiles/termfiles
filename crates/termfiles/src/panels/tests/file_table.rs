@@ -325,4 +325,12 @@ fn every_file_icon_is_among_the_assets() {
             "{path} is missing"
         );
     }
+    // A drag of more files than one shows this one on its card.
+    let path = termfiles_files::FILES_ICON;
+    assert!(
+        gpui_kit::assets::AllAssets
+            .load(path)
+            .is_ok_and(|found| found.is_some()),
+        "{path} is missing"
+    );
 }

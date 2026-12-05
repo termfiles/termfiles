@@ -14,11 +14,13 @@ use std::rc::Rc;
 
 use gpui::{
     App, Context, ExternalDragPayload, ExternalPaths, FileDragPaths, IntoElement, Pixels, Point,
-    Render, SharedString, Window, div, prelude::*, px, rgb,
+    Render, SharedString, Window, div, prelude::*, px, rgb, svg,
 };
 
 use crate::fs::Entry;
+use crate::icon::{FILES_ICON, icon_path};
 use crate::style::FilesStyle;
+use crate::view::{ICON_GAP, ICON_SIZE};
 
 /// Files dragged from a file pane.
 #[derive(Clone, Debug)]
@@ -79,7 +81,8 @@ pub(crate) fn take_drops<E: InteractiveElement>(
 /// The room around the preview's label, which the pointer holds it by.
 const PADDING: Pixels = px(10.0);
 
-/// What follows the pointer while files are dragged: their names, up and
+/// What follows the pointer while files are dragged: their names (one
+/// file's with its icon, as its row has it; more with a stack of files), up and
 /// left of the pointer, wherever in the row it was picked up, the pointer
 /// holding the card at its label's bottom right corner.
 ///
@@ -98,6 +101,9 @@ const PADDING: Pixels = px(10.0);
 /// begins the drag there and then.
 pub(crate) struct DragPreview {
     label: SharedString,
+    /// The icon before the label, and its color.
+    icon: &'static str,
+    icon_color: u32,
     style: FilesStyle,
     /// Where the pointer is in the view: where, from the row's origin, the
     /// drag began.
@@ -107,12 +113,14 @@ pub(crate) struct DragPreview {
 impl DragPreview {
     /// The preview of `files`, the drag begun `begun` into their row.
     pub(crate) fn new(files: &DraggedFiles, begun: Point<Pixels>, style: FilesStyle) -> Self {
-        let label = match files.0.as_slice() {
-            [one] => one.name.clone(),
-            many => format!("{} files", many.len()),
+        let (label, icon, icon_color) = match files.0.as_slice() {
+            [one] => (one.name.clone(), icon_path(one), style.name_color(one.kind)),
+            many => (format!("{} files", many.len()), FILES_ICON, style.text),
         };
         Self {
             label: label.into(),
+            icon,
+            icon_color,
             style,
             pointer: begun,
         }
@@ -131,6 +139,17 @@ impl Render for DragPreview {
             .bg(rgb(self.style.selection))
             .text_color(rgb(self.style.text))
             .debug_selector(|| "drag-preview".to_string())
+            .flex()
+            .items_center()
+            .gap(px(ICON_GAP))
+            .child(
+                svg()
+                    .debug_selector(|| "drag-preview-icon".to_string())
+                    .path(self.icon)
+                    .flex_none()
+                    .size(px(ICON_SIZE))
+                    .text_color(rgb(self.icon_color)),
+            )
             .child(self.label.clone());
         // An empty box at the card's corner, a padding past the pointer, with
         // the card against it, spilling up and left. Moved there within a box

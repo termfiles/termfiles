@@ -11,6 +11,9 @@
 
 use crate::fs::{Entry, Kind};
 
+/// The asset path of the icon for more files than one, together.
+pub const FILES_ICON: &str = "icons/files.svg";
+
 /// The asset path of the icon for `entry`.
 pub fn icon_path(entry: &Entry) -> &'static str {
     match entry.kind {

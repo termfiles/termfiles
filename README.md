@@ -404,7 +404,9 @@ it is left. One left unchanged goes without asking.
 ### Dragging files
 
 A file pane's row can be dragged, and with it every other selected row
-(a row outside the selection goes alone):
+(a row outside the selection goes alone). A card follows the pointer: the
+file's icon and name, or for more files than one a stack of files and how
+many. It goes:
 
 - **Onto a file pane**, it is moved into the directory row under the
   pointer, or else into the directory the pane lists (its header lights up).

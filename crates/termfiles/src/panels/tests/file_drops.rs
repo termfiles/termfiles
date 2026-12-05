@@ -135,8 +135,6 @@ fn every_selected_row_goes_with_the_one_dragged(cx: &mut TestAppContext) {
     );
 }
 
-/// Press and release the left button twice on what `selector` draws, as
-/// a double click.
 #[gpui::test]
 fn a_dragged_row_is_held_by_its_previews_bottom_right_corner(cx: &mut TestAppContext) {
     let dir = Scratch::new("preview");
@@ -173,11 +171,22 @@ fn a_dragged_row_is_held_by_its_previews_bottom_right_corner(cx: &mut TestAppCon
                 && (in_from_bottom - px(10.0)).abs() < px(1.0),
             "held {in_from_right:?} in from its right, {in_from_bottom:?} from its bottom: {preview:?}, pointer {to:?}"
         );
+        // The file's icon, at the card's left inside its padding.
+        let icon = cx
+            .debug_bounds("drag-preview-icon")
+            .expect("the preview's icon");
+        assert!(
+            preview.contains(&icon.origin)
+                && (icon.left() - preview.left() - px(10.0)).abs() < px(2.0),
+            "{icon:?} in {preview:?}"
+        );
         cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
         cx.run_until_parked();
     }
 }
 
+/// Press and release the left button twice on what `selector` draws, as
+/// a double click.
 fn double_click(selector: String, cx: &mut VisualTestContext) {
     let at = cx.debug_bounds(selector.leak()).expect("the row").center();
     for click_count in [1, 2] {

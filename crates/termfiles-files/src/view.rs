@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
-use crate::fs::{self, Entry, Kind};
+use crate::fs::{self, Entry};
 use crate::icon::icon_path;
 use crate::listing::{FilesPane, Listing, Row};
 use crate::style::FilesStyle;
@@ -30,10 +30,10 @@ const ROW_INSET: f32 = 6.0;
 const ROW_RADIUS: f32 = 6.0;
 
 /// The side of the icon before each name ([`icon_path`]).
-const ICON_SIZE: f32 = 14.0;
+pub(crate) const ICON_SIZE: f32 = 14.0;
 
 /// The room between a name's icon and the name.
-const ICON_GAP: f32 = 6.0;
+pub(crate) const ICON_GAP: f32 = 6.0;
 
 /// The file pane, ready to place in an element tree.
 ///
@@ -325,11 +325,7 @@ impl Rows {
         // show it: with more than its own row selected, or its own row not.
         let outline_cursor = picked.selected_entries().len() > 1
             || picked.cursor.is_some_and(|ix| !picked.is_selected(ix));
-        let color = match entry.kind {
-            Kind::Directory => style.directory,
-            Kind::Executable => style.executable,
-            _ => style.text,
-        };
+        let color = style.name_color(entry.kind);
         let size = if entry.kind.is_dir() {
             String::from("—")
         } else {
