@@ -273,3 +273,56 @@ fn a_listing_narrower_than_its_longest_name_scrolls_sideways(cx: &mut TestAppCon
         "the column's name went with it"
     );
 }
+
+/// Every row has its icon before its name, a directory's as a file's, at
+/// the same x in each row.
+#[gpui::test]
+fn each_row_has_an_icon_before_its_name(cx: &mut TestAppContext) {
+    let (_panel, dir, cx) = files_in(cx, "icons", &["notes.md", "sub/"]);
+    let bounds = |kind: &str, name: &str, cx: &mut VisualTestContext| {
+        let selector: &'static str = format!("{kind} {}", dir.join(name).display()).leak();
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("no {kind} for {name}"))
+    };
+    let (file, sub) = (
+        bounds("file-icon", "notes.md", cx),
+        bounds("file-icon", "sub", cx),
+    );
+    assert_eq!(file.origin.x, sub.origin.x, "the icons start at one x");
+    assert_eq!(f32::from(file.size.width), 14.0);
+    let row = bounds("file-row", "notes.md", cx);
+    assert!(file.origin.x > row.origin.x, "{file:?} in {row:?}");
+}
+
+/// The icon chosen for any kind of file is one the app's assets have, so
+/// none is drawn blank.
+#[test]
+fn every_file_icon_is_among_the_assets() {
+    use gpui::AssetSource as _;
+    use termfiles_files::{Entry, Kind};
+    let names = [
+        "x", ".hidden", "x.png", "x.mp4", "x.mp3", "x.zip", "x.rs", "x.json", "x.csv", "x.md",
+    ];
+    let entries = names.iter().map(|name| (*name, Kind::File)).chain([
+        ("d", Kind::Directory),
+        ("e", Kind::Executable),
+        ("l", Kind::Symlink),
+    ]);
+    for (name, kind) in entries {
+        let entry = Entry {
+            path: name.into(),
+            name: name.into(),
+            kind,
+            len: 0,
+            ok: true,
+            modified: None,
+        };
+        let path = termfiles_files::icon_path(&entry);
+        assert!(
+            gpui_kit::assets::AllAssets
+                .load(path)
+                .is_ok_and(|found| found.is_some()),
+            "{path} is missing"
+        );
+    }
+}

@@ -9,11 +9,12 @@
 use gpui::{
     AnyElement, App, AppContext, Entity, ExternalPaths, FontWeight, HighlightStyle, IntoElement,
     ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString,
-    StyledText, Window, div, prelude::*, px, rgb, uniform_list,
+    StyledText, Window, div, prelude::*, px, rgb, svg, uniform_list,
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
 use crate::fs::{self, Entry, Kind};
+use crate::icon::icon_path;
 use crate::listing::{FilesPane, Listing, Row};
 use crate::style::FilesStyle;
 use crate::view_options::{Columns, SortKey};
@@ -27,6 +28,12 @@ const ROW_INSET: f32 = 6.0;
 
 /// The corners of a row's selection.
 const ROW_RADIUS: f32 = 6.0;
+
+/// The side of the icon before each name ([`icon_path`]).
+const ICON_SIZE: f32 = 14.0;
+
+/// The room between a name's icon and the name.
+const ICON_GAP: f32 = 6.0;
 
 /// The file pane, ready to place in an element tree.
 ///
@@ -237,7 +244,9 @@ impl ColumnWidths {
             .filter_map(|(place, row)| Some((place, entries.get(row.entry)?.name.as_str())))
             .max_by_key(|(_, name)| name.chars().count());
         let widths = Self {
-            name: longest.map_or(px(0.0), |(_, name)| text_width(window, name)),
+            // The icon before every name, and the gap after it, are the name's.
+            name: longest.map_or(px(0.0), |(_, name)| text_width(window, name))
+                + px(ICON_SIZE + ICON_GAP),
             size: text_width(window, "000.0 M"),
             time: text_width(window, "0000-00-00 00:00"),
             rem: window.rem_size(),
@@ -417,16 +426,36 @@ impl Rows {
                 }
             })
             // The name takes what the columns leave, and gives way to them: a
-            // long one is cut in the middle, keeping its extension.
+            // long one is cut in the middle, keeping its extension. Its icon
+            // comes first, in the name's color.
             .child(
                 div()
                     .flex_1()
                     .min_w(self.widths.name)
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
+                    .flex()
+                    .items_center()
+                    .gap(px(ICON_GAP))
                     .text_color(rgb(color))
-                    .child(marked_name(&entry.name, marks)),
+                    .child(
+                        svg()
+                            .debug_selector({
+                                let path = entry.path.clone();
+                                move || format!("file-icon {}", path.display())
+                            })
+                            .path(icon_path(entry))
+                            .flex_none()
+                            .size(px(ICON_SIZE))
+                            .text_color(rgb(color)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis_middle()
+                            .child(marked_name(&entry.name, marks)),
+                    ),
             )
             .when(columns.size, |row| {
                 row.child(

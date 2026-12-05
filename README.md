@@ -7,8 +7,13 @@ Panes can be split, stacked into tabs, popped out to float, and docked back.
 The terminal emulator is Ghostty's VT engine ([libghostty-vt]); termfiles
 supplies the process, the layout and the drawing, through [gpui].
 
+A listing shows an icon before each name: a folder for a directory, and
+for a file one by what it holds (code, an image, an archive and so on),
+drawn in the name's color. The icons are [Lucide]'s, as gpui-kit ships them.
+
 [libghostty-vt]: https://crates.io/crates/libghostty-vt
 [gpui]: https://crates.io/crates/gpui-pre
+[Lucide]: https://lucide.dev
 
 ## Building
 
@@ -1223,6 +1228,10 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 
 ### File pane
 
+- A file's icon goes by its extension alone (its contents are not read),
+  so a file with none, or one not known, has the plain file icon. A link
+  has the link icon, and one to a directory the folder icon, like the
+  directory itself.
 - What is changed in an archive reaches the archive file only when it is
   unmounted (once no pane is in it, or at quit), and writing it back rewrites
   the whole archive: for a large one, a while after the last pane leaves.
