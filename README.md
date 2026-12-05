@@ -1545,6 +1545,12 @@ the limit may be gone, and the workaround with it.
   Wayland backend can take one; on X11 a file dragged out of the window
   goes nowhere. Dragging files in works on both. The tests cannot leave the
   window either, so dragging out is not covered by them.
+- **What is dragged is not shown outside the window.** Inside it, gpui
+  draws the files being dragged; once the drag leaves, only the pointer
+  shows, as gpui-pre-linux 0.3.8 starts the Wayland drag with no icon
+  (`wl_data_device.start_drag` given `None`, in `start_external_drag`).
+  Showing one would mean patching that crate to draw an icon surface; a
+  gpui that took an icon for the drag would let termfiles hand it one.
 - **The test scheduler rejects wake-ups from other threads.** A real shell's
   output arrives on the pty's reader thread, so the workspace tests run a
   silent `cat` instead. Real shells are covered without gpui's scheduler:
