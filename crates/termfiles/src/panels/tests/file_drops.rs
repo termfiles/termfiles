@@ -144,14 +144,23 @@ fn a_dragged_row_is_held_by_its_previews_bottom_right_corner(cx: &mut TestAppCon
     let row: &'static str = format!("file-row {}", dir.path("a/note").display()).leak();
     let row = cx.debug_bounds(row).expect("the row");
     // Near the row's right end and above its middle; at its very left,
-    // nearer than the label is wide, and below its middle.
-    for (x, down) in [(row.right() - px(8.0), -5.0), (row.left() + px(4.0), 5.0)] {
+    // nearer than the label is wide, and below its middle; and pressed
+    // there with the window then moving under the pointer (as niri scrolls
+    // a window it focuses into view), so that the drag begins above and
+    // left of the row.
+    let cases = [
+        (row.right() - px(8.0), -5.0, (3.0, 4.0)),
+        (row.left() + px(4.0), 5.0, (3.0, 4.0)),
+        (row.left() + px(4.0), 0.0, (-6.0, -80.0)),
+    ];
+    for (x, down, (moved_x, moved_y)) in cases {
         let from = gpui::point(x, row.center().y + px(down));
         // Well inside the window, where all of the label fits up and left.
         let to = gpui::point(px(300.0), row.bottom() + px(120.0));
         cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
-        // A drag begins a few pixels from the press, as a hand makes it.
-        let begun = from + gpui::point(px(3.0), px(4.0));
+        // A drag begins a few pixels from the press, as a hand makes it, or
+        // where the pointer jumped to.
+        let begun = from + gpui::point(px(moved_x), px(moved_y));
         cx.simulate_mouse_move(begun, Some(MouseButton::Left), Modifiers::none());
         cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
         cx.run_until_parked();

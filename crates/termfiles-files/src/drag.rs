@@ -91,10 +91,16 @@ const PADDING: Pixels = px(10.0);
 /// instead, as far onto it as the pointer goes without being over the name:
 /// the label's corner, across the padding from the card's. The pointer's
 /// arrow points up and left from there, so it does not cover the name.
+///
+/// Where the drag began can be outside the row, even above or left of it:
+/// a window that moves under a still pointer (as niri scrolls one into view
+/// when a press focuses it) has the pointer jump that far within it, which
+/// begins the drag there and then.
 pub(crate) struct DragPreview {
     label: SharedString,
     style: FilesStyle,
-    /// Where the pointer is in the view: where in the row the drag began.
+    /// Where the pointer is in the view: where, from the row's origin, the
+    /// drag began.
     pointer: Point<Pixels>,
 }
 
@@ -126,16 +132,22 @@ impl Render for DragPreview {
             .text_color(rgb(self.style.text))
             .debug_selector(|| "drag-preview".to_string())
             .child(self.label.clone());
-        // A box from the view's origin to the card's corner, a padding past
-        // the pointer, with the card against its bottom right: past its top
-        // and left, when the card is the larger.
+        // An empty box at the card's corner, a padding past the pointer, with
+        // the card against it, spilling up and left. Moved there within a box
+        // of its own: the corner can be above or left of the view's origin,
+        // and gpui places the view's root element itself, applying no offset
+        // on it.
         let corner = self.pointer + Point::new(PADDING, PADDING);
-        div()
-            .flex()
-            .justify_end()
-            .items_end()
-            .w(corner.x.max(px(0.0)))
-            .h(corner.y.max(px(0.0)))
-            .child(card)
+        div().child(
+            div()
+                .relative()
+                .left(corner.x)
+                .top(corner.y)
+                .size_0()
+                .flex()
+                .justify_end()
+                .items_end()
+                .child(card),
+        )
     }
 }
