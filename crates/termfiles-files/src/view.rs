@@ -335,7 +335,7 @@ impl Rows {
             })
             .on_drag(
                 DraggedFiles(picked.dragged_from(ix)),
-                move |files, _offset, _window, cx| cx.new(|_| DragPreview::new(files, style)),
+                move |files, begun, _window, cx| cx.new(|_| DragPreview::new(files, begun, style)),
             )
             .external_drag_payload(|files: &DraggedFiles, _window, _cx| Some(files.external()));
         // A directory row takes a drop into itself.

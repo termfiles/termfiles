@@ -1480,6 +1480,16 @@ the limit may be gone, and the workaround with it.
 
 **gpui-component 0.7.2**
 
+- **A dragged tab's preview can show far left of the pointer.** gpui keeps
+  a drag's view where the dragged element was, at the same place under the
+  pointer, and the dock's tab preview (`DragPanelPreview`, 96 px wide) is
+  narrower than a wide tab: one picked up at its right end shows its title
+  well left of the pointer. The preview and the drag that makes it are the
+  dock's, with no way for termfiles to move them. A file pane's row had the
+  same trouble in termfiles' own preview, which now has the pointer hold
+  its card at its label's bottom right corner instead
+  (`crates/termfiles-files/src/drag.rs`). A preview that did the same, or
+  one the host could draw, would fix tabs.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
   a terminal tracking the mouse gets no menu at all (see Terminal above).

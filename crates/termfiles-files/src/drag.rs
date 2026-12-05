@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, ExternalDragPayload, ExternalPaths, FileDragPaths, IntoElement, Render,
-    SharedString, Window, div, prelude::*, px, rgb,
+    App, Context, ExternalDragPayload, ExternalPaths, FileDragPaths, IntoElement, Pixels, Point,
+    Render, SharedString, Window, div, prelude::*, px, rgb,
 };
 
 use crate::fs::Entry;
@@ -76,14 +76,31 @@ pub(crate) fn take_drops<E: InteractiveElement>(
         })
 }
 
-/// What follows the pointer while files are dragged: their names.
+/// The room around the preview's label, which the pointer holds it by.
+const PADDING: Pixels = px(10.0);
+
+/// What follows the pointer while files are dragged: their names, up and
+/// left of the pointer, wherever in the row it was picked up, the pointer
+/// holding the card at its label's bottom right corner.
+///
+/// gpui draws a drag's view where the dragged element was, kept at the
+/// same place under the pointer: the pointer stays where in the view the
+/// drag began. A row is the pane's width and the preview only its label's,
+/// so drawn at the view's origin the label showed far from a pointer that
+/// picked the row up at its right. The card is put against that place
+/// instead, as far onto it as the pointer goes without being over the name:
+/// the label's corner, across the padding from the card's. The pointer's
+/// arrow points up and left from there, so it does not cover the name.
 pub(crate) struct DragPreview {
     label: SharedString,
     style: FilesStyle,
+    /// Where the pointer is in the view: where in the row the drag began.
+    pointer: Point<Pixels>,
 }
 
 impl DragPreview {
-    pub(crate) fn new(files: &DraggedFiles, style: FilesStyle) -> Self {
+    /// The preview of `files`, the drag begun `begun` into their row.
+    pub(crate) fn new(files: &DraggedFiles, begun: Point<Pixels>, style: FilesStyle) -> Self {
         let label = match files.0.as_slice() {
             [one] => one.name.clone(),
             many => format!("{} files", many.len()),
@@ -91,20 +108,34 @@ impl DragPreview {
         Self {
             label: label.into(),
             style,
+            pointer: begun,
         }
     }
 }
 
 impl Render for DragPreview {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
+        let card = div()
+            .flex_none()
+            .whitespace_nowrap()
+            .p(PADDING)
             .rounded(px(4.0))
             .border_1()
             .border_color(rgb(self.style.border))
             .bg(rgb(self.style.selection))
             .text_color(rgb(self.style.text))
-            .child(self.label.clone())
+            .debug_selector(|| "drag-preview".to_string())
+            .child(self.label.clone());
+        // A box from the view's origin to the card's corner, a padding past
+        // the pointer, with the card against its bottom right: past its top
+        // and left, when the card is the larger.
+        let corner = self.pointer + Point::new(PADDING, PADDING);
+        div()
+            .flex()
+            .justify_end()
+            .items_end()
+            .w(corner.x.max(px(0.0)))
+            .h(corner.y.max(px(0.0)))
+            .child(card)
     }
 }

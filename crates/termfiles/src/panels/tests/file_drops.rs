@@ -137,6 +137,38 @@ fn every_selected_row_goes_with_the_one_dragged(cx: &mut TestAppContext) {
 
 /// Press and release the left button twice on what `selector` draws, as
 /// a double click.
+#[gpui::test]
+fn a_dragged_row_is_held_by_its_previews_bottom_right_corner(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview");
+    let (_workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let row: &'static str = format!("file-row {}", dir.path("a/note").display()).leak();
+    let row = cx.debug_bounds(row).expect("the row");
+    // Near the row's right end and above its middle; at its very left,
+    // nearer than the label is wide, and below its middle.
+    for (x, down) in [(row.right() - px(8.0), -5.0), (row.left() + px(4.0), 5.0)] {
+        let from = gpui::point(x, row.center().y + px(down));
+        // Well inside the window, where all of the label fits up and left.
+        let to = gpui::point(px(300.0), row.bottom() + px(120.0));
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        // A drag begins a few pixels from the press, as a hand makes it.
+        let begun = from + gpui::point(px(3.0), px(4.0));
+        cx.simulate_mouse_move(begun, Some(MouseButton::Left), Modifiers::none());
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+        let preview = cx.debug_bounds("drag-preview").expect("the preview drawn");
+        // At its label's bottom right corner, across the 10 px padding from
+        // the card's: never over the label.
+        let (in_from_right, in_from_bottom) = (preview.right() - to.x, preview.bottom() - to.y);
+        assert!(
+            (in_from_right - px(10.0)).abs() < px(1.0)
+                && (in_from_bottom - px(10.0)).abs() < px(1.0),
+            "held {in_from_right:?} in from its right, {in_from_bottom:?} from its bottom: {preview:?}, pointer {to:?}"
+        );
+        cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+}
+
 fn double_click(selector: String, cx: &mut VisualTestContext) {
     let at = cx.debug_bounds(selector.leak()).expect("the row").center();
     for click_count in [1, 2] {
