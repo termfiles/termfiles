@@ -77,7 +77,7 @@ fn no_icon_no_bar(cx: &mut TestAppContext) {
         tabs = [{ files = { dir = "/" } }]
     "#;
     let (workspace, _, cx) = workspace_from(cx, layout);
-    let drawn = cx.update(|_, cx| workspace.read(cx).render_bar_shown(cx));
+    let drawn = cx.update(|_, cx| workspace.read(cx).bar_shown(cx));
     assert!(!drawn);
 }
 
@@ -107,7 +107,7 @@ fn a_tab_dropped_on_the_bar_puts_its_group_in(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, TWO);
     assert!(with_icons(&workspace, cx).is_empty());
     assert!(
-        !cx.update(|_, cx| workspace.read(cx).render_bar_shown(cx)),
+        !cx.update(|_, cx| workspace.read(cx).bar_shown(cx)),
         "no bar yet"
     );
 

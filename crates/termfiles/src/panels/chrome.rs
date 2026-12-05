@@ -133,6 +133,9 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let theme = &Settings::get(cx).theme;
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
+        // Along the bottom while the bar is shown, the bar's height too,
+        // under the card (see `super::bar_room`).
+        let below = gap + self.zones.room_under(node);
         // The group is the island's margin: transparent (the dock paints
         // its own black here by default), so the window's background shows
         // all round the island. The island itself is the tab bar above and
@@ -141,6 +144,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
             .frame(group, window, cx)
             .bg(gpui::transparent_black())
             .p(gap)
+            .pb(below)
             // The island's lower corners, over what the panel painted into
             // them. Deferred, to paint after the whole group: a wrapper round
             // the panel would change how it is laid out.
@@ -151,7 +155,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
                         .top(gap)
                         .left(gap)
                         .right(gap)
-                        .bottom(gap)
+                        .bottom(below)
                         .child(corner_notches(false, true, radius, backdrop)),
                 ))
             })

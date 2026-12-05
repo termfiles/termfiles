@@ -32,6 +32,7 @@ use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGro
 use crate::palette::{Palette, RowIcon};
 use crate::settings::Settings;
 
+use super::bar_room::BAR_HEIGHT;
 use super::groups::GroupInfo;
 use super::prompts::Pick;
 use super::workspace::Workspace;
@@ -251,14 +252,14 @@ impl Workspace {
     }
 
     /// Whether the bar is drawn now.
-    #[cfg(test)]
-    pub(super) fn render_bar_shown(&self, cx: &gpui::App) -> bool {
+    pub(super) fn bar_shown(&self, cx: &gpui::App) -> bool {
         !self.bar_buttons(cx).is_empty() || self.dragging.is_some()
     }
 
     /// The bar, drawn straight on the window's background (it has none of its own):
     /// while a group has a button, or a tab is being dragged, to be
-    /// dropped on it.
+    /// dropped on it. It lies over the dock's bottom edge, in the room the
+    /// groups along the bottom leave it (see [`super::bar_room`]).
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let buttons = self.bar_buttons(cx);
         if buttons.is_empty() && self.dragging.is_none() {
@@ -285,13 +286,15 @@ impl Workspace {
         Some(
             div()
                 .id("bar")
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
                 .flex()
                 .flex_row()
-                .flex_none()
                 .items_center()
                 .justify_between()
-                .w_full()
-                .h(px(30.0))
+                .h(px(BAR_HEIGHT))
                 .px(px(6.0))
                 .drag_over::<DragPanel>(move |style, _, _, _| style.bg(rgb(over)))
                 .on_drop(cx.listener(|workspace, drag: &DragPanel, _window, cx| {

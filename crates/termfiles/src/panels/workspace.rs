@@ -537,6 +537,8 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Before the dock is drawn, which leaves room for the bar.
+        self.make_room_for_bar(self.bar_shown(cx), cx);
         // Built eagerly: the panels borrow `cx` while they are made.
         let floating: Vec<_> = self
             .floating
@@ -624,6 +626,7 @@ impl Render for Workspace {
             .children(picker)
             .child(
                 div()
+                    .debug_selector(|| "dock-area".to_string())
                     .relative()
                     .w_full()
                     .flex_1()

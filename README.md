@@ -863,7 +863,9 @@ it does there). The button is lit while its group is shown. A group in the
 window's left half has its button at the bar's left, one in its right half
 at the right; which half is read from where the group is in the layout's
 splits, so a hidden group keeps its side. The bar is there while a group
-has a button, and while a tab is being dragged.
+has a button, and while a tab is being dragged. Its height is taken from
+the groups along the window's bottom, and given back to them when it
+goes: a group above them keeps its height.
 
 Dragging a tab onto the bar (it lights up) puts the tab's group in it,
 with the icon `[bar] default-icon` names (`app-window` unless the config
@@ -1543,6 +1545,16 @@ the limit may be gone, and the workaround with it.
   release (`Workspace::measure_before_drop`), and which neighbour a new group
   was split off has to be guessed. If the dock handed a vacated slot to a
   neighbour itself, all of that could go.
+- **A split that changes size rescales every slot in proportion**
+  (`ResizableState::adjust_to_container_size`), so the dock made shorter
+  by [the bar](#the-bar) would shrink a group at the window's top as much
+  as the one beside the bar. Setting the slots right afterwards still shows
+  one frame drawn that way, as the dock scales the sizes it is given to the
+  height it had the frame before. So the dock keeps the window's height:
+  the bar is drawn over its bottom, and the groups along the bottom leave
+  room for it under their cards (`crates/termfiles/src/panels/bar_room.rs`).
+  A way to say which slot takes a change of size would let the bar sit
+  under the dock.
 - **Adding a panel always lands it in the first tab group**, and shows it
   there. `insert_panel` (`panels/docking.rs`) adds it and then moves it,
   and puts back the tab the first group was showing. An insert that takes a

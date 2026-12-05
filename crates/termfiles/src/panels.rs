@@ -34,7 +34,8 @@
 //!   the message in its corner, and [`messages`] its answers to `termfiles
 //!   msg`;
 //! - [`bar`] the bar along the window's bottom, a button for each group
-//!   with an icon; [`immutable`] groups whose tabs and button stay as they
+//!   with an icon, and [`bar_room`] the room it takes from the groups along
+//!   the bottom; [`immutable`] groups whose tabs and button stay as they
 //!   are;
 //! - [`chrome`] the dock's look and the panels' title-bar controls, [`modal`]
 //!   a dialog drawn over the window,
@@ -69,6 +70,7 @@
 
 mod attach;
 mod bar;
+mod bar_room;
 mod bsdtar;
 mod building;
 mod chosen_pane;

@@ -26,8 +26,9 @@ use gpui_kit::component::dock::{NodeId, PaneNode, PaneRef};
 /// zones keep most of their room.
 const EDGE_BAND: Pixels = px(48.0);
 
-/// What the dock's renderer and the workspace share about drops: where each
-/// node was drawn, and whether a wide drop is being shown.
+/// What the dock's renderer and the workspace share: where each node was
+/// drawn, whether a wide drop is being shown, which groups are immutable,
+/// and which leave room under them for the bar.
 ///
 /// The renderer records the bounds as it lays the dock out, since the dock
 /// keeps them to itself.
@@ -41,11 +42,17 @@ struct Zones {
     /// The immutable groups, over which no drop is shown (see
     /// [`super::immutable`]).
     locked: RefCell<Vec<NodeId>>,
+    /// The nodes along the window's bottom while the bar is shown, and
+    /// the room each leaves under it for the bar (see [`super::bar_room`]).
+    under_bar: RefCell<Vec<NodeId>>,
+    bar_room: Cell<Pixels>,
 }
 
 impl DropZones {
-    /// Note where `node` was drawn this frame.
-    pub(super) fn record(&self, node: NodeId, bounds: Bounds<Pixels>) {
+    /// Note where `node` was drawn this frame: `bounds`, short of the room
+    /// it leaves under it for the bar, where nothing of it is.
+    pub(super) fn record(&self, node: NodeId, mut bounds: Bounds<Pixels>) {
+        bounds.size.height = (bounds.size.height - self.room_under(node)).max(Pixels::ZERO);
         self.0.bounds.borrow_mut().insert(node, bounds);
     }
 
@@ -60,6 +67,22 @@ impl DropZones {
 
     pub(super) fn set_wide_shown(&self, shown: bool) {
         self.0.wide.set(shown);
+    }
+
+    /// Note which nodes leave `room` under them for the bar.
+    pub(super) fn set_under_bar(&self, under: Vec<NodeId>, room: Pixels) {
+        *self.0.under_bar.borrow_mut() = under;
+        self.0.bar_room.set(room);
+    }
+
+    /// The room `node` leaves under it for the bar: none unless it is along
+    /// the bottom while the bar is shown.
+    pub(super) fn room_under(&self, node: NodeId) -> Pixels {
+        if self.0.under_bar.borrow().contains(&node) {
+            self.0.bar_room.get()
+        } else {
+            Pixels::ZERO
+        }
     }
 
     /// Note which groups are immutable.

@@ -93,3 +93,6 @@ mod picker;
 
 /// Esc letting go of a drag: a file, a tab, a floating pane.
 mod cancelled_drags;
+
+/// The room the bar takes, from the groups along the bottom.
+mod bar_room;
