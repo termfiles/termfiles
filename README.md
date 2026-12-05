@@ -135,6 +135,7 @@ and links the files made into `~/.config/termfiles`:
 | ⇱ / × on a title bar | Float the pane / close it (the last of its group: the keyboard goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole split the group is in |
+| Esc while dragging | Let go of the drag, dropping nothing (see [Dragging files](#dragging-files)) |
 
 In a terminal:
 
@@ -424,6 +425,12 @@ many. It goes:
   paste, so nothing runs until Enter, and the terminal takes the keyboard.
 - **Out of the window**, it is handed to the other application as a file
   (on Wayland; see [Because of a library](#because-of-a-library)).
+
+Esc lets go of a drag before its drop, whether of files, of a pane's tab,
+or of a floating pane by its title bar: what was dragged stays where it was
+(a floating pane goes back where it was grabbed), and releasing the button
+then drops nothing. Out of the window, a drag is the other application's
+and the desktop's, and Esc there is theirs.
 
 Files dragged in from another application are taken the same way, onto a
 file pane or a terminal.

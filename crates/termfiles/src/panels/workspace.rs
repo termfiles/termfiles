@@ -37,7 +37,7 @@ use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
 use super::chrome::dock_area;
 use super::compress::CompressDialog;
 use super::docking::{active_panel_of, insert_panel, remove_from_dock, tab_groups};
-use super::dragging::{Dragged, wide_drop_zone};
+use super::dragging::{Dragged, cancel_drags_on_escape, wide_drop_zone};
 use super::extract::AskingPassword;
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
@@ -120,6 +120,9 @@ pub struct Workspace {
     /// What is being chosen, when termfiles runs as a file chooser
     /// (`termfiles pick`). See [`super::picker`].
     pub(super) picker: Option<Picker>,
+    /// Esc letting go of a drag, while the workspace lasts. See
+    /// [`super::dragging`].
+    pub(super) _cancel_drags: gpui::Subscription,
 }
 
 impl Workspace {
@@ -183,6 +186,7 @@ impl Workspace {
             dragging: None,
             leaving: None,
             picker: None,
+            _cancel_drags: cancel_drags_on_escape(window, cx),
         };
         // Gaining the keyboard is noted as a pane gains it later (see
         // `Self::watch_focus`), which it is not for this first one, set

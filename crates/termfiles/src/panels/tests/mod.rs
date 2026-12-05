@@ -9,6 +9,7 @@ use super::chrome::{
     floating_title_suffix,
 };
 use super::docking::{DropLanding, active_panel_of, insert_panel, tab_groups};
+use super::dragging::cancel_drags_on_escape;
 use super::files::FilesPanel;
 use super::floating::FloatingPanel;
 use super::saving::Saving;
@@ -89,3 +90,6 @@ mod log_pane;
 mod undo;
 
 mod picker;
+
+/// Esc letting go of a drag: a file, a tab, a floating pane.
+mod cancelled_drags;

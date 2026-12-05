@@ -27,10 +27,19 @@ pub(super) struct FloatingPanel {
     pub(super) handle: Arc<dyn BasePanelView>,
     /// Where the top-left corner sits, in window coordinates.
     pub(super) origin: gpui::Point<Pixels>,
-    /// How far the pointer was from that corner when the drag started; `None`
-    /// between drags. Only the panel whose title bar was grabbed has one, which
-    /// is what tells its drag moves apart from any other panel's.
-    pub(super) grab: Option<gpui::Point<Pixels>>,
+    /// Where its title bar was grabbed; `None` between drags. Only the panel
+    /// whose title bar was grabbed has one, which is what tells its drag
+    /// moves apart from any other panel's.
+    pub(super) grab: Option<Grab>,
+}
+
+/// A floating panel's title bar, held by the pointer.
+#[derive(Clone, Copy)]
+pub(super) struct Grab {
+    /// How far the pointer was from the panel's corner when it was grabbed.
+    pub(super) offset: gpui::Point<Pixels>,
+    /// Where the corner was then, for a drag let go with Esc to put it back.
+    pub(super) from: gpui::Point<Pixels>,
 }
 
 impl FloatingPanel {
@@ -181,7 +190,10 @@ pub(super) fn floating_panel(
                         // Subtracted from every move so the panel tracks the
                         // pointer instead of snapping its corner to it.
                         if let Some(floating) = workspace.floating_panel_mut(id) {
-                            floating.grab = Some(event.position - floating.origin);
+                            floating.grab = Some(Grab {
+                                offset: event.position - floating.origin,
+                                from: floating.origin,
+                            });
                         }
                     }),
                 )
@@ -198,7 +210,7 @@ pub(super) fn floating_panel(
                 if let Some(floating) = workspace.floating_panel_mut(id)
                     && let Some(grab) = floating.grab
                 {
-                    floating.origin = event.event.position - grab;
+                    floating.origin = event.event.position - grab.offset;
                     cx.notify();
                 }
             },

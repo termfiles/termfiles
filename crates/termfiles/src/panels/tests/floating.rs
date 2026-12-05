@@ -52,6 +52,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
             dragging: None,
             leaving: None,
             picker: None,
+            _cancel_drags: gpui::Subscription::new(|| {}),
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -138,6 +139,7 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
             dragging: None,
             leaving: None,
             picker: None,
+            _cancel_drags: gpui::Subscription::new(|| {}),
         })
     });
     cx.run_until_parked();
@@ -250,7 +252,9 @@ fn releasing_a_floating_drag_without_shift_leaves_it_floating(cx: &mut TestAppCo
 /// Both drop tests want the same screen — a group to aim at, and a pane
 /// that a drag can carry — so the fixture is shared and each test supplies
 /// only the gesture and its assertion.
-fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+pub(super) fn floating_over_dock(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     init_kit(cx);
 
     let (workspace, cx) = cx.add_window_view(|window, cx| {
@@ -299,6 +303,7 @@ fn floating_over_dock(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             dragging: None,
             leaving: None,
             picker: None,
+            _cancel_drags: cancel_drags_on_escape(window, cx),
         }
     });
     // The subscription is the app's, so the drag has to travel the app's
@@ -374,6 +379,7 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
             dragging: None,
             leaving: None,
             picker: None,
+            _cancel_drags: gpui::Subscription::new(|| {}),
         });
         window.refresh();
         workspace

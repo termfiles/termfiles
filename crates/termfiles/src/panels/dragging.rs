@@ -1,10 +1,11 @@
 //! The drags that move panels, as the workspace sees them: measuring the
 //! dock's slots before it acts on a drop, the wide drop beside a whole
-//! split (see [`super::wide_drop`]), a tab leaving a kept group, and a
-//! floating panel docked by a release with Shift.
+//! split (see [`super::wide_drop`]), a tab leaving a kept group, a
+//! floating panel docked by a release with Shift, and Esc letting go of
+//! any drag, a file's too ([`cancel_drags_on_escape`]).
 
 use gpui::prelude::*;
-use gpui::{App, Bounds, Context, Entity, EntityId, Pixels, Window, canvas, fill};
+use gpui::{App, Bounds, Context, Entity, EntityId, Pixels, Subscription, Window, canvas, fill};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, InsertTarget, PanelId};
 
@@ -23,7 +24,53 @@ pub(super) enum Dragged {
     Floating(EntityId),
 }
 
+/// Have Esc let go of whatever is being dragged in `window`: a file, a
+/// tab, a floating panel. Seen ahead of every pane's keys, so it reaches no
+/// pane while a drag is under way, and passes on as ever otherwise.
+///
+/// gpui's drags are the app's, not an element's: none has a key of its
+/// own, and a drag's view is drawn with no focus, so the keys go to
+/// whatever pane had them. Hence a keystroke interceptor, which comes
+/// first. A drag that has left the window is the platform's then, and Esc
+/// there is the compositor's to take.
+pub(super) fn cancel_drags_on_escape(window: &Window, cx: &mut Context<Workspace>) -> Subscription {
+    let own = window.window_handle();
+    let workspace = cx.weak_entity();
+    cx.intercept_keystrokes(move |event, window, cx| {
+        let key = &event.keystroke;
+        if key.key != "escape" || key.modifiers.modified() || window.window_handle() != own {
+            return;
+        }
+        let cancelled = workspace
+            .update(cx, |workspace, cx| workspace.cancel_drag(window, cx))
+            .unwrap_or(false);
+        if cancelled {
+            cx.stop_propagation();
+        }
+    })
+}
+
 impl Workspace {
+    /// Let go of the drag under way, as if it had never begun: a floating
+    /// panel goes back where it was grabbed, and no drop is made when the
+    /// button comes up. Whether there was one.
+    fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !cx.has_active_drag() {
+            return false;
+        }
+        for floating in &mut self.floating {
+            if let Some(grab) = floating.grab.take() {
+                floating.origin = grab.from;
+            }
+        }
+        self.dragging = None;
+        self.dragging_floating = false;
+        self.track_wide_drop(Default::default(), None, cx);
+        cx.stop_active_drag(window);
+        cx.notify();
+        true
+    }
+
     /// Measure the slots as a drag is released, before the dock acts on it.
     ///
     /// A tab dragged within the dock is moved by the dock alone, which tells
