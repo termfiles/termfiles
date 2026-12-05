@@ -46,6 +46,76 @@ run the same everywhere, not on whatever the system has in `/bin`. Built
 without the flake, each is looked for on `PATH`, and a shell script's test
 whose shell is not there is skipped.
 
+### With Nix and Home Manager
+
+The flake makes termfiles' config and layout files from Nix, each checked
+when it is built by the termfiles it is for (`termfiles config check`,
+`termfiles layout check`, keymap rows and all), so a mistake fails the
+build rather than the next start. `lib` makes the files and nothing more:
+
+```nix
+termfiles.lib.mkConfig {               # a config.toml, its sections as attributes
+  inherit pkgs;
+  settings.files.vim-keys = true;
+}
+termfiles.lib.mkLayout {               # a layout file
+  inherit pkgs;
+  layout = { version = 1; root.tabs = [ { files.dir = "~"; } ]; };
+}
+termfiles.lib.checkConfig { inherit pkgs; file = ./config.toml; }  # one by hand
+termfiles.lib.checkLayout { inherit pkgs; file = ./side.toml; }
+```
+
+Each takes `package` too, the termfiles to check with (the flake's unless
+given), and gives a file in the store, to use where you like (`--config`,
+`--layout`, or `[layouts.default]` by its path).
+
+The Home Manager module, `homeManagerModules.default`, installs termfiles
+and links the files made into `~/.config/termfiles`:
+
+```nix
+{
+  inputs.termfiles.url = "github:termfiles/termfiles";
+  # ...
+  home-manager.users.me = {
+    imports = [ termfiles.homeManagerModules.default ];
+    programs.termfiles = {
+      enable = true;
+      settings = {                     # config.toml (or configFile = ./config.toml;)
+        files.vim-keys = true;
+        layouts.default.start = "work";
+      };
+      layouts = {                      # layouts/<name>.toml
+        work = { version = 1; root.tabs = [ { files.dir = "~/src"; } ]; };
+        side = ./layouts/side.toml;    # a file: by hand, or from lib.mkLayout
+      };
+      fileChooser.enable = true;       # see below
+    };
+  };
+}
+```
+
+- Nothing is written that is not asked for: with no `settings` or
+  `configFile`, no config file; with no `layouts`, no layout.
+- A file linked so is the store's, read-only: saving a layout over it from
+  termfiles fails, and saving it under another name is what is left.
+- `fileChooser.enable` sets up the portal as
+  [As the desktop's file chooser](#as-the-desktops-file-chooser) says:
+  termfilechooser among `xdg.portal.extraPortals`, its config, running this
+  termfiles, linked as
+  `~/.config/xdg-desktop-portal-termfilechooser/config`, and termfilechooser
+  chosen for file choosing. `fileChooser.settings` adds to that config
+  (`default_dir`, `open_mode`, ...).
+- `fileChooser.desktops` names the `xdg.portal.config` entries that choose
+  it: `common` (`portals.conf`) unless set. A desktop's own
+  `<desktop>-portals.conf` is read ahead of `portals.conf`, so on such a
+  desktop name it here; the entry written then takes the place of the
+  desktop's own file, so whatever that one chose for the other portals is to
+  be set in it too, as `xdg.portal.config.gnome.default = [ "gnome" "gtk" ];`.
+- Archives need FUSE's setuid `fusermount3`, which only the system can give:
+  on NixOS, `programs.fuse.enable = true;` (on already with
+  `xdg.portal.enable`).
+
 ## Keys and mouse
 
 | Input | Does |
@@ -365,6 +435,10 @@ hide the mistake.
 way has to exist, or termfiles stops with an error. Mistakes inside it are
 handled the same way as in the usual file.
 
+`termfiles config check <path>` checks a config file as a start would,
+without starting, keymap rows and all (which a start checks only once its
+window is up), and says each mistake; it exits 1 if there are any.
+
 ```toml
 [terminal]
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
@@ -597,6 +671,7 @@ one is a file in `$XDG_CONFIG_HOME/termfiles/layouts/`, named by its file name:
 termfiles --layout terminal     # layouts/terminal.toml; also -l terminal
 termfiles --layout ./mine.toml  # a layout file anywhere: anything with a /
 termfiles layout list           # the names there are
+termfiles layout check work     # check layouts as a start would, without starting
 termfiles                       # the config's `[layouts.default] start`,
                                 # else layouts/default.toml if there is one,
                                 # a file pane beside a terminal otherwise
@@ -1093,8 +1168,10 @@ Save dialog, say) can get termfiles through
 [xdg-desktop-portal-termfilechooser](https://github.com/boydaihungst/xdg-desktop-portal-termfilechooser),
 which runs a wrapper script. termfiles has one,
 `shell/termfilechooser-wrapper.sh`, installed by the flake as
-`share/termfiles/termfilechooser-wrapper.sh` (running that termfiles). In
-`~/.config/xdg-desktop-portal-termfilechooser/config`:
+`share/termfiles/termfilechooser-wrapper.sh` (running that termfiles). With
+Home Manager, the module sets all of this up (see
+[With Nix and Home Manager](#with-nix-and-home-manager)). Otherwise,
+in `~/.config/xdg-desktop-portal-termfilechooser/config`:
 
 ```ini
 [filechooser]

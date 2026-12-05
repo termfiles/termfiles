@@ -17,6 +17,7 @@
   };
 
   outputs = {
+    self,
     nixpkgs,
     flake-utils,
     rust-overlay,
@@ -24,7 +25,14 @@
     ghostty,
     ...
   }:
-    flake-utils.lib.eachDefaultSystem (
+    # Config and layout files made from Nix, checked when built, and the
+    # Home Manager module, `programs.termfiles` (see the README's Nix and
+    # Home Manager section).
+    {
+      lib = import ./nix/lib.nix self;
+      homeManagerModules.default = import ./nix/home-manager-module.nix self;
+    }
+    // flake-utils.lib.eachDefaultSystem (
       system: let
         pkgs = import nixpkgs {
           inherit system;

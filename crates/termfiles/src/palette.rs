@@ -94,7 +94,7 @@ impl Palette {
         let entries = COMMANDS
             .iter()
             .filter_map(|command| {
-                let action = crate::keymap::build_action(command.action, None, cx).ok()?;
+                let action = crate::keymap::build_action(command.action, None, &*cx).ok()?;
                 let available = match &target {
                     Some(target) => window.is_action_available_in(action.as_ref(), target),
                     // Nothing has the keyboard: only the window's own

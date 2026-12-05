@@ -12,6 +12,8 @@
 
 use std::borrow::Cow;
 
+use std::collections::HashMap;
+
 use gpui::{
     Action, App, DummyKeyboardMapper, KeyBinding, KeyBindingContextPredicate, SharedString,
 };
@@ -185,12 +187,55 @@ pub struct KeymapError {
     pub reason: String,
 }
 
+/// What builds an action by its name, with no args: the running app, or
+/// [`RegisteredActions`] when there is no app, to check a file before
+/// termfiles starts (`termfiles config check`).
+pub(crate) trait ActionNames {
+    fn build_named(&self, name: &str) -> Result<Box<dyn Action>, String>;
+}
+
+impl ActionNames for App {
+    fn build_named(&self, name: &str) -> Result<Box<dyn Action>, String> {
+        self.build_action(name, None).map_err(|err| err.to_string())
+    }
+}
+
+/// What builds an action from its JSON args, as gpui registers it.
+type BuildAction = fn(serde_json::Value) -> anyhow::Result<Box<dyn Action>>;
+
+/// Every action gpui knows of, by name, gathered as the app gathers them
+/// (gpui's own registry is not public).
+pub(crate) struct RegisteredActions(HashMap<&'static str, BuildAction>);
+
+impl RegisteredActions {
+    pub(crate) fn gather() -> Self {
+        let mut by_name = HashMap::new();
+        for data in gpui::generate_list_of_all_registered_actions() {
+            by_name.insert(data.name, data.build);
+            for alias in data.deprecated_aliases {
+                by_name.insert(*alias, data.build);
+            }
+        }
+        Self(by_name)
+    }
+}
+
+impl ActionNames for RegisteredActions {
+    fn build_named(&self, name: &str) -> Result<Box<dyn Action>, String> {
+        let build = self
+            .0
+            .get(name)
+            .ok_or_else(|| format!("didn't find an action named \"{name}\""))?;
+        build(serde_json::json!({})).map_err(|err| format!("{name}: {err}"))
+    }
+}
+
 /// Build the bindings for `rows`.
 ///
 /// A row naming an action that does not exist, or keys or a context that do
 /// not parse, is reported and skipped: one bad row in a keymap should cost
 /// that binding, not every other one.
-pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
+pub fn load(rows: &[Binding], cx: &impl ActionNames) -> (Vec<KeyBinding>, Vec<KeymapError>) {
     let mut bindings = Vec::with_capacity(rows.len());
     let mut errors = Vec::new();
     for row in rows {
@@ -218,7 +263,7 @@ pub fn load(rows: &[Binding], cx: &App) -> (Vec<KeyBinding>, Vec<KeymapError>) {
 pub(crate) fn build_action(
     name: &str,
     args: Option<&toml::Table>,
-    cx: &App,
+    cx: &impl ActionNames,
 ) -> Result<Box<dyn Action>, String> {
     let group = || -> Result<SharedString, String> {
         let args = args.ok_or_else(|| format!("`{name}` needs `args = {{ group = \"...\" }}`"))?;
@@ -258,7 +303,7 @@ pub(crate) fn build_action(
             if args.is_some() {
                 return Err(format!("`{name}` takes no args"));
             }
-            cx.build_action(name, None)
+            cx.build_named(name)
                 .map_err(|err| format!("unknown action: {err}"))
         }
     }
@@ -312,7 +357,7 @@ pub fn condition(written: &str) -> Result<KeyBindingContextPredicate, String> {
 
 /// What a row runs: its action, or for a row of steps, one action running
 /// them in order (see [`RunSteps`]).
-fn row_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
+fn row_action(row: &Binding, cx: &impl ActionNames) -> Result<Box<dyn Action>, String> {
     if row.steps.is_empty() {
         return build_action(&row.action, row.args.as_ref(), cx);
     }
@@ -336,7 +381,7 @@ fn row_action(row: &Binding, cx: &App) -> Result<Box<dyn Action>, String> {
     Ok(Box::new(RunSteps(steps)))
 }
 
-fn build(row: &Binding, cx: &App) -> Result<KeyBinding, String> {
+fn build(row: &Binding, cx: &impl ActionNames) -> Result<KeyBinding, String> {
     let action = row_action(row, cx)?;
     let context = condition(&row.context)?;
     KeyBinding::load(
@@ -361,7 +406,7 @@ pub fn install(layout: &[Binding], cx: &mut App) -> Result<(), Vec<KeymapError>>
         .chain(&Settings::get(cx).keymap)
         .cloned()
         .collect();
-    let (bindings, errors) = load(&rows, cx);
+    let (bindings, errors) = load(&rows, &*cx);
     for error in errors {
         log::error!(
             "keymap: `{}` → `{}` in {}: {}",

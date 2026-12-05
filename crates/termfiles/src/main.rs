@@ -13,6 +13,7 @@ mod app;
 mod app_icon;
 mod apps;
 mod archives;
+mod checking;
 mod icons;
 mod ipc;
 mod keymap;
@@ -33,6 +34,8 @@ mod test_programs;
 const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>]
        termfiles layout list
+       termfiles layout check <name>|<path>...
+       termfiles config check <path>
        termfiles msg [--to <layout>|<pid>] <message>...
        termfiles msg list
        termfiles pick [--multiple] [--directory] [--save] [--output <file>]
@@ -45,6 +48,9 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
   -h, --help           print this
 
   layout list          print the names of the layouts there are
+  layout check         check layouts as a start would, keymap rows and all,
+                       saying what is wrong; exit 1 if anything is
+  config check         the same for a config file
   msg <message>...     send a message to the running termfiles, or with
                        -t/--to to the one running that layout or pid:
                          action <name> [args]
@@ -82,6 +88,10 @@ enum Invocation {
     },
     /// `layout list`
     ListLayouts,
+    /// `layout check <name>|<path>...`
+    CheckLayouts(Vec<String>),
+    /// `config check <path>`
+    CheckConfig(PathBuf),
     /// `msg [--to <target>] <message>...`
     Msg {
         /// A layout name or a pid; `None` for the only one running.
@@ -205,12 +215,29 @@ fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, String> 
     if args.peek().is_some_and(|first| !first.starts_with('-')) {
         let noun = args.next().unwrap_or_default();
         let verb = args.next();
+        let mut rest: Vec<String> = args.by_ref().collect();
+        if rest.iter().any(|arg| arg == "-h" || arg == "--help") {
+            return Ok(Invocation::Help);
+        }
         let command = match (noun.as_str(), verb.as_deref()) {
             ("layout", Some("list")) => Invocation::ListLayouts,
+            ("layout", Some("check")) if rest.is_empty() => {
+                return Err("`layout check` needs a layout's name or path".into());
+            }
+            ("layout", Some("check")) => return Ok(Invocation::CheckLayouts(rest)),
             ("layout", Some(verb)) => return Err(format!("`layout` has no subcommand {verb:?}")),
-            ("layout", None) => return Err("`layout` needs a subcommand: list".into()),
+            ("layout", None) => return Err("`layout` needs a subcommand: list or check".into()),
+            ("config", Some("check")) if rest.len() == 1 => {
+                return Ok(Invocation::CheckConfig(PathBuf::from(rest.remove(0))));
+            }
+            ("config", Some("check")) => {
+                return Err("`config check` takes one config file's path".into());
+            }
+            ("config", Some(verb)) => return Err(format!("`config` has no subcommand {verb:?}")),
+            ("config", None) => return Err("`config` needs a subcommand: check".into()),
             (noun, _) => return Err(format!("unknown subcommand {noun:?}")),
         };
+        let mut args = rest.into_iter();
         return match args.next() {
             Some(arg) if arg == "-h" || arg == "--help" => Ok(Invocation::Help),
             Some(arg) => Err(format!(
@@ -266,6 +293,16 @@ fn main() {
                 Ok(names) => names.iter().for_each(|name| println!("{name}")),
                 Err(err) => fail(&err),
             }
+            return;
+        }
+        Ok(Invocation::CheckLayouts(layouts)) => {
+            let problems = checking::layouts(&layouts);
+            checking::report(&problems);
+            return;
+        }
+        Ok(Invocation::CheckConfig(path)) => {
+            let problems = checking::config(&path);
+            checking::report(&problems);
             return;
         }
         Ok(Invocation::Msg { to, message }) => {
@@ -446,6 +483,17 @@ mod tests {
     fn a_subcommand_is_read() {
         assert_eq!(parse(&["layout", "list"]), Ok(Invocation::ListLayouts));
         assert_eq!(parse(&["layout", "list", "--help"]), Ok(Invocation::Help));
+        assert_eq!(
+            parse(&["layout", "check", "work", "./mine.toml"]),
+            Ok(Invocation::CheckLayouts(vec![
+                "work".into(),
+                "./mine.toml".into()
+            ]))
+        );
+        assert_eq!(
+            parse(&["config", "check", "/etc/x.toml"]),
+            Ok(Invocation::CheckConfig("/etc/x.toml".into()))
+        );
     }
 
     #[test]
@@ -501,6 +549,10 @@ mod tests {
         assert!(error(&["layouts"]).contains("unknown subcommand"));
         assert!(error(&["layout"]).contains("needs a subcommand"));
         assert!(error(&["layout", "delete"]).contains("no subcommand"));
+        assert!(error(&["layout", "check"]).contains("needs a layout"));
+        assert!(error(&["config", "check"]).contains("takes one"));
+        assert!(error(&["config", "check", "a", "b"]).contains("takes one"));
+        assert!(error(&["config"]).contains("needs a subcommand"));
         assert!(error(&["layout", "list", "-l", "x"]).contains("takes no"));
         assert!(
             error(&["-l", "x", "layout", "list"]).contains("subcommand comes first"),

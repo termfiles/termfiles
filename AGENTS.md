@@ -26,6 +26,11 @@ docs build without warnings. The one warning to expect is cargo's about
 first, or the build fails on a missing module. Python and jq are not in the
 dev shell.
 
+To use the flake from a Nix expression (trying the Home Manager module,
+say), name it `builtins.getFlake "git+file:///path/to/termfiles"`. A bare
+path copies the whole directory into the store, the ignored `target/`
+(gigabytes) with it, again for every change, which fills the disk.
+
 ## Where things are
 
 - `crates/termfiles-terminal`: a terminal pane (pty, emulator, drawing).
@@ -38,6 +43,8 @@ dev shell.
   - `archives/`: archives mounted as folders.
 - `shell/`: the shell integration scripts, built into the binary, and the
   file chooser portal's wrapper.
+- `nix/`: the flake's `lib`, making checked config and layout files, and
+  its Home Manager module, `programs.termfiles`.
 
 A **pane** is what is shown; a **panel** is a pane made dockable. The code
 keeps the two apart, while the UI and the README say "pane" for both. A new

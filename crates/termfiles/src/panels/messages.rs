@@ -29,7 +29,7 @@ impl Workspace {
             ["action", name] | ["action", name, _] => {
                 let args = words.get(2).map(|args| parse_args(args)).transpose()?;
                 let action =
-                    crate::keymap::build_action(name, args.as_ref(), cx).map_err(|err| {
+                    crate::keymap::build_action(name, args.as_ref(), &**cx).map_err(|err| {
                         format!("there is no action {name:?} that a message can run ({err})")
                     })?;
                 let available = match window.focused(cx) {
