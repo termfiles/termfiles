@@ -108,13 +108,6 @@ impl Render for FilesPanel {
                     }),
             )
             .context_menu(move |menu, window, cx| {
-                // Asked when the menu opens: whether a split is allowed
-                // depends on what sends to this pane, which the workspace
-                // keeps.
-                let can_split = workspace
-                    .upgrade()
-                    .is_some_and(|workspace| workspace.read(cx).can_split(this));
-                let group_lock = super::super::immutable::group_lock(&workspace, this, cx);
                 let view = pane.read(cx).view_options();
                 let (columns, sort) = (view.columns, view.sort);
                 let sort_focus = focus.clone();
@@ -134,7 +127,8 @@ impl Render for FilesPanel {
                 } else {
                     menu
                 };
-                menu.separator()
+                let menu = menu
+                    .separator()
                     .menu("Copy", Box::new(Copy))
                     .menu("Cut", Box::new(Cut))
                     .menu("Paste", Box::new(Paste))
@@ -178,26 +172,8 @@ impl Render for FilesPanel {
                         "Show Modified",
                         columns.modified,
                         Box::new(ToggleModifiedColumn),
-                    )
-                    .separator()
-                    .menu(
-                        "Open Linked Terminal",
-                        Box::new(OpenLinkedTerminal(this.into())),
-                    )
-                    .menu(
-                        "Open Linked File Pane",
-                        Box::new(OpenLinkedFiles(this.into())),
-                    )
-                    .menu_with_disabled("Split", Box::new(SplitPane(this.into())), !can_split)
-                    .separator()
-                    .menu("Send Moves To…", Box::new(SendMovesTo(this.into())))
-                    .menu("Attach To…", Box::new(AttachTo(this.into())))
-                    .when_some(group_lock, |menu, (node, immutable)| {
-                        menu.separator().menu(
-                            super::super::immutable::lock_label(immutable),
-                            Box::new(ToggleImmutableGroup(node.into())),
-                        )
-                    })
+                    );
+                pane_items(menu, this, &workspace, cx)
             })
     }
 }

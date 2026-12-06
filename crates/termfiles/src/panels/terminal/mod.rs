@@ -30,15 +30,13 @@ use termfiles_terminal::{
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
-use crate::actions::workspace::{
-    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane, ToggleImmutableGroup,
-};
 use crate::layout;
 use crate::settings::{Settings, TerminalSettings};
 use crate::shells::{Start, typed_paths};
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member, ShellCd};
+use super::pane_menu::pane_items;
 use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
@@ -498,39 +496,15 @@ impl Render for TerminalPanel {
         let focus = self.focus.clone();
         panel
             .context_menu(move |menu, _window, cx| {
-                // Asked when the menu opens: whether a split is allowed
-                // depends on what sends to this pane, which the workspace
-                // keeps.
-                let can_split = workspace
-                    .upgrade()
-                    .is_some_and(|workspace| workspace.read(cx).can_split(this));
-                let group_lock = super::immutable::group_lock(&workspace, this, cx);
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
-                menu.action_context(focus.clone())
+                let menu = menu
+                    .action_context(focus.clone())
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
                     .menu("Paste", Box::new(Paste))
                     .separator()
-                    .menu("Select All", Box::new(SelectAll))
-                    .separator()
-                    .menu(
-                        "Open Linked Terminal",
-                        Box::new(OpenLinkedTerminal(this.into())),
-                    )
-                    .menu(
-                        "Open Linked File Pane",
-                        Box::new(OpenLinkedFiles(this.into())),
-                    )
-                    .menu_with_disabled("Split", Box::new(SplitPane(this.into())), !can_split)
-                    .separator()
-                    .menu("Send Moves To…", Box::new(SendMovesTo(this.into())))
-                    .menu("Attach To…", Box::new(AttachTo(this.into())))
-                    .when_some(group_lock, |menu, (node, immutable)| {
-                        menu.separator().menu(
-                            super::immutable::lock_label(immutable),
-                            Box::new(ToggleImmutableGroup(node.into())),
-                        )
-                    })
+                    .menu("Select All", Box::new(SelectAll));
+                pane_items(menu, this, &workspace, cx)
             })
             .into_any_element()
     }

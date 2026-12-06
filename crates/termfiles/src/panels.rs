@@ -38,7 +38,8 @@
 //!   with an icon, and [`bar_room`] the room it takes from the groups along
 //!   the bottom; [`immutable`] groups whose tabs and button stay as they
 //!   are;
-//! - [`chrome`] the dock's look and the panels' title-bar controls, [`modal`]
+//! - [`chrome`] the dock's look and the panels' title-bar controls,
+//!   [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
 //!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
 //!   holding a kept one), [`shares`] keeping the window's proportions (and
@@ -98,6 +99,7 @@ mod name_taken;
 mod notice;
 mod open_with;
 mod opening;
+mod pane_menu;
 mod panel;
 mod picker;
 mod prompts;

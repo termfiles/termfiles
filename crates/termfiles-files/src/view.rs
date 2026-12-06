@@ -6,10 +6,12 @@
 //! `Context`, so a painter needing a `Context` would have to stay in the
 //! application.
 
+use std::path::Path;
+
 use gpui::{
-    AnyElement, App, AppContext, Entity, ExternalPaths, FontWeight, HighlightStyle, IntoElement,
-    ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, RenderOnce, SharedString,
-    StyledText, Window, div, prelude::*, px, rgb, svg, uniform_list,
+    AnyElement, App, AppContext, Div, Entity, ExternalPaths, FontWeight, HighlightStyle,
+    IntoElement, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, RenderOnce,
+    SharedString, Stateful, StyledText, Window, div, prelude::*, px, rgb, svg, uniform_list,
 };
 
 use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
@@ -325,19 +327,9 @@ impl Rows {
         // show it: with more than its own row selected, or its own row not.
         let outline_cursor = picked.selected_entries().len() > 1
             || picked.cursor.is_some_and(|ix| !picked.is_selected(ix));
-        let color = style.name_color(entry.kind);
-        let size = if entry.kind.is_dir() {
-            String::from("—")
-        } else {
-            fs::format_size(entry.len)
-        };
-        let modified = fs::format_time(entry.modified);
         let row = div()
             .id(("file-row", ix))
-            .debug_selector({
-                let path = entry.path.clone();
-                move || format!("file-row {}", path.display())
-            })
+            .debug_selector(selector("file-row", &entry.path))
             .on_drag(
                 DraggedFiles(picked.dragged_from(ix)),
                 move |files, begun, _window, cx| cx.new(|_| DragPreview::new(files, begun, style)),
@@ -358,7 +350,8 @@ impl Rows {
         // sit at the same x in every row; at least as wide as its content, so
         // in a pane narrower than the longest name the selection reaches the
         // end of what scrolls, not just the pane's width.
-        row.w_full()
+        let row = row
+            .w_full()
             .min_w(self.widths.natural_width(columns))
             .flex()
             .items_center()
@@ -366,124 +359,138 @@ impl Rows {
             .px_3()
             .h(px(ROW_HEIGHT))
             .relative()
-            // The selection is drawn inset from the row's sides, under its text:
-            // the row keeps the whole width (the columns line up on it), the
-            // color stops short of the pane's edges.
             .when(picked.is_selected(ix), |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left(px(ROW_INSET))
-                        .right(px(ROW_INSET))
-                        .rounded(px(ROW_RADIUS))
-                        .bg(rgb(style.selection)),
-                )
+                this.child(selection_backdrop(style))
             })
             .rounded(px(ROW_RADIUS))
             .border_1()
             .border_color(gpui::transparent_black())
             .when(outline_cursor && picked.cursor == Some(ix), |this| {
                 this.border_color(rgb(style.text_muted))
-            })
-            .on_mouse_down(MouseButton::Right, {
-                let pane = self.pane.clone();
-                move |_: &MouseDownEvent, _window, cx| {
-                    pane.update(cx, |pane, cx| {
-                        pane.point_at(ix);
-                        cx.notify();
-                    });
+            });
+        self.take_pointer(row, ix, entry)
+            .child(self.name_cell(entry, marks))
+            .when(columns.size, |row| row.child(self.size_cell(entry)))
+            .when(columns.modified, |row| row.child(self.time_cell(entry)))
+    }
+
+    /// Have `row`, the row of the entry at `ix`, pick on a press (the right
+    /// button only pointing at it) and open on a double click.
+    fn take_pointer(&self, row: Stateful<Div>, ix: usize, entry: &Entry) -> Stateful<Div> {
+        row.on_mouse_down(MouseButton::Right, {
+            let pane = self.pane.clone();
+            move |_: &MouseDownEvent, _window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.point_at(ix);
+                    cx.notify();
+                });
+            }
+        })
+        .on_mouse_down(MouseButton::Left, {
+            let pane = self.pane.clone();
+            move |event: &MouseDownEvent, _window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.press(ix, event.modifiers);
+                    cx.notify();
+                });
+            }
+        })
+        .on_click({
+            let (pane, on_open, entry) = (self.pane.clone(), self.on_open.clone(), entry.clone());
+            move |event, window, cx| {
+                pane.update(cx, |pane, cx| {
+                    pane.release(ix, event.modifiers());
+                    cx.notify();
+                });
+                // The first click of the two picked the row.
+                if event.click_count() == 2
+                    && let Some(open) = &on_open
+                {
+                    open(&entry, window, cx);
                 }
-            })
-            .on_mouse_down(MouseButton::Left, {
-                let pane = self.pane.clone();
-                move |event: &MouseDownEvent, _window, cx| {
-                    pane.update(cx, |pane, cx| {
-                        pane.press(ix, event.modifiers);
-                        cx.notify();
-                    });
-                }
-            })
-            .on_click({
-                let (pane, on_open, entry) =
-                    (self.pane.clone(), self.on_open.clone(), entry.clone());
-                move |event, window, cx| {
-                    pane.update(cx, |pane, cx| {
-                        pane.release(ix, event.modifiers());
-                        cx.notify();
-                    });
-                    // The first click of the two picked the row.
-                    if event.click_count() == 2
-                        && let Some(open) = &on_open
-                    {
-                        open(&entry, window, cx);
-                    }
-                }
-            })
-            // The name takes what the columns leave, and gives way to them: a
-            // long one is cut in the middle, keeping its extension. Its icon
-            // comes first, in the name's color.
+            }
+        })
+    }
+
+    /// The name, with the characters at `marks` in bold: it takes what the
+    /// columns leave, and gives way to them, a long one cut in the middle,
+    /// keeping its extension. Its icon comes first, in the name's color.
+    fn name_cell(&self, entry: &Entry, marks: &[usize]) -> impl IntoElement + use<> {
+        let color = self.style.name_color(entry.kind);
+        div()
+            .flex_1()
+            .min_w(self.widths.name)
+            .flex()
+            .items_center()
+            .gap(px(ICON_GAP))
+            .text_color(rgb(color))
+            .child(
+                svg()
+                    .debug_selector(selector("file-icon", &entry.path))
+                    .path(icon_path(entry))
+                    .flex_none()
+                    .size(px(ICON_SIZE))
+                    .text_color(rgb(color)),
+            )
             .child(
                 div()
                     .flex_1()
-                    .min_w(self.widths.name)
-                    .flex()
-                    .items_center()
-                    .gap(px(ICON_GAP))
-                    .text_color(rgb(color))
-                    .child(
-                        svg()
-                            .debug_selector({
-                                let path = entry.path.clone();
-                                move || format!("file-icon {}", path.display())
-                            })
-                            .path(icon_path(entry))
-                            .flex_none()
-                            .size(px(ICON_SIZE))
-                            .text_color(rgb(color)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis_middle()
-                            .child(marked_name(&entry.name, marks)),
-                    ),
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis_middle()
+                    .child(marked_name(&entry.name, marks)),
             )
-            .when(columns.size, |row| {
-                row.child(
-                    div()
-                        .debug_selector({
-                            let path = entry.path.clone();
-                            move || format!("file-size {}", path.display())
-                        })
-                        .flex_none()
-                        .w(self.widths.size)
-                        .whitespace_nowrap()
-                        .flex()
-                        .justify_end()
-                        .text_color(rgb(style.text_muted))
-                        .child(SharedString::from(size)),
-                )
-            })
-            .when(columns.modified, |row| {
-                row.child(
-                    div()
-                        .debug_selector({
-                            let path = entry.path.clone();
-                            move || format!("file-time {}", path.display())
-                        })
-                        .flex_none()
-                        .w(self.widths.time)
-                        .whitespace_nowrap()
-                        .text_color(rgb(style.text_muted))
-                        .child(SharedString::from(modified)),
-                )
-            })
     }
+
+    /// The size, right-aligned; a directory has a dash.
+    fn size_cell(&self, entry: &Entry) -> impl IntoElement + use<> {
+        let size = if entry.kind.is_dir() {
+            String::from("—")
+        } else {
+            fs::format_size(entry.len)
+        };
+        div()
+            .debug_selector(selector("file-size", &entry.path))
+            .flex_none()
+            .w(self.widths.size)
+            .whitespace_nowrap()
+            .flex()
+            .justify_end()
+            .text_color(rgb(self.style.text_muted))
+            .child(SharedString::from(size))
+    }
+
+    /// When it was last written to.
+    fn time_cell(&self, entry: &Entry) -> impl IntoElement + use<> {
+        div()
+            .debug_selector(selector("file-time", &entry.path))
+            .flex_none()
+            .w(self.widths.time)
+            .whitespace_nowrap()
+            .text_color(rgb(self.style.text_muted))
+            .child(SharedString::from(fs::format_time(entry.modified)))
+    }
+}
+
+/// A selected row's color, inset from its sides, under its text: the row
+/// keeps the whole width (the columns line up on it), the color stops short
+/// of the pane's edges.
+fn selection_backdrop(style: FilesStyle) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(ROW_INSET))
+        .right(px(ROW_INSET))
+        .rounded(px(ROW_RADIUS))
+        .bg(rgb(style.selection))
+}
+
+/// What the tests find a part of a row by: `kind` and the entry's path.
+fn selector(kind: &'static str, path: &Path) -> impl Fn() -> String + use<> {
+    let path = path.to_path_buf();
+    move || format!("{kind} {}", path.display())
 }
 
 /// The line naming the columns over the rows: laid out as a row is, so each

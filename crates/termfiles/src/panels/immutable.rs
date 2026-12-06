@@ -25,28 +25,6 @@ use gpui_kit::component::dock::{NodeId, PanelId};
 
 use super::workspace::Workspace;
 
-/// The group of the docked panel `panel`, and whether it is immutable:
-/// for its right-click menu, which offers to make it the other.
-pub(super) fn group_lock(
-    workspace: &gpui::WeakEntity<Workspace>,
-    panel: gpui::EntityId,
-    cx: &App,
-) -> Option<(NodeId, bool)> {
-    let workspace = workspace.upgrade()?;
-    let workspace = workspace.read(cx);
-    let node = workspace.group_of(PanelId::from(panel), cx)?;
-    Some((node, workspace.is_immutable(node)))
-}
-
-/// The menu item that makes a group the other of `immutable`.
-pub(super) fn lock_label(immutable: bool) -> &'static str {
-    if immutable {
-        "Make Group Mutable"
-    } else {
-        "Make Group Immutable"
-    }
-}
-
 /// What a refused change says.
 const REFUSED: &str = "the group is immutable: make it mutable first (the lock in its title bar)";
 

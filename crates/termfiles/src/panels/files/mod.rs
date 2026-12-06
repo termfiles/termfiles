@@ -34,14 +34,12 @@ use crate::actions::files::{
     SelectAll, SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, ToggleHidden,
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
-use crate::actions::workspace::{
-    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane, ToggleImmutableGroup,
-};
 use crate::layout;
 use crate::settings::{Settings, Theme};
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member};
+use super::pane_menu::pane_items;
 use super::panel::WindowPanel;
 use super::workspace::Workspace;
 use filter::SearchField;
