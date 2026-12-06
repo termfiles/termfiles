@@ -136,6 +136,7 @@ and links the files made into `~/.config/termfiles`:
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole split the group is in |
 | Esc while dragging | Let go of the drag, dropping nothing (see [Dragging files](#dragging-files)) |
+| Ctrl+Shift+E | Edit the panes and groups on screen; Esc stops (see [Editing on screen](#editing-on-screen)) |
 
 In a terminal:
 
@@ -543,7 +544,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -913,6 +914,70 @@ group with the keyboard). A layout starts one immutable with
 ```toml
 { size = "30%", name = "side", icon = "square-terminal", immutable = true, tabs = [{ terminal = {} }] }
 ```
+
+### Editing on screen
+
+Ctrl+Shift+E, or **Workspace: Edit Panes and Groups** in the palette
+(`workspace::ToggleEditMode`), darkens each group shown a little and lays
+rows of icon buttons over it; Esc (or the key again) takes them away.
+Resting the pointer on a button shows its name and what it does, greyed
+or not, with the key bound to it if a keymap row binds one. While they
+are there, the groups take no clicks of their own; the palette and its
+dialogs, drawn over them, still take Esc first. Over each group, in
+strips:
+
+- **The group**: choose it (a box, ticked once chosen; see below), rename
+  it (a pencil: letters, digits and `_` as in a layout, for a key and a
+  condition to find it by; another group's name is refused), its button's
+  icon in [the bar](#the-bar) (giving it a button if it had none), and
+  hide it (if its button or a key can show it again). Its name and icon,
+  and a lock if it is immutable, are shown above.
+- **Swap**, double chevrons ← ↑ ↓ →: trades places with the group beside
+  it that way, tabs, name, icon and all; each place keeps its size.
+- **Size**, unfold and fold, across and along: wider, narrower, taller,
+  shorter, a tenth of the split it is in at a time, taken from the group
+  after it (or before, for the last), down to 80 pixels.
+- **The tab it shows**: arrows ← ↑ ↓ → move it into the group beside as a
+  tab there, and split, float and close do what its right-click menu and
+  title bar do.
+
+"Beside" is where the groups are drawn: the nearest group that way that
+overlaps it across. An immutable group's swaps, moves, icon, float and
+close are greyed. Each button is an action
+(`workspace::RenameGroup`, `workspace::HideGroup`,
+`workspace::SwapGroupLeft` and the other three, `workspace::WidenGroup`,
+`workspace::NarrowGroup`, `workspace::HeightenGroup`,
+`workspace::ShortenGroup`, `workspace::MovePaneLeft` and the other three),
+in the palette too, for the group or pane with the keyboard, and a key can
+run one with or without the mode. What is changed is saved with the
+layout as any change is.
+
+Groups can be chosen, to act on together: a click on a group, off its
+buttons, chooses it or lets go of it, as its box does. A chosen group is
+drawn in the accent color (`[theme] cursor`) and outlined in it, in place
+of darker, and numbered in the order chosen. One bar over the top of the
+window acts on the groups chosen, saying how many are, with a check mark
+after it that stops editing:
+
+- **Equalize** (=): in each split, the places holding a chosen group
+  share out their room evenly. Two groups in a row come out as wide as
+  each other, the one between them keeping its width; a group beside a
+  column holding another comes out as wide as the column.
+- **Swap** (⇄), with two chosen: they trade places as the chevrons do,
+  wherever they are.
+- **Merge**: every tab of the groups chosen goes into the one chosen
+  first, numbered 1; a group so emptied goes, its place to the groups
+  beside it (a kept one stays, empty).
+- **Hide**, **lock** (or unlock, once all are immutable), **close** (asked
+  first) act on every one chosen; the last lets go of them all.
+
+A choice is of a place, not of the tabs in it, so after a swap the same
+places are chosen. Leaving the mode lets go of all. These are actions
+too (`workspace::ToggleGroupSelection`, `workspace::ClearGroupSelection`,
+`workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`,
+`workspace::MergeSelectedGroups` into the group it names, the bar's into
+the one chosen first, `workspace::HideSelectedGroups`,
+`workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`).
 
 ### Saving a layout
 
@@ -1384,10 +1449,10 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **An empty kept group shows a tab of its own**, "side (empty)": the dock
   draws a tab for whatever a group holds. It cannot be closed, floated or
   dragged, and goes as soon as a real tab arrives.
-- **Only a layout names or keeps a group.** A group made by a drag or a
-  split later has no name and is not kept, and none can be named or kept on
-  screen. Such a group can still be hidden once it has a button in
-  [the bar](#the-bar), but no key can name it.
+- **Only a layout keeps a group.** A group made by a drag or a split
+  later is not kept, and none can be kept on screen. One can be named there
+  ([Editing on screen](#editing-on-screen)), but its name cannot be taken
+  away again, only changed; a key bound to the old name then finds nothing.
 - **A group is found by its name only while the dock has it**: an unkept
   named group that lost its last tab is gone, and its bindings do nothing.
 - **A hidden group with no icon shows nowhere on screen**, and nothing
@@ -1566,6 +1631,12 @@ the limit may be gone, and the workaround with it.
   (`Workspace::tidy_kept`). Since the dock moves a dropped tab itself, the
   drag's release is where its group is held, as with the proportions above.
   A group the host could keep would make all of it go.
+- **The dock has no swap of two groups**, and drops a group the moment its
+  last tab leaves, so a swap in [edit mode](#editing-on-screen) holds each
+  group with an empty panel while the tabs cross, then takes the two away
+  (`Workspace::swap_group`, `crates/termfiles/src/panels/editing.rs`).
+  What termfiles notes of each group goes with its tabs to the other node.
+  A swap in the dock would make that one call.
 - **A panel's own close in the dock goes around the host**: its tab's × and
   its group menu close it with no say from termfiles. So the panels tell the
   dock they cannot be closed (`closable`), and close by their title bar's ×.
@@ -1603,8 +1674,9 @@ the limit may be gone, and the workaround with it.
   menus draw their hints with) keeps its first keystroke alone, so vim's
   `, n`, `, s` and `, m` would all read `,`. The palette and the file
   pane's Sort By draw the whole binding themselves
-  (`crates/termfiles/src/shortcut.rs`). A menu item made the usual way
-  still shows only the first key, which matters once a key you bind
+  (`crates/termfiles/src/shortcut.rs`). A menu item made the usual way,
+  and the key in an edit-mode button's tooltip (`Tooltip::action`), still
+  show only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
   let `shortcut.rs` go.
 - **There is no web pane.** gpui-component 0.7.2 has no webview (earlier

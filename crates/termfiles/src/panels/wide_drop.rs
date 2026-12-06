@@ -21,6 +21,8 @@ use gpui::{Axis, Bounds, Pixels, Point, px};
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{NodeId, PaneNode, PaneRef};
 
+use super::editing::GroupEdit;
+
 /// How close to a group's edge the pointer must be for a wide drop: this
 /// much, but never more than a sixth of the group, so the group's own split
 /// zones keep most of their room.
@@ -28,7 +30,8 @@ const EDGE_BAND: Pixels = px(48.0);
 
 /// What the dock's renderer and the workspace share: where each node was
 /// drawn, whether a wide drop is being shown, which groups are immutable,
-/// and which leave room under them for the bar.
+/// which leave room under them for the bar, and while the window is being
+/// edited, what each group's controls offer.
 ///
 /// The renderer records the bounds as it lays the dock out, since the dock
 /// keeps them to itself.
@@ -46,6 +49,9 @@ struct Zones {
     /// the room each leaves under it for the bar (see [`super::bar_room`]).
     under_bar: RefCell<Vec<NodeId>>,
     bar_room: Cell<Pixels>,
+    /// Each group's controls while the window is being edited; `None`
+    /// while it is not (see [`super::editing`]).
+    editing: RefCell<Option<HashMap<NodeId, GroupEdit>>>,
 }
 
 impl DropZones {
@@ -83,6 +89,18 @@ impl DropZones {
         } else {
             Pixels::ZERO
         }
+    }
+
+    /// Note what each group's controls offer, while the window is being
+    /// edited; `None` while it is not.
+    pub(super) fn set_editing(&self, controls: Option<HashMap<NodeId, GroupEdit>>) {
+        *self.0.editing.borrow_mut() = controls;
+    }
+
+    /// What the controls drawn over `node` offer, while the window is being
+    /// edited.
+    pub(super) fn editing(&self, node: NodeId) -> Option<GroupEdit> {
+        self.0.editing.borrow().as_ref()?.get(&node).cloned()
     }
 
     /// Note which groups are immutable.

@@ -26,6 +26,7 @@ use crate::actions::workspace::{
 };
 use crate::settings::{Settings, Theme};
 
+use super::editing::{CONTROLS_PRIORITY, edit_controls};
 use super::wide_drop::DropZones;
 
 /// The drag session a dock reports for a drag it does not own — what a
@@ -130,7 +131,7 @@ struct ShiftGatedTabs {
 impl TabGroupRenderer for ShiftGatedTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let (zones, node) = (self.zones.clone(), group.node());
-        let theme = &Settings::get(cx).theme;
+        let theme = Settings::get(cx).theme.clone();
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
         // Along the bottom while the bar is shown, the bar's height too,
@@ -158,6 +159,22 @@ impl TabGroupRenderer for ShiftGatedTabs {
                         .bottom(below)
                         .child(corner_notches(false, true, radius, backdrop)),
                 ))
+            })
+            // While the window is being edited, the group's controls, over
+            // the whole card and over its notches (see `super::editing`).
+            .when_some(self.zones.editing(node), |frame, edit| {
+                frame.child(
+                    gpui::deferred(
+                        div()
+                            .absolute()
+                            .top(gap)
+                            .left(gap)
+                            .right(gap)
+                            .bottom(below)
+                            .child(edit_controls(node, &edit, &theme)),
+                    )
+                    .with_priority(CONTROLS_PRIORITY),
+                )
             })
             // gpui reports the origin inside the padding but the size of the
             // whole frame: the zone is the frame itself.

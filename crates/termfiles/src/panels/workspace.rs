@@ -35,7 +35,8 @@ use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
 use super::chrome::dock_area;
 use super::compress::CompressDialog;
-use super::dragging::{Drags, cancel_drags_on_escape, wide_drop_zone};
+use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
+use super::editing::over_edit_controls;
 use super::extract::AskingPassword;
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
@@ -73,6 +74,12 @@ pub struct Workspace {
     pub(super) drop_zones: DropZones,
     /// The drag under way, and the drop just made. See [`super::dragging`].
     pub(super) drag: Drags,
+    /// The window's panes and groups are being edited, each group's
+    /// controls drawn over it. See [`super::editing`].
+    pub(super) editing: bool,
+    /// The groups chosen while editing, in the order they were chosen. See
+    /// [`super::selection`].
+    pub(super) selected: Vec<NodeId>,
     /// Which pane closes with which. See [`super::attach`].
     pub(super) attachments: Attachments,
     /// Which pane sends its moves to which. See [`super::sends`].
@@ -103,9 +110,9 @@ pub struct Workspace {
     /// What is being chosen, when termfiles runs as a file chooser
     /// (`termfiles pick`). See [`super::picker`].
     pub(super) picker: Option<Picker>,
-    /// Esc letting go of a drag, while the workspace lasts. See
-    /// [`super::dragging`].
-    pub(super) _cancel_drags: gpui::Subscription,
+    /// Esc letting go of a drag, or of editing, while the workspace lasts.
+    /// See [`super::dragging`].
+    pub(super) _escape: gpui::Subscription,
 }
 
 impl Workspace {
@@ -153,6 +160,8 @@ impl Workspace {
             floating: Vec::new(),
             drop_zones,
             drag: Drags::default(),
+            editing: false,
+            selected: Vec::new(),
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pane_names: PaneNames::new(&built.names),
@@ -165,7 +174,7 @@ impl Workspace {
             held_archives: HeldArchives::default(),
             groups,
             picker: None,
-            _cancel_drags: cancel_drags_on_escape(window, cx),
+            _escape: escape_lets_go(window, cx),
         };
         // Gaining the keyboard is noted as a pane gains it later (see
         // `Self::watch_focus`), which it is not for this first one, set
@@ -332,6 +341,7 @@ impl Render for Workspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Before the dock is drawn, which leaves room for the bar.
         self.make_room_for_bar(self.bar_shown(cx), cx);
+        self.show_edit_controls(cx);
         // Built eagerly: the panels borrow `cx` while they are made.
         let floating: Vec<_> = self
             .floating
@@ -343,6 +353,7 @@ impl Render for Workspace {
         let name_taken = self.render_name_taken_dialog();
         let password = self.render_password_dialog();
         let notice = self.render_notice(cx);
+        let edit_bar = self.render_edit_bar(cx);
         let bar = self.render_bar(cx);
         let picker = self.render_picker(cx);
         let picking = self.picker.is_some();
@@ -411,14 +422,16 @@ impl Render for Workspace {
                             .wide
                             .map(|(wide, _)| wide_drop_zone(wide.zone, cx)),
                     )
-                    .children(floating)
-                    .children(notice),
+                    // Over the edit controls, as everything after them.
+                    .children(floating.into_iter().map(over_edit_controls))
+                    .children(edit_bar.map(over_edit_controls))
+                    .children(notice.map(over_edit_controls)),
             )
             .children(bar)
-            .children(palette)
-            .children(compress)
-            .children(name_taken)
-            .children(password)
+            .children(palette.map(over_edit_controls))
+            .children(compress.map(over_edit_controls))
+            .children(name_taken.map(over_edit_controls))
+            .children(password.map(over_edit_controls))
     }
 }
 

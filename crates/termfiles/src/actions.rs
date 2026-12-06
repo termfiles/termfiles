@@ -38,6 +38,24 @@ pub mod workspace {
             /// Redo the newest undo of a file operation not redone yet
             /// (`panels::undo`).
             RedoFileOperation,
+            /// Draw each group's controls over it, to move, resize, split, close,
+            /// float, name and give an icon to its groups and panes, or stop
+            /// (`panels::editing`).
+            ToggleEditMode,
+            /// Let go of every group chosen while editing (`panels::selection`).
+            ClearGroupSelection,
+            /// Give the groups chosen the same share each of every split they
+            /// are side by side in.
+            EqualizeSelectedGroups,
+            /// Trade the places of the two groups chosen, wherever they are.
+            SwapSelectedGroups,
+            /// Hide the groups chosen, those that can be shown again.
+            HideSelectedGroups,
+            /// Make the groups chosen immutable, or all mutable again once they
+            /// all are.
+            ToggleSelectedImmutable,
+            /// Close every pane in the groups chosen, asked first.
+            CloseSelectedGroups,
         ]
     );
 
@@ -124,6 +142,90 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct RemoveFromBar(pub GroupTarget);
+
+    /// Ask a new name for the group, which a key binding and a condition
+    /// find it by (`panels::editing`).
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct RenameGroup(pub GroupTarget);
+
+    /// Hide the group: one with a button in the bar, or a name a key can
+    /// show it by (`panels::editing`).
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct HideGroup(pub GroupTarget);
+
+    /// Trade places with the group left of it, tabs, name and all.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SwapGroupLeft(pub GroupTarget);
+
+    /// Trade places with the group right of it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SwapGroupRight(pub GroupTarget);
+
+    /// Trade places with the group above it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SwapGroupUp(pub GroupTarget);
+
+    /// Trade places with the group below it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SwapGroupDown(pub GroupTarget);
+
+    /// Make the group wider, taking from the one beside it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct WidenGroup(pub GroupTarget);
+
+    /// Make the group narrower, giving to the one beside it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct NarrowGroup(pub GroupTarget);
+
+    /// Make the group taller, taking from the one above or below it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct HeightenGroup(pub GroupTarget);
+
+    /// Make the group shorter, giving to the one above or below it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ShortenGroup(pub GroupTarget);
+
+    /// Move the pane into the group left of its own, as a tab.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct MovePaneLeft(pub PaneTarget);
+
+    /// Move the pane into the group right of its own.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct MovePaneRight(pub PaneTarget);
+
+    /// Move the pane into the group above its own.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct MovePaneUp(pub PaneTarget);
+
+    /// Move the pane into the group below its own.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct MovePaneDown(pub PaneTarget);
+
+    /// Choose the group while editing, to act on with others, or let go of
+    /// it (`panels::selection`).
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ToggleGroupSelection(pub GroupTarget);
+
+    /// Move every tab of the groups chosen into the group, which their
+    /// places go to the groups beside them.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct MergeSelectedGroups(pub GroupTarget);
 
     /// Open a terminal linked with the pane, beside it.
     #[derive(Clone, PartialEq, Action)]
@@ -336,6 +438,9 @@ pub mod files {
 pub mod context {
     pub const WORKSPACE: &str = "Workspace";
     pub const TERMINAL: &str = "Terminal";
+    /// The window while its panes and groups are being edited
+    /// (`workspace::ToggleEditMode`), inside `Workspace`.
+    pub const EDITING: &str = "Editing";
     pub const FILES: &str = "Files";
     /// The window while it is a file chooser (`termfiles pick`), inside
     /// `Workspace`.
@@ -405,6 +510,56 @@ pub const COMMANDS: &[Command] = &[
     command(
         "workspace::RemoveFromBar",
         "Workspace: Remove Group from Bar",
+    ),
+    command(
+        "workspace::ToggleEditMode",
+        "Workspace: Edit Panes and Groups",
+    ),
+    command("workspace::RenameGroup", "Workspace: Rename Group…"),
+    command("workspace::HideGroup", "Workspace: Hide Group"),
+    command("workspace::SwapGroupLeft", "Workspace: Swap Group Left"),
+    command("workspace::SwapGroupRight", "Workspace: Swap Group Right"),
+    command("workspace::SwapGroupUp", "Workspace: Swap Group Up"),
+    command("workspace::SwapGroupDown", "Workspace: Swap Group Down"),
+    command("workspace::WidenGroup", "Workspace: Widen Group"),
+    command("workspace::NarrowGroup", "Workspace: Narrow Group"),
+    command("workspace::HeightenGroup", "Workspace: Heighten Group"),
+    command("workspace::ShortenGroup", "Workspace: Shorten Group"),
+    command("workspace::MovePaneLeft", "Workspace: Move Pane Left"),
+    command("workspace::MovePaneRight", "Workspace: Move Pane Right"),
+    command("workspace::MovePaneUp", "Workspace: Move Pane Up"),
+    command("workspace::MovePaneDown", "Workspace: Move Pane Down"),
+    command(
+        "workspace::ToggleGroupSelection",
+        "Workspace: Choose or Let Go of Group",
+    ),
+    command(
+        "workspace::ClearGroupSelection",
+        "Workspace: Let Go of Chosen Groups",
+    ),
+    command(
+        "workspace::EqualizeSelectedGroups",
+        "Workspace: Equalize Chosen Groups",
+    ),
+    command(
+        "workspace::SwapSelectedGroups",
+        "Workspace: Swap Chosen Groups",
+    ),
+    command(
+        "workspace::MergeSelectedGroups",
+        "Workspace: Merge Chosen Groups into Group",
+    ),
+    command(
+        "workspace::HideSelectedGroups",
+        "Workspace: Hide Chosen Groups",
+    ),
+    command(
+        "workspace::ToggleSelectedImmutable",
+        "Workspace: Toggle Chosen Groups Immutable",
+    ),
+    command(
+        "workspace::CloseSelectedGroups",
+        "Workspace: Close Chosen Groups…",
     ),
     command("picker::Choose", "Picker: Choose"),
     command("picker::Cancel", "Picker: Cancel"),

@@ -390,3 +390,13 @@ mod tests;
 
 pub use files::{layouts_dir, list, path_for_name, resolve, write};
 pub use serialize::replace_root;
+
+/// Whether `name` can name a tab group: letters, digits and `_` only.
+///
+/// A group's name appears in key binding conditions (`side.empty`), where
+/// what is written is handed to gpui with `.` made `-` (see
+/// `crate::keymap`): no `-` of its own, then, nor anything else gpui does
+/// not take in a name.
+pub fn is_group_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}

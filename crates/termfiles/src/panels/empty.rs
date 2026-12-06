@@ -25,7 +25,7 @@ use super::workspace::Workspace;
 pub struct EmptyPanel {
     focus: FocusHandle,
     /// The group's name, for the title; `None` for an unnamed one.
-    group: Option<SharedString>,
+    pub(super) group: Option<SharedString>,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
     /// For its title bar to tell whether its group is immutable.

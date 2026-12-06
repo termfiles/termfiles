@@ -20,9 +20,12 @@ use gpui::{
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, GroupTarget, NewFilesIn, NewFilesTab,
-    NewTerminalIn, NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar,
-    RunSteps, SendMovesTo, SplitPane, Step, ToggleGroup, ToggleImmutableGroup,
+    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, GroupTarget, HeightenGroup, HideGroup,
+    MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
+    NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal,
+    PaneTarget, RemoveFromBar, RenameGroup, RunSteps, SendMovesTo, ShortenGroup, SplitPane, Step,
+    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
+    ToggleImmutableGroup, WidenGroup,
 };
 use crate::settings::Settings;
 
@@ -91,6 +94,11 @@ pub const DEFAULT: &[Binding] = &[
     bind(
         "ctrl-shift-p",
         "workspace::OpenCommandPalette",
+        context::WORKSPACE,
+    ),
+    bind(
+        "ctrl-shift-e",
+        "workspace::ToggleEditMode",
         context::WORKSPACE,
     ),
     // While choosing files (`termfiles pick`).
@@ -296,6 +304,22 @@ pub(crate) fn build_action(
         "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
         "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),
         "workspace::ToggleImmutableGroup" => Ok(Box::new(ToggleImmutableGroup(whole_group()?))),
+        "workspace::RenameGroup" => Ok(Box::new(RenameGroup(whole_group()?))),
+        "workspace::HideGroup" => Ok(Box::new(HideGroup(whole_group()?))),
+        "workspace::SwapGroupLeft" => Ok(Box::new(SwapGroupLeft(whole_group()?))),
+        "workspace::SwapGroupRight" => Ok(Box::new(SwapGroupRight(whole_group()?))),
+        "workspace::SwapGroupUp" => Ok(Box::new(SwapGroupUp(whole_group()?))),
+        "workspace::SwapGroupDown" => Ok(Box::new(SwapGroupDown(whole_group()?))),
+        "workspace::WidenGroup" => Ok(Box::new(WidenGroup(whole_group()?))),
+        "workspace::NarrowGroup" => Ok(Box::new(NarrowGroup(whole_group()?))),
+        "workspace::HeightenGroup" => Ok(Box::new(HeightenGroup(whole_group()?))),
+        "workspace::ShortenGroup" => Ok(Box::new(ShortenGroup(whole_group()?))),
+        "workspace::MovePaneLeft" => Ok(Box::new(MovePaneLeft(pane()?))),
+        "workspace::MovePaneRight" => Ok(Box::new(MovePaneRight(pane()?))),
+        "workspace::MovePaneUp" => Ok(Box::new(MovePaneUp(pane()?))),
+        "workspace::MovePaneDown" => Ok(Box::new(MovePaneDown(pane()?))),
+        "workspace::ToggleGroupSelection" => Ok(Box::new(ToggleGroupSelection(whole_group()?))),
+        "workspace::MergeSelectedGroups" => Ok(Box::new(MergeSelectedGroups(whole_group()?))),
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
         "workspace::ToggleGroup" => Ok(Box::new(ToggleGroup { group: group()? })),

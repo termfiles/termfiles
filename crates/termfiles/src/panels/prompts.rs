@@ -34,6 +34,11 @@ pub(super) enum Pick {
         node: gpui_kit::component::dock::NodeId,
         icons: Vec<String>,
     },
+    /// A name for a group. See [`super::editing`].
+    GroupName(gpui_kit::component::dock::NodeId),
+    /// Whether to close every pane in the groups chosen. See
+    /// [`super::selection`].
+    CloseGroups(Vec<gpui_kit::component::dock::NodeId>),
 }
 
 /// What the palette is choosing for a pane: the pane, what for, and what
@@ -167,14 +172,15 @@ impl Workspace {
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
                 Some(Pick::FileLog(entries)) => self.file_log_picked(entries, ix, window, cx),
                 Some(Pick::BarIcon { node, icons }) => self.bar_icon_picked(node, &icons, ix, cx),
-                Some(Pick::Name(_) | Pick::FileLogDetails) => {}
+                Some(Pick::CloseGroups(nodes)) => self.close_groups_answered(nodes, ix, window, cx),
+                Some(Pick::Name(_) | Pick::FileLogDetails | Pick::GroupName(_)) => {}
                 None => {}
             },
-            Some(Chosen::Text(text)) => {
-                if let Some(Pick::Name(what)) = pick {
-                    self.named(what, text, window, cx);
-                }
-            }
+            Some(Chosen::Text(text)) => match pick {
+                Some(Pick::Name(what)) => self.named(what, text, window, cx),
+                Some(Pick::GroupName(node)) => self.group_named(node, text, cx),
+                _ => {}
+            },
             Some(Chosen::Ran) => {}
             // No row there: as good as closed, which a question about a
             // changed archive still hears.
@@ -228,6 +234,7 @@ impl Workspace {
                 // backdrop's.
                 .child(
                     div()
+                        .debug_selector(|| "palette".to_string())
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(palette),
                 ),

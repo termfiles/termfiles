@@ -244,7 +244,7 @@ pub(super) fn floating_over_dock(
                 origin: gpui::Point::new(px(64.0), px(64.0)),
                 grab: None,
             }],
-            cancel_drags_on_escape(window, cx),
+            escape_lets_go(window, cx),
         )
     });
     // The subscription is the app's, so the drag has to travel the app's

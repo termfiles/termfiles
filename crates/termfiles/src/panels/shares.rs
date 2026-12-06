@@ -77,6 +77,14 @@ impl Shares {
         Self { splits }
     }
 
+    /// The slots of the split `split` as they were drawn, if it was measured.
+    pub(super) fn sizes_of(&self, split: NodeId) -> Option<&[Pixels]> {
+        self.splits
+            .iter()
+            .find(|shares| shares.split == split)
+            .map(|shares| shares.sizes.as_slice())
+    }
+
     /// Put every split the edit changed back at the shares measured before
     /// it, by the rules in the module's documentation.
     ///

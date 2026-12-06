@@ -52,7 +52,7 @@ pub(crate) fn is_icon(name: &str) -> bool {
 }
 
 /// Where the icon `name` is among the assets.
-fn icon_path(name: &str) -> String {
+pub(super) fn icon_path(name: &str) -> String {
     format!("icons/{name}.svg")
 }
 
@@ -151,7 +151,8 @@ impl Workspace {
     }
 
     /// Ask a new icon for the button of the group `node`: every icon there
-    /// is, the one it has first.
+    /// is, the one it has first. A group with no button yet gets one with
+    /// the icon chosen.
     pub(super) fn ask_bar_icon(
         &mut self,
         node: NodeId,
@@ -162,16 +163,16 @@ impl Workspace {
             self.refuse_immutable(cx);
             return;
         }
-        let Some(now) = self.groups.at(node).and_then(|group| group.icon.clone()) else {
-            return;
-        };
+        let now = self.groups.at(node).and_then(|group| group.icon.clone());
         let mut icons = all_icons();
-        icons.retain(|icon| *icon != now.as_ref());
-        icons.insert(0, now.to_string());
+        if let Some(now) = &now {
+            icons.retain(|icon| *icon != now.as_ref());
+            icons.insert(0, now.to_string());
+        }
         let rows = icons
             .iter()
             .map(|icon| {
-                let title = if *icon == now.as_ref() {
+                let title = if now.as_deref() == Some(icon.as_str()) {
                     format!("{icon} (now)")
                 } else {
                     icon.clone()

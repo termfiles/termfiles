@@ -2,7 +2,8 @@
 //! dock's slots before it acts on a drop, the wide drop beside a whole
 //! split (see [`super::wide_drop`]), a tab leaving a kept group, a
 //! floating panel docked by a release with Shift, and Esc letting go of
-//! any drag, a file's too ([`cancel_drags_on_escape`]).
+//! any drag, a file's too, or else of editing the window
+//! ([`escape_lets_go`]).
 
 use gpui::prelude::*;
 use gpui::{
@@ -51,15 +52,16 @@ pub(super) enum Dragged {
 }
 
 /// Have Esc let go of whatever is being dragged in `window`: a file, a
-/// tab, a floating panel. Seen ahead of every pane's keys, so it reaches no
-/// pane while a drag is under way, and passes on as ever otherwise.
+/// tab, a floating panel; with nothing dragged, stop editing the window
+/// (see [`super::editing`]). Seen ahead of every pane's keys, so it
+/// reaches no pane then, and passes on as ever otherwise.
 ///
 /// gpui's drags are the app's, not an element's: none has a key of its
 /// own, and a drag's view is drawn with no focus, so the keys go to
 /// whatever pane had them. Hence a keystroke interceptor, which comes
 /// first. A drag that has left the window is the platform's then, and Esc
 /// there is the compositor's to take.
-pub(super) fn cancel_drags_on_escape(window: &Window, cx: &mut Context<Workspace>) -> Subscription {
+pub(super) fn escape_lets_go(window: &Window, cx: &mut Context<Workspace>) -> Subscription {
     let own = window.window_handle();
     let workspace = cx.weak_entity();
     cx.intercept_keystrokes(move |event, window, cx| {
@@ -68,7 +70,9 @@ pub(super) fn cancel_drags_on_escape(window: &Window, cx: &mut Context<Workspace
             return;
         }
         let cancelled = workspace
-            .update(cx, |workspace, cx| workspace.cancel_drag(window, cx))
+            .update(cx, |workspace, cx| {
+                workspace.cancel_drag(window, cx) || workspace.leave_edit_mode(cx)
+            })
             .unwrap_or(false);
         if cancelled {
             cx.stop_propagation();

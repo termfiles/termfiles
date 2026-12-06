@@ -9,7 +9,7 @@ use super::chrome::{
     floating_title_suffix,
 };
 use super::docking::{DropLanding, active_panel_of, insert_panel, tab_groups};
-use super::dragging::cancel_drags_on_escape;
+use super::dragging::escape_lets_go;
 use super::files::FilesPanel;
 use super::floating::FloatingPanel;
 use super::saving::Saving;
@@ -96,3 +96,6 @@ mod cancelled_drags;
 
 /// The room the bar takes, from the groups along the bottom.
 mod bar_room;
+
+mod editing;
+mod selection;

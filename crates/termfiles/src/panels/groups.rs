@@ -97,7 +97,7 @@ impl Groups {
         self.at(node).is_some_and(|group| group.hidden)
     }
 
-    fn named(&self, name: &str) -> Option<&GroupInfo> {
+    pub(super) fn named(&self, name: &str) -> Option<&GroupInfo> {
         self.live
             .iter()
             .find(|group| group.name.as_deref() == Some(name))
@@ -109,37 +109,54 @@ impl Groups {
         }
     }
 
-    /// Give the group `node` a button in the bar with `icon`, or with
-    /// `None` take its button out; a group not known here yet is from now.
-    pub(super) fn set_icon(&mut self, node: NodeId, icon: Option<SharedString>) {
-        match self.live.iter_mut().find(|group| group.node == node) {
-            Some(group) => group.icon = icon,
-            None => self.live.push(GroupInfo {
-                node,
-                name: None,
-                keep: false,
-                hidden: false,
-                hide_empty: false,
-                icon,
-                immutable: false,
-            }),
-        }
+    /// What is noted of the group `node`; a group not known here yet is
+    /// from now, as the dock numbered it, with nothing set.
+    fn entry(&mut self, node: NodeId) -> &mut GroupInfo {
+        let ix = match self.live.iter().position(|group| group.node == node) {
+            Some(ix) => ix,
+            None => {
+                self.live.push(GroupInfo {
+                    node,
+                    name: None,
+                    keep: false,
+                    hidden: false,
+                    hide_empty: false,
+                    icon: None,
+                    immutable: false,
+                });
+                self.live.len() - 1
+            }
+        };
+        &mut self.live[ix]
     }
 
-    /// Make the group `node` immutable, or mutable again; a group not
-    /// known here yet is from now.
+    /// Give the group `node` a button in the bar with `icon`, or with
+    /// `None` take its button out.
+    pub(super) fn set_icon(&mut self, node: NodeId, icon: Option<SharedString>) {
+        self.entry(node).icon = icon;
+    }
+
+    /// Make the group `node` immutable, or mutable again.
     pub(super) fn set_immutable(&mut self, node: NodeId, immutable: bool) {
-        match self.live.iter_mut().find(|group| group.node == node) {
-            Some(group) => group.immutable = immutable,
-            None => self.live.push(GroupInfo {
-                node,
-                name: None,
-                keep: false,
-                hidden: false,
-                hide_empty: false,
-                icon: None,
-                immutable,
-            }),
+        self.entry(node).immutable = immutable;
+    }
+
+    /// Name the group `node`. A gone group's name given again is no longer
+    /// gone.
+    pub(super) fn set_name(&mut self, node: NodeId, name: SharedString) {
+        self.gone.retain(|gone| *gone != name);
+        self.entry(node).name = Some(name);
+    }
+
+    /// The groups `a` and `b` traded their tabs: what is noted of each goes
+    /// with its tabs.
+    pub(super) fn swap_nodes(&mut self, a: NodeId, b: NodeId) {
+        for group in &mut self.live {
+            if group.node == a {
+                group.node = b;
+            } else if group.node == b {
+                group.node = a;
+            }
         }
     }
 
@@ -431,6 +448,9 @@ impl Workspace {
         keys.add(context::WORKSPACE);
         if self.picker.is_some() {
             keys.add(context::PICKING);
+        }
+        if self.editing {
+            keys.add(context::EDITING);
         }
         let mut set = |name: &str, tabs: usize, state: &str| {
             keys.set(format!("{name}-tabs"), tabs.to_string());

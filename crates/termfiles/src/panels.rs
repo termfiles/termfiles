@@ -37,7 +37,9 @@
 //! - [`bar`] the bar along the window's bottom, a button for each group
 //!   with an icon, and [`bar_room`] the room it takes from the groups along
 //!   the bottom; [`immutable`] groups whose tabs and button stay as they
-//!   are;
+//!   are; [`editing`] the controls drawn over each group to edit the window
+//!   on screen, and [`selection`] the groups chosen there to act on
+//!   together;
 //! - [`chrome`] the dock's look and the panels' title-bar controls,
 //!   [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
 //!   a dialog drawn over the window,
@@ -81,6 +83,7 @@ mod closing;
 mod compress;
 mod docking;
 mod dragging;
+mod editing;
 mod empty;
 mod extract;
 mod file_log;
@@ -104,6 +107,7 @@ mod panel;
 mod picker;
 mod prompts;
 mod saving;
+mod selection;
 mod sends;
 mod shares;
 mod spawn;
