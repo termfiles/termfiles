@@ -91,6 +91,12 @@ impl Groups {
         self.live.iter().find(|group| group.node == node)
     }
 
+    /// Whether the group at `node` is hidden now; one the workspace notes
+    /// nothing about is not.
+    pub(super) fn is_hidden(&self, node: NodeId) -> bool {
+        self.at(node).is_some_and(|group| group.hidden)
+    }
+
     fn named(&self, name: &str) -> Option<&GroupInfo> {
         self.live
             .iter()
@@ -259,7 +265,7 @@ impl Workspace {
                 .into_iter()
                 .partition(|panel| self.is_empty_panel(*panel, cx));
             // The tab on its way out of a drop does not count: it is going.
-            if tabs.iter().any(|panel| Some(*panel) != self.leaving) {
+            if tabs.iter().any(|panel| Some(*panel) != self.drag.leaving) {
                 spare.extend(empties);
             }
         }

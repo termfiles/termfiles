@@ -1,0 +1,129 @@
+//! Opening panes: one beside another or in a group of its own, a tab
+//! beside the pane a key names, a pane linked with another, and a split.
+
+use std::path::PathBuf;
+
+use gpui::{App, Context, EntityId, Window};
+use gpui_kit::component::dock::PanelId;
+
+use termfiles_files::home_dir;
+
+use crate::actions::workspace::PaneTarget;
+
+use super::docking::insert_panel;
+use super::link::join;
+use super::panel::{Panel, PanelKind};
+use super::workspace::Workspace;
+
+impl Workspace {
+    /// The directory new panels start in.
+    pub(super) fn new_panel_dir(&self, cx: &App) -> PathBuf {
+        self.primary_files
+            .upgrade()
+            .map(|files| files.read(cx).cwd(cx))
+            .or_else(home_dir)
+            .unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    /// Open a pane of `kind`, as a tab in `beside`'s group, or in a group of
+    /// its own when there is no `beside` or the dock no longer holds it (it
+    /// was closed between the click and the action).
+    pub(super) fn open_new(
+        &mut self,
+        kind: PanelKind,
+        beside: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A tab beside another is a tab in its group.
+        if beside.is_some_and(|beside| self.in_immutable(PanelId::from(beside), cx)) {
+            self.refuse_immutable(cx);
+            return;
+        }
+        let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
+        let landing = beside.and_then(|beside| self.landing_at(beside, None, cx));
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, panel.handle(), landing, window, cx);
+        });
+    }
+
+    /// A pane of `kind` as a tab beside the pane `target` names
+    /// (`workspace::NewTerminalTab`, `workspace::NewFilesTab`). Beside the
+    /// tab a group shows, it is a tab in that group, opened as
+    /// `workspace::NewTerminalIn` opens one: a hidden group or an empty
+    /// one it keeps takes it too.
+    pub(super) fn open_tab(
+        &mut self,
+        kind: PanelKind,
+        target: &PaneTarget,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let PaneTarget::ShownIn(group) = target {
+            return self.open_in_group(group, kind, window, cx);
+        }
+        if let Some(beside) = self.pane_target(target, window, cx) {
+            self.open_new(kind, Some(beside), window, cx);
+        }
+    }
+
+    /// Open a pane of `kind` in `source`'s link group, in its directory,
+    /// beside it.
+    pub(super) fn open_linked(
+        &mut self,
+        kind: PanelKind,
+        source: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(with) = self.panel(source, cx).and_then(|panel| panel.member()) else {
+            return;
+        };
+        let dir = with.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
+        let panel = Self::spawn(kind, dir, window, cx);
+        if let Some(member) = panel.member() {
+            join(with, member, cx);
+        }
+        self.open_beside(panel.handle(), source, window, cx);
+    }
+
+    /// Whether `pane` can be split: see [`Sends::can_split`](super::sends::Sends::can_split).
+    pub(super) fn can_split(&self, panel: EntityId) -> bool {
+        self.sends.can_split(panel)
+    }
+
+    /// Open a pane like `pane`, in its directory, beside it, and have every
+    /// pane that sends to `pane` send to the new one too, to the one of the
+    /// two focused last, and the new one send where `pane` does (see
+    /// [`Sends::split`](super::sends::Sends::split)). A terminal starts the shell `pane`'s layout named,
+    /// if any; a file pane shows its rows as `pane` does (hidden names,
+    /// order, columns). Nothing happens when it cannot be split.
+    pub(super) fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_split(panel) {
+            return;
+        }
+        let Some(source) = self.panel(panel, cx) else {
+            return;
+        };
+        let dir = source.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
+        let new = match &source {
+            Panel::Terminal(terminal) => {
+                let shell = terminal.read(cx).layout_shell.clone();
+                Panel::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
+            }
+            Panel::Files(files) => {
+                // The new pane shows its rows as this one does, not as
+                // `[files]` starts one.
+                let view = files.read(cx).view_options(cx);
+                let new = Self::spawn_files(dir, window, cx);
+                new.update(cx, |new, cx| new.set_view_options(view, cx));
+                Panel::Files(new)
+            }
+            Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            Panel::Empty(_) => return,
+        };
+        self.sends.split(panel, new.id());
+        self.open_beside(new.handle(), panel, window, cx);
+    }
+}

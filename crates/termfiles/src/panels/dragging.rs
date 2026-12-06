@@ -5,15 +5,41 @@
 //! any drag, a file's too ([`cancel_drags_on_escape`]).
 
 use gpui::prelude::*;
-use gpui::{App, Bounds, Context, Entity, EntityId, Pixels, Subscription, Window, canvas, fill};
+use gpui::{
+    App, Bounds, Context, DragMoveEvent, Entity, EntityId, Pixels, Subscription, Window, canvas,
+    fill,
+};
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::dock::{DockArea, DockEvent, DockPlacement, InsertTarget, PanelId};
+use gpui_kit::component::dock::{
+    AnyDrag, DockArea, DockEvent, DockPlacement, DragPanel, InsertTarget, PanelId,
+};
 
 use super::docking::DropLanding;
 use super::floating::FloatingDrag;
 use super::shares::Shares;
-use super::wide_drop::wide_drop;
+use super::wide_drop::{WideDrop, wide_drop};
 use super::workspace::Workspace;
+
+/// What the workspace follows of the drag under way, and of the drop just
+/// made, which the dock carries out only after the release.
+#[derive(Default)]
+pub(super) struct Drags {
+    /// The docked panel being dragged by its tab, while one is.
+    pub(super) tab: Option<PanelId>,
+    /// A floating panel is being dragged, as far as the last move said:
+    /// with Shift it docks, which an immutable group refuses.
+    pub(super) floating: bool,
+    /// The wide drop shown for the drag, if the pointer is in one's band.
+    /// See [`super::wide_drop`].
+    pub(super) wide: Option<(WideDrop, Dragged)>,
+    /// The slots as drawn when the drag was released, until the dock has
+    /// acted on the drop. See [`Workspace::measure_before_drop`].
+    pub(super) before_drop: Option<Shares>,
+    /// The tab whose drop is being made, until the drop is done: it is
+    /// still in its old group while the dock moves it, which must not count
+    /// as that group having a tab. See [`Workspace::tidy_kept`].
+    pub(super) leaving: Option<PanelId>,
+}
 
 /// What a drag carries, as far as a wide drop is concerned.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,12 +89,19 @@ impl Workspace {
                 floating.origin = grab.from;
             }
         }
-        self.dragging = None;
-        self.dragging_floating = false;
-        self.track_wide_drop(Default::default(), None, cx);
+        self.forget_drag();
         cx.stop_active_drag(window);
         cx.notify();
         true
+    }
+
+    /// Forget the drag under way: no tab or floating panel dragged, and no
+    /// wide drop shown. What is left of a drop already made stays.
+    fn forget_drag(&mut self) {
+        self.drag.tab = None;
+        self.drag.floating = false;
+        self.drag.wide = None;
+        self.drop_zones.set_wide_shown(false);
     }
 
     /// Measure the slots as a drag is released, before the dock acts on it.
@@ -83,11 +116,47 @@ impl Workspace {
         if !cx.has_active_drag() {
             return;
         }
-        self.before_drop = Some(Shares::measure(self.dock.read(cx), cx));
+        self.drag.before_drop = Some(Shares::measure(self.dock.read(cx), cx));
         let workspace = cx.weak_entity();
         window.on_next_frame(move |_window, cx| {
-            let _ = workspace.update(cx, |workspace, _cx| workspace.before_drop = None);
+            let _ = workspace.update(cx, |workspace, _cx| workspace.drag.before_drop = None);
         });
+    }
+
+    /// A tab is being dragged: note which, and show the wide drop under the
+    /// pointer, if there is one.
+    pub(super) fn on_tab_drag_move(
+        &mut self,
+        event: &DragMoveEvent<DragPanel>,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = event.drag(cx).panel();
+        // The bar shows itself while a tab is dragged, to be dropped on (see
+        // `super::bar`).
+        if self.drag.tab.is_none() {
+            cx.notify();
+        }
+        self.drag.tab = Some(panel);
+        self.track_wide_drop(event.event.position, Some(Dragged::Docked(panel)), cx);
+    }
+
+    /// Something the dock's host-owned channel carries is being dragged:
+    /// a floating panel's title bar, which docks with Shift, or anything
+    /// else, which does not.
+    pub(super) fn on_any_drag_move(
+        &mut self,
+        event: &DragMoveEvent<AnyDrag>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let panel = event
+            .drag(cx)
+            .value()
+            .downcast_ref::<FloatingDrag>()
+            .map(|drag| drag.panel);
+        self.drag.floating = panel.is_some();
+        let panel = panel.filter(|_| window.modifiers().shift);
+        self.track_wide_drop(event.event.position, panel.map(Dragged::Floating), cx);
     }
 
     /// A drag moved to `at`: show the wide drop there, if there is one, or
@@ -102,7 +171,7 @@ impl Workspace {
             let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
             // A hidden group is not drawn, and the bounds it was last drawn
             // at are not where anything is now.
-            let hidden = |node| self.groups.at(node).is_some_and(|group| group.hidden);
+            let hidden = |node| self.groups.is_hidden(node);
             let bounds = |node| {
                 (!hidden(node))
                     .then(|| self.drop_zones.bounds(node))
@@ -111,9 +180,9 @@ impl Workspace {
             let wide = wide_drop(tree.root(), bounds, at)?;
             Some((wide, dragged))
         });
-        if wide != self.wide_drop {
+        if wide != self.drag.wide {
             self.drop_zones.set_wide_shown(wide.is_some());
-            self.wide_drop = wide;
+            self.drag.wide = wide;
             cx.notify();
         }
     }
@@ -134,26 +203,26 @@ impl Workspace {
         // tab it is holds an empty panel first. The empty panel itself is
         // not dragged anywhere: it is what keeps its group, and nothing else
         // to the user.
-        if let Some(panel) = self.dragging.take() {
+        if let Some(panel) = self.drag.tab.take() {
             if self.is_empty_panel(panel, cx) {
                 self.track_wide_drop(Default::default(), None, cx);
                 cx.stop_propagation();
                 return;
             }
             self.hold_group(panel, window, cx);
-            self.leaving = Some(panel);
+            self.drag.leaving = Some(panel);
             // Until the drop is done: once it is, the tab is wherever it
             // went, and counts there like any other.
             let this = cx.weak_entity();
             window.on_next_frame(move |window, cx| {
                 let _ = this.update(cx, |workspace, cx| {
-                    workspace.leaving = None;
+                    workspace.drag.leaving = None;
                     workspace.tidy_kept(window, cx);
                 });
             });
         }
         // Docking a floating panel asks for Shift at the release too.
-        if matches!(self.wide_drop, Some((_, Dragged::Floating(_)))) && !window.modifiers().shift {
+        if matches!(self.drag.wide, Some((_, Dragged::Floating(_)))) && !window.modifiers().shift {
             self.track_wide_drop(Default::default(), None, cx);
         }
         // Taken here, ahead of the group under the pointer, which would
@@ -173,18 +242,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let floating = std::mem::take(&mut self.dragging_floating);
-        let docking = self.dragging.is_some() || (floating && window.modifiers().shift);
+        let floating = std::mem::take(&mut self.drag.floating);
+        let docking = self.drag.tab.is_some() || (floating && window.modifiers().shift);
         let from = self
-            .dragging
+            .drag
+            .tab
             .is_some_and(|panel| self.in_immutable(panel, cx));
         let onto = docking && self.drop_zones.locked_at(at).is_some();
         if !cx.has_active_drag() || !(from || onto) {
             return false;
         }
-        self.dragging = None;
-        self.drop_zones.set_wide_shown(false);
-        self.wide_drop = None;
+        self.forget_drag();
         self.refuse_immutable(cx);
         cx.stop_propagation();
         true
@@ -195,7 +263,7 @@ impl Workspace {
     /// Whether there was one to take.
     fn drop_wide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.drop_zones.set_wide_shown(false);
-        let Some((wide, dragged)) = self.wide_drop.take() else {
+        let Some((wide, dragged)) = self.drag.wide.take() else {
             return false;
         };
         cx.notify();
@@ -237,7 +305,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if matches!(event, DockEvent::LayoutChanged) {
-            if let Some(before) = self.before_drop.take() {
+            if let Some(before) = self.drag.before_drop.take() {
                 self.dock
                     .update(cx, |dock, cx| before.restore(dock, window, cx));
             }

@@ -23,36 +23,17 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
         let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let layout = DockLayout::tabs().panel_view(panel_handle(docked.clone()), cx);
         dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
-        let workspace = cx.new(|_cx| Workspace {
-            palette: None,
-            saving: Saving::default(),
-            notice: None,
-            dock: dock.clone(),
-            primary_files: docked.downgrade(),
-            floating: vec![FloatingPanel {
-                handle: panel_handle(floating.clone()),
-                origin: gpui::Point::new(px(0.0), px(0.0)),
-                grab: None,
-            }],
-            before_drop: None,
-            drop_zones: DropZones::default(),
-            wide_drop: None,
-            attachments: Default::default(),
-            sends: Default::default(),
-            pane_names: Default::default(),
-            heard: None,
-            pick: None,
-            clipboard: None,
-            compress_dialog: None,
-            settling: None,
-            asking_password: None,
-            dragging_floating: false,
-            held_archives: Default::default(),
-            groups: Default::default(),
-            dragging: None,
-            leaving: None,
-            picker: None,
-            _cancel_drags: gpui::Subscription::new(|| {}),
+        let workspace = cx.new(|_cx| {
+            bare_workspace(
+                dock.clone(),
+                docked.downgrade(),
+                vec![FloatingPanel {
+                    handle: panel_handle(floating.clone()),
+                    origin: gpui::Point::new(px(0.0), px(0.0)),
+                    grab: None,
+                }],
+                gpui::Subscription::new(|| {}),
+            )
         });
         window.refresh();
         (workspace, floating.entity_id())
@@ -114,32 +95,13 @@ fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
         let only = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let layout = DockLayout::tabs().panel_view(panel_handle(only.clone()), cx);
         dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
-        cx.new(|_cx| Workspace {
-            palette: None,
-            saving: Saving::default(),
-            notice: None,
-            dock: dock.clone(),
-            primary_files: only.downgrade(),
-            floating: Vec::new(),
-            before_drop: None,
-            drop_zones: DropZones::default(),
-            wide_drop: None,
-            attachments: Default::default(),
-            sends: Default::default(),
-            pane_names: Default::default(),
-            heard: None,
-            pick: None,
-            clipboard: None,
-            compress_dialog: None,
-            settling: None,
-            asking_password: None,
-            dragging_floating: false,
-            held_archives: Default::default(),
-            groups: Default::default(),
-            dragging: None,
-            leaving: None,
-            picker: None,
-            _cancel_drags: gpui::Subscription::new(|| {}),
+        cx.new(|_cx| {
+            bare_workspace(
+                dock.clone(),
+                only.downgrade(),
+                Vec::new(),
+                gpui::Subscription::new(|| {}),
+            )
         })
     });
     cx.run_until_parked();
@@ -274,37 +236,16 @@ pub(super) fn floating_over_dock(
                 );
             dock.set_center(layout, window, cx);
         });
-        Workspace {
-            palette: None,
-            saving: Saving::default(),
-            notice: None,
+        bare_workspace(
             dock,
-            primary_files: docked.downgrade(),
-            floating: vec![FloatingPanel {
+            docked.downgrade(),
+            vec![FloatingPanel {
                 handle: panel_handle(floating.clone()),
                 origin: gpui::Point::new(px(64.0), px(64.0)),
                 grab: None,
             }],
-            before_drop: None,
-            drop_zones: DropZones::default(),
-            wide_drop: None,
-            attachments: Default::default(),
-            sends: Default::default(),
-            pane_names: Default::default(),
-            heard: None,
-            pick: None,
-            clipboard: None,
-            compress_dialog: None,
-            settling: None,
-            asking_password: None,
-            dragging_floating: false,
-            held_archives: Default::default(),
-            groups: Default::default(),
-            dragging: None,
-            leaving: None,
-            picker: None,
-            _cancel_drags: cancel_drags_on_escape(window, cx),
-        }
+            cancel_drags_on_escape(window, cx),
+        )
     });
     // The subscription is the app's, so the drag has to travel the app's
     // wiring; without this the test would report a failure the app lacks.
@@ -350,36 +291,17 @@ fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut 
     });
 
     let workspace = cx.update(|window, cx| {
-        let workspace = cx.new(|_cx| Workspace {
-            palette: None,
-            saving: Saving::default(),
-            notice: None,
-            dock: dock.clone(),
-            primary_files: docked.downgrade(),
-            floating: vec![FloatingPanel {
-                handle: panel_handle(floating.clone()),
-                origin: gpui::Point::new(px(0.0), px(0.0)),
-                grab: None,
-            }],
-            before_drop: None,
-            drop_zones: DropZones::default(),
-            wide_drop: None,
-            attachments: Default::default(),
-            sends: Default::default(),
-            pane_names: Default::default(),
-            heard: None,
-            pick: None,
-            clipboard: None,
-            compress_dialog: None,
-            settling: None,
-            asking_password: None,
-            dragging_floating: false,
-            held_archives: Default::default(),
-            groups: Default::default(),
-            dragging: None,
-            leaving: None,
-            picker: None,
-            _cancel_drags: gpui::Subscription::new(|| {}),
+        let workspace = cx.new(|_cx| {
+            bare_workspace(
+                dock.clone(),
+                docked.downgrade(),
+                vec![FloatingPanel {
+                    handle: panel_handle(floating.clone()),
+                    origin: gpui::Point::new(px(0.0), px(0.0)),
+                    grab: None,
+                }],
+                gpui::Subscription::new(|| {}),
+            )
         });
         window.refresh();
         workspace

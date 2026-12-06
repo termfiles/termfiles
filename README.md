@@ -696,7 +696,14 @@ path, and an argument without one is always a name.
 
 A layout of only a terminal, or only a file pane, makes termfiles work as a
 terminal or as a file manager on its own; give it its own `app-id` and the
-desktop treats it as an app of its own.
+desktop treats it as an app of its own. Such a layout needs no split:
+
+```toml
+version = 1
+app-id = "termfiles-terminal"
+[root]
+tabs = [{ terminal = {} }]
+```
 
 ```toml
 version = 1                                  # the format version; required
@@ -843,15 +850,6 @@ into a hidden group.
 
 ```toml
 { size = "30%", name = "side", keep = true, hide-empty = true, tabs = [] }
-```
-
-A single-pane layout needs no split:
-
-```toml
-version = 1
-app-id = "termfiles-terminal"
-[root]
-tabs = [{ terminal = {} }]
 ```
 
 ### The bar
@@ -1310,13 +1308,12 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - Enter or a double click opens a file in a terminal pane when the
   desktop's default for it runs in a terminal only with the opener left at
   `xdg-open`: another opener (`handlr open`, say) picks the application
-  itself, and one that runs in a terminal gets none. Finding the default
-  asks `xdg-mime`, so the file opens a moment after the key, most of a
-  second where it has no shortcut for the desktop (as for Open With…, next).
-- Open With… takes a moment to open, most of a second where `xdg-mime` has
-  no shortcut for the desktop (niri, say): asking it a file's type and the
-  default for that type each runs its shell script through the desktop's
-  settings.
+  itself, and one that runs in a terminal gets none.
+- Asking `xdg-mime` a file's type and the default for that type each runs
+  its shell script through the desktop's settings, most of a second where
+  it has no shortcut for the desktop (niri, say). So Open With… takes that
+  long to open, and Enter or a double click opens a file that long after
+  the key.
 - An application's icon is looked for only in the theme KDE (`kdeglobals`)
   or GTK (`settings.ini`) names, those it inherits, `hicolor` and
   `pixmaps`: a theme set some other way is not seen. An icon only in XPM
@@ -1340,8 +1337,6 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   subdirectories, which the listing does not show.
 - A pane inside a directory that was moved away shows it is gone, rather
   than following it to its new name.
-- A drop whose name is taken is refused; there is no overwriting, and no
-  keeping both under another name.
 - Whether Ctrl is held is the window's last word on it. For files dragged in
   from another application, the window may not have heard the key, and the
   drop then moves them.
@@ -1389,13 +1384,15 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **An empty kept group shows a tab of its own**, "side (empty)": the dock
   draws a tab for whatever a group holds. It cannot be closed, floated or
   dragged, and goes as soon as a real tab arrives.
-- **Only a layout names, keeps or hides a group.** A group made by a drag or
-  a split later has no name and is not kept, and none can be named on
-  screen, so only a layout's named groups can be hidden.
+- **Only a layout names or keeps a group.** A group made by a drag or a
+  split later has no name and is not kept, and none can be named or kept on
+  screen. Such a group can still be hidden once it has a button in
+  [the bar](#the-bar), but no key can name it.
 - **A group is found by its name only while the dock has it**: an unkept
   named group that lost its last tab is gone, and its bindings do nothing.
-- **Nothing on screen shows a hidden group**, or offers to show it: only its
-  key brings it back, so a layout that hides a group should bind one.
+- **A hidden group with no icon shows nowhere on screen**, and nothing
+  offers to show it: only its key brings it back, so a layout that hides
+  such a group should bind one. One with an icon has its button in the bar.
 - **The dock's own close is gone**, its tab × and its group menu's: every
   pane closes by the × in its title bar, which keeps the window's
   proportions and a kept group as the dock's own close could not.
@@ -1416,8 +1413,9 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **A bash without readline does not follow**, such as the one a Nix dev shell
   puts first on `PATH` (so `shell = "bash"` under `nix develop` finds it):
   name the system's bash by its path instead.
-- **Without nushell installed** a terminal starts `/bin/sh` instead, unless
-  `[terminal] shell` names another.
+- **A shell that will not start is replaced by `/bin/sh`**, which does not
+  follow other panes: nushell not installed with no `[terminal] shell` set, say,
+  or a `shell` naming no program.
 - **A terminal passes on only its shell's own moves**, read from `/proc`
   (so on Linux only): a program running in it that changes directory (an
   editor, an `ssh` session) does not move the rest.

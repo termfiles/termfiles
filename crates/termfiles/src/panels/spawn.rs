@@ -16,10 +16,24 @@ use super::panel::{Panel, PanelKind};
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use super::workspace::Workspace;
 
+/// The shell a terminal runs when the program it was to run will not start.
+const FALLBACK_SHELL: &str = "/bin/sh";
+
+/// A terminal on [`FALLBACK_SHELL`] in `cwd`, in place of one that would
+/// not start: `cx.new` has to make an entity either way.
+fn fallback_terminal(
+    cwd: &Path,
+    window: &mut Window,
+    cx: &mut Context<TerminalPanel>,
+) -> TerminalPanel {
+    TerminalPanel::new(FALLBACK_SHELL, &Start::default(), Some(cwd), window, cx)
+        .expect("a shell must exist")
+}
+
 impl Workspace {
     /// Build a terminal panel running the user's shell, and start its read
     /// loop. A shell that will not start must not take the window with it, so
-    /// `/bin/sh` is tried next.
+    /// [`FALLBACK_SHELL`] is tried next.
     ///
     /// Every terminal is subscribed here, so a panel whose child process ends is
     /// closed wherever it sits, docked or floating.
@@ -37,9 +51,10 @@ impl Workspace {
         let panel = cx.new(|cx| {
             let mut panel = TerminalPanel::new(&shell, &start, Some(cwd), window, cx)
                 .unwrap_or_else(|err| {
-                    log::error!("failed to start {shell}: {err:#}; falling back to /bin/sh");
-                    TerminalPanel::new("/bin/sh", &Start::default(), Some(cwd), window, cx)
-                        .expect("a shell must exist")
+                    log::error!(
+                        "failed to start {shell}: {err:#}; falling back to {FALLBACK_SHELL}"
+                    );
+                    fallback_terminal(cwd, window, cx)
                 });
             panel.layout_shell = layout_shell;
             panel
@@ -73,8 +88,7 @@ impl Workspace {
                 Err(err) => {
                     *made.borrow_mut() = Some(format!("cannot run {program}: {err:#}"));
                     // An entity has to be made; this one is dropped at once.
-                    TerminalPanel::new("/bin/sh", &Start::default(), Some(cwd), window, cx)
-                        .expect("a shell must exist")
+                    fallback_terminal(cwd, window, cx)
                 }
             }
         });

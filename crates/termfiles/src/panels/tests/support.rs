@@ -339,3 +339,38 @@ pub(super) fn shown(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> (
 pub(super) fn names(list: &[&str]) -> Vec<String> {
     list.iter().map(|name| name.to_string()).collect()
 }
+
+/// A workspace put together by hand around `dock`, with nothing set up but
+/// `floating` afloat over it, new panels starting where `primary_files` is,
+/// and `cancel_drags` the Esc that lets go of a drag (or a subscription to
+/// nothing). For a test of one piece of the window, not of a layout.
+pub(super) fn bare_workspace(
+    dock: Entity<DockArea>,
+    primary_files: gpui::WeakEntity<FilesPanel>,
+    floating: Vec<FloatingPanel>,
+    cancel_drags: gpui::Subscription,
+) -> Workspace {
+    Workspace {
+        palette: None,
+        saving: Saving::default(),
+        notice: None,
+        dock,
+        primary_files,
+        floating,
+        drop_zones: DropZones::default(),
+        drag: Default::default(),
+        attachments: Default::default(),
+        sends: Default::default(),
+        pane_names: Default::default(),
+        heard: None,
+        pick: None,
+        clipboard: None,
+        compress_dialog: None,
+        settling: None,
+        asking_password: None,
+        held_archives: Default::default(),
+        groups: Default::default(),
+        picker: None,
+        _cancel_drags: cancel_drags,
+    }
+}

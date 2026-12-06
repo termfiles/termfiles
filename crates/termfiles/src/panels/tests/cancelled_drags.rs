@@ -70,7 +70,7 @@ fn esc_lets_go_of_a_dragged_tab(cx: &mut TestAppContext) {
     let sizes = cx.update(|_window, cx| group_sizes(workspace.read(cx).dock.read(cx)));
     assert_eq!(sizes, vec![1, 1], "the tab stayed in its own group");
     assert!(
-        cx.update(|_window, cx| workspace.read(cx).wide_drop.is_none()),
+        cx.update(|_window, cx| workspace.read(cx).drag.wide.is_none()),
         "and no wide drop is left showing"
     );
 }

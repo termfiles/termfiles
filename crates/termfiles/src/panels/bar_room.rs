@@ -16,10 +16,8 @@
 use gpui::{Axis, px};
 use gpui_kit::component::dock::{DockPlacement, NodeId, PaneNode, PaneRef};
 
+use super::bar::BAR_HEIGHT;
 use super::workspace::Workspace;
-
-/// The bar's height.
-pub(super) const BAR_HEIGHT: f32 = 30.0;
 
 impl Workspace {
     /// Tell the dock's renderer which nodes reach the bottom, to leave the
@@ -28,7 +26,7 @@ impl Workspace {
     pub(super) fn make_room_for_bar(&self, shown: bool, cx: &gpui::App) {
         let mut under = Vec::new();
         if shown && let Some(tree) = self.dock.read(cx).layout(DockPlacement::Center) {
-            let hidden = |node: NodeId| self.groups.at(node).is_some_and(|group| group.hidden);
+            let hidden = |node| self.groups.is_hidden(node);
             along_bottom(tree.root(), &hidden, &mut under);
         }
         self.drop_zones.set_under_bar(under, px(BAR_HEIGHT));

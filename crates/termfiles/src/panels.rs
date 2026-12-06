@@ -28,8 +28,9 @@
 //!   its module names), and [`panel`] any panel of the window as one type;
 //! - [`workspace`] the window holding them, with [`handlers`] the actions it
 //!   handles, [`building`] building it from a layout, [`spawn`] building the
-//!   panels, [`docking`] putting them in the dock and taking them out,
-//!   [`dragging`] the drags that move them, [`floating`] the ones floating
+//!   panels, [`opening`] opening them and [`closing`] closing them,
+//!   [`docking`] putting them in the dock and taking them out, [`dragging`]
+//!   the drags that move them, [`floating`] the ones floating
 //!   over the dock, [`prompts`] what it asks through the palette, [`notice`]
 //!   the message in its corner, and [`messages`] its answers to `termfiles
 //!   msg`;
@@ -75,6 +76,7 @@ mod bsdtar;
 mod building;
 mod chosen_pane;
 mod chrome;
+mod closing;
 mod compress;
 mod docking;
 mod dragging;
@@ -95,6 +97,7 @@ mod modal;
 mod name_taken;
 mod notice;
 mod open_with;
+mod opening;
 mod panel;
 mod picker;
 mod prompts;

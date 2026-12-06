@@ -283,7 +283,7 @@ fn drop_on(
 ) {
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.before_drop = Some(Shares::measure(workspace.dock.read(cx), cx));
+            workspace.drag.before_drop = Some(Shares::measure(workspace.dock.read(cx), cx));
             let target = target(workspace.dock.read(cx));
             workspace.dock.update(cx, |dock, cx| {
                 dock.move_panel(PanelId::from(panel), target, window, cx)
@@ -583,7 +583,7 @@ mod wide_drops {
         );
         assert_eq!(shape(&workspace, &names, cx), "H(V(b, c), a)");
         assert_eq!(
-            cx.update(|_window, cx| workspace.read(cx).wide_drop),
+            cx.update(|_window, cx| workspace.read(cx).drag.wide),
             None,
             "nothing left shown"
         );
@@ -644,7 +644,7 @@ mod wide_drops {
         let shown = cx.update(|_window, cx| {
             let workspace = workspace.read(cx);
             (
-                workspace.wide_drop.map(|(wide, _)| wide.zone),
+                workspace.drag.wide.map(|(wide, _)| wide.zone),
                 workspace.drop_zones.wide_shown(),
             )
         });
@@ -658,7 +658,7 @@ mod wide_drops {
         let shown = cx.update(|_window, cx| {
             let workspace = workspace.read(cx);
             (
-                workspace.wide_drop.is_some(),
+                workspace.drag.wide.is_some(),
                 workspace.drop_zones.wide_shown(),
             )
         });

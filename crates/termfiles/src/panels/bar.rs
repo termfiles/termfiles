@@ -32,10 +32,13 @@ use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGro
 use crate::palette::{Palette, RowIcon};
 use crate::settings::Settings;
 
-use super::bar_room::BAR_HEIGHT;
 use super::groups::GroupInfo;
 use super::prompts::Pick;
 use super::workspace::Workspace;
+
+/// The bar's height, which the groups along the window's bottom leave
+/// empty under their cards while it is shown (see [`super::bar_room`]).
+pub(super) const BAR_HEIGHT: f32 = 30.0;
 
 /// Whether Lucide (as gpui-kit embeds it) has an icon of `name`.
 pub(crate) fn is_icon(name: &str) -> bool {
@@ -253,7 +256,7 @@ impl Workspace {
 
     /// Whether the bar is drawn now.
     pub(super) fn bar_shown(&self, cx: &gpui::App) -> bool {
-        !self.bar_buttons(cx).is_empty() || self.dragging.is_some()
+        !self.bar_buttons(cx).is_empty() || self.drag.tab.is_some()
     }
 
     /// The bar, drawn straight on the window's background (it has none of its own):
@@ -262,7 +265,7 @@ impl Workspace {
     /// groups along the bottom leave it (see [`super::bar_room`]).
     pub(super) fn render_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let buttons = self.bar_buttons(cx);
-        if buttons.is_empty() && self.dragging.is_none() {
+        if buttons.is_empty() && self.drag.tab.is_none() {
             return None;
         }
         let (muted, over) = {
