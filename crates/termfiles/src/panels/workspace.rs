@@ -35,6 +35,7 @@ use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
 use super::chrome::dock_area;
 use super::compress::CompressDialog;
+use super::dock_shared::DockShared;
 use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
 use super::editing::over_edit_controls;
 use super::extract::AskingPassword;
@@ -53,7 +54,6 @@ use super::saving::Saving;
 use super::sends::Sends;
 use super::targets::PaneNames;
 use super::terminal::{TerminalMoved, TerminalPanel};
-use super::wide_drop::DropZones;
 
 /// The window's contents: a dock with the file pane and one or more terminals,
 /// and any panels that have been popped out to float over it.
@@ -71,7 +71,7 @@ pub struct Workspace {
     /// The message in the corner, while there is one.
     pub(super) notice: Option<Notice>,
     /// Where the dock's nodes are drawn, which the dock's renderer notes.
-    pub(super) drop_zones: DropZones,
+    pub(super) dock_shared: DockShared,
     /// The drag under way, and the drop just made. See [`super::dragging`].
     pub(super) drag: Drags,
     /// The window's panes and groups are being edited, each group's
@@ -124,8 +124,8 @@ impl Workspace {
         let tree = Self::build(layout, extent, &mut built, window, cx);
         link_by_name(std::mem::take(&mut built.links), cx);
 
-        let drop_zones = DropZones::default();
-        let dock = dock_area("termfiles", &drop_zones, window, cx);
+        let dock_shared = DockShared::default();
+        let dock = dock_area("termfiles", &dock_shared, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
         let groups = Groups::numbered(dock.read(cx), &built.groups);
 
@@ -158,7 +158,7 @@ impl Workspace {
                 .map(|files| files.downgrade())
                 .unwrap_or_else(WeakEntity::new_invalid),
             floating: Vec::new(),
-            drop_zones,
+            dock_shared,
             drag: Drags::default(),
             editing: false,
             selected: Vec::new(),

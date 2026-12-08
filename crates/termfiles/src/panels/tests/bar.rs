@@ -33,9 +33,7 @@ fn with_icons(
 
 /// Where the button of the group `node` is drawn.
 fn button(node: NodeId, cx: &mut VisualTestContext) -> Option<gpui::Bounds<gpui::Pixels>> {
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    redraw(cx);
     cx.debug_bounds(format!("bar-{node:?}").leak())
 }
 
@@ -115,7 +113,7 @@ fn a_tab_dropped_on_the_bar_puts_its_group_in(cx: &mut TestAppContext) {
         let workspace = workspace.read(cx);
         tab_groups(workspace.dock.read(cx))
             .into_iter()
-            .map(|node| workspace.drop_zones.bounds(node).expect("drawn"))
+            .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
             .collect()
     });
     let close = cx.debug_bounds("title-button-×").expect("a tab drawn");

@@ -55,7 +55,7 @@ fn esc_lets_go_of_a_dragged_tab(cx: &mut TestAppContext) {
         let workspace = workspace.read(cx);
         tab_groups(workspace.dock.read(cx))
             .into_iter()
-            .map(|node| workspace.drop_zones.bounds(node).expect("drawn"))
+            .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
             .collect()
     });
     let close = cx.debug_bounds("title-button-×").expect("a tab drawn");

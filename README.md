@@ -1651,8 +1651,9 @@ the limit may be gone, and the workaround with it.
   group, moving the pane beside the whole split
   (`crates/termfiles/src/panels/wide_drop.rs`). It also learns where the
   dock drew each node by hooking the renderer's frames, since the dock keeps
-  that to itself. A drop target the host could choose, or zones for the
-  enclosing splits, would make all of it unnecessary.
+  that to itself (`crates/termfiles/src/panels/dock_shared.rs`). A drop
+  target the host could choose, or zones for the enclosing splits, would
+  make all of it unnecessary.
 
 **gpui-component 0.7.2**
 

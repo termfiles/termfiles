@@ -33,9 +33,7 @@ const NESTED: &str = r#"
 
 /// Each group's height as drawn, in the dock's order.
 fn heights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<f32> {
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    redraw(cx);
     cx.update(|_window, cx| {
         let workspace = workspace.read(cx);
         tab_groups(workspace.dock.read(cx))
@@ -43,7 +41,7 @@ fn heights(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<f32
             .map(|node| {
                 f32::from(
                     workspace
-                        .drop_zones
+                        .dock_shared
                         .bounds(node)
                         .expect("drawn")
                         .size
@@ -83,7 +81,7 @@ fn with_and_without_bar(text: &str, cx: &mut TestAppContext) -> [Vec<f32>; 3] {
         let workspace = workspace.read(cx);
         tab_groups(workspace.dock.read(cx))
             .into_iter()
-            .filter_map(|node| workspace.drop_zones.bounds(node))
+            .filter_map(|node| workspace.dock_shared.bounds(node))
             .map(|zone| zone.bottom())
             .fold(px(0.0), |lowest, bottom| lowest.max(bottom))
     });

@@ -45,8 +45,9 @@
 //!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
 //!   holding a kept one), [`shares`] keeping the window's proportions (and
-//!   who takes the keyboard) when a group goes, and [`wide_drop`] dropping a
-//!   pane beside a whole split;
+//!   who takes the keyboard) when a group goes, [`wide_drop`] dropping a
+//!   pane beside a whole split, and [`dock_shared`] what the workspace and
+//!   the dock's renderer share;
 //! - how panes go together: [`link`] following each other, [`sends`] sending
 //!   their moves one way, [`attach`] closing with others; [`targets`] which
 //!   pane or group an action acts on;
@@ -81,6 +82,7 @@ mod chosen_pane;
 mod chrome;
 mod closing;
 mod compress;
+mod dock_shared;
 mod docking;
 mod dragging;
 mod editing;

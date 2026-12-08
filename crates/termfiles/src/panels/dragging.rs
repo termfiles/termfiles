@@ -105,7 +105,7 @@ impl Workspace {
         self.drag.tab = None;
         self.drag.floating = false;
         self.drag.wide = None;
-        self.drop_zones.set_wide_shown(false);
+        self.dock_shared.set_wide_shown(false);
     }
 
     /// Measure the slots as a drag is released, before the dock acts on it.
@@ -178,14 +178,14 @@ impl Workspace {
             let hidden = |node| self.groups.is_hidden(node);
             let bounds = |node| {
                 (!hidden(node))
-                    .then(|| self.drop_zones.bounds(node))
+                    .then(|| self.dock_shared.bounds(node))
                     .flatten()
             };
             let wide = wide_drop(tree.root(), bounds, at)?;
             Some((wide, dragged))
         });
         if wide != self.drag.wide {
-            self.drop_zones.set_wide_shown(wide.is_some());
+            self.dock_shared.set_wide_shown(wide.is_some());
             self.drag.wide = wide;
             cx.notify();
         }
@@ -252,7 +252,7 @@ impl Workspace {
             .drag
             .tab
             .is_some_and(|panel| self.in_immutable(panel, cx));
-        let onto = docking && self.drop_zones.locked_at(at).is_some();
+        let onto = docking && self.dock_shared.locked_at(at).is_some();
         if !cx.has_active_drag() || !(from || onto) {
             return false;
         }
@@ -266,7 +266,7 @@ impl Workspace {
     /// place of whatever the group under the pointer would have done.
     /// Whether there was one to take.
     fn drop_wide(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        self.drop_zones.set_wide_shown(false);
+        self.dock_shared.set_wide_shown(false);
         let Some((wide, dragged)) = self.drag.wide.take() else {
             return false;
         };

@@ -357,7 +357,7 @@ pub(super) fn bare_workspace(
         dock,
         primary_files,
         floating,
-        drop_zones: DropZones::default(),
+        dock_shared: DockShared::default(),
         drag: Default::default(),
         editing: false,
         selected: Vec::new(),
@@ -375,4 +375,38 @@ pub(super) fn bare_workspace(
         picker: None,
         _escape: escape,
     }
+}
+
+/// The window drawn again, once whatever was pending has run: the shared
+/// bounds, the bar and the edit controls catch up with the last change.
+pub(super) fn redraw(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+}
+
+/// Start editing the window, or stop, as the palette's command does.
+pub(super) fn toggle_editing(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.toggle_edit_mode(cx)));
+    redraw(cx);
+}
+
+/// Click the edit control `what` of the group `node`.
+pub(super) fn click_control(what: &str, node: NodeId, cx: &mut VisualTestContext) {
+    click_selector(format!("edit-{what} {node:?}"), cx);
+}
+
+/// Click the button `what` of the bar over the window being edited.
+pub(super) fn click_bar(what: &str, cx: &mut VisualTestContext) {
+    click_selector(format!("edit-{what}"), cx);
+}
+
+/// Click the middle of what is drawn as `selector`, and draw again.
+fn click_selector(selector: String, cx: &mut VisualTestContext) {
+    let at = cx
+        .debug_bounds(selector.clone().leak())
+        .unwrap_or_else(|| panic!("{selector} drawn"))
+        .center();
+    cx.simulate_click(at, Modifiers::none());
+    redraw(cx);
 }

@@ -144,7 +144,7 @@ fn dragging_the_last_tab_out_keeps_the_group(cx: &mut TestAppContext) {
         let workspace = workspace.read(cx);
         tab_groups(workspace.dock.read(cx))
             .into_iter()
-            .map(|node| workspace.drop_zones.bounds(node).expect("drawn"))
+            .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
             .collect()
     });
     let close = cx.debug_bounds("title-button-×").expect("a tab drawn");

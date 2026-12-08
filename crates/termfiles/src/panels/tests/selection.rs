@@ -29,43 +29,15 @@ const COLUMN: &str = r#"
     ]
 "#;
 
-fn redraw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-}
-
 /// The window being edited, and its groups in the dock's order.
 fn editing<'a>(
     text: &str,
     cx: &'a mut TestAppContext,
 ) -> (Entity<Workspace>, Vec<NodeId>, &'a mut VisualTestContext) {
     let (workspace, _, cx) = workspace_from(cx, text);
-    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.toggle_edit_mode(cx)));
-    redraw(cx);
+    toggle_editing(&workspace, cx);
     let groups = cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx)));
     (workspace, groups, cx)
-}
-
-fn click(what: &str, node: NodeId, cx: &mut VisualTestContext) {
-    let selector = format!("edit-{what} {node:?}");
-    let at = cx
-        .debug_bounds(selector.clone().leak())
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-        .center();
-    cx.simulate_click(at, Modifiers::none());
-    redraw(cx);
-}
-
-/// Click the button `what` of the bar over the window.
-fn click_bar(what: &str, cx: &mut VisualTestContext) {
-    let selector = format!("edit-{what}");
-    let at = cx
-        .debug_bounds(selector.clone().leak())
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-        .center();
-    cx.simulate_click(at, Modifiers::none());
-    redraw(cx);
 }
 
 fn chosen(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<NodeId> {
@@ -80,7 +52,7 @@ fn size(
     cx.update(|_, cx| {
         workspace
             .read(cx)
-            .drop_zones
+            .dock_shared
             .bounds(node)
             .expect("drawn")
             .size
@@ -90,7 +62,7 @@ fn size(
 #[gpui::test]
 fn a_group_is_chosen_by_its_button_or_a_click_on_it(cx: &mut TestAppContext) {
     let (workspace, groups, cx) = editing(ROW, cx);
-    click("select", groups[0], cx);
+    click_control("select", groups[0], cx);
     let card = cx
         .debug_bounds(format!("edit-card {:?}", groups[1]).leak())
         .expect("drawn");
@@ -100,14 +72,14 @@ fn a_group_is_chosen_by_its_button_or_a_click_on_it(cx: &mut TestAppContext) {
     redraw(cx);
     assert_eq!(chosen(&workspace, cx), vec![groups[0], groups[1]]);
 
-    click("select", groups[0], cx);
+    click_control("select", groups[0], cx);
     assert_eq!(
         chosen(&workspace, cx),
         vec![groups[1]],
         "chosen again, let go"
     );
 
-    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.toggle_edit_mode(cx)));
+    toggle_editing(&workspace, cx);
     assert!(chosen(&workspace, cx).is_empty(), "leaving lets go of all");
 }
 
@@ -118,8 +90,8 @@ fn one_bar_over_the_window_acts_on_the_chosen_and_stops_editing(cx: &mut TestApp
         cx.debug_bounds("edit-merge").is_some(),
         "the bar is there before any is chosen"
     );
-    click("select", groups[0], cx);
-    click("select", groups[1], cx);
+    click_control("select", groups[0], cx);
+    click_control("select", groups[1], cx);
     for node in &groups {
         let per_group = format!("edit-merge {node:?}");
         assert!(
@@ -147,8 +119,8 @@ fn one_bar_over_the_window_acts_on_the_chosen_and_stops_editing(cx: &mut TestApp
 fn chosen_groups_in_a_row_come_out_as_wide(cx: &mut TestAppContext) {
     let (workspace, groups, cx) = editing(ROW, cx);
     let middle = size(&workspace, groups[1], cx).width;
-    click("select", groups[0], cx);
-    click("select", groups[2], cx);
+    click_control("select", groups[0], cx);
+    click_control("select", groups[2], cx);
 
     click_bar("equalize", cx);
 
@@ -167,7 +139,7 @@ fn a_group_beside_a_column_comes_out_as_wide_as_the_column(cx: &mut TestAppConte
         panic!("three groups");
     };
     for node in [left, top, bottom] {
-        click("select", node, cx);
+        click_control("select", node, cx);
     }
 
     click_bar("equalize", cx);
@@ -182,8 +154,8 @@ fn a_group_beside_a_column_comes_out_as_wide_as_the_column(cx: &mut TestAppConte
 fn two_chosen_groups_swap_wherever_they_are(cx: &mut TestAppContext) {
     let (workspace, groups, cx) = editing(ROW, cx);
     let before = group_panels(&workspace, cx);
-    click("select", groups[0], cx);
-    click("select", groups[2], cx);
+    click_control("select", groups[0], cx);
+    click_control("select", groups[2], cx);
 
     click_bar("swap-chosen", cx);
 
@@ -205,7 +177,7 @@ fn two_chosen_groups_swap_wherever_they_are(cx: &mut TestAppContext) {
 fn chosen_groups_merge_into_the_one_chosen_first(cx: &mut TestAppContext) {
     let (workspace, groups, cx) = editing(ROW, cx);
     for node in [groups[2], groups[0], groups[1]] {
-        click("select", node, cx);
+        click_control("select", node, cx);
     }
     let order = cx.debug_bounds(format!("edit-order {:?}", groups[2]).leak());
     assert!(order.is_some(), "the one chosen first is numbered");
@@ -226,8 +198,8 @@ fn chosen_groups_merge_into_the_one_chosen_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn chosen_groups_hide_lock_and_close_together(cx: &mut TestAppContext) {
     let (workspace, groups, cx) = editing(ROW, cx);
-    click("select", groups[1], cx);
-    click("select", groups[2], cx);
+    click_control("select", groups[1], cx);
+    click_control("select", groups[2], cx);
 
     click_bar("lock-chosen", cx);
     let locked = cx.update(|_, cx| groups.map_immutable(&workspace, cx));
@@ -244,7 +216,7 @@ fn chosen_groups_hide_lock_and_close_together(cx: &mut TestAppContext) {
     let sizes = cx.update(|_, cx| group_sizes(workspace.read(cx).dock.read(cx)));
     assert_eq!(sizes, vec![1], "the two chosen closed, their panes and all");
 
-    click("select", groups[0], cx);
+    click_control("select", groups[0], cx);
     click_bar("hide-chosen", cx);
     assert!(
         cx.update(|_, cx| workspace.read(cx).groups.is_hidden(groups[0])),

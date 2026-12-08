@@ -6,24 +6,17 @@
 //! A group is chosen by a click on it, off its buttons, or its box, and
 //! is then drawn in the accent color, numbered in the order chosen (see
 //! [`super::editing::edit_controls`]). What is done to the groups chosen is
-//! in one bar over the top of the window, [`selection_bar`]. The choice is
-//! by the dock's node, so it stays with the place, not the tabs: after a
-//! swap, the places chosen are still chosen. A group the dock no longer
-//! has, or hidden, drops out of it; leaving the mode lets go of all.
+//! in one bar over the top of the window, drawn with the edit controls. The
+//! choice is by the dock's node, so it stays with the place, not the tabs:
+//! after a swap, the places chosen are still chosen. A group the dock no
+//! longer has, or hidden, drops out of it; leaving the mode lets go of all.
 
-use gpui::prelude::*;
-use gpui::{Action, App, Context, MouseButton, Pixels, Window, div, px, rgb};
+use gpui::{App, Context, Pixels, Window};
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef};
 
-use crate::actions::workspace::{
-    ClearGroupSelection, CloseSelectedGroups, EqualizeSelectedGroups, HideSelectedGroups,
-    MergeSelectedGroups, SwapSelectedGroups, ToggleEditMode, ToggleSelectedImmutable,
-};
 use crate::palette::Palette;
-use crate::settings::Theme;
 
 use super::docking::tab_groups;
-use super::editing::{Control, strip};
 use super::prompts::Pick;
 use super::shares::Shares;
 use super::workspace::Workspace;
@@ -290,127 +283,6 @@ impl Workspace {
             .at(node)
             .is_some_and(|group| group.icon.is_some() || group.name.is_some())
     }
-}
-
-/// The one bar over the window, at its top, while it is being edited: what
-/// is done to the groups chosen, how many are, and a button to stop
-/// editing. Its buttons are found by the tests as `edit-{what}`.
-pub(super) fn selection_bar(chosen: &SelectionEdit, theme: &Theme) -> impl IntoElement + use<> {
-    let lock = if chosen.all_immutable {
-        Control::new(
-            "lock-chosen",
-            "lock-open",
-            "Unlock chosen",
-            "Make the groups chosen mutable again.",
-            true,
-            Box::new(ToggleSelectedImmutable),
-        )
-    } else {
-        Control::new(
-            "lock-chosen",
-            "lock",
-            "Lock chosen",
-            "Make the groups chosen immutable: their tabs and buttons stay as they are.",
-            chosen.count > 0,
-            Box::new(ToggleSelectedImmutable),
-        )
-    };
-    let merge: Box<dyn Action> = match chosen.first {
-        Some(first) => Box::new(MergeSelectedGroups(first.into())),
-        None => Box::new(ClearGroupSelection),
-    };
-    let controls = vec![
-        Control::new(
-            "equalize",
-            "equal",
-            "Equalize chosen",
-            "In each split, the places holding a chosen group share their room out evenly.",
-            chosen.can_equalize,
-            Box::new(EqualizeSelectedGroups),
-        ),
-        Control::new(
-            "swap-chosen",
-            "arrow-left-right",
-            "Swap chosen",
-            "Trade the places of the two groups chosen, wherever they are.",
-            chosen.count == 2,
-            Box::new(SwapSelectedGroups),
-        ),
-        Control::new(
-            "merge",
-            "merge",
-            "Merge chosen",
-            "Move every tab of the groups chosen into the one chosen first, numbered 1; \
-             the groups emptied go.",
-            chosen.count >= 2,
-            merge,
-        ),
-        Control::new(
-            "hide-chosen",
-            "eye-off",
-            "Hide chosen",
-            "Hide the groups chosen that a button or a key can show again.",
-            chosen.any_hideable,
-            Box::new(HideSelectedGroups),
-        ),
-        lock,
-        Control::new(
-            "close-chosen",
-            "circle-x",
-            "Close chosen…",
-            "Close every pane in the groups chosen, asked first.",
-            chosen.count > 0 && !chosen.all_immutable,
-            Box::new(CloseSelectedGroups),
-        ),
-        Control::new(
-            "clear-chosen",
-            "list-x",
-            "Let go of chosen",
-            "Let go of every group chosen.",
-            chosen.count > 0,
-            Box::new(ClearGroupSelection),
-        ),
-    ];
-    let said = match chosen.count {
-        0 => "Click groups to choose them".to_string(),
-        count => format!("{count} chosen"),
-    };
-    let done = Control::new(
-        "done",
-        "check",
-        "Done",
-        "Stop editing the window. Esc does too.",
-        true,
-        Box::new(ToggleEditMode),
-    );
-    div()
-        .debug_selector(|| "edit-bar".to_string())
-        .flex()
-        .items_center()
-        .gap(px(6.0))
-        // Its own clicks, off its buttons too: not the group's under it.
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            controls
-                .into_iter()
-                .fold(strip(theme), |strip, control| {
-                    strip.child(control.button(None, false))
-                })
-                .child(
-                    div()
-                        .debug_selector(|| "edit-chosen-count".to_string())
-                        .px(px(6.0))
-                        .text_xs()
-                        .text_color(rgb(if chosen.count > 0 {
-                            theme.cursor
-                        } else {
-                            theme.title_text
-                        }))
-                        .child(said),
-                ),
-        )
-        .child(strip(theme).child(done.button(None, false)))
 }
 
 /// Whether `node` holds any of the groups `chosen`, or is one.

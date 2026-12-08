@@ -15,33 +15,9 @@ const SIDE_BY_SIDE: &str = r#"
     ]
 "#;
 
-/// The window drawn again, for the zones and the cards to catch up.
-fn redraw(cx: &mut VisualTestContext) {
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
-}
-
 /// The tab groups, in the dock's order.
 fn groups(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<NodeId> {
     cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx)))
-}
-
-/// Start editing, as the palette's command does.
-fn edit(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
-    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.toggle_edit_mode(cx)));
-    redraw(cx);
-}
-
-/// Click the card's control `what` of the group `node`.
-fn click(what: &str, node: NodeId, cx: &mut VisualTestContext) {
-    let selector = format!("edit-{what} {node:?}");
-    let at = cx
-        .debug_bounds(selector.clone().leak())
-        .unwrap_or_else(|| panic!("{selector} drawn"))
-        .center();
-    cx.simulate_click(at, Modifiers::none());
-    redraw(cx);
 }
 
 #[gpui::test]
@@ -78,7 +54,7 @@ fn each_group_has_its_card_while_editing_and_esc_stops(cx: &mut TestAppContext) 
 #[gpui::test]
 fn swapping_trades_tabs_and_names_and_keeps_the_sizes(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [left, right] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
@@ -88,7 +64,7 @@ fn swapping_trades_tabs_and_names_and_keeps_the_sizes(cx: &mut TestAppContext) {
         cx.update(|_, cx| {
             workspace
                 .read(cx)
-                .drop_zones
+                .dock_shared
                 .bounds(node)
                 .unwrap()
                 .size
@@ -97,7 +73,7 @@ fn swapping_trades_tabs_and_names_and_keeps_the_sizes(cx: &mut TestAppContext) {
     };
     let left_width = width(left, cx);
 
-    click("swap-right", left, cx);
+    click_control("swap-right", left, cx);
 
     let after = group_panels(&workspace, cx);
     assert_eq!(
@@ -118,12 +94,12 @@ fn swapping_trades_tabs_and_names_and_keeps_the_sizes(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_pane_moves_into_the_group_beside(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [_, right] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
 
-    click("move-left", right, cx);
+    click_control("move-left", right, cx);
 
     let sizes = cx.update(|_, cx| group_sizes(workspace.read(cx).dock.read(cx)));
     assert_eq!(sizes, vec![2, 1], "its tab went left");
@@ -137,7 +113,7 @@ fn a_pane_moves_into_the_group_beside(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_group_is_made_wider_and_narrower(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [left, _] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
@@ -145,7 +121,7 @@ fn a_group_is_made_wider_and_narrower(cx: &mut TestAppContext) {
         f32::from(cx.update(|_, cx| {
             workspace
                 .read(cx)
-                .drop_zones
+                .dock_shared
                 .bounds(left)
                 .unwrap()
                 .size
@@ -154,11 +130,11 @@ fn a_group_is_made_wider_and_narrower(cx: &mut TestAppContext) {
     };
     let before = width(cx);
 
-    click("widen", left, cx);
+    click_control("widen", left, cx);
     let wider = width(cx);
     assert!(wider > before + 10.0, "{before} → {wider}");
 
-    click("narrow", left, cx);
+    click_control("narrow", left, cx);
     let back = width(cx);
     assert!((back - before).abs() < 2.0, "{before} → {wider} → {back}");
 }
@@ -229,11 +205,11 @@ fn a_group_nothing_could_show_again_is_not_hidden(cx: &mut TestAppContext) {
 fn esc_in_the_palette_closes_it_and_editing_goes_on(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
     cx.update(|window, _| window.activate_window());
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [_, right] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
-    click("rename", right, cx);
+    click_control("rename", right, cx);
     assert!(cx.update(|_, cx| workspace.read(cx).palette.is_some()));
 
     cx.simulate_keystrokes("escape");
@@ -250,11 +226,11 @@ fn esc_in_the_palette_closes_it_and_editing_goes_on(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_palette_is_over_the_controls_and_keeps_its_clicks(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [_, right] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
-    click("rename", right, cx);
+    click_control("rename", right, cx);
     let palette = cx.debug_bounds("palette").expect("palette drawn");
 
     // On the palette, over the right group and its controls.
@@ -273,11 +249,11 @@ fn the_palette_is_over_the_controls_and_keeps_its_clicks(cx: &mut TestAppContext
 #[gpui::test]
 fn a_group_with_no_button_is_given_one_by_its_icon(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [_, right] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };
-    click("icon", right, cx);
+    click_control("icon", right, cx);
     let icons = cx.update(|_, cx| match &workspace.read(cx).pick {
         Some(super::super::prompts::Pick::BarIcon { icons, .. }) => icons.clone(),
         _ => panic!("the icons are offered"),
@@ -305,7 +281,7 @@ fn a_group_with_no_button_is_given_one_by_its_icon(cx: &mut TestAppContext) {
 fn a_control_names_and_describes_itself_when_the_pointer_rests_on_it(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, SIDE_BY_SIDE);
     cx.update(|window, _| window.activate_window());
-    edit(&workspace, cx);
+    toggle_editing(&workspace, cx);
     let [left, _] = groups(&workspace, cx)[..] else {
         panic!("two groups");
     };

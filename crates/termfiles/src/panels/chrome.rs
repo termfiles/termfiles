@@ -26,8 +26,8 @@ use crate::actions::workspace::{
 };
 use crate::settings::{Settings, Theme};
 
+use super::dock_shared::DockShared;
 use super::editing::{CONTROLS_PRIORITY, edit_controls};
-use super::wide_drop::DropZones;
 
 /// The drag session a dock reports for a drag it does not own — what a
 /// floating panel's title bar drags. The dock numbers its own tab drags from 1.
@@ -46,7 +46,7 @@ pub(super) fn drop_indicator_visible(drag_session: u64, shift: bool) -> bool {
 /// The drop area is painted inside the dock, so wrapping the renderer is the
 /// only place the rule can go. Every other hook is passed straight through.
 struct ShiftGatedSkin {
-    zones: DropZones,
+    shared: DockShared,
     inner: Rc<DockSkin>,
 }
 
@@ -62,11 +62,11 @@ impl DockAreaRenderer for ShiftGatedSkin {
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        let zones = self.zones.clone();
+        let shared = self.shared.clone();
         self.inner
             .split_frame(node, axis, window, cx)
             .bg(gpui::transparent_black())
-            .on_prepaint(move |bounds, _, _| zones.record(node, bounds))
+            .on_prepaint(move |bounds, _, _| shared.record(node, bounds))
     }
 
     fn center_frame(&self, window: &mut Window, cx: &mut App) -> Stateful<Div> {
@@ -116,7 +116,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
 
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(ShiftGatedTabs {
-            zones: self.zones.clone(),
+            shared: self.shared.clone(),
             inner: self.inner.tab_group_renderer(),
         })
     }
@@ -124,19 +124,19 @@ impl DockAreaRenderer for ShiftGatedSkin {
 
 /// One group's appearance, with the drop area the one hook that differs.
 struct ShiftGatedTabs {
-    zones: DropZones,
+    shared: DockShared,
     inner: Rc<dyn TabGroupRenderer>,
 }
 
 impl TabGroupRenderer for ShiftGatedTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
-        let (zones, node) = (self.zones.clone(), group.node());
+        let (shared, node) = (self.shared.clone(), group.node());
         let theme = Settings::get(cx).theme.clone();
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::bar_room`).
-        let below = gap + self.zones.room_under(node);
+        let below = gap + self.shared.room_under(node);
         // The group is the island's margin: transparent (the dock paints
         // its own black here by default), so the window's background shows
         // all round the island. The island itself is the tab bar above and
@@ -162,7 +162,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
             })
             // While the window is being edited, the group's controls, over
             // the whole card and over its notches (see `super::editing`).
-            .when_some(self.zones.editing(node), |frame, edit| {
+            .when_some(self.shared.editing(node), |frame, edit| {
                 frame.child(
                     gpui::deferred(
                         div()
@@ -180,7 +180,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
             // whole frame: the zone is the frame itself.
             .on_prepaint(move |bounds, _, _| {
                 let origin = bounds.origin - gpui::point(gap, gap);
-                zones.record(node, Bounds::new(origin, bounds.size))
+                shared.record(node, Bounds::new(origin, bounds.size))
             })
     }
 
@@ -246,8 +246,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
         cx: &mut App,
     ) -> Option<AnyElement> {
         // None over an immutable group, which takes no drop.
-        if self.zones.wide_shown()
-            || self.zones.locked_at(indicator.bounds().center()).is_some()
+        if self.shared.wide_shown()
+            || self.shared.locked_at(indicator.bounds().center()).is_some()
             || !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift)
         {
             return None;
@@ -266,21 +266,21 @@ impl TabGroupRenderer for ShiftGatedTabs {
 }
 
 /// Build the app's dock: the component skin, with its drop area gated on Shift,
-/// noting where its nodes are drawn in `zones` (see [`DropZones`]).
+/// noting where its nodes are drawn in `shared` (see [`DockShared`]).
 ///
 /// `DockSkin::dock_area` builds the area around its own renderer, leaving no
 /// seam to wrap, so the area is built here instead.
 pub(super) fn dock_area(
     id: impl Into<SharedString>,
-    zones: &DropZones,
+    shared: &DockShared,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockArea> {
     cx.new(|cx| {
         let inner = DockSkin::new(cx);
-        let zones = zones.clone();
+        let shared = shared.clone();
         DockArea::new(id, Some(1), window, cx)
-            .with_renderer(Rc::new(ShiftGatedSkin { inner, zones }))
+            .with_renderer(Rc::new(ShiftGatedSkin { inner, shared }))
     })
 }
 

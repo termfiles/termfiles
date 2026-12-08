@@ -29,7 +29,7 @@ impl Workspace {
             let hidden = |node| self.groups.is_hidden(node);
             along_bottom(tree.root(), &hidden, &mut under);
         }
-        self.drop_zones.set_under_bar(under, px(BAR_HEIGHT));
+        self.dock_shared.set_under_bar(under, px(BAR_HEIGHT));
     }
 }
 

@@ -52,7 +52,7 @@ fn drawn(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<Bound
                     .iter()
                     .any(|group| group.node == *node && group.hidden)
             })
-            .filter_map(|node| workspace.drop_zones.bounds(node))
+            .filter_map(|node| workspace.dock_shared.bounds(node))
             .collect()
     })
 }

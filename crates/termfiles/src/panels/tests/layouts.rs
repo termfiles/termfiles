@@ -528,7 +528,7 @@ mod wide_drops {
             let workspace = workspace.read(cx);
             tab_groups(workspace.dock.read(cx))
                 .into_iter()
-                .map(|node| workspace.drop_zones.bounds(node).expect("drawn"))
+                .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
                 .collect()
         })
     }
@@ -645,7 +645,7 @@ mod wide_drops {
             let workspace = workspace.read(cx);
             (
                 workspace.drag.wide.map(|(wide, _)| wide.zone),
-                workspace.drop_zones.wide_shown(),
+                workspace.dock_shared.wide_shown(),
             )
         });
         let half = Bounds::new(
@@ -659,7 +659,7 @@ mod wide_drops {
             let workspace = workspace.read(cx);
             (
                 workspace.drag.wide.is_some(),
-                workspace.drop_zones.wide_shown(),
+                workspace.dock_shared.wide_shown(),
             )
         });
         assert_eq!(shown, (false, false));

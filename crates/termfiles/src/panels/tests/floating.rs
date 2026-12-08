@@ -13,7 +13,7 @@ use super::*;
 fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("float-test", &DropZones::default(), window, cx);
+        let dock = dock_area("float-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -86,7 +86,7 @@ fn closing_a_floating_pane_removes_it(cx: &mut TestAppContext) {
 fn floating_the_last_docked_pane_keeps_the_window(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("float-test", &DropZones::default(), window, cx);
+        let dock = dock_area("float-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -220,7 +220,7 @@ pub(super) fn floating_over_dock(
     init_kit(cx);
 
     let (workspace, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drag-dock-test", &DropZones::default(), window, cx);
+        let dock = dock_area("drag-dock-test", &DockShared::default(), window, cx);
         let docked = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let other = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
         let floating = cx.new(|cx| FilesPanel::new(PathBuf::from("/"), cx));
@@ -269,7 +269,7 @@ pub(super) fn floating_over_dock(
 fn a_docked_pane_leaves_the_floating_list_and_lands_in_the_named_group(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("dock-panel-test", &DropZones::default(), window, cx);
+        let dock = dock_area("dock-panel-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());

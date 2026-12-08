@@ -114,8 +114,8 @@ fn a_drag_out_of_it_or_into_it_is_refused(cx: &mut TestAppContext) {
         let nodes = tab_groups(workspace.dock.read(cx));
         let other = *nodes.iter().find(|each| **each != node).unwrap();
         (
-            workspace.drop_zones.bounds(node).expect("drawn"),
-            workspace.drop_zones.bounds(other).expect("drawn"),
+            workspace.dock_shared.bounds(node).expect("drawn"),
+            workspace.dock_shared.bounds(other).expect("drawn"),
         )
     });
     // A tab's grab point: its group's top left, into its tab row.
@@ -145,9 +145,7 @@ fn a_drag_out_of_it_or_into_it_is_refused(cx: &mut TestAppContext) {
 fn its_lock_makes_it_mutable_and_the_command_immutable(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, LOCKED);
     let (node, panel) = the_locked(&workspace, cx);
-    cx.run_until_parked();
-    cx.update(|window, _| window.refresh());
-    cx.run_until_parked();
+    redraw(cx);
     let lock = cx.debug_bounds("title-lock").expect("a lock drawn");
     cx.simulate_click(lock.center(), Modifiers::none());
     cx.run_until_parked();

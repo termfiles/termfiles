@@ -100,7 +100,7 @@ fn group_of_named(dock: &DockArea, name: &'static str, cx: &App) -> Option<NodeI
 fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("tab-test", &DropZones::default(), window, cx);
+        let dock = dock_area("tab-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -173,7 +173,7 @@ fn opening_a_tab_elsewhere_leaves_the_other_group_displayed(cx: &mut TestAppCont
 fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drop-test", &DropZones::default(), window, cx);
+        let dock = dock_area("drop-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -236,7 +236,7 @@ fn a_drop_onto_a_group_lands_in_it(cx: &mut TestAppContext) {
 fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("drop-test", &DropZones::default(), window, cx);
+        let dock = dock_area("drop-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());
@@ -288,7 +288,7 @@ fn a_drop_on_an_edge_splits_a_new_group(cx: &mut TestAppContext) {
 fn an_edge_drop_elsewhere_leaves_the_first_group_displayed(cx: &mut TestAppContext) {
     init_kit(cx);
     let (host, cx) = cx.add_window_view(|window, cx| {
-        let dock = dock_area("edge-drop-test", &DropZones::default(), window, cx);
+        let dock = dock_area("edge-drop-test", &DockShared::default(), window, cx);
         DockHost { dock }
     });
     let dock = cx.update(|_window, cx| host.read(cx).dock.clone());

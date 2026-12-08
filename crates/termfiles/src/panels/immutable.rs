@@ -17,7 +17,7 @@
 //! A drag is refused at its release, ahead of the dock (which has only a
 //! lock for the whole of it, gpui-base 0.7.2): one from an immutable group,
 //! or onto one, is dropped nowhere. The dock is told which groups are
-//! immutable through [`super::wide_drop::DropZones`], so it draws no drop
+//! immutable through [`super::dock_shared::DockShared`], so it draws no drop
 //! indicator over one.
 
 use gpui::{App, Context};
@@ -69,7 +69,7 @@ impl Workspace {
             .filter(|group| group.immutable)
             .map(|group| group.node)
             .collect();
-        self.drop_zones.set_locked(locked);
+        self.dock_shared.set_locked(locked);
         for panel in self.all_panels(cx) {
             panel.notify(cx);
         }

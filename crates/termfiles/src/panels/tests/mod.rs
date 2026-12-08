@@ -8,6 +8,7 @@ use super::chrome::{
     HOST_DRAG_SESSION, dock_area, docked_title_suffix, drop_indicator_visible,
     floating_title_suffix,
 };
+use super::dock_shared::DockShared;
 use super::docking::{DropLanding, active_panel_of, insert_panel, tab_groups};
 use super::dragging::escape_lets_go;
 use super::files::FilesPanel;
@@ -15,7 +16,6 @@ use super::floating::FloatingPanel;
 use super::saving::Saving;
 use super::shares::Shares;
 use super::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
-use super::wide_drop::DropZones;
 use super::workspace::Workspace;
 use crate::actions::terminal::{Copy, SelectAll};
 use crate::actions::workspace::{ClosePanel, FloatPanel, PaneTarget};
