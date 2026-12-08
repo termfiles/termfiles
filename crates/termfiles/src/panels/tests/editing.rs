@@ -43,7 +43,7 @@ fn each_group_has_its_card_while_editing_and_esc_stops(cx: &mut TestAppContext) 
 
     cx.simulate_keystrokes("escape");
     redraw(cx);
-    assert!(!cx.update(|_, cx| workspace.read(cx).editing));
+    assert!(!cx.update(|_, cx| workspace.read(cx).is_editing()));
     assert!(
         cx.debug_bounds(format!("edit-card {left:?}").leak())
             .is_none(),
@@ -217,7 +217,7 @@ fn esc_in_the_palette_closes_it_and_editing_goes_on(cx: &mut TestAppContext) {
 
     let (palette, editing) = cx.update(|_, cx| {
         let workspace = workspace.read(cx);
-        (workspace.palette.is_some(), workspace.editing)
+        (workspace.palette.is_some(), workspace.is_editing())
     });
     assert!(!palette, "the palette closed");
     assert!(editing, "and the window is still being edited");

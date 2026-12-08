@@ -81,6 +81,13 @@ fn a_group_is_chosen_by_its_button_or_a_click_on_it(cx: &mut TestAppContext) {
 
     toggle_editing(&workspace, cx);
     assert!(chosen(&workspace, cx).is_empty(), "leaving lets go of all");
+    cx.update(|_, cx| {
+        workspace.update(cx, |workspace, cx| workspace.toggle_selected(groups[0], cx))
+    });
+    assert!(
+        chosen(&workspace, cx).is_empty(),
+        "nothing is chosen while the window is not edited"
+    );
 }
 
 #[gpui::test]
@@ -110,7 +117,7 @@ fn one_bar_over_the_window_acts_on_the_chosen_and_stops_editing(cx: &mut TestApp
 
     click_bar("done", cx);
     assert!(
-        !cx.update(|_, cx| workspace.read(cx).editing),
+        !cx.update(|_, cx| workspace.read(cx).is_editing()),
         "editing stopped"
     );
 }

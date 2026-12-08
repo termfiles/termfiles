@@ -972,12 +972,13 @@ after it that stops editing:
   first) act on every one chosen; the last lets go of them all.
 
 A choice is of a place, not of the tabs in it, so after a swap the same
-places are chosen. Leaving the mode lets go of all. These are actions
-too (`workspace::ToggleGroupSelection`, `workspace::ClearGroupSelection`,
-`workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`,
-`workspace::MergeSelectedGroups` into the group it names, the bar's into
-the one chosen first, `workspace::HideSelectedGroups`,
-`workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`).
+places are chosen. Groups are chosen only in the mode, and leaving it lets
+go of all. These are actions too (`workspace::ToggleGroupSelection`,
+`workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`,
+`workspace::SwapSelectedGroups`, `workspace::MergeSelectedGroups` into
+the group it names, the bar's into the one chosen first,
+`workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`,
+`workspace::CloseSelectedGroups`).
 
 ### Saving a layout
 

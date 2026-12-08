@@ -449,7 +449,7 @@ impl Workspace {
         if self.picker.is_some() {
             keys.add(context::PICKING);
         }
-        if self.editing {
+        if self.is_editing() {
             keys.add(context::EDITING);
         }
         let mut set = |name: &str, tabs: usize, state: &str| {

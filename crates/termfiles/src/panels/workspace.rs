@@ -37,7 +37,7 @@ use super::chrome::dock_area;
 use super::compress::CompressDialog;
 use super::dock_shared::DockShared;
 use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
-use super::editing::over_edit_controls;
+use super::editing::{Editing, over_edit_controls};
 use super::extract::AskingPassword;
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
@@ -74,12 +74,10 @@ pub struct Workspace {
     pub(super) dock_shared: DockShared,
     /// The drag under way, and the drop just made. See [`super::dragging`].
     pub(super) drag: Drags,
-    /// The window's panes and groups are being edited, each group's
-    /// controls drawn over it. See [`super::editing`].
-    pub(super) editing: bool,
-    /// The groups chosen while editing, in the order they were chosen. See
-    /// [`super::selection`].
-    pub(super) selected: Vec<NodeId>,
+    /// While the window's panes and groups are being edited, each group's
+    /// controls drawn over it: the groups chosen there. See
+    /// [`super::editing`].
+    pub(super) editing: Option<Editing>,
     /// Which pane closes with which. See [`super::attach`].
     pub(super) attachments: Attachments,
     /// Which pane sends its moves to which. See [`super::sends`].
@@ -160,8 +158,7 @@ impl Workspace {
             floating: Vec::new(),
             dock_shared,
             drag: Drags::default(),
-            editing: false,
-            selected: Vec::new(),
+            editing: None,
             attachments: attachments_by_name(&built.names, &built.attached),
             sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
             pane_names: PaneNames::new(&built.names),

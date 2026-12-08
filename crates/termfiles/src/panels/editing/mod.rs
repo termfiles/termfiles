@@ -123,11 +123,26 @@ pub(super) struct GroupEdit {
     pub(super) chosen: Option<usize>,
 }
 
+/// The window being edited, with what lasts only as long as that: so
+/// leaving the mode lets go of it all.
+#[derive(Debug, Default)]
+pub(super) struct Editing {
+    /// The groups chosen, in the order they were chosen. See
+    /// [`super::selection`].
+    pub(super) selected: Vec<NodeId>,
+}
+
 impl Workspace {
+    pub(super) fn is_editing(&self) -> bool {
+        self.editing.is_some()
+    }
+
     /// Start editing the window's panes and groups, or stop.
     pub(super) fn toggle_edit_mode(&mut self, cx: &mut Context<Self>) {
-        self.editing = !self.editing;
-        self.selected.clear();
+        self.editing = match self.editing {
+            Some(_) => None,
+            None => Some(Editing::default()),
+        };
         cx.notify();
     }
 
@@ -139,11 +154,10 @@ impl Workspace {
             || self.compress_dialog.is_some()
             || self.settling.is_some()
             || self.asking_password.is_some();
-        if !self.editing || over {
+        if !self.is_editing() || over {
             return false;
         }
-        self.editing = false;
-        self.selected.clear();
+        self.editing = None;
         cx.notify();
         true
     }
@@ -152,7 +166,7 @@ impl Workspace {
     /// window is being edited, and to draw none while it is not. Done as
     /// the workspace is drawn, ahead of the dock.
     pub(super) fn show_edit_controls(&self, cx: &App) {
-        let controls = self.editing.then(|| {
+        let controls = self.is_editing().then(|| {
             let chosen = self.selection(cx);
             tab_groups(self.dock.read(cx))
                 .into_iter()
@@ -170,7 +184,7 @@ impl Workspace {
     /// The bar for the groups chosen, centered over the top of the dock,
     /// while the window is being edited.
     pub(super) fn render_edit_bar(&self, cx: &App) -> Option<impl IntoElement + use<>> {
-        if !self.editing {
+        if !self.is_editing() {
             return None;
         }
         let bar = selection_bar(&self.selection_edit(cx), &Settings::get(cx).theme);

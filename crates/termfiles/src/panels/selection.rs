@@ -41,8 +41,9 @@ impl Workspace {
     /// they were chosen.
     pub(super) fn selection(&self, cx: &App) -> Vec<NodeId> {
         let groups = tab_groups(self.dock.read(cx));
-        self.selected
+        self.editing
             .iter()
+            .flat_map(|editing| &editing.selected)
             .copied()
             .filter(|node| groups.contains(node) && !self.groups.is_hidden(*node))
             .collect()
@@ -59,21 +60,28 @@ impl Workspace {
         }
     }
 
-    /// Choose the group `node`, or let go of it if it was.
+    /// Choose the group `node`, or let go of it if it was. Groups are
+    /// chosen only while the window is being edited.
     pub(super) fn toggle_selected(&mut self, node: NodeId, cx: &mut Context<Self>) {
-        self.selected = self.selection(cx);
-        match self.selected.iter().position(|chosen| *chosen == node) {
+        let mut chosen = self.selection(cx);
+        let Some(editing) = &mut self.editing else {
+            return;
+        };
+        match chosen.iter().position(|each| *each == node) {
             Some(ix) => {
-                self.selected.remove(ix);
+                chosen.remove(ix);
             }
-            None => self.selected.push(node),
+            None => chosen.push(node),
         }
+        editing.selected = chosen;
         cx.notify();
     }
 
     /// Let go of every group chosen.
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.selected.clear();
+        if let Some(editing) = &mut self.editing {
+            editing.selected.clear();
+        }
         cx.notify();
     }
 
@@ -177,8 +185,7 @@ impl Workspace {
                 });
             }
         }
-        self.selected.clear();
-        cx.notify();
+        self.clear_selection(cx);
     }
 
     /// Hide the groups chosen that can be shown again; say how many could
@@ -272,8 +279,7 @@ impl Workspace {
                 self.remove_panel(panel, window, cx);
             }
         }
-        self.selected.clear();
-        cx.notify();
+        self.clear_selection(cx);
     }
 
     /// Whether the group `node`, hidden, could be shown again: by its
