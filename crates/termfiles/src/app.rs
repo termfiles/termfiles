@@ -66,6 +66,13 @@ fn paint_dock(settings: &Settings, cx: &mut App) {
 /// The window's size when a layout does not give one.
 const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 
+/// Where the window starts (`termfiles [--reveal] <path>`).
+pub struct Start {
+    pub path: PathBuf,
+    /// Whether `path` is shown in the folder it is in, a folder too.
+    pub reveal: bool,
+}
+
 /// Open the window, arranged as `layout` says, with `settings` (read from
 /// the config file, already checked). `source` is where the layout came
 /// from, which saving it writes back to. With `picking`, the window is a
@@ -76,7 +83,7 @@ pub fn open(
     source: Source,
     settings: Settings,
     picking: Option<PickRequest>,
-    start: Option<PathBuf>,
+    start: Option<Start>,
     cx: &mut App,
 ) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
@@ -137,9 +144,9 @@ pub fn open(
             workspace.start_picking(request, window, cx);
         });
     }
-    if let Some(path) = start {
+    if let Some(start) = start {
         let _ = window.update(cx, |workspace, window, cx| {
-            workspace.start_at(&path, window, cx);
+            workspace.start_at(&start.path, start.reveal, window, cx);
         });
     }
     listen_for_messages(window, info, cx);

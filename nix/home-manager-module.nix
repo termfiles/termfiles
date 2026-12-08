@@ -165,6 +165,15 @@ in
         '';
       };
     };
+
+    fileManager.enable = mkEnableOption ''
+      termfiles as the desktop's file manager: it answers
+      `org.freedesktop.FileManager1` on the session bus, which "Reveal in
+      file manager" and the portal's OpenDirectory call, from a D-Bus
+      service file under `~/.local/share`, read ahead of Dolphin's or
+      Nautilus's. It also names termfiles for `inode/directory` in
+      `xdg.mimeApps`, which applies once `xdg.mimeApps.enable` is set
+    '';
   };
 
   config = mkIf cfg.enable (
@@ -203,6 +212,16 @@ in
           }
           // chooser.settings;
         };
+      })
+      (mkIf cfg.fileManager.enable {
+        # D-Bus starts it when called, and it ends when not (`termfiles
+        # file-manager serve`).
+        xdg.dataFile."dbus-1/services/org.freedesktop.FileManager1.service".text = ''
+          [D-BUS Service]
+          Name=org.freedesktop.FileManager1
+          Exec=${cfg.package}/bin/termfiles file-manager serve
+        '';
+        xdg.mimeApps.defaultApplications."inode/directory" = [ "termfiles.desktop" ];
       })
     ]
   );

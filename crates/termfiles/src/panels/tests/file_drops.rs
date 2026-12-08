@@ -533,7 +533,9 @@ fn a_path_to_start_at_is_shown_in_a_file_pane(cx: &mut TestAppContext) {
     cx.update(|window, _| window.activate_window());
     let start_at = |path: PathBuf, cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
-            workspace.update(cx, |workspace, cx| workspace.start_at(&path, window, cx))
+            workspace.update(cx, |workspace, cx| {
+                workspace.start_at(&path, false, window, cx)
+            })
         });
         cx.run_until_parked();
     };

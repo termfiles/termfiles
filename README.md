@@ -37,14 +37,6 @@ The package also installs `assets/termfiles.desktop` and the icon,
 and finds the icon of its windows. Built without the flake, copy the two
 there yourself (under `~/.local/share`, say).
 
-`termfiles <path>` starts on that folder, or on a file's folder with the
-cursor on the file, in the layout's first file pane (a new one if it has
-none), which takes the keyboard. The desktop entry passes a path the same
-way and lists `inode/directory`, so termfiles can open folders for the
-desktop: `xdg-mime default termfiles.desktop inode/directory`, or Home
-Manager's `xdg.mimeApps.defaultApplications`. A folder named `layout` or
-`config` is written `./layout`, as those words start subcommands.
-
 Going into archives (see [Archives](#archives)) uses archivemount, whose
 path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
 `fusermount3`, which has to be setuid; NixOS's is
@@ -125,9 +117,52 @@ and links the files made into `~/.config/termfiles`:
   desktop name it here; the entry written then takes the place of the
   desktop's own file, so whatever that one chose for the other portals is to
   be set in it too, as `xdg.portal.config.gnome.default = [ "gnome" "gtk" ];`.
+- `fileManager.enable` makes termfiles the desktop's file manager, as
+  [Opening from other applications](#opening-from-other-applications)
+  says: the D-Bus service file, as
+  `~/.local/share/dbus-1/services/org.freedesktop.FileManager1.service`,
+  and termfiles for `inode/directory` in `xdg.mimeApps` (which applies once
+  `xdg.mimeApps.enable` is set).
 - Archives need FUSE's setuid `fusermount3`, which only the system can give:
   on NixOS, `programs.fuse.enable = true;` (on already with
   `xdg.portal.enable`).
+
+### Opening from other applications
+
+`termfiles <path>` starts on that folder, or on a file's folder with the
+cursor on the file, in the layout's first file pane (a new one if it has
+none), which takes the keyboard; `--reveal` (`-r`) shows a folder that way
+too, in the folder it is in. A folder named `layout`, `config` or
+`file-manager` is written `./layout`, as those words start subcommands.
+
+The desktop entry passes a path the same way and lists `inode/directory`,
+so termfiles can open folders for the desktop: `xdg-mime default
+termfiles.desktop inode/directory`, or Home Manager's
+`xdg.mimeApps.defaultApplications`.
+
+"Reveal in file manager" (Zed's, and others that go through
+xdg-desktop-portal's `OpenDirectory`) asks the D-Bus service
+`org.freedesktop.FileManager1` before any of that. `termfiles file-manager
+serve` answers it: `ShowFolders` opens a window on each folder, and
+`ShowItems` (and `ShowItemProperties`, there being no properties to show)
+one on each item's folder, the cursor on the item, a window a folder. D-Bus
+starts it when it is called, from a service file, and it ends 10 seconds
+after the last call, so nothing is left running. The service file, under
+`~/.local/share/dbus-1/services` as
+`org.freedesktop.FileManager1.service`, is:
+
+```ini
+[D-BUS Service]
+Name=org.freedesktop.FileManager1
+Exec=/path/to/termfiles file-manager serve
+```
+
+The Home Manager module's `fileManager.enable` writes it. The session bus
+reads `~/.local/share` ahead of the system's directories, where Dolphin and
+Nautilus put theirs, so termfiles is the one started. The bus reads service
+files when it starts: log in again, or have it read them now with
+`busctl --user call org.freedesktop.DBus /org/freedesktop/DBus
+org.freedesktop.DBus ReloadConfig`.
 
 ## Keys and mouse
 
@@ -1555,15 +1590,16 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **A socket left by a crash stays until the next `msg`**, which removes the
   ones nobody answers on.
 
-### Opening from other applications
+### The desktop's file manager
 
-- **"Reveal in file manager" does not reach termfiles.** Zed, and others
-  that go through xdg-desktop-portal's `OpenDirectory`, ask the D-Bus
-  service `org.freedesktop.FileManager1` (`ShowItems`) first, which
-  termfiles does not provide; Dolphin or Nautilus, if installed, provide it
-  and open. Only where nothing does is the folder handed to the
-  `inode/directory` default, which termfiles can be (see
-  [Building](#building)).
+- **A Dolphin or Nautilus already running keeps the name.** Whichever has
+  `org.freedesktop.FileManager1` is called; the service file only decides
+  what D-Bus starts when nothing has it.
+- **Each call opens a window of its own**, a termfiles process, not a tab
+  in one already open.
+- **A call that comes as the service ends can fail**, the name being given
+  up just then; the portal then opens the folder with the `inode/directory`
+  default instead.
 
 ### Programs and libraries outside Rust
 

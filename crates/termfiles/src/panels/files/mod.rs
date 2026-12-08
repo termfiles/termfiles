@@ -184,14 +184,16 @@ impl FilesPanel {
     }
 
     /// Show `path`: a folder, gone into, or a file, in its folder with the
-    /// cursor on it.
+    /// cursor on it; with `reveal`, a folder too is shown in the folder it is
+    /// in.
     pub(in crate::panels) fn show_path(
         &mut self,
         path: &Path,
+        reveal: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if path.is_dir() {
+        if path.is_dir() && !reveal {
             return self.go_to(path.to_path_buf(), window, cx);
         }
         let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {

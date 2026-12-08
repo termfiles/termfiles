@@ -17,6 +17,7 @@ mod apps;
 mod archives;
 mod checking;
 mod cli;
+mod file_manager;
 mod icons;
 mod ipc;
 mod keymap;
@@ -106,7 +107,7 @@ struct Opening {
     /// What `pick` chooses; `None` for a plain start.
     picking: Option<PickRequest>,
     /// The folder to start in, or the file to start beside, as given.
-    start: Option<PathBuf>,
+    start: Option<app::Start>,
 }
 
 /// Do what `invocation` asks, if it is a subcommand that does its work and
@@ -138,13 +139,22 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
             layout,
             config,
             path,
+            reveal,
         } => {
             return Some(Opening {
                 layout,
                 config,
                 picking: None,
-                start: path.map(|path| start_path(&path)),
+                start: path.map(|path| app::Start {
+                    path: start_path(&path),
+                    reveal,
+                }),
             });
+        }
+        Invocation::ServeFileManager => {
+            if let Err(err) = file_manager::serve() {
+                fail(&err);
+            }
         }
         Invocation::Pick {
             request,

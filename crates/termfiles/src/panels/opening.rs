@@ -18,9 +18,16 @@ use super::workspace::Workspace;
 impl Workspace {
     /// Show `path`, given to start at (`termfiles <path>`): a folder in the
     /// file pane new panes start beside, or the first; a file in its folder,
-    /// the cursor on it. That pane takes the keyboard. A layout with no file
-    /// pane has one opened for it.
-    pub(crate) fn start_at(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    /// the cursor on it, and with `reveal` (`--reveal`) a folder that way
+    /// too. That pane takes the keyboard. A layout with no file pane has one
+    /// opened for it.
+    pub(crate) fn start_at(
+        &mut self,
+        path: &Path,
+        reveal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let first_files = |workspace: &Self, cx: &App| {
             workspace.primary_files.upgrade().or_else(|| {
                 workspace
@@ -42,7 +49,7 @@ impl Workspace {
                 files
             }
         };
-        files.update(cx, |files, cx| files.show_path(path, window, cx));
+        files.update(cx, |files, cx| files.show_path(path, reveal, window, cx));
         Panel::Files(files).focus(cx).focus(window, cx);
     }
 

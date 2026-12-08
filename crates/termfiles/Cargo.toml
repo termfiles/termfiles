@@ -34,6 +34,11 @@ futures = "0.3"
 # they add nothing to the build; resvg without its text and font features.
 image = { version = "0.25", default-features = false }
 resvg = { version = "0.46", default-features = false }
+# `termfiles file-manager serve`: org.freedesktop.FileManager1 on the session
+# bus, and the file:// URIs it is given (`file_manager`). Both are the
+# versions gpui already builds, for its portal calls.
+zbus = "5"
+url = "2"
 
 [dev-dependencies]
 # The resize tests drive the real view through a real window (a mouse-down on

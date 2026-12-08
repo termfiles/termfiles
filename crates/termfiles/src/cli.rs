@@ -6,10 +6,11 @@ use std::path::PathBuf;
 use crate::picking::PickRequest;
 
 pub(crate) const USAGE: &str = "\
-usage: termfiles [--layout <name>|<path>] [--config <path>] [<path>]
+usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
        termfiles layout list
        termfiles layout check <name>|<path>...
        termfiles config check <path>
+       termfiles file-manager serve
        termfiles msg [--to <layout>|<pid>] <message>...
        termfiles msg list
        termfiles pick [--multiple] [--directory] [--save] [--output <file>]
@@ -22,12 +23,17 @@ usage: termfiles [--layout <name>|<path>] [--config <path>] [<path>]
   <path>               start in this folder, or with the cursor on this
                        file in its folder (a folder named `layout` or
                        `config` is `./layout`)
+  -r, --reveal         start in the folder <path> is in, the cursor on it,
+                       a folder too
   -h, --help           print this
 
   layout list          print the names of the layouts there are
   layout check         check layouts as a start would, keymap rows and all,
                        saying what is wrong; exit 1 if anything is
   config check         the same for a config file
+  file-manager serve   answer for the desktop's file manager over D-Bus
+                       (org.freedesktop.FileManager1), opening a window
+                       for each folder or item it is asked to show
   msg <message>...     send a message to the running termfiles, or with
                        -t/--to to the one running that layout or pid:
                          action <name> [args]
@@ -64,6 +70,8 @@ pub(crate) enum Invocation {
         config: Option<PathBuf>,
         /// A folder to start in, or a file to start beside.
         path: Option<PathBuf>,
+        /// Whether `path` is shown in the folder it is in, a folder too.
+        reveal: bool,
     },
     /// `layout list`
     ListLayouts,
@@ -71,6 +79,8 @@ pub(crate) enum Invocation {
     CheckLayouts(Vec<String>),
     /// `config check <path>`
     CheckConfig(PathBuf),
+    /// `file-manager serve`
+    ServeFileManager,
     /// `msg [--to <target>] <message>...`
     Msg {
         /// A layout name or a pid; `None` for the only one running.
@@ -180,7 +190,7 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
     // Any other first word is a path to start at.
     if args
         .peek()
-        .is_some_and(|first| first == "layout" || first == "config")
+        .is_some_and(|first| ["layout", "config", "file-manager"].contains(&first.as_str()))
     {
         let noun = args.next().unwrap_or_default();
         let verb = args.next();
@@ -204,6 +214,13 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
             }
             ("config", Some(verb)) => return Err(format!("`config` has no subcommand {verb:?}")),
             ("config", None) => return Err("`config` needs a subcommand: check".into()),
+            ("file-manager", Some("serve")) => Invocation::ServeFileManager,
+            ("file-manager", Some(verb)) => {
+                return Err(format!("`file-manager` has no subcommand {verb:?}"));
+            }
+            ("file-manager", None) => {
+                return Err("`file-manager` needs a subcommand: serve".into());
+            }
             (noun, _) => return Err(format!("unknown subcommand {noun:?}")),
         };
         let mut args = rest.into_iter();
@@ -220,6 +237,7 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
     let mut layout = None;
     let mut config = None;
     let mut path = None;
+    let mut reveal = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(&arg);
         let mut value = |what: &str| {
@@ -232,6 +250,7 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
             "-h" | "--help" => return Ok(Invocation::Help),
             "-l" | "--layout" => layout = Some(value("a layout name or path")?),
             "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
+            "-r" | "--reveal" => reveal = true,
             _ if !arg.starts_with('-') => {
                 if path.is_some() {
                     return Err("termfiles takes one path to start at".into());
@@ -241,10 +260,14 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
+    if reveal && path.is_none() {
+        return Err("--reveal needs a path to show".into());
+    }
     Ok(Invocation::Run {
         layout,
         config,
         path,
+        reveal,
     })
 }
 
@@ -263,6 +286,7 @@ mod tests {
             layout: layout.map(str::to_owned),
             config: config.map(PathBuf::from),
             path: None,
+            reveal: false,
         })
     }
 
@@ -383,6 +407,7 @@ mod tests {
                 layout: layout.map(str::to_owned),
                 config: None,
                 path: Some(PathBuf::from(path)),
+                reveal: false,
             })
         };
         assert_eq!(parse(&["/tmp"]), at(None, "/tmp"));
