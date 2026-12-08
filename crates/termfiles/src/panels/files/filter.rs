@@ -19,7 +19,7 @@
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, Focusable as _, IntoElement, KeyDownEvent, SharedString, Subscription,
-    Window, div, px, rgb, rgba,
+    Window, div, px, rgb,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -29,6 +29,7 @@ use crate::actions::context;
 use crate::actions::files::{CloseSearch, FocusList, Search};
 use crate::settings::Theme;
 
+use super::super::chrome::field_frame;
 use super::FilesPanel;
 
 /// The search bar's field, made the first time the bar opens and kept
@@ -137,15 +138,7 @@ impl FilesPanel {
         let field = self.search.as_ref().filter(|field| field.open)?;
         let pane = self.pane.read(cx);
         let count = SharedString::from(format!("{} / {}", pane.rows().len(), pane.entries().len()));
-        let (text, muted) = (rgb(theme.files_text), rgb(theme.files_text_muted));
-        // The bar's frame: a faint wash of the text color, which lifts it off
-        // the pane, ringed in the directory color while it has the keyboard.
-        let wash = rgba(theme.files_text << 8 | 0x0f);
-        let ring = if focused {
-            rgb(theme.files_directory)
-        } else {
-            rgb(theme.files_border)
-        };
+        let muted = rgb(theme.files_text_muted);
         let mut keys = gpui::KeyContext::default();
         keys.add(context::FILES_SEARCH);
         if crate::settings::Settings::get(cx).files.vim_keys {
@@ -159,19 +152,10 @@ impl FilesPanel {
                 .border_b_1()
                 .border_color(rgb(theme.files_border))
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
+                    field_frame(theme, focused)
                         .gap_1p5()
-                        .h(px(28.0))
                         .pl_2()
                         .pr(px(2.0))
-                        .rounded(px(6.0))
-                        .bg(wash)
-                        .border_1()
-                        .border_color(ring)
-                        // The field's typed text takes the color around it.
-                        .text_color(text)
                         .child(Icon::new(IconName::Search).xsmall().text_color(muted))
                         .child(
                             div()

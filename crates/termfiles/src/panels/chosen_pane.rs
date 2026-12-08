@@ -17,8 +17,10 @@ use gpui::{
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 
+use crate::actions::picker::Add as PickerAdd;
 use crate::layout;
 use crate::settings::Settings;
+use crate::shortcut;
 
 use super::chrome::docked_title_suffix;
 use super::panel::{WindowPanel, home_relative};
@@ -112,7 +114,7 @@ impl ComponentPanel for ChosenPanel {
 }
 
 impl Render for ChosenPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &Settings::get(cx).theme;
         let (background, text, muted, hover) = (
             theme.pane_background,
@@ -120,7 +122,7 @@ impl Render for ChosenPanel {
             theme.files_text_muted,
             theme.files_selection,
         );
-        let said = |what: &'static str| {
+        let said = |what: String| {
             div()
                 .p(px(8.0))
                 .text_color(rgb(muted))
@@ -128,11 +130,12 @@ impl Render for ChosenPanel {
                 .into_any_element()
         };
         let body = match self.added(cx) {
-            None => {
-                said("Nothing is being chosen: this lists what `termfiles pick --multiple` adds")
-            }
+            None => said(
+                "Nothing is being chosen: this lists what `termfiles pick --multiple` adds".into(),
+            ),
             Some(added) if added.is_empty() => {
-                said("Nothing added yet: Add (Shift+Enter) puts the selection here")
+                let add = shortcut::named_with_keys("Add", &PickerAdd, window);
+                said(format!("Nothing added yet: {add} puts the selection here"))
             }
             Some(added) => div()
                 .flex()

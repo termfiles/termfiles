@@ -22,15 +22,18 @@
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
-use gpui::{Context, Entity, EntityId, IntoElement, Subscription, Window, div, px, rgb, rgba};
+use gpui::{Action, Context, Entity, EntityId, IntoElement, Subscription, Window, div, px, rgb};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
+use crate::actions::picker::{Add as PickerAdd, Choose as PickerChoose};
 use crate::archives::Archives;
 use crate::picking::{PickRequest, write_choice};
 use crate::settings::Settings;
+use crate::shortcut;
 
+use super::chrome::field_frame;
 use super::files::FilesPanel;
 use super::panel::Panel;
 use super::workspace::Workspace;
@@ -421,7 +424,11 @@ impl Workspace {
     }
 
     /// The bar saying what is being chosen, while choosing.
-    pub(super) fn render_picker(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_picker(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let picker = self.picker.as_ref()?;
         let theme = &Settings::get(cx).theme;
         let (border, background, text, muted) = (
@@ -430,7 +437,6 @@ impl Workspace {
             theme.title_text,
             theme.files_text_muted,
         );
-        let (field_text, field_ring) = (theme.files_text, theme.files_directory);
         let save = picker.request.save;
         let multiple = picker.request.multiple && !save;
         let added = picker.added.len();
@@ -445,33 +451,18 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join(", ");
         let middle = match &picker.name {
-            // Framed as a file pane's search field is, the typed text in the
-            // theme's color: the field's own look is the component's light one.
-            // The field pads its text itself, so the frame does not.
-            Some(name) => div()
+            // Framed as a file pane's search field is, with the keyboard. The
+            // field pads its text itself, so the frame does not.
+            Some(name) => field_frame(theme, true)
                 .flex_1()
                 .min_w_0()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .rounded(px(6.0))
-                .bg(rgba(field_text << 8 | 0x0f))
-                .border_1()
-                .border_color(rgb(field_ring))
-                .text_color(rgb(field_text))
                 .child(Input::new(name).appearance(false).small())
                 .into_any_element(),
             None => div()
                 .flex_1()
                 .text_xs()
                 .text_color(rgb(muted))
-                .child(if picker.request.directory {
-                    "Go into the folder, and Choose (Ctrl+Enter)"
-                } else if multiple {
-                    "Enter on a file chooses it; Shift+Enter adds the selection, to go on in another folder"
-                } else {
-                    "Enter on a file chooses it; Ctrl+Enter chooses what is selected"
-                })
+                .child(picking_hint(&picker.request, multiple, window))
                 .into_any_element(),
         };
         Some(
@@ -540,4 +531,22 @@ fn joined(mut added: Vec<PathBuf>, now: Vec<PathBuf>) -> Vec<PathBuf> {
         }
     }
     added
+}
+
+/// What to do, for the bar to say while nothing is being named: the keys
+/// as the keymap binds them now, or the buttons' names once nothing is.
+pub(super) fn picking_hint(request: &PickRequest, multiple: bool, window: &Window) -> String {
+    let keys = |action: &dyn Action, name: &str| {
+        shortcut::text_for_action(action, window).unwrap_or_else(|| name.to_string())
+    };
+    if request.directory {
+        let choose = shortcut::named_with_keys("Choose", &PickerChoose, window);
+        format!("Go into the folder, and {choose}")
+    } else if multiple {
+        let add = keys(&PickerAdd, "Add");
+        format!("Enter on a file chooses it; {add} adds the selection, to go on in another folder")
+    } else {
+        let choose = keys(&PickerChoose, "Choose");
+        format!("Enter on a file chooses it; {choose} chooses what is selected")
+    }
 }

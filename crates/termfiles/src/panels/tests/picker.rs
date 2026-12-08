@@ -267,3 +267,30 @@ fn open_chosen_opens_a_chosen_pane(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(chosen(cx), 1);
 }
+
+#[gpui::test]
+fn the_bar_names_the_keys_the_keymap_binds_now(cx: &mut TestAppContext) {
+    let dir = Scratch::new("pick-hint");
+    let request = PickRequest {
+        multiple: true,
+        ..PickRequest::default()
+    };
+    let (workspace, cx) = picking(cx, &dir, request.clone());
+    focus_pane(&workspace, &dir.path("a"), cx);
+    let hint = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| crate::panels::picker::picking_hint(&request, true, window))
+    };
+    assert!(hint(cx).contains("Shift+Enter adds"), "{}", hint(cx));
+
+    cx.update(|_, cx| {
+        let row = crate::keymap::Binding {
+            keys: std::borrow::Cow::Borrowed("alt-a"),
+            action: std::borrow::Cow::Borrowed("picker::Add"),
+            context: std::borrow::Cow::Borrowed("Picking"),
+            args: None,
+            steps: Vec::new(),
+        };
+        crate::keymap::install(&[row], cx).expect("the row loads");
+    });
+    assert!(hint(cx).contains("Alt+A adds"), "{}", hint(cx));
+}

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use gpui::prelude::*;
 use gpui::{
     Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, Div, Entity, EntityId,
-    IntoElement, SharedString, Stateful, Window, div, px, rgb,
+    IntoElement, SharedString, Stateful, Window, div, px, rgb, rgba,
 };
 use gpui_kit::base::{ElementExt as _, ResizeHandleContext};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -263,6 +263,27 @@ impl TabGroupRenderer for ShiftGatedTabs {
     ) -> Option<AnyElement> {
         self.inner.render_empty(group, window, cx)
     }
+}
+
+/// The frame a text field is drawn in, in the theme's colors (the kit's own
+/// look for the field is its light one): a faint wash of the text color,
+/// which lifts it off what is behind, ringed in the directory color while
+/// it has the keyboard. Its text takes the color around it.
+pub(super) fn field_frame(theme: &Theme, focused: bool) -> Div {
+    let ring = if focused {
+        theme.files_directory
+    } else {
+        theme.files_border
+    };
+    div()
+        .h(px(28.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .bg(rgba(theme.files_text << 8 | 0x0f))
+        .border_1()
+        .border_color(rgb(ring))
+        .text_color(rgb(theme.files_text))
 }
 
 /// Build the app's dock: the component skin, with its drop area gated on Shift,

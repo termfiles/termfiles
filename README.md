@@ -1228,6 +1228,9 @@ termfiles pick --save ~/notes/new.md   # a place to save, new.md offered
   the folder the pane is in. A name taken says so, and Save again replaces
   it.
 
+The keys are the built-in ones; the bar and the chosen pane name the keys
+the keymap binds now, so a row that binds Choose or Add elsewhere shows
+there.
 The path given is where to start: a folder, or a file to start in its
 folder (for a save, the name offered). The window is one file pane (with a chosen
 pane, for `--multiple`), under the app id `termfiles-picker`, for a

@@ -47,9 +47,7 @@ impl Workspace {
     /// Build one layout node, and every panel in it, as the dock's own tree.
     ///
     /// `extent` is the node's width and height in pixels, which a split's
-    /// percentages are shares of. Children without a size share what the
-    /// sized ones leave, so a nested split's percentages are of its own
-    /// share, not the window's.
+    /// percentages are shares of.
     pub(super) fn build(
         node: &layout::Node,
         extent: (f32, f32),
@@ -58,129 +56,169 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> DockLayout {
         match node {
-            layout::Node::Tabs(layout::Group {
-                tabs,
-                name,
-                keep,
-                hidden,
-                hide_empty,
-                icon,
-                immutable,
-                shown,
-                focus,
-            }) => {
-                let mut group = DockLayout::tabs();
-                // A kept group that starts with no tabs holds an empty
-                // panel, as it does whenever its tabs are gone.
-                let mut first = None;
-                if tabs.is_empty() {
-                    let empty = Self::spawn_empty(name.as_deref(), cx);
-                    first = Some(empty.entity_id());
-                    group = group.panel_view(panel_handle(empty), cx);
-                }
-                for (ix, tab) in tabs.iter().enumerate() {
-                    // `panel_view` + `panel_handle`, not `panel`: the dock
-                    // needs the skin's own presentation handle to draw a
-                    // panel's title.
-                    let panel = match &tab.pane {
-                        layout::Pane::Files { dir, view } => {
-                            // A directory in an archive is gone to once the
-                            // archive is mounted, from where the archive is.
-                            let start = start_dir(dir);
-                            let files = Self::spawn_files(start.clone(), window, cx);
-                            let view = view.over(Settings::get(cx).files.view);
-                            files.update(cx, |files, cx| {
-                                files.set_view_options(view, cx);
-                                if start != *dir {
-                                    files.go_to(dir.clone(), window, cx);
-                                }
-                            });
-                            built.files.get_or_insert_with(|| files.clone());
-                            Panel::Files(files)
-                        }
-                        layout::Pane::Terminal { dir, shell } => {
-                            // In an archive, where the archive is: it is not
-                            // mounted yet, and a shell cannot wait for it.
-                            let terminal =
-                                Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
-                            Panel::Terminal(terminal)
-                        }
-                        layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
-                        layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
-                    };
-                    let id = panel.id();
-                    first.get_or_insert(id);
-                    if let (Some(name), Some(member)) = (&tab.link, panel.member()) {
-                        built.links.push((name.clone(), member));
-                    }
-                    if let Some(name) = &tab.name {
-                        built.names.push((name.clone(), id));
-                    }
-                    for to in &tab.attached_to {
-                        built.attached.push((id, to.clone()));
-                    }
-                    for to in &tab.sends_to {
-                        built.sends.push((id, to.clone()));
-                    }
-                    if tab.send == layout::Send::LastFocused {
-                        built.last_focused_only.push(id);
-                    }
-                    if *focus && ix == *shown {
-                        built.focus = Some(id);
-                    }
-                    group = group.panel_view(panel.handle(), cx);
-                }
-                if !tabs.is_empty() {
-                    group = group.active_index(*shown);
-                }
-                if (name.is_some() || *keep || icon.is_some() || *immutable)
-                    && let Some(first) = first
-                {
-                    let planned = PlannedGroup {
-                        name: name.clone(),
-                        keep: *keep,
-                        hidden: *hidden,
-                        hide_empty: *hide_empty,
-                        icon: icon.clone(),
-                        immutable: *immutable,
-                    };
-                    built.groups.push((first, planned));
-                }
-                group
-            }
+            layout::Node::Tabs(group) => Self::build_group(group, built, window, cx),
             layout::Node::Split { axis, children } => {
-                let (along, across) = match axis {
-                    layout::Axis::Horizontal => (extent.0, extent.1),
-                    layout::Axis::Vertical => (extent.1, extent.0),
-                };
-                let sizes: Vec<Option<f32>> = children
-                    .iter()
-                    .map(|(size, _)| size.map(|size| size.resolve(along)))
-                    .collect();
-                let taken: f32 = sizes.iter().flatten().sum();
-                let free = sizes.iter().filter(|size| size.is_none()).count();
-                let share = if free == 0 {
-                    0.0
-                } else {
-                    (along - taken).max(0.0) / free as f32
-                };
-
-                let mut split = match axis {
-                    layout::Axis::Horizontal => DockLayout::h_split(),
-                    layout::Axis::Vertical => DockLayout::v_split(),
-                };
-                for ((_, child), size) in children.iter().zip(sizes) {
-                    let length = size.unwrap_or(share);
-                    let child_extent = match axis {
-                        layout::Axis::Horizontal => (length, across),
-                        layout::Axis::Vertical => (across, length),
-                    };
-                    let child = Self::build(child, child_extent, built, window, cx);
-                    split = split.child(child, size.map(px));
-                }
-                split
+                Self::build_split(axis, children, extent, built, window, cx)
             }
         }
+    }
+
+    /// A tab group, each of its tabs spawned and noted in `built`.
+    fn build_group(
+        group: &layout::Group,
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DockLayout {
+        let layout::Group {
+            tabs,
+            name,
+            keep,
+            hidden,
+            hide_empty,
+            icon,
+            immutable,
+            shown,
+            focus,
+        } = group;
+        let mut dock_group = DockLayout::tabs();
+        // A kept group that starts with no tabs holds an empty panel, as it
+        // does whenever its tabs are gone.
+        let mut first = None;
+        if tabs.is_empty() {
+            let empty = Self::spawn_empty(name.as_deref(), cx);
+            first = Some(empty.entity_id());
+            dock_group = dock_group.panel_view(panel_handle(empty), cx);
+        }
+        for (ix, tab) in tabs.iter().enumerate() {
+            let panel = Self::spawn_tab(&tab.pane, built, window, cx);
+            let id = panel.id();
+            first.get_or_insert(id);
+            note_tab(tab, &panel, built);
+            if *focus && ix == *shown {
+                built.focus = Some(id);
+            }
+            // `panel_view` + `panel_handle`, not `panel`: the dock needs the
+            // skin's own presentation handle to draw a panel's title.
+            dock_group = dock_group.panel_view(panel.handle(), cx);
+        }
+        if !tabs.is_empty() {
+            dock_group = dock_group.active_index(*shown);
+        }
+        if (name.is_some() || *keep || icon.is_some() || *immutable)
+            && let Some(first) = first
+        {
+            let planned = PlannedGroup {
+                name: name.clone(),
+                keep: *keep,
+                hidden: *hidden,
+                hide_empty: *hide_empty,
+                icon: icon.clone(),
+                immutable: *immutable,
+            };
+            built.groups.push((first, planned));
+        }
+        dock_group
+    }
+
+    /// The panel of one tab's `pane`; the first file pane is noted in
+    /// `built`, for new panes to start in its directory.
+    fn spawn_tab(
+        pane: &layout::Pane,
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Panel {
+        match pane {
+            layout::Pane::Files { dir, view } => {
+                // A directory in an archive is gone to once the archive is
+                // mounted, from where the archive is.
+                let start = start_dir(dir);
+                let files = Self::spawn_files(start.clone(), window, cx);
+                let view = view.over(Settings::get(cx).files.view);
+                files.update(cx, |files, cx| {
+                    files.set_view_options(view, cx);
+                    if start != *dir {
+                        files.go_to(dir.clone(), window, cx);
+                    }
+                });
+                built.files.get_or_insert_with(|| files.clone());
+                Panel::Files(files)
+            }
+            layout::Pane::Terminal { dir, shell } => {
+                // In an archive, where the archive is: it is not mounted yet,
+                // and a shell cannot wait for it.
+                let terminal = Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
+                Panel::Terminal(terminal)
+            }
+            layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
+        }
+    }
+
+    /// A split along `axis` of `children`, `extent` being its width and
+    /// height. Children without a size share what the sized ones leave, so
+    /// a nested split's percentages are of its own share, not the window's.
+    fn build_split(
+        axis: &layout::Axis,
+        children: &[(Option<layout::Length>, layout::Node)],
+        extent: (f32, f32),
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> DockLayout {
+        let (along, across) = match axis {
+            layout::Axis::Horizontal => (extent.0, extent.1),
+            layout::Axis::Vertical => (extent.1, extent.0),
+        };
+        let sizes: Vec<Option<f32>> = children
+            .iter()
+            .map(|(size, _)| size.map(|size| size.resolve(along)))
+            .collect();
+        let taken: f32 = sizes.iter().flatten().sum();
+        let free = sizes.iter().filter(|size| size.is_none()).count();
+        let share = if free == 0 {
+            0.0
+        } else {
+            (along - taken).max(0.0) / free as f32
+        };
+
+        let mut split = match axis {
+            layout::Axis::Horizontal => DockLayout::h_split(),
+            layout::Axis::Vertical => DockLayout::v_split(),
+        };
+        for ((_, child), size) in children.iter().zip(sizes) {
+            let length = size.unwrap_or(share);
+            let child_extent = match axis {
+                layout::Axis::Horizontal => (length, across),
+                layout::Axis::Vertical => (across, length),
+            };
+            let child = Self::build(child, child_extent, built, window, cx);
+            split = split.child(child, size.map(px));
+        }
+        split
+    }
+}
+
+/// Note what `tab` says of its `panel` in `built`: its link and name, and
+/// the panes it closes with and sends its moves to, matched by name once
+/// every pane is built.
+fn note_tab(tab: &layout::Tab, panel: &Panel, built: &mut Built) {
+    let id = panel.id();
+    if let (Some(name), Some(member)) = (&tab.link, panel.member()) {
+        built.links.push((name.clone(), member));
+    }
+    if let Some(name) = &tab.name {
+        built.names.push((name.clone(), id));
+    }
+    for to in &tab.attached_to {
+        built.attached.push((id, to.clone()));
+    }
+    for to in &tab.sends_to {
+        built.sends.push((id, to.clone()));
+    }
+    if tab.send == layout::Send::LastFocused {
+        built.last_focused_only.push(id);
     }
 }
 

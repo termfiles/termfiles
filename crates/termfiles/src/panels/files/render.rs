@@ -1,6 +1,8 @@
 //! Drawing a file pane: the listing with its search bar, the actions its
 //! keys reach, drops onto it, and its right-click menu.
 
+use gpui::{Div, EntityId, Stateful};
+
 use super::*;
 
 /// The file pane's colors, from the theme.
@@ -18,7 +20,6 @@ fn files_style(theme: &Theme) -> FilesStyle {
 
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.entity_id();
         let theme = Settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();
@@ -28,9 +29,12 @@ impl Render for FilesPanel {
         if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) {
             keys.add(context::VIM);
         }
-        let workspace = self.workspace.clone();
-        let focus = self.focus.clone();
-        let pane = self.pane.clone();
+        let menu = Menu {
+            panel: cx.entity_id(),
+            pane: self.pane.clone(),
+            focus: self.focus.clone(),
+            workspace: self.workspace.clone(),
+        };
         div()
             .id(("files-pane", cx.entity_id()))
             .key_context(keys)
@@ -42,138 +46,180 @@ impl Render for FilesPanel {
             .flex_col()
             .size_full()
             .min_w_0()
-            .on_action(cx.listener(Self::select_previous))
-            .on_action(cx.listener(Self::select_next))
-            .on_action(cx.listener(Self::extend_selection_up))
-            .on_action(cx.listener(Self::extend_selection_down))
-            .on_action(cx.listener(Self::select_all))
-            .on_action(cx.listener(Self::clear_selection))
-            .on_action(cx.listener(Self::search))
-            .on_action(cx.listener(Self::close_search_action))
-            .on_action(cx.listener(Self::focus_list))
-            .on_key_down(cx.listener(Self::type_to_search))
-            .on_action(cx.listener(Self::enter_directory))
-            .on_action(cx.listener(Self::go_to_top))
-            .on_action(cx.listener(Self::go_to_bottom))
-            .on_action(cx.listener(Self::page_up))
-            .on_action(cx.listener(Self::page_down))
-            .on_action(cx.listener(Self::half_page_up))
-            .on_action(cx.listener(Self::half_page_down))
-            .on_action(cx.listener(Self::toggle_selected))
-            .on_action(cx.listener(Self::open))
-            .on_action(cx.listener(Self::open_with))
-            .on_action(cx.listener(Self::open_as_folder))
-            .on_action(cx.listener(Self::compress))
-            .on_action(cx.listener(Self::extract))
-            .on_action(cx.listener(Self::toggle_hidden))
-            .on_action(cx.listener(Self::sort_by_name))
-            .on_action(cx.listener(Self::sort_by_size))
-            .on_action(cx.listener(Self::sort_by_modified))
-            .on_action(cx.listener(Self::toggle_size_column))
-            .on_action(cx.listener(Self::toggle_modified_column))
-            .on_action(cx.listener(Self::copy))
-            .on_action(cx.listener(Self::cut))
-            .on_action(cx.listener(Self::paste))
-            .on_action(cx.listener(Self::trash))
-            .on_action(cx.listener(Self::delete_for_good))
-            .on_action(cx.listener(Self::rename))
-            .on_action(cx.listener(Self::create))
-            .on_action(cx.listener(Self::go_to_parent))
-            .on_action(cx.listener(Self::go_home))
-            .child(
-                FilesPaneElement::new(self.pane.clone(), files_style(&theme))
-                    .when_some(search_bar, |element, bar| element.filter_field(bar))
-                    .on_open({
-                        let panel = cx.entity().downgrade();
-                        move |entry, window, cx| {
-                            let (path, kind) = (entry.path.clone(), entry.kind);
-                            let _ = panel
-                                .update(cx, |panel, cx| panel.open_path(path, kind, window, cx));
-                        }
-                    })
-                    // A column's name sorts by it, as Files: Sort by does.
-                    .on_sort({
-                        let panel = cx.entity().downgrade();
-                        move |key, _window, cx| {
-                            let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
-                        }
-                    })
-                    .on_drop({
-                        let workspace = self.workspace.clone();
-                        move |drop, window, cx| {
-                            let _ = workspace.update(cx, |workspace, cx| {
-                                workspace.drop_files(drop, window, cx);
-                            });
-                        }
-                    }),
-            )
-            .context_menu(move |menu, window, cx| {
-                let view = pane.read(cx).view_options();
-                let (columns, sort) = (view.columns, view.sort);
-                let sort_focus = focus.clone();
-                // Offered for a file that could be an archive, whatever its
-                // extension says (a `.jar` is a zip): read as the menu opens.
-                let archive_here = pane
-                    .read(cx)
-                    .cursor_entry()
-                    .filter(|entry| !entry.kind.is_dir())
-                    .is_some_and(|entry| crate::archives::holds_archive(&entry.path));
-                let menu = menu
-                    .action_context(focus.clone())
-                    .menu("Open With…", Box::new(OpenWith));
-                let menu = if archive_here {
-                    menu.menu("Open as Folder", Box::new(OpenAsFolder))
-                        .menu("Extract Here", Box::new(Extract))
-                } else {
-                    menu
-                };
-                let menu = menu
-                    .separator()
-                    .menu("Copy", Box::new(Copy))
-                    .menu("Cut", Box::new(Cut))
-                    .menu("Paste", Box::new(Paste))
-                    .menu("Rename…", Box::new(Rename))
-                    .menu("New File or Folder…", Box::new(Create))
-                    .menu("Compress…", Box::new(Compress))
-                    .menu("Move to Trash", Box::new(Trash))
-                    .menu("Delete for Good…", Box::new(DeleteForGood))
-                    .separator()
-                    // The key sorted by is checked, with the way it goes;
-                    // choosing it again turns the order round.
-                    .submenu("Sort By", window, cx, move |menu, _window, _cx| {
-                        let item = |menu: PopupMenu, key, title: &str, action| {
-                            let on = sort.key == key;
-                            let label = match (on, sort.reverse) {
-                                (false, _) => title.to_string(),
-                                (true, false) => format!("{title} ↑"),
-                                (true, true) => format!("{title} ↓"),
-                            };
-                            // The whole binding as the hint: `, n`, not `,`.
-                            crate::shortcut::menu_item_with_check(
-                                menu,
-                                label,
-                                on,
-                                action,
-                                sort_focus.clone(),
-                            )
-                        };
-                        let menu = menu.action_context(sort_focus.clone());
-                        let menu = item(menu, SortKey::Name, "Name", Box::new(SortByName));
-                        let menu = item(menu, SortKey::Size, "Size", Box::new(SortBySize));
-                        item(
-                            menu,
-                            SortKey::Modified,
-                            "Modified",
-                            Box::new(SortByModified),
-                        )
-                    })
-                    .menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
-                    .menu_with_check(
-                        "Show Modified",
-                        columns.modified,
-                        Box::new(ToggleModifiedColumn),
-                    );
-                pane_items(menu, this, &workspace, cx)
+            .files_actions(cx)
+            .child(self.listing(search_bar, &theme, cx))
+            .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
+    }
+}
+
+impl FilesPanel {
+    /// The listing, with the search bar over it while there is one: opening
+    /// what is chosen, sorting by a column's name, and taking drops.
+    fn listing(
+        &self,
+        search_bar: Option<impl IntoElement + 'static>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> FilesPaneElement {
+        FilesPaneElement::new(self.pane.clone(), files_style(theme))
+            .when_some(search_bar, |element, bar| element.filter_field(bar))
+            .on_open({
+                let panel = cx.entity().downgrade();
+                move |entry, window, cx| {
+                    let (path, kind) = (entry.path.clone(), entry.kind);
+                    let _ = panel.update(cx, |panel, cx| panel.open_path(path, kind, window, cx));
+                }
             })
+            // A column's name sorts by it, as Files: Sort by does.
+            .on_sort({
+                let panel = cx.entity().downgrade();
+                move |key, _window, cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
+                }
+            })
+            .on_drop({
+                let workspace = self.workspace.clone();
+                move |drop, window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.drop_files(drop, window, cx);
+                    });
+                }
+            })
+    }
+}
+
+/// The file pane's actions, each run on it.
+trait FilesActions {
+    fn files_actions(self, cx: &mut Context<FilesPanel>) -> Self;
+}
+
+impl FilesActions for Stateful<Div> {
+    fn files_actions(self, cx: &mut Context<FilesPanel>) -> Self {
+        self.on_action(cx.listener(FilesPanel::select_previous))
+            .on_action(cx.listener(FilesPanel::select_next))
+            .on_action(cx.listener(FilesPanel::extend_selection_up))
+            .on_action(cx.listener(FilesPanel::extend_selection_down))
+            .on_action(cx.listener(FilesPanel::select_all))
+            .on_action(cx.listener(FilesPanel::clear_selection))
+            .on_action(cx.listener(FilesPanel::search))
+            .on_action(cx.listener(FilesPanel::close_search_action))
+            .on_action(cx.listener(FilesPanel::focus_list))
+            .on_key_down(cx.listener(FilesPanel::type_to_search))
+            .on_action(cx.listener(FilesPanel::enter_directory))
+            .on_action(cx.listener(FilesPanel::go_to_top))
+            .on_action(cx.listener(FilesPanel::go_to_bottom))
+            .on_action(cx.listener(FilesPanel::page_up))
+            .on_action(cx.listener(FilesPanel::page_down))
+            .on_action(cx.listener(FilesPanel::half_page_up))
+            .on_action(cx.listener(FilesPanel::half_page_down))
+            .on_action(cx.listener(FilesPanel::toggle_selected))
+            .on_action(cx.listener(FilesPanel::open))
+            .on_action(cx.listener(FilesPanel::open_with))
+            .on_action(cx.listener(FilesPanel::open_as_folder))
+            .on_action(cx.listener(FilesPanel::compress))
+            .on_action(cx.listener(FilesPanel::extract))
+            .on_action(cx.listener(FilesPanel::toggle_hidden))
+            .on_action(cx.listener(FilesPanel::sort_by_name))
+            .on_action(cx.listener(FilesPanel::sort_by_size))
+            .on_action(cx.listener(FilesPanel::sort_by_modified))
+            .on_action(cx.listener(FilesPanel::toggle_size_column))
+            .on_action(cx.listener(FilesPanel::toggle_modified_column))
+            .on_action(cx.listener(FilesPanel::copy))
+            .on_action(cx.listener(FilesPanel::cut))
+            .on_action(cx.listener(FilesPanel::paste))
+            .on_action(cx.listener(FilesPanel::trash))
+            .on_action(cx.listener(FilesPanel::delete_for_good))
+            .on_action(cx.listener(FilesPanel::rename))
+            .on_action(cx.listener(FilesPanel::create))
+            .on_action(cx.listener(FilesPanel::go_to_parent))
+            .on_action(cx.listener(FilesPanel::go_home))
+    }
+}
+
+/// What the file pane's right-click menu needs of it.
+struct Menu {
+    panel: EntityId,
+    pane: Entity<FilesPane>,
+    focus: FocusHandle,
+    workspace: WeakEntity<Workspace>,
+}
+
+impl Menu {
+    /// The menu: opening the file at the cursor, working on the files, how
+    /// the listing is sorted and which columns it shows, and what every
+    /// pane's menu ends with.
+    fn build(
+        &self,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
+        let (pane, focus) = (&self.pane, &self.focus);
+        let view = pane.read(cx).view_options();
+        let (columns, sort) = (view.columns, view.sort);
+        let sort_focus = focus.clone();
+        // Offered for a file that could be an archive, whatever its
+        // extension says (a `.jar` is a zip): read as the menu opens.
+        let archive_here = pane
+            .read(cx)
+            .cursor_entry()
+            .filter(|entry| !entry.kind.is_dir())
+            .is_some_and(|entry| crate::archives::holds_archive(&entry.path));
+        let menu = menu
+            .action_context(focus.clone())
+            .menu("Open With…", Box::new(OpenWith));
+        let menu = if archive_here {
+            menu.menu("Open as Folder", Box::new(OpenAsFolder))
+                .menu("Extract Here", Box::new(Extract))
+        } else {
+            menu
+        };
+        let menu = menu
+            .separator()
+            .menu("Copy", Box::new(Copy))
+            .menu("Cut", Box::new(Cut))
+            .menu("Paste", Box::new(Paste))
+            .menu("Rename…", Box::new(Rename))
+            .menu("New File or Folder…", Box::new(Create))
+            .menu("Compress…", Box::new(Compress))
+            .menu("Move to Trash", Box::new(Trash))
+            .menu("Delete for Good…", Box::new(DeleteForGood))
+            .separator()
+            // The key sorted by is checked, with the way it goes;
+            // choosing it again turns the order round.
+            .submenu("Sort By", window, cx, move |menu, _window, _cx| {
+                let item = |menu: PopupMenu, key, title: &str, action| {
+                    let on = sort.key == key;
+                    let label = match (on, sort.reverse) {
+                        (false, _) => title.to_string(),
+                        (true, false) => format!("{title} ↑"),
+                        (true, true) => format!("{title} ↓"),
+                    };
+                    // The whole binding as the hint: `, n`, not `,`.
+                    crate::shortcut::menu_item_with_check(
+                        menu,
+                        label,
+                        on,
+                        action,
+                        sort_focus.clone(),
+                    )
+                };
+                let menu = menu.action_context(sort_focus.clone());
+                let menu = item(menu, SortKey::Name, "Name", Box::new(SortByName));
+                let menu = item(menu, SortKey::Size, "Size", Box::new(SortBySize));
+                item(
+                    menu,
+                    SortKey::Modified,
+                    "Modified",
+                    Box::new(SortByModified),
+                )
+            })
+            .menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
+            .menu_with_check(
+                "Show Modified",
+                columns.modified,
+                Box::new(ToggleModifiedColumn),
+            );
+        pane_items(menu, self.panel, &self.workspace, cx)
     }
 }

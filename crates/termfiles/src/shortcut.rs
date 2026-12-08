@@ -45,6 +45,28 @@ impl Shortcut {
     }
 }
 
+/// The keys that run `action` from where the keyboard is now, as text
+/// ("Ctrl+Enter", a sequence's keystrokes apart: ", n"), for a line that
+/// names them; `None` when none do.
+pub fn text_for_action(action: &dyn Action, window: &Window) -> Option<String> {
+    let binding = window.highest_precedence_binding_for_action(action)?;
+    let keys: Vec<String> = binding
+        .keystrokes()
+        .iter()
+        .map(|key| Kbd::format(key.as_keystroke()))
+        .collect();
+    (!keys.is_empty()).then(|| keys.join(" "))
+}
+
+/// `name`, then the keys that run `action` in brackets, if any do: "Add
+/// (Shift+Enter)", or "Add" once nothing is bound to it.
+pub fn named_with_keys(name: &str, action: &dyn Action, window: &Window) -> String {
+    match text_for_action(action, window) {
+        Some(keys) => format!("{name} ({keys})"),
+        None => name.to_string(),
+    }
+}
+
 impl RenderOnce for Shortcut {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
         let plain = self.plain;

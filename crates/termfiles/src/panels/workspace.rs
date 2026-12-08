@@ -346,7 +346,7 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Before the dock is drawn, which leaves room for the bar.
         self.make_room_for_bar(self.bar_shown(cx), cx);
         self.show_edit_controls(cx);
@@ -363,7 +363,7 @@ impl Render for Workspace {
         let notice = self.render_notice(cx);
         let edit_bar = self.render_edit_bar(cx);
         let bar = self.render_bar(cx);
-        let picker = self.render_picker(cx);
+        let picker = self.render_picker(window, cx);
         let picking = self.picker.is_some();
         // The window's background: the one layer under everything. The docked
         // groups are islands on it, and the bar is drawn straight on it, so
