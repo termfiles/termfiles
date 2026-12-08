@@ -150,11 +150,7 @@ impl Workspace {
     /// is open over it: the palette or a dialog takes its own Esc. Whether
     /// it stopped.
     pub(super) fn leave_edit_mode(&mut self, cx: &mut Context<Self>) -> bool {
-        let over = self.palette.is_some()
-            || self.compress_dialog.is_some()
-            || self.settling.is_some()
-            || self.asking_password.is_some();
-        if !self.is_editing() || over {
+        if !self.is_editing() || self.is_asking() {
             return false;
         }
         self.editing = None;

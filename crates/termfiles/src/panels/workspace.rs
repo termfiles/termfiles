@@ -70,7 +70,9 @@ pub struct Workspace {
     pub(super) saving: Saving,
     /// The message in the corner, while there is one.
     pub(super) notice: Option<Notice>,
-    /// Where the dock's nodes are drawn, which the dock's renderer notes.
+    /// What the workspace and the dock's renderer share: where the dock's
+    /// nodes are drawn, the drops and the room for the bar it should leave,
+    /// and the edit controls. See [`super::dock_shared`].
     pub(super) dock_shared: DockShared,
     /// The drag under way, and the drop just made. See [`super::dragging`].
     pub(super) drag: Drags,
@@ -203,6 +205,15 @@ impl Workspace {
     pub(super) fn watch_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.subscribe_in(&self.dock, window, Workspace::on_dock_event)
             .detach();
+    }
+
+    /// Whether the palette or a dialog is open over the window: each takes
+    /// its own Esc, ahead of what the window would do with it.
+    pub(super) fn is_asking(&self) -> bool {
+        self.palette.is_some()
+            || self.compress_dialog.is_some()
+            || self.settling.is_some()
+            || self.asking_password.is_some()
     }
 
     /// Every pane in the window, docked (each tab of each group, in reading
