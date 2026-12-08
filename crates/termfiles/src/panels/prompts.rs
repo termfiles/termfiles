@@ -104,13 +104,15 @@ impl Workspace {
             PickFor::Attach => "Close with which pane?",
             PickFor::Send => "Send moves to which pane?",
         };
-        self.palette = Some(Palette::pick(prompt, choices, window, cx));
-        self.pick = Some(Pick::Panels(PanelPick {
-            purpose,
-            panel,
-            rows,
-        }));
-        cx.notify();
+        self.open_palette(
+            Palette::pick(prompt, choices, window, cx),
+            Some(Pick::Panels(PanelPick {
+                purpose,
+                panel,
+                rows,
+            })),
+            cx,
+        );
     }
 
     /// Act on a row of [`Self::ask_panel_pick`]'s.
@@ -127,14 +129,26 @@ impl Workspace {
         }
     }
 
+    /// Open `palette` over the window, `pick` saying what its rows or the
+    /// text typed are for, when it asks for one (see [`Self::run_palette`]).
+    pub(super) fn open_palette(
+        &mut self,
+        palette: Palette,
+        pick: Option<Pick>,
+        cx: &mut Context<Self>,
+    ) {
+        self.palette = Some(palette);
+        self.pick = pick;
+        cx.notify();
+    }
+
     /// Open the command palette over whatever has the keyboard; the same key
     /// again closes it.
     pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {
             self.close_palette(window, cx);
         } else {
-            self.palette = Some(Palette::open(window, cx));
-            cx.notify();
+            self.open_palette(Palette::open(window, cx), None, cx);
         }
     }
 

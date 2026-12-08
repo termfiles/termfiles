@@ -379,8 +379,11 @@ impl Workspace {
         let redraw = move |cx: &mut App| {
             let _ = this.update(cx, |_, cx| cx.notify());
         };
-        self.palette = Some(Palette::ask_layout_name(existing, redraw, window, cx));
-        cx.notify();
+        self.open_palette(
+            Palette::ask_layout_name(existing, redraw, window, cx),
+            None,
+            cx,
+        );
     }
 
     pub(super) fn save_layout_as(

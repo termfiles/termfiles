@@ -132,9 +132,11 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let rows = vec![go_ahead, "Cancel".to_string()];
-        self.palette = Some(Palette::pick(prompt, rows, window, cx));
-        self.pick = Some(Pick::Confirm(what));
-        cx.notify();
+        self.open_palette(
+            Palette::pick(prompt, rows, window, cx),
+            Some(Pick::Confirm(what)),
+            cx,
+        );
     }
 
     /// A row of a confirmation chosen: the first goes ahead; for an

@@ -200,16 +200,18 @@ impl Workspace {
         let redraw = move |cx: &mut App| {
             let _ = this.update(cx, |_, cx| cx.notify());
         };
-        self.palette = Some(Palette::ask_text(
-            "Name for the group: letters, digits and _",
-            "Name the group",
-            &now,
-            redraw,
-            window,
+        self.open_palette(
+            Palette::ask_text(
+                "Name for the group: letters, digits and _",
+                "Name the group",
+                &now,
+                redraw,
+                window,
+                cx,
+            ),
+            Some(Pick::GroupName(node)),
             cx,
-        ));
-        self.pick = Some(Pick::GroupName(node));
-        cx.notify();
+        );
     }
 
     /// The name typed for the group `node`: given it, unless it is not a

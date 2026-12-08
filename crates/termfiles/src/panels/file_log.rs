@@ -241,14 +241,11 @@ impl Workspace {
             return;
         }
         let rows = entries.iter().map(row).collect();
-        self.palette = Some(Palette::pick(
-            "File operations, newest first",
-            rows,
-            window,
+        self.open_palette(
+            Palette::pick("File operations, newest first", rows, window, cx),
+            Some(Pick::FileLog(entries)),
             cx,
-        ));
-        self.pick = Some(Pick::FileLog(entries));
-        cx.notify();
+        );
     }
 
     /// An entry chosen in the log: what it did item by item, if it did more
@@ -274,9 +271,11 @@ impl Workspace {
                 .iter()
                 .map(|detail| format!("    {detail}")),
         );
-        self.palette = Some(Palette::pick("What it did", rows, window, cx));
-        self.pick = Some(Pick::FileLogDetails);
-        cx.notify();
+        self.open_palette(
+            Palette::pick("What it did", rows, window, cx),
+            Some(Pick::FileLogDetails),
+            cx,
+        );
     }
 }
 

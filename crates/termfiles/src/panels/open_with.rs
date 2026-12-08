@@ -93,14 +93,11 @@ impl Workspace {
             return;
         }
         let apps = choices.for_type.into_iter().chain(choices.others).collect();
-        self.palette = Some(Palette::pick_with_icons(
-            "Open with which application?",
-            rows,
-            window,
+        self.open_palette(
+            Palette::pick_with_icons("Open with which application?", rows, window, cx),
+            Some(Pick::App(AppPick { path, from, apps })),
             cx,
-        ));
-        self.pick = Some(Pick::App(AppPick { path, from, apps }));
-        cx.notify();
+        );
     }
 
     /// Open the file with the application of the row chosen (see

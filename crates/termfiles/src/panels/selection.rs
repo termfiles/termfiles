@@ -249,9 +249,11 @@ impl Workspace {
             format!("Close {panes} panes in {}", groups_word(chosen.len())),
             "Cancel".to_string(),
         ];
-        self.palette = Some(Palette::pick("Close the chosen groups?", rows, window, cx));
-        self.pick = Some(Pick::CloseGroups(chosen));
-        cx.notify();
+        self.open_palette(
+            Palette::pick("Close the chosen groups?", rows, window, cx),
+            Some(Pick::CloseGroups(chosen)),
+            cx,
+        );
     }
 
     /// A row of the question about closing the groups `nodes` chosen: the

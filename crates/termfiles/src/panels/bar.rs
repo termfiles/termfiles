@@ -180,14 +180,11 @@ impl Workspace {
                 (title, Some(RowIcon::Svg(icon_path(icon).into())))
             })
             .collect();
-        self.palette = Some(Palette::pick_with_icons(
-            "Icon for the button",
-            rows,
-            window,
+        self.open_palette(
+            Palette::pick_with_icons("Icon for the button", rows, window, cx),
+            Some(Pick::BarIcon { node, icons }),
             cx,
-        ));
-        self.pick = Some(Pick::BarIcon { node, icons });
-        cx.notify();
+        );
     }
 
     /// The icon chosen for the button of the group `node`.

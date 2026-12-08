@@ -66,11 +66,11 @@ impl Workspace {
         let redraw = move |cx: &mut gpui::App| {
             let _ = this.update(cx, |_, cx| cx.notify());
         };
-        self.palette = Some(Palette::ask_text(
-            prompt, label, initial, redraw, window, cx,
-        ));
-        self.pick = Some(Pick::Name(what));
-        cx.notify();
+        self.open_palette(
+            Palette::ask_text(prompt, label, initial, redraw, window, cx),
+            Some(Pick::Name(what)),
+            cx,
+        );
     }
 
     /// The name typed for `what`. A rename asks first if `[confirm]` says

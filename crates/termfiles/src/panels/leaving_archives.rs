@@ -120,9 +120,11 @@ impl Workspace {
             "Keep it open, to decide later".to_string(),
         ];
         let prompt = "An archive was changed: write it back?";
-        self.palette = Some(Palette::pick(prompt, rows, window, cx));
-        self.pick = Some(Pick::Confirm(ConfirmFor::WriteBack { mount }));
-        cx.notify();
+        self.open_palette(
+            Palette::pick(prompt, rows, window, cx),
+            Some(Pick::Confirm(ConfirmFor::WriteBack { mount })),
+            cx,
+        );
     }
 
     /// The row chosen for a changed archive. Anything but writing back or
