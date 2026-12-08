@@ -202,7 +202,7 @@ fn window_options(layout: &Layout, cx: &App) -> WindowOptions {
         // Small, so a layout of one pane can make a small window.
         window_min_size: Some(size(px(320.0), px(200.0))),
         titlebar: Some(TitlebarOptions {
-            title: Some(SharedString::from("termfiles")),
+            title: Some(SharedString::from("Termfiles")),
             ..Default::default()
         }),
         // What desktops group windows and pick icons by: a layout can name

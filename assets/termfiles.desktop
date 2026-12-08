@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=termfiles
+Name=Termfiles
 GenericName=File Manager
 Comment=A file manager with a terminal built into it
 Exec=termfiles %f
