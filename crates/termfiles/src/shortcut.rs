@@ -8,7 +8,7 @@
 
 use gpui::prelude::*;
 use gpui::{
-    Action, App, AsKeystroke as _, FocusHandle, Keystroke, SharedString, Window, div,
+    Action, App, AsKeystroke as _, FocusHandle, KeyBinding, Keystroke, SharedString, Window, div,
     transparent_white,
 };
 use gpui_kit::component::kbd::Kbd;
@@ -49,7 +49,21 @@ impl Shortcut {
 /// ("Ctrl+Enter", a sequence's keystrokes apart: ", n"), for a line that
 /// names them; `None` when none do.
 pub fn text_for_action(action: &dyn Action, window: &Window) -> Option<String> {
-    let binding = window.highest_precedence_binding_for_action(action)?;
+    keys_text(&window.highest_precedence_binding_for_action(action)?)
+}
+
+/// The keys that run `action` from `focus`, as [`text_for_action`] gives
+/// them: for what has the keyboard only while it is used, as a search
+/// field, named while something else has it.
+pub fn text_for_action_in(
+    action: &dyn Action,
+    focus: &FocusHandle,
+    window: &Window,
+) -> Option<String> {
+    keys_text(&window.highest_precedence_binding_for_action_in(action, focus)?)
+}
+
+fn keys_text(binding: &KeyBinding) -> Option<String> {
     let keys: Vec<String> = binding
         .keystrokes()
         .iter()
@@ -58,13 +72,18 @@ pub fn text_for_action(action: &dyn Action, window: &Window) -> Option<String> {
     (!keys.is_empty()).then(|| keys.join(" "))
 }
 
-/// `name`, then the keys that run `action` in brackets, if any do: "Add
-/// (Shift+Enter)", or "Add" once nothing is bound to it.
-pub fn named_with_keys(name: &str, action: &dyn Action, window: &Window) -> String {
-    match text_for_action(action, window) {
+/// `name`, then `keys` in brackets, if there are any: "Add (Shift+Enter)",
+/// or "Add" once nothing is bound to it.
+pub fn named_with(name: &str, keys: Option<String>) -> String {
+    match keys {
         Some(keys) => format!("{name} ({keys})"),
         None => name.to_string(),
     }
+}
+
+/// `name`, then the keys that run `action` in brackets: see [`named_with`].
+pub fn named_with_keys(name: &str, action: &dyn Action, window: &Window) -> String {
+    named_with(name, text_for_action(action, window))
 }
 
 impl RenderOnce for Shortcut {

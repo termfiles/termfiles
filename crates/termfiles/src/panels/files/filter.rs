@@ -28,6 +28,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _};
 use crate::actions::context;
 use crate::actions::files::{CloseSearch, FocusList, Search};
 use crate::settings::Theme;
+use crate::shortcut;
 
 use super::super::chrome::field_frame;
 use super::FilesPanel;
@@ -122,6 +123,17 @@ impl FilesPanel {
     }
 
     /// The bar to draw under the header while it is open.
+    /// The × button's tooltip, naming the key that closes the bar from its
+    /// field: looked up from the field, so it is named while the listing
+    /// has the keyboard too.
+    pub(in crate::panels) fn close_search_tip(&self, window: &Window, cx: &App) -> String {
+        let keys = self.search.as_ref().and_then(|field| {
+            let focus = field.input.read(cx).focus_handle(cx);
+            shortcut::text_for_action_in(&CloseSearch, &focus, window)
+        });
+        shortcut::named_with("Close search", keys)
+    }
+
     pub(super) fn search_bar(
         &self,
         theme: &Theme,
@@ -139,6 +151,7 @@ impl FilesPanel {
         let pane = self.pane.read(cx);
         let count = SharedString::from(format!("{} / {}", pane.rows().len(), pane.entries().len()));
         let muted = rgb(theme.files_text_muted);
+        let close = self.close_search_tip(window, cx);
         let mut keys = gpui::KeyContext::default();
         keys.add(context::FILES_SEARCH);
         if crate::settings::Settings::get(cx).files.vim_keys {
@@ -169,7 +182,7 @@ impl FilesPanel {
                                 .icon(IconName::Close)
                                 .xsmall()
                                 .ghost()
-                                .tooltip("Close search (Escape)")
+                                .tooltip(close)
                                 .on_click(cx.listener(|panel, _, window, cx| {
                                     panel.close_search(window, cx);
                                 })),

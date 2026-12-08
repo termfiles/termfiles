@@ -271,6 +271,12 @@ fn ctrl_f_opens_the_search_bar_and_escape_closes_it(cx: &mut TestAppContext) {
     assert_eq!(shown(&panel, cx), (names(&["two"]), true));
 
     cx.update(|window, cx| panel.update(cx, |panel, cx| panel.focus.focus(window, cx)));
+    cx.run_until_parked();
+    let tip = cx.update(|window, cx| panel.read(cx).close_search_tip(window, cx));
+    assert_eq!(
+        tip, "Close search (Esc)",
+        "named from the field, the listing focused"
+    );
     cx.simulate_keystrokes("escape");
     assert_eq!(shown(&panel, cx), (names(&["one", "two"]), false));
 }
