@@ -37,6 +37,14 @@ The package also installs `assets/termfiles.desktop` and the icon,
 and finds the icon of its windows. Built without the flake, copy the two
 there yourself (under `~/.local/share`, say).
 
+`termfiles <path>` starts on that folder, or on a file's folder with the
+cursor on the file, in the layout's first file pane (a new one if it has
+none), which takes the keyboard. The desktop entry passes a path the same
+way and lists `inode/directory`, so termfiles can open folders for the
+desktop: `xdg-mime default termfiles.desktop inode/directory`, or Home
+Manager's `xdg.mimeApps.defaultApplications`. A folder named `layout` or
+`config` is written `./layout`, as those words start subcommands.
+
 Going into archives (see [Archives](#archives)) uses archivemount, whose
 path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
 `fusermount3`, which has to be setuid; NixOS's is
@@ -1546,6 +1554,16 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   only you can open, and nothing checks beyond that.
 - **A socket left by a crash stays until the next `msg`**, which removes the
   ones nobody answers on.
+
+### Opening from other applications
+
+- **"Reveal in file manager" does not reach termfiles.** Zed, and others
+  that go through xdg-desktop-portal's `OpenDirectory`, ask the D-Bus
+  service `org.freedesktop.FileManager1` (`ShowItems`) first, which
+  termfiles does not provide; Dolphin or Nautilus, if installed, provide it
+  and open. Only where nothing does is the folder handed to the
+  `inode/directory` default, which termfiles can be (see
+  [Building](#building)).
 
 ### Programs and libraries outside Rust
 

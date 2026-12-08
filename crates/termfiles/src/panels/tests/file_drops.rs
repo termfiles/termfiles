@@ -523,3 +523,34 @@ fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
         notice(&workspace, cx)
     );
 }
+
+/// `termfiles <path>`: a folder is shown in the first file pane, a file
+/// in its folder with the cursor on it, and that pane takes the keyboard.
+#[gpui::test]
+fn a_path_to_start_at_is_shown_in_a_file_pane(cx: &mut TestAppContext) {
+    let dir = Scratch::new("start-at");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    cx.update(|window, _| window.activate_window());
+    let start_at = |path: PathBuf, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.start_at(&path, window, cx))
+        });
+        cx.run_until_parked();
+    };
+
+    start_at(dir.path("b/sub"), cx);
+    let files = files_on(&workspace, &dir.path("b/sub"), cx);
+
+    start_at(dir.path("a/note"), cx);
+    assert_eq!(
+        cwd_of(&files, cx),
+        dir.path("a"),
+        "the file's folder, same pane"
+    );
+    assert_eq!(
+        cursor_in(&workspace, &dir.path("a"), cx).as_deref(),
+        Some("note")
+    );
+    let focused = cx.update(|window, cx| files.read(cx).focus.contains_focused(window, cx));
+    assert!(focused, "the pane takes the keyboard");
+}

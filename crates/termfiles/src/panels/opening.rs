@@ -1,7 +1,7 @@
 //! Opening panes: one beside another or in a group of its own, a tab
 //! beside the pane a key names, a pane linked with another, and a split.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{App, Context, EntityId, Window};
 use gpui_kit::component::dock::PanelId;
@@ -16,6 +16,36 @@ use super::panel::{Panel, PanelKind};
 use super::workspace::Workspace;
 
 impl Workspace {
+    /// Show `path`, given to start at (`termfiles <path>`): a folder in the
+    /// file pane new panes start beside, or the first; a file in its folder,
+    /// the cursor on it. That pane takes the keyboard. A layout with no file
+    /// pane has one opened for it.
+    pub(crate) fn start_at(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let first_files = |workspace: &Self, cx: &App| {
+            workspace.primary_files.upgrade().or_else(|| {
+                workspace
+                    .all_panels(cx)
+                    .into_iter()
+                    .find_map(|panel| match panel {
+                        Panel::Files(files) => Some(files),
+                        _ => None,
+                    })
+            })
+        };
+        let files = match first_files(self, cx) {
+            Some(files) => files,
+            None => {
+                self.open_new(PanelKind::Files, None, window, cx);
+                let Some(files) = first_files(self, cx) else {
+                    return;
+                };
+                files
+            }
+        };
+        files.update(cx, |files, cx| files.show_path(path, window, cx));
+        Panel::Files(files).focus(cx).focus(window, cx);
+    }
+
     /// The directory new panels start in.
     pub(super) fn new_panel_dir(&self, cx: &App) -> PathBuf {
         self.primary_files

@@ -12,6 +12,8 @@
 //! re-enters the window and is refused (`update` returns `Err`, silently
 //! doing nothing).
 
+use std::path::PathBuf;
+
 use gpui::layer_shell::{
     Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
 };
@@ -67,12 +69,14 @@ const DEFAULT_WINDOW: (f32, f32) = (1200.0, 760.0);
 /// Open the window, arranged as `layout` says, with `settings` (read from
 /// the config file, already checked). `source` is where the layout came
 /// from, which saving it writes back to. With `picking`, the window is a
-/// file chooser (`termfiles pick`).
+/// file chooser (`termfiles pick`). With `start`, a file pane shows that
+/// folder, or that file in its folder (`termfiles <path>`).
 pub fn open(
     layout: Layout,
     source: Source,
     settings: Settings,
     picking: Option<PickRequest>,
+    start: Option<PathBuf>,
     cx: &mut App,
 ) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
@@ -131,6 +135,11 @@ pub fn open(
     if let Some(request) = picking {
         let _ = window.update(cx, |workspace, window, cx| {
             workspace.start_picking(request, window, cx);
+        });
+    }
+    if let Some(path) = start {
+        let _ = window.update(cx, |workspace, window, cx| {
+            workspace.start_at(&path, window, cx);
         });
     }
     listen_for_messages(window, info, cx);

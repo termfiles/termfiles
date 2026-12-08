@@ -183,6 +183,25 @@ impl FilesPanel {
         .ok();
     }
 
+    /// Show `path`: a folder, gone into, or a file, in its folder with the
+    /// cursor on it.
+    pub(in crate::panels) fn show_path(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if path.is_dir() {
+            return self.go_to(path.to_path_buf(), window, cx);
+        }
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return;
+        };
+        self.go_to(dir.to_path_buf(), window, cx);
+        let name = name.to_string_lossy().into_owned();
+        self.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+    }
+
     /// Move to a directory and repopulate the list, and tell the panes linked
     /// with this one. A move to where it is already does nothing.
     pub(super) fn navigate_to(&mut self, dir: PathBuf, cx: &mut Context<Self>) {

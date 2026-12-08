@@ -4,7 +4,7 @@
 //! self-contained crate ([`termfiles_files`], [`termfiles_terminal`]) that the
 //! dock arranges. This crate owns the window, the dock, and the keys.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use cli::{Invocation, USAGE};
 use picking::PickRequest;
@@ -80,7 +80,17 @@ fn main() {
     // (`panels::bar`).
     gpui_platform::application()
         .with_assets(gpui_kit::assets::AllAssets::new(""))
-        .run(move |cx| app::open(layout, source, settings, picking_run(opening.picking), cx));
+        .run(move |cx| {
+            let start = opening.start;
+            app::open(
+                layout,
+                source,
+                settings,
+                picking_run(opening.picking),
+                start,
+                cx,
+            )
+        });
     // The window has gone. `pick` says by its status whether it chose.
     if picked_nothing() {
         std::process::exit(1);
@@ -95,6 +105,8 @@ struct Opening {
     config: Option<PathBuf>,
     /// What `pick` chooses; `None` for a plain start.
     picking: Option<PickRequest>,
+    /// The folder to start in, or the file to start beside, as given.
+    start: Option<PathBuf>,
 }
 
 /// Do what `invocation` asks, if it is a subcommand that does its work and
@@ -122,11 +134,16 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
                 println!("{}\t{}\t{}", info.pid, info.layout, info.app_id);
             }
         }
-        Invocation::Run { layout, config } => {
+        Invocation::Run {
+            layout,
+            config,
+            path,
+        } => {
             return Some(Opening {
                 layout,
                 config,
                 picking: None,
+                start: path.map(|path| start_path(&path)),
             });
         }
         Invocation::Pick {
@@ -138,10 +155,25 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
                 layout,
                 config,
                 picking: Some(request),
+                start: None,
             });
         }
     }
     None
+}
+
+/// `path`, given to start at, made absolute (`~` expanded, as a quoted one
+/// is not); a path that is not there ends the run.
+fn start_path(path: &Path) -> PathBuf {
+    let expanded = termfiles_files::expand_user_path(&path.to_string_lossy());
+    let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
+    if !absolute.exists() {
+        fail(&format!(
+            "there is no file or folder at {}",
+            absolute.display()
+        ));
+    }
+    absolute
 }
 
 /// The settings and the layout the window opens with, and where the layout
@@ -156,6 +188,7 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
         layout,
         config,
         picking,
+        ..
     } = opening;
     let config = config.as_ref().map(|path| {
         // `~` for a path the shell did not expand, as when it was quoted.

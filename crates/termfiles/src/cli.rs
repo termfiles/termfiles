@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::picking::PickRequest;
 
 pub(crate) const USAGE: &str = "\
-usage: termfiles [--layout <name>|<path>] [--config <path>]
+usage: termfiles [--layout <name>|<path>] [--config <path>] [<path>]
        termfiles layout list
        termfiles layout check <name>|<path>...
        termfiles config check <path>
@@ -19,6 +19,9 @@ usage: termfiles [--layout <name>|<path>] [--config <path>]
   -l, --layout <path>  start with the layout file at <path> (anything with a /)
   -c, --config <path>  read settings from <path> instead of
                        <config>/termfiles/config.toml
+  <path>               start in this folder, or with the cursor on this
+                       file in its folder (a folder named `layout` or
+                       `config` is `./layout`)
   -h, --help           print this
 
   layout list          print the names of the layouts there are
@@ -59,6 +62,8 @@ pub(crate) enum Invocation {
         layout: Option<String>,
         /// A config file to read instead of the usual one.
         config: Option<PathBuf>,
+        /// A folder to start in, or a file to start beside.
+        path: Option<PathBuf>,
     },
     /// `layout list`
     ListLayouts,
@@ -172,7 +177,11 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
         args.next();
         return parse_pick(args);
     }
-    if args.peek().is_some_and(|first| !first.starts_with('-')) {
+    // Any other first word is a path to start at.
+    if args
+        .peek()
+        .is_some_and(|first| first == "layout" || first == "config")
+    {
         let noun = args.next().unwrap_or_default();
         let verb = args.next();
         let mut rest: Vec<String> = args.by_ref().collect();
@@ -210,6 +219,7 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
 
     let mut layout = None;
     let mut config = None;
+    let mut path = None;
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(&arg);
         let mut value = |what: &str| {
@@ -223,14 +233,19 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
             "-l" | "--layout" => layout = Some(value("a layout name or path")?),
             "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
             _ if !arg.starts_with('-') => {
-                return Err(format!(
-                    "{arg:?} is not an option; a subcommand comes first, before any option"
-                ));
+                if path.is_some() {
+                    return Err("termfiles takes one path to start at".into());
+                }
+                path = Some(PathBuf::from(arg));
             }
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
-    Ok(Invocation::Run { layout, config })
+    Ok(Invocation::Run {
+        layout,
+        config,
+        path,
+    })
 }
 
 #[cfg(test)]
@@ -247,6 +262,7 @@ mod tests {
         Ok(Invocation::Run {
             layout: layout.map(str::to_owned),
             config: config.map(PathBuf::from),
+            path: None,
         })
     }
 
@@ -347,7 +363,6 @@ mod tests {
     #[test]
     fn a_bad_subcommand_is_refused() {
         let error = |args: &[&str]| parse(args).expect_err("refused");
-        assert!(error(&["layouts"]).contains("unknown subcommand"));
         assert!(error(&["layout"]).contains("needs a subcommand"));
         assert!(error(&["layout", "delete"]).contains("no subcommand"));
         assert!(error(&["layout", "check"]).contains("needs a layout"));
@@ -356,9 +371,37 @@ mod tests {
         assert!(error(&["config"]).contains("needs a subcommand"));
         assert!(error(&["layout", "list", "-l", "x"]).contains("takes no"));
         assert!(
-            error(&["-l", "x", "layout", "list"]).contains("subcommand comes first"),
-            "a subcommand after an option"
+            error(&["-l", "x", "layout", "list"]).contains("one path"),
+            "a subcommand after an option is two paths"
         );
+    }
+
+    #[test]
+    fn a_path_to_start_at_is_read() {
+        let at = |layout: Option<&str>, path: &str| {
+            Ok(Invocation::Run {
+                layout: layout.map(str::to_owned),
+                config: None,
+                path: Some(PathBuf::from(path)),
+            })
+        };
+        assert_eq!(parse(&["/tmp"]), at(None, "/tmp"));
+        assert_eq!(
+            parse(&["-l", "work", "notes.md"]),
+            at(Some("work"), "notes.md")
+        );
+        assert_eq!(
+            parse(&["notes.md", "-l", "work"]),
+            at(Some("work"), "notes.md")
+        );
+        assert_eq!(
+            parse(&["layouts"]),
+            at(None, "layouts"),
+            "a word that is no subcommand is a path"
+        );
+        assert_eq!(parse(&["./layout"]), at(None, "./layout"));
+        let error = parse(&["/tmp", "/var"]).expect_err("refused");
+        assert!(error.contains("one path"), "{error}");
     }
 
     #[test]
