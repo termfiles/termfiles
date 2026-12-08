@@ -12,7 +12,7 @@
 //! re-enters the window and is refused (`update` returns `Err`, silently
 //! doing nothing).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::layer_shell::{
     Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
@@ -73,13 +73,26 @@ pub struct Start {
     pub reveal: bool,
 }
 
+impl Start {
+    /// The folder the panes start in: `path`, or the folder it is in when
+    /// it is a file or is revealed.
+    pub fn folder(&self) -> PathBuf {
+        if self.path.is_dir() && !self.reveal {
+            return self.path.clone();
+        }
+        self.path
+            .parent()
+            .map_or_else(|| self.path.clone(), Path::to_path_buf)
+    }
+}
+
 /// Open the window, arranged as `layout` says, with `settings` (read from
 /// the config file, already checked). `source` is where the layout came
 /// from, which saving it writes back to. With `picking`, the window is a
 /// file chooser (`termfiles pick`). With `start`, a file pane shows that
 /// folder, or that file in its folder (`termfiles <path>`).
 pub fn open(
-    layout: Layout,
+    mut layout: Layout,
     source: Source,
     settings: Settings,
     picking: Option<PickRequest>,
@@ -124,6 +137,10 @@ pub fn open(
 
     set_up_archives(cx);
 
+    // Every pane without a `dir` of its own starts where it was asked to.
+    if let Some(start) = &start {
+        layout.root.start_in(&start.folder());
+    }
     let options = window_options(&layout, cx);
     let info = ipc::Info {
         pid: std::process::id(),
@@ -146,7 +163,7 @@ pub fn open(
     }
     if let Some(start) = start {
         let _ = window.update(cx, |workspace, window, cx| {
-            workspace.start_at(&start.path, start.reveal, window, cx);
+            workspace.start_at(&start.path, &start.folder(), start.reveal, window, cx);
         });
     }
     listen_for_messages(window, info, cx);

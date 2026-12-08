@@ -217,6 +217,7 @@ pub(super) fn join(with: Member, joining: Member, cx: &mut App) {
 ///   terminal's id).
 /// - Once started, it sends `shell-ready <terminal>`. Until it does, nothing
 ///   is asked of it: a shell without the script would not know what to do.
+///   A move that comes before then waits, and is asked once it is sent.
 /// - A move for it waits here ([`Self::pending`]). As soon as the shell's line
 ///   editor is reading keys — at once, or when the program it is running ends
 ///   — termfiles sends [`crate::shells::CD_KEY`], which the shell binds to sending

@@ -173,7 +173,11 @@ fn a_layout_keeps_and_finds_a_place_in_an_archive(cx: &mut TestAppContext) {
     let crate::layout::Pane::Files { dir, .. } = &group.tabs[0].pane else {
         panic!("a file pane");
     };
-    assert_eq!(*dir, setup.dir.join("a.zip/sub"), "through the archive");
+    assert_eq!(
+        dir.path(),
+        setup.dir.join("a.zip/sub"),
+        "through the archive"
+    );
 }
 
 /// In an archive there is no trash to move a file to: trashing says so and
@@ -374,7 +378,7 @@ fn up_from_the_top_in_a_terminal(
     let files = the_pane(&setup, cx);
     let at = go_in(&setup, &files, cx);
     let terminal = terminals(&setup.workspace, cx).remove(0);
-    cx.update(|_, cx| terminal.update(cx, |terminal, _| terminal.shell_ready()));
+    cx.update(|_, cx| terminal.update(cx, |terminal, cx| terminal.shell_ready(cx)));
     let typed = |text: &str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             terminal.update(cx, |terminal, cx| {

@@ -1,4 +1,6 @@
-use super::{Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, Tab, list, resolve};
+use super::{
+    Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, PaneDir, Tab, list, resolve,
+};
 use std::path::PathBuf;
 use termfiles_files::{Columns, SortKey};
 
@@ -60,7 +62,13 @@ fn every_part_is_read() {
         children[1].1,
         Node::Tabs(Group::of(vec![
             Tab::terminal(PathBuf::from("/srv"), Some("/bin/bash")),
-            Tab::terminal(termfiles_files::home_dir().unwrap(), None),
+            Tab {
+                pane: Pane::Terminal {
+                    dir: PaneDir::Default(termfiles_files::home_dir().unwrap()),
+                    shell: None,
+                },
+                ..Tab::terminal("/", None)
+            },
         ]))
     );
 }
@@ -100,6 +108,73 @@ fn a_group_is_named_and_kept() {
 
     let text = super::replace_root(BUILTIN, &layout.root).unwrap();
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+}
+
+/// A pane's `dir` is where it starts always, its `default-dir` (or home,
+/// with neither) where it starts unless termfiles is started on a folder;
+/// saved under the key it was read with.
+#[test]
+fn dir_is_kept_and_default_dir_gives_way_to_a_start_folder() {
+    let mut layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/usr" } }] },
+          { tabs = [{ files = { default-dir = "/usr" } }] },
+          { tabs = [{ terminal = {} }] },
+        ]
+        "#,
+    );
+    let dirs = |root: &Node| -> Vec<PaneDir> {
+        let Node::Split { children, .. } = root else {
+            panic!("a split");
+        };
+        children
+            .iter()
+            .map(|(_, child)| match child {
+                Node::Tabs(group) => match &group.tabs[0].pane {
+                    Pane::Files { dir, .. } | Pane::Terminal { dir, .. } => dir.clone(),
+                    _ => panic!("a pane in a directory"),
+                },
+                Node::Split { .. } => panic!("a group"),
+            })
+            .collect()
+    };
+    let home = termfiles_files::home_dir().expect("a home");
+    assert_eq!(
+        dirs(&layout.root),
+        [
+            PaneDir::Fixed("/usr".into()),
+            PaneDir::Default("/usr".into()),
+            PaneDir::Default(home)
+        ]
+    );
+    let text = super::replace_root(BUILTIN, &layout.root).unwrap();
+    assert!(text.contains("dir = \"/usr\""), "{text}");
+    assert!(text.contains("default-dir = \"/usr\""), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+
+    layout.root.start_in(std::path::Path::new("/tmp"));
+    assert_eq!(
+        dirs(&layout.root),
+        [
+            PaneDir::Fixed("/usr".into()),
+            PaneDir::Default("/tmp".into()),
+            PaneDir::Default("/tmp".into())
+        ],
+        "only the `dir` stays"
+    );
+
+    let err = Layout::parse(
+        "version = 1\n[root]\ntabs = [{ files = { dir = \"/\", default-dir = \"/\" } }]",
+    )
+    .expect_err("refused");
+    assert!(err.contains("both `dir` and `default-dir`"), "{err}");
+    let err = Layout::parse("version = 1\n[root]\ntabs = [{ log = { default-dir = \"/\" } }]")
+        .expect_err("refused");
+    assert!(err.contains("default-dir"), "{err}");
 }
 
 #[test]
@@ -712,14 +787,14 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
     assert_eq!(
         tabs[0].pane,
         Pane::Files {
-            dir: PathBuf::from("/"),
+            dir: PaneDir::Fixed(PathBuf::from("/")),
             view: want
         }
     );
 
     let every = Node::Tabs(Group::of(vec![Tab {
         pane: Pane::Files {
-            dir: PathBuf::from("/"),
+            dir: PaneDir::Fixed(PathBuf::from("/")),
             view: FilesView {
                 show_hidden: Some(true),
                 sort_reverse: Some(true),

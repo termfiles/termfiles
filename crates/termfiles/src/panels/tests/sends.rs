@@ -319,3 +319,27 @@ fn a_terminal_waiting_to_move_sends_where_it_is_going(cx: &mut TestAppContext) {
         "not sent back to /usr"
     );
 }
+
+/// A file pane moved before the terminal's shell is up, as at the start,
+/// sends its move on all the same: the shell is asked once it is up, and
+/// focusing the terminal then does not take the file pane back to where the
+/// terminal began.
+#[gpui::test]
+fn a_move_before_the_shell_is_up_waits_for_it(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+    let Panes { a, b: _, t } = panes(&workspace, cx);
+    let moved = std::env::temp_dir();
+    focus(cx.update(|_window, cx| a.read(cx).focus.clone()), cx);
+    cx.update(|window, cx| a.update(cx, |a, cx| a.go_to(moved.clone(), window, cx)));
+    cx.run_until_parked();
+    let id = t.entity_id().as_u64().to_string();
+    say(&workspace, &["shell-ready", &id], cx);
+
+    focus(cx.update(|_window, cx| t.read(cx).focus.clone()), cx);
+    assert_eq!(cwd_of(&a, cx), moved, "the file pane stays where it went");
+    assert_eq!(
+        say(&workspace, &["take-cd", &id], cx),
+        moved.to_string_lossy(),
+        "the shell is asked to go there"
+    );
+}

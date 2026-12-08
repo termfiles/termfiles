@@ -129,17 +129,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Panel {
+        // `fixed_dir` is kept, for a saved layout to say `dir` again rather
+        // than `default-dir`.
         match pane {
             layout::Pane::Files { dir, view } => {
                 // A directory in an archive is gone to once the archive is
                 // mounted, from where the archive is.
-                let start = start_dir(dir);
+                let start = start_dir(dir.path());
                 let files = Self::spawn_files(start.clone(), window, cx);
                 let view = view.over(Settings::get(cx).files.view);
                 files.update(cx, |files, cx| {
+                    files.fixed_dir = dir.is_fixed();
                     files.set_view_options(view, cx);
-                    if start != *dir {
-                        files.go_to(dir.clone(), window, cx);
+                    if start != dir.path() {
+                        files.go_to(dir.path().to_path_buf(), window, cx);
                     }
                 });
                 built.files.get_or_insert_with(|| files.clone());
@@ -148,7 +151,9 @@ impl Workspace {
             layout::Pane::Terminal { dir, shell } => {
                 // In an archive, where the archive is: it is not mounted yet,
                 // and a shell cannot wait for it.
-                let terminal = Self::spawn_terminal(&start_dir(dir), shell.as_deref(), window, cx);
+                let start = start_dir(dir.path());
+                let terminal = Self::spawn_terminal(&start, shell.as_deref(), window, cx);
+                terminal.update(cx, |terminal, _| terminal.fixed_dir = dir.is_fixed());
                 Panel::Terminal(terminal)
             }
             layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),

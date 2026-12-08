@@ -54,6 +54,9 @@ pub struct FilesPanel {
     /// Set once the workspace has made the pane; a pane made on its own (in
     /// a test) has none, and offers no split.
     pub(super) workspace: WeakEntity<Workspace>,
+    /// Started in its layout's `dir`, which a saved layout keeps as `dir`;
+    /// otherwise saved as `default-dir`.
+    pub(super) fixed_dir: bool,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
     /// The watch on the directory in view, once started; see
@@ -106,6 +109,7 @@ impl FilesPanel {
             focus: cx.focus_handle(),
             link: None,
             workspace: WeakEntity::new_invalid(),
+            fixed_dir: false,
             hidden: false,
             watching: None,
             search: None,
@@ -353,7 +357,7 @@ impl WindowPanel for FilesPanel {
     fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
         Some(layout::Pane::Files {
             // Through the archive, for a mount: the next start mounts it again.
-            dir: Self::shown(&self.cwd(cx), cx),
+            dir: layout::PaneDir::new(Self::shown(&self.cwd(cx), cx), self.fixed_dir),
             // What differs from `[files]`, which says the rest.
             view: layout::FilesView::differing(self.view_options(cx), Settings::get(cx).files.view),
         })

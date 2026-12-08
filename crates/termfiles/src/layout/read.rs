@@ -1,8 +1,6 @@
 //! Reading a layout's TOML, and checking it: every mistake is an error
 //! naming where it is (see the module above).
 
-use std::path::PathBuf;
-
 use serde::Deserialize;
 use termfiles_files::{expand_user_path, home_dir};
 
@@ -137,6 +135,7 @@ struct RawTab {
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 struct RawPane {
     dir: Option<String>,
+    default_dir: Option<String>,
     shell: Option<String>,
     link: Option<String>,
     name: Option<String>,
@@ -550,14 +549,6 @@ fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str) -> Result<Node, String> {
     }))
 }
 
-/// A tab's directory: `~` expanded, home when left out.
-fn tab_dir(raw: Option<String>) -> PathBuf {
-    match raw {
-        Some(dir) => expand_user_path(&dir),
-        None => home_dir().unwrap_or_else(|| PathBuf::from("/")),
-    }
-}
-
 /// A name a tab gives (`link`, `name`, an `attached-to` entry), which has to
 /// say something.
 fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
@@ -606,6 +597,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
     if let Some(what) = no_dir(kind) {
         let refused = [
             ("dir", raw.dir.is_some()),
+            ("default-dir", raw.default_dir.is_some()),
             ("shell", raw.shell.is_some()),
             ("link", raw.link.is_some()),
             ("sends-to", !raw.sends_to.is_empty()),
@@ -619,7 +611,18 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             ));
         }
     }
-    let dir = tab_dir(raw.dir);
+    // `~` expanded. With neither, home unless termfiles starts on a folder.
+    let dir = match (raw.dir, raw.default_dir) {
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "`{at}` has both `dir` and `default-dir`: `dir` it starts in always, \
+                 `default-dir` unless termfiles is started on a folder"
+            ));
+        }
+        (Some(dir), None) => PaneDir::Fixed(expand_user_path(&dir)),
+        (None, Some(dir)) => PaneDir::Default(expand_user_path(&dir)),
+        (None, None) => PaneDir::Default(home_dir().unwrap_or_else(|| "/".into())),
+    };
     let view_key = [
         ("show-hidden", raw.show_hidden.is_some()),
         ("sort-by", raw.sort_by.is_some()),

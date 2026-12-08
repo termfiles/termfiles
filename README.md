@@ -129,11 +129,14 @@ and links the files made into `~/.config/termfiles`:
 
 ### Opening from other applications
 
-`termfiles <path>` starts on that folder, or on a file's folder with the
-cursor on the file, in the layout's first file pane (a new one if it has
-none), which takes the keyboard; `--reveal` (`-r`) shows a folder that way
-too, in the folder it is in. A folder named `layout`, `config` or
-`file-manager` is written `./layout`, as those words start subcommands.
+`termfiles <path>` starts in that folder, or a file's folder: every file
+pane and terminal the layout gives a `default-dir`, or no directory,
+starts there, while one with a `dir` starts in its `dir` (see
+[Layouts](#layouts)). Each file pane there puts its cursor on the file, and
+the first takes the keyboard; a layout with no file pane has one opened
+there. `--reveal` (`-r`) starts in the folder a folder is in too, the
+cursor on it. A folder named `layout`, `config` or `file-manager` is
+written `./layout`, as those words start subcommands.
 
 The desktop entry passes a path the same way and lists `inode/directory`,
 so termfiles can open folders for the desktop: `xdg-mime default
@@ -790,8 +793,15 @@ children = [
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
   `send` and `shown`, or a [file log](#working-on-files), `log = {}`, or a
   [chosen pane](#choosing-files), `chosen = {}`, each of which takes
-  `name`, `attached-to` and `shown`. Every field is optional. `dir` defaults to the home directory,
-  and `shell` to the configured one.
+  `name`, `attached-to` and `shown`. Every field is optional, and `shell`
+  defaults to the configured one.
+- Where a file pane or a terminal starts: `dir` there always, or
+  `default-dir` there unless termfiles is started on a folder
+  (`termfiles <path>`, see
+  [Opening from other applications](#opening-from-other-applications)),
+  which it then starts in instead. With neither, it is as `default-dir`
+  in the home directory. A saved layout keeps each under the key it was
+  given with; one given neither is saved with `default-dir`.
 - A file pane also takes `[files]`' keys for how it shows its rows:
   `files = { dir = "~", sort-by = "modified", sort-reverse = true,
   columns = ["modified"], show-hidden = true }`. Each one left out is as
@@ -813,8 +823,9 @@ things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
 alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
 other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
-`sort-reverse` or `columns` on a terminal or a file log, a `dir`, `shell`,
-`link`, `sends-to` or `send` on a file log, or a `sends-to` naming one, `tabs = []` in a group not kept, a
+`sort-reverse` or `columns` on a terminal or a file log, both `dir` and
+`default-dir`, a `dir`, `default-dir`, `shell`, `link`, `sends-to` or
+`send` on a file log, or a `sends-to` naming one, `tabs = []` in a group not kept, a
 `name`, `keep`, `hidden`, `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`,
@@ -1140,8 +1151,9 @@ The script is a small protocol any shell could implement, over
 (its executable), `TERMFILES_TO` (its pid) and `TERMFILES_TERMINAL` (the
 terminal's id). The shell sends `shell-ready <terminal>` once, to say it takes
 part. When a pane linked with it, or [sending](#sending-moves) to it, moves,
-termfiles keeps the directory and, as soon as the shell's line editor is
-reading keys, sends F17; the shell binds
+termfiles keeps the directory (one that comes before `shell-ready` too,
+sent once it comes) and, as soon as the shell's line editor is reading
+keys, sends F17; the shell binds
 F17 to `take-cd <terminal>`, which replies with the directory, and changes
 there. A move is never written to disk.
 

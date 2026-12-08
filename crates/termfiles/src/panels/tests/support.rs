@@ -173,9 +173,18 @@ pub(super) fn workspace_from<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
-    init_kit(cx);
     let layout =
         crate::layout::Layout::parse(&with_programs(text)).unwrap_or_else(|err| panic!("{err}"));
+    workspace_of(cx, layout)
+}
+
+/// The window built from `layout`, as [`workspace_from`] builds one from
+/// text: for a layout changed before it is built.
+pub(super) fn workspace_of(
+    cx: &mut TestAppContext,
+    layout: crate::layout::Layout,
+) -> (Entity<Workspace>, (f32, f32), &mut VisualTestContext) {
+    init_kit(cx);
     let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
     let (workspace, cx) = cx.add_window_view({
         let viewport = viewport.clone();

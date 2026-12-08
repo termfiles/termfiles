@@ -37,7 +37,7 @@
 //! and writes layout files, and [`serialize`] writes what is on screen back
 //! into one.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use termfiles_files::{Columns, SortKey, ViewOptions, expand_user_path, home_dir};
@@ -201,11 +201,11 @@ pub enum Send {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pane {
     Files {
-        dir: PathBuf,
+        dir: PaneDir,
         view: FilesView,
     },
     Terminal {
-        dir: PathBuf,
+        dir: PaneDir,
         /// `None` is the configured or default shell.
         shell: Option<String>,
     },
@@ -215,6 +215,61 @@ pub enum Pane {
     /// What `termfiles pick --multiple` has added (see
     /// `panels::chosen_pane`): `chosen = {}`.
     Chosen,
+}
+
+/// Where a file pane or a terminal starts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PaneDir {
+    /// `dir`: here, whatever termfiles is started on.
+    Fixed(PathBuf),
+    /// `default-dir`, or the home directory when neither is given: here,
+    /// unless termfiles is started on a folder (`termfiles <path>`), which
+    /// it starts in instead (see [`Node::start_in`]).
+    Default(PathBuf),
+}
+
+impl PaneDir {
+    /// `path`, as `dir` when `fixed`, else as `default-dir`.
+    pub fn new(path: PathBuf, fixed: bool) -> Self {
+        if fixed {
+            Self::Fixed(path)
+        } else {
+            Self::Default(path)
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Fixed(path) | Self::Default(path) => path,
+        }
+    }
+
+    pub fn is_fixed(&self) -> bool {
+        matches!(self, Self::Fixed(_))
+    }
+}
+
+impl Node {
+    /// Start every pane without a `dir` of its own in `folder`: those with
+    /// a `default-dir`, and those with neither.
+    pub fn start_in(&mut self, folder: &Path) {
+        match self {
+            Self::Split { children, .. } => {
+                for (_, child) in children {
+                    child.start_in(folder);
+                }
+            }
+            Self::Tabs(group) => {
+                for tab in &mut group.tabs {
+                    if let Pane::Files { dir, .. } | Pane::Terminal { dir, .. } = &mut tab.pane
+                        && !dir.is_fixed()
+                    {
+                        *dir = PaneDir::Default(folder.to_path_buf());
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// What a layout's file pane says of how it shows its rows (see
@@ -263,7 +318,7 @@ impl Tab {
     /// A file pane in `dir`, on its own.
     pub fn files(dir: impl Into<PathBuf>) -> Self {
         Self::alone(Pane::Files {
-            dir: dir.into(),
+            dir: PaneDir::Fixed(dir.into()),
             view: FilesView::default(),
         })
     }
@@ -271,7 +326,7 @@ impl Tab {
     /// A terminal in `dir`, running `shell` or the default, on its own.
     pub fn terminal(dir: impl Into<PathBuf>, shell: Option<&str>) -> Self {
         Self::alone(Pane::Terminal {
-            dir: dir.into(),
+            dir: PaneDir::Fixed(dir.into()),
             shell: shell.map(str::to_owned),
         })
     }

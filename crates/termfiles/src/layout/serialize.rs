@@ -107,11 +107,11 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
             let mut fields = Vec::new();
             match &tab.pane {
                 Pane::Files { dir, view } => {
-                    fields.push(format!("dir = {}", dir_value(dir)));
+                    fields.push(dir_field(dir));
                     fields.extend(view_fields(view));
                 }
                 Pane::Terminal { dir, shell } => {
-                    fields.push(format!("dir = {}", dir_value(dir)));
+                    fields.push(dir_field(dir));
                     if let Some(shell) = shell {
                         fields.push(format!("shell = {}", string_value(shell)));
                     }
@@ -190,6 +190,13 @@ fn format_number(value: f32) -> String {
     } else {
         format!("{rounded:.1}")
     }
+}
+
+/// Where a pane starts, under the key it was given with: `dir`, or
+/// `default-dir`.
+fn dir_field(dir: &PaneDir) -> String {
+    let key = if dir.is_fixed() { "dir" } else { "default-dir" };
+    format!("{key} = {}", dir_value(dir.path()))
 }
 
 /// A directory as a layout spells it: under the home directory with `~`, so

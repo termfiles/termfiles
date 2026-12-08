@@ -524,35 +524,60 @@ fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
     );
 }
 
-/// `termfiles <path>`: a folder is shown in the first file pane, a file
-/// in its folder with the cursor on it, and that pane takes the keyboard.
+/// `termfiles <path>`: a pane with a `default-dir`, or with no directory,
+/// starts in the folder asked for, a file pane there with its cursor on the
+/// file asked for and the keyboard; a pane with a `dir` stays there.
 #[gpui::test]
-fn a_path_to_start_at_is_shown_in_a_file_pane(cx: &mut TestAppContext) {
+fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
     let dir = Scratch::new("start-at");
-    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
-    cx.update(|window, _| window.activate_window());
-    let start_at = |path: PathBuf, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            workspace.update(cx, |workspace, cx| {
-                workspace.start_at(&path, false, window, cx)
-            })
-        });
-        cx.run_until_parked();
+    let text = format!(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          {{ tabs = [{{ files = {{ dir = "{b}" }} }}] }},
+          {{ tabs = [{{ files = {{ default-dir = "{b}" }} }}] }},
+          {{ tabs = [{{ terminal = {{ shell = "@cat@" }} }}] }},
+        ]
+        "#,
+        b = dir.path("b").display()
+    );
+    let mut layout = crate::layout::Layout::parse(&with_programs(&text)).expect("a layout");
+    let start = crate::app::Start {
+        path: dir.path("a/note"),
+        reveal: false,
     };
+    let folder = start.folder();
+    assert_eq!(folder, dir.path("a"), "a file starts in its folder");
+    layout.root.start_in(&folder);
+    let (workspace, _, cx) = workspace_of(cx, layout);
+    cx.update(|window, _| window.activate_window());
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.start_at(&start.path, &folder, start.reveal, window, cx)
+        })
+    });
+    cx.run_until_parked();
 
-    start_at(dir.path("b/sub"), cx);
-    let files = files_on(&workspace, &dir.path("b/sub"), cx);
-
-    start_at(dir.path("a/note"), cx);
+    let panes = file_panels(&workspace, cx);
+    let cwds: Vec<PathBuf> = panes.iter().map(|files| cwd_of(files, cx)).collect();
     assert_eq!(
-        cwd_of(&files, cx),
-        dir.path("a"),
-        "the file's folder, same pane"
+        cwds,
+        [dir.path("b"), dir.path("a")],
+        "`dir` kept, `default-dir` not"
     );
     assert_eq!(
         cursor_in(&workspace, &dir.path("a"), cx).as_deref(),
         Some("note")
     );
-    let focused = cx.update(|window, cx| files.read(cx).focus.contains_focused(window, cx));
-    assert!(focused, "the pane takes the keyboard");
+    let focused = cx.update(|window, cx| panes[1].read(cx).focus.contains_focused(window, cx));
+    assert!(focused, "the pane there takes the keyboard");
+    let terminal = terminals(&workspace, cx).remove(0);
+    let started = cx.update(|_, cx| terminal.read(cx).start_dir.clone());
+    assert_eq!(
+        started,
+        Some(dir.path("a")),
+        "a terminal with no directory too"
+    );
 }

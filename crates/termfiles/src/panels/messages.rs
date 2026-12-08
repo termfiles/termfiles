@@ -53,7 +53,7 @@ impl Workspace {
             // `link::ShellCd`.
             ["shell-ready", terminal] => {
                 let terminal = self.terminal_named(terminal, cx)?;
-                terminal.update(cx, |terminal, _| terminal.shell_ready());
+                terminal.update(cx, |terminal, cx| terminal.shell_ready(cx));
                 Ok(String::new())
             }
             ["take-cd", terminal] => {

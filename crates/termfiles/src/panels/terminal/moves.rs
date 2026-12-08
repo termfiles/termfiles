@@ -83,18 +83,25 @@ impl TerminalPanel {
         self.last_cwd.as_deref()
     }
 
-    /// Ask the shell to change to `dir`, unless it is there already or does
-    /// not run the script: as soon as it is at its prompt, which is at once
-    /// unless a program is running. See [`ShellCd`].
+    /// Ask the shell to change to `dir`, unless it is there already: as soon
+    /// as it is at its prompt, which is at once unless a program is running.
+    /// A shell not up yet is asked once it says it runs the script, as a
+    /// pane sent a start path does before its shell has started; one that
+    /// never says so is never asked. See [`ShellCd`].
     pub(in crate::panels) fn request_cd(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let here = self.pane.read(cx).cwd();
         if here.as_deref() == Some(dir) {
             return;
         }
-        if !self.shell_cd.takes_part {
-            return;
-        }
         self.shell_cd.pending = Some(dir.to_path_buf());
+        if self.shell_cd.takes_part {
+            self.offer_at_prompt(cx);
+        }
+    }
+
+    /// Send the shell the key that has it ask for the waiting move once it
+    /// is at its prompt, polling until then.
+    fn offer_at_prompt(&mut self, cx: &mut Context<Self>) {
         self.shell_cd.waiter = Some(cx.spawn(async move |this, cx| {
             loop {
                 let done = this.update(cx, |panel, cx| panel.offer_cd(cx));
@@ -122,18 +129,30 @@ impl TerminalPanel {
     }
 
     /// Where the shell has been asked to go and has not yet: a program it
-    /// runs holds the request until the prompt is back.
+    /// runs holds the request until the prompt is back. Nothing until the
+    /// shell has said it runs the script, as one that does not never goes.
     pub(in crate::panels) fn pending_cd(&self) -> Option<PathBuf> {
-        self.shell_cd.pending.clone()
+        self.shell_cd
+            .takes_part
+            .then(|| self.shell_cd.pending.clone())
+            .flatten()
     }
 
-    /// The shell has said it runs the script, so moves can be asked of it.
-    pub(in crate::panels) fn shell_ready(&mut self) {
+    /// The shell has said it runs the script, so moves can be asked of it,
+    /// the one that came before it was up first.
+    pub(in crate::panels) fn shell_ready(&mut self, cx: &mut Context<Self>) {
         self.shell_cd.takes_part = true;
+        if self.shell_cd.pending.is_some() {
+            self.offer_at_prompt(cx);
+        }
     }
 
-    /// The shell asks where to go: the waiting move, if there is one.
+    /// The shell asks where to go: the waiting move, if there is one. Held
+    /// until the shell has said it runs the script.
     pub(in crate::panels) fn take_cd(&mut self) -> Option<PathBuf> {
+        if !self.shell_cd.takes_part {
+            return None;
+        }
         self.shell_cd.waiter = None;
         let dir = self.shell_cd.pending.take();
         self.shell_cd.taken.clone_from(&dir);
