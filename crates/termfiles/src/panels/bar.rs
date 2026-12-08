@@ -41,7 +41,7 @@ use super::workspace::Workspace;
 pub(super) const BAR_HEIGHT: f32 = 30.0;
 
 /// Whether Lucide (as gpui-kit embeds it) has an icon of `name`.
-pub(crate) fn is_icon(name: &str) -> bool {
+pub(super) fn is_icon(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -49,6 +49,18 @@ pub(crate) fn is_icon(name: &str) -> bool {
         && gpui_kit::assets::AllAssets
             .load(&icon_path(name))
             .is_ok_and(|found| found.is_some())
+}
+
+/// `name`, given as the key `at` of a config or layout file, checked to be
+/// one of Lucide's icons.
+pub(crate) fn check_icon(name: &str, at: &str) -> Result<(), String> {
+    if is_icon(name) {
+        return Ok(());
+    }
+    Err(format!(
+        "`{at}`: {name:?} is not one of Lucide's icons (lucide.dev/icons names them, as \
+         \"square-terminal\")"
+    ))
 }
 
 /// Where the icon `name` is among the assets.

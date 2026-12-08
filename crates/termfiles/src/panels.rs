@@ -122,5 +122,5 @@ mod workspace;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use bar::is_icon;
+pub(crate) use bar::check_icon;
 pub use workspace::Workspace;

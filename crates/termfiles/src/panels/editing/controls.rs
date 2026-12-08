@@ -242,30 +242,12 @@ fn strip(theme: &Theme) -> gpui::Div {
         .bg(rgb(theme.pane_background))
 }
 
-/// What is drawn over the group `node` while the window is being edited:
-/// the group a little darker, and over it rows of icon buttons offering
-/// what `edit` says, each naming and describing what it does when the
-/// pointer rests on it. A chosen group is drawn in the accent color
-/// instead, outlined in it and numbered in the order chosen, so which are
-/// chosen shows at a glance; a click on the group, off its buttons,
-/// chooses it or lets go of it. What is done to the groups chosen is in
-/// one bar over the window ([`selection_bar`]).
-pub(in crate::panels) fn edit_controls(
-    node: NodeId,
-    edit: &GroupEdit,
-    theme: &Theme,
-) -> impl IntoElement {
+/// The buttons for the group itself: choosing it, naming it, its icon,
+/// hiding it.
+fn group_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
     let selected = edit.chosen.is_some();
-    // The group's buttons, in a strip.
-    let buttons = |controls: Vec<Control>| {
-        controls.into_iter().fold(strip(theme), |pill, control| {
-            let lit = control.what == "select" && selected;
-            pill.child(control.button(Some(node), lit))
-        })
-    };
     let mutable = !edit.immutable;
-
-    let group = buttons(vec![
+    vec![
         if selected {
             Control::new(
                 "select",
@@ -313,30 +295,37 @@ pub(in crate::panels) fn edit_controls(
             edit.icon.is_some() || edit.name.is_some(),
             Box::new(HideGroup(node.into())),
         ),
-    ]);
-    let swap = buttons(
-        Direction::ALL
-            .iter()
-            .zip(edit.beside)
-            .map(|(toward, beside)| {
-                Control::new(
-                    format!("swap-{}", toward.name()),
-                    toward.swap_icon(),
-                    format!("Swap {}", toward.name()),
-                    format!(
-                        "Trade places with the group {}: tabs, name and icon go along, each \
-                         place keeps its size.",
-                        toward.name()
-                    ),
-                    beside && mutable,
-                    toward.swap_action(node),
-                )
-            })
-            .collect(),
-    );
+    ]
+}
+
+/// The buttons trading places with the group beside, each way.
+fn swap_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
+    let mutable = !edit.immutable;
+    Direction::ALL
+        .iter()
+        .zip(edit.beside)
+        .map(|(toward, beside)| {
+            Control::new(
+                format!("swap-{}", toward.name()),
+                toward.swap_icon(),
+                format!("Swap {}", toward.name()),
+                format!(
+                    "Trade places with the group {}: tabs, name and icon go along, each \
+                     place keeps its size.",
+                    toward.name()
+                ),
+                beside && mutable,
+                toward.swap_action(node),
+            )
+        })
+        .collect()
+}
+
+/// The buttons making the group wider, narrower, taller and shorter.
+fn size_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
     let [across, along] = edit.resizable;
     let step = "a tenth of its split at a time";
-    let size = buttons(vec![
+    vec![
         Control::new(
             "widen",
             "unfold-horizontal",
@@ -369,8 +358,15 @@ pub(in crate::panels) fn edit_controls(
             along,
             Box::new(ShortenGroup(node.into())),
         ),
-    ]);
-    let pane = edit.pane.clone().map(|(panel, title)| {
+    ]
+}
+
+/// The buttons for the tab the group shows: moving it into the group
+/// beside, splitting, floating and closing it; none for a kept group
+/// showing nothing.
+fn pane_controls(edit: &GroupEdit) -> Option<Vec<Control>> {
+    let mutable = !edit.immutable;
+    edit.pane.clone().map(|(panel, title)| {
         let mut controls: Vec<Control> = Direction::ALL
             .iter()
             .zip(edit.beside)
@@ -417,13 +413,17 @@ pub(in crate::panels) fn edit_controls(
                 Box::new(ClosePanel(panel.into())),
             ),
         ]);
-        buttons(controls)
-    });
-    // Where it is in the order chosen, the group's name and icon, and
-    // whether it is immutable, over the buttons; a group with none of them
-    // shows nothing there.
+        controls
+    })
+}
+
+/// Over the buttons: where the group is in the order chosen, its name and
+/// icon, and a lock if it is immutable; `None` for a group with none of
+/// them.
+fn group_label(node: NodeId, edit: &GroupEdit, theme: &Theme) -> Option<gpui::Div> {
+    let selected = edit.chosen.is_some();
     let shown = selected || edit.name.is_some() || edit.icon.is_some() || edit.immutable;
-    let label = shown.then(|| {
+    shown.then(|| {
         div()
             .flex()
             .items_center()
@@ -469,7 +469,35 @@ pub(in crate::panels) fn edit_controls(
                         .text_color(rgb(theme.button_text)),
                 )
             })
-    });
+    })
+}
+
+/// What is drawn over the group `node` while the window is being edited:
+/// the group a little darker, and over it rows of icon buttons offering
+/// what `edit` says, each naming and describing what it does when the
+/// pointer rests on it. A chosen group is drawn in the accent color
+/// instead, outlined in it and numbered in the order chosen, so which are
+/// chosen shows at a glance; a click on the group, off its buttons,
+/// chooses it or lets go of it. What is done to the groups chosen is in
+/// one bar over the window ([`selection_bar`]).
+pub(in crate::panels) fn edit_controls(
+    node: NodeId,
+    edit: &GroupEdit,
+    theme: &Theme,
+) -> impl IntoElement {
+    let selected = edit.chosen.is_some();
+    // The group's buttons, in a strip.
+    let buttons = |controls: Vec<Control>| {
+        controls.into_iter().fold(strip(theme), |pill, control| {
+            let lit = control.what == "select" && selected;
+            pill.child(control.button(Some(node), lit))
+        })
+    };
+    let group = buttons(group_controls(node, edit));
+    let swap = buttons(swap_controls(node, edit));
+    let size = buttons(size_controls(node, edit));
+    let pane = pane_controls(edit).map(buttons);
+    let label = group_label(node, edit, theme);
     let controls = div()
         .debug_selector(move || format!("edit-card {node:?}"))
         .flex()

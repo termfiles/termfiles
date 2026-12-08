@@ -23,168 +23,158 @@ impl Settings {
                 return (Settings::default(), problems);
             }
         };
-
-        let mut settings = Settings::default();
         let mut file = Reader::new(None, Some(&table), &mut problems);
-
-        if let Some(section) = file.section("terminal") {
-            let mut terminal = Reader::new(Some("terminal"), Some(section), &mut *file.problems);
-            let defaults = TerminalSettings::default();
-            settings.terminal = TerminalSettings {
-                shell: terminal.value("shell"),
-                font_family: terminal
-                    .value("font-family")
-                    .unwrap_or(defaults.font_family),
-                font_size: terminal.positive("font-size").unwrap_or(defaults.font_size),
-                line_height: terminal
-                    .positive("line-height")
-                    .unwrap_or(defaults.line_height),
-                cd_up_to_archive_dir: terminal
-                    .value("cd-up-to-archive-dir")
-                    .unwrap_or(defaults.cd_up_to_archive_dir),
-            };
-            terminal.finish();
-        }
-
-        if let Some(section) = file.section("files") {
-            let mut files = Reader::new(Some("files"), Some(section), &mut *file.problems);
-            settings.files = FilesSettings {
-                opener: files
-                    .value("opener")
-                    .filter(|opener: &String| !opener.trim().is_empty())
-                    .unwrap_or_else(|| FilesSettings::default().opener),
-                vim_keys: files.value("vim-keys").unwrap_or(false),
-                view: ViewOptions {
-                    show_hidden: files.value("show-hidden").unwrap_or(false),
-                    sort: Sort {
-                        key: files
-                            .value::<SortBy>("sort-by")
-                            .map_or(SortKey::Name, SortKey::from),
-                        reverse: files.value("sort-reverse").unwrap_or(false),
-                    },
-                    columns: files
-                        .value::<Vec<Column>>("columns")
-                        .map_or_else(Columns::default, |named| columns_of(&named)),
-                },
-            };
-            files.finish();
-        }
-
-        if let Some(section) = file.section("mouse") {
-            let mut mouse = Reader::new(Some("mouse"), Some(section), &mut *file.problems);
-            settings.mouse = MouseSettings {
-                hide_while_typing: mouse
-                    .value("hide-while-typing")
-                    .unwrap_or(MouseSettings::default().hide_while_typing),
-            };
-            mouse.finish();
-        }
-
-        if let Some(section) = file.section("confirm") {
-            let mut confirm = Reader::new(Some("confirm"), Some(section), &mut *file.problems);
-            let defaults = ConfirmSettings::default();
-            settings.confirm = ConfirmSettings {
-                copy: confirm.value("copy").unwrap_or(defaults.copy),
-                moves: confirm.value("move").unwrap_or(defaults.moves),
-                rename: confirm.value("rename").unwrap_or(defaults.rename),
-                trash: confirm.value("trash").unwrap_or(defaults.trash),
-                delete: confirm.value("delete").unwrap_or(defaults.delete),
-                archive: confirm.value("archive").unwrap_or(defaults.archive),
-            };
-            confirm.finish();
-        }
-
-        if let Some(section) = file.section("name-taken") {
-            let mut taken = Reader::new(Some("name-taken"), Some(section), &mut *file.problems);
-            let defaults = NameTakenSettings::default();
-            let new_name = taken.value::<String>("new-name").and_then(|text| {
-                crate::new_names::NamePattern::parse(&text)
-                    .map_err(|err| taken.problems.push(format!("`name-taken.new-name`: {err}")))
-                    .ok()
-            });
-            settings.name_taken = NameTakenSettings {
-                then: taken.value("do").unwrap_or(defaults.then),
-                new_name: new_name.unwrap_or(defaults.new_name),
-            };
-            taken.finish();
-        }
-
-        if let Some(section) = file.section("bar") {
-            let mut bar = Reader::new(Some("bar"), Some(section), &mut *file.problems);
-            let icon = bar.value::<String>("default-icon").filter(|icon| {
-                let known = crate::panels::is_icon(icon);
-                if !known {
-                    bar.problems.push(format!(
-                        "`bar.default-icon`: {icon:?} is not one of Lucide's icons (lucide.dev/icons names them, as \"square-terminal\")"
-                    ));
-                }
-                known
-            });
-            settings.bar = BarSettings {
-                default_icon: icon.unwrap_or_else(|| BarSettings::default().default_icon),
-            };
-            bar.finish();
-        }
-
-        if let Some(section) = file.section("layouts") {
-            let mut layouts = Reader::new(Some("layouts"), Some(section), &mut *file.problems);
-            if let Some(section) = layouts.section("default") {
-                let mut default = Reader::new(
-                    Some("layouts.default"),
-                    Some(section),
-                    &mut *layouts.problems,
-                );
-                settings.layouts.default = default_layouts(&mut default);
-                default.finish();
-            }
-            layouts.finish();
-        }
-
-        if let Some(section) = file.section("theme") {
-            let mut theme = Reader::new(Some("theme"), Some(section), &mut *file.problems);
-            let t = &mut settings.theme;
-            for (key, slot) in [
-                ("background", &mut t.background),
-                ("foreground", &mut t.foreground),
-                ("cursor", &mut t.cursor),
-                ("files-directory", &mut t.files_directory),
-                ("files-executable", &mut t.files_executable),
-                ("files-selection", &mut t.files_selection),
-                ("files-border", &mut t.files_border),
-                ("files-text", &mut t.files_text),
-                ("files-text-muted", &mut t.files_text_muted),
-                ("files-error", &mut t.files_error),
-                ("pane-background", &mut t.pane_background),
-                ("pane-border", &mut t.pane_border),
-                ("pane-gap", &mut t.pane_gap),
-                ("title-background", &mut t.title_background),
-                ("title-text", &mut t.title_text),
-                ("button-text", &mut t.button_text),
-                ("button-hover-background", &mut t.button_hover_background),
-                ("button-hover-text", &mut t.button_hover_text),
-            ] {
-                if let Some(color) = theme.color(key) {
-                    *slot = color;
-                }
-            }
-            for (key, slot) in [
-                ("pane-spacing", &mut t.pane_spacing),
-                ("pane-radius", &mut t.pane_radius),
-            ] {
-                if let Some(length) = theme.length(key) {
-                    *slot = length;
-                }
-            }
-            if let Some(on) = theme.value("pane-divider") {
-                t.pane_divider = on;
-            }
-            theme.finish();
-        }
-
-        settings.keymap = file.keymap("keymap");
+        let settings = Settings {
+            terminal: file.read_section("terminal", terminal_settings),
+            files: file.read_section("files", files_settings),
+            mouse: file.read_section("mouse", mouse_settings),
+            confirm: file.read_section("confirm", confirm_settings),
+            name_taken: file.read_section("name-taken", name_taken_settings),
+            bar: file.read_section("bar", bar_settings),
+            layouts: file.read_section("layouts", layout_settings),
+            theme: file.read_section("theme", theme),
+            keymap: file.keymap("keymap"),
+        };
         file.finish();
         (settings, problems)
     }
+}
+
+/// `[terminal]`.
+fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
+    let defaults = TerminalSettings::default();
+    TerminalSettings {
+        shell: terminal.value("shell"),
+        font_family: terminal
+            .value("font-family")
+            .unwrap_or(defaults.font_family),
+        font_size: terminal.positive("font-size").unwrap_or(defaults.font_size),
+        line_height: terminal
+            .positive("line-height")
+            .unwrap_or(defaults.line_height),
+        cd_up_to_archive_dir: terminal
+            .value("cd-up-to-archive-dir")
+            .unwrap_or(defaults.cd_up_to_archive_dir),
+    }
+}
+
+/// `[files]`.
+fn files_settings(files: &mut Reader) -> FilesSettings {
+    FilesSettings {
+        opener: files
+            .value("opener")
+            .filter(|opener: &String| !opener.trim().is_empty())
+            .unwrap_or_else(|| FilesSettings::default().opener),
+        vim_keys: files.value("vim-keys").unwrap_or(false),
+        view: ViewOptions {
+            show_hidden: files.value("show-hidden").unwrap_or(false),
+            sort: Sort {
+                key: files
+                    .value::<SortBy>("sort-by")
+                    .map_or(SortKey::Name, SortKey::from),
+                reverse: files.value("sort-reverse").unwrap_or(false),
+            },
+            columns: files
+                .value::<Vec<Column>>("columns")
+                .map_or_else(Columns::default, |named| columns_of(&named)),
+        },
+    }
+}
+
+/// `[mouse]`.
+fn mouse_settings(mouse: &mut Reader) -> MouseSettings {
+    MouseSettings {
+        hide_while_typing: mouse
+            .value("hide-while-typing")
+            .unwrap_or(MouseSettings::default().hide_while_typing),
+    }
+}
+
+/// `[confirm]`.
+fn confirm_settings(confirm: &mut Reader) -> ConfirmSettings {
+    let defaults = ConfirmSettings::default();
+    ConfirmSettings {
+        copy: confirm.value("copy").unwrap_or(defaults.copy),
+        moves: confirm.value("move").unwrap_or(defaults.moves),
+        rename: confirm.value("rename").unwrap_or(defaults.rename),
+        trash: confirm.value("trash").unwrap_or(defaults.trash),
+        delete: confirm.value("delete").unwrap_or(defaults.delete),
+        archive: confirm.value("archive").unwrap_or(defaults.archive),
+    }
+}
+
+/// `[name-taken]`.
+fn name_taken_settings(taken: &mut Reader) -> NameTakenSettings {
+    let defaults = NameTakenSettings::default();
+    let new_name = taken.value::<String>("new-name").and_then(|text| {
+        crate::new_names::NamePattern::parse(&text)
+            .map_err(|err| taken.problems.push(format!("`name-taken.new-name`: {err}")))
+            .ok()
+    });
+    NameTakenSettings {
+        then: taken.value("do").unwrap_or(defaults.then),
+        new_name: new_name.unwrap_or(defaults.new_name),
+    }
+}
+
+/// `[bar]`.
+fn bar_settings(bar: &mut Reader) -> BarSettings {
+    let icon = bar.value::<String>("default-icon").filter(|icon| {
+        crate::panels::check_icon(icon, "bar.default-icon")
+            .map_err(|problem| bar.problems.push(problem))
+            .is_ok()
+    });
+    BarSettings {
+        default_icon: icon.unwrap_or_else(|| BarSettings::default().default_icon),
+    }
+}
+
+/// `[layouts]`.
+fn layout_settings(layouts: &mut Reader) -> LayoutSettings {
+    LayoutSettings {
+        default: layouts.read_section("default", default_layouts),
+    }
+}
+
+/// `[theme]`: each color or length given in place of the default one.
+fn theme(theme: &mut Reader) -> Theme {
+    let mut t = Theme::default();
+    for (key, slot) in [
+        ("background", &mut t.background),
+        ("foreground", &mut t.foreground),
+        ("cursor", &mut t.cursor),
+        ("files-directory", &mut t.files_directory),
+        ("files-executable", &mut t.files_executable),
+        ("files-selection", &mut t.files_selection),
+        ("files-border", &mut t.files_border),
+        ("files-text", &mut t.files_text),
+        ("files-text-muted", &mut t.files_text_muted),
+        ("files-error", &mut t.files_error),
+        ("pane-background", &mut t.pane_background),
+        ("pane-border", &mut t.pane_border),
+        ("pane-gap", &mut t.pane_gap),
+        ("title-background", &mut t.title_background),
+        ("title-text", &mut t.title_text),
+        ("button-text", &mut t.button_text),
+        ("button-hover-background", &mut t.button_hover_background),
+        ("button-hover-text", &mut t.button_hover_text),
+    ] {
+        if let Some(color) = theme.color(key) {
+            *slot = color;
+        }
+    }
+    for (key, slot) in [
+        ("pane-spacing", &mut t.pane_spacing),
+        ("pane-radius", &mut t.pane_radius),
+    ] {
+        if let Some(length) = theme.length(key) {
+            *slot = length;
+        }
+    }
+    if let Some(on) = theme.value("pane-divider") {
+        t.pane_divider = on;
+    }
+    t
 }
 
 /// `[layouts.default]`: the layout each way of starting opens.
@@ -213,8 +203,9 @@ fn default_layouts(default: &mut Reader) -> DefaultLayouts {
 
 /// Takes one table apart, key by key, noting what it could not use.
 struct Reader<'a, 'p> {
-    /// The table's name for messages: `None` for the file's top level.
-    name: Option<&'static str>,
+    /// The table's name for messages, as `layouts.default`: `None` for the
+    /// file's top level.
+    name: Option<String>,
     table: Option<&'a Table>,
     problems: &'p mut Vec<String>,
     /// The keys asked for, so whatever is left over can be reported.
@@ -222,11 +213,7 @@ struct Reader<'a, 'p> {
 }
 
 impl<'a, 'p> Reader<'a, 'p> {
-    fn new(
-        name: Option<&'static str>,
-        table: Option<&'a Table>,
-        problems: &'p mut Vec<String>,
-    ) -> Self {
+    fn new(name: Option<String>, table: Option<&'a Table>, problems: &'p mut Vec<String>) -> Self {
         Self {
             name,
             table,
@@ -237,7 +224,7 @@ impl<'a, 'p> Reader<'a, 'p> {
 
     /// `key` for messages: `font-size`, or `terminal.font-size` in a section.
     fn path(&self, key: &str) -> String {
-        match self.name {
+        match &self.name {
             Some(section) => format!("{section}.{key}"),
             None => key.to_string(),
         }
@@ -317,6 +304,23 @@ impl<'a, 'p> Reader<'a, 'p> {
     }
 
     /// A sub-table, or `None` with a problem noted if `key` is something else.
+    /// The section `key`, read by `read`, every key it leaves unread
+    /// reported; the defaults when there is none, or it is not a table.
+    fn read_section<T: Default>(
+        &mut self,
+        key: &'static str,
+        read: impl FnOnce(&mut Reader) -> T,
+    ) -> T {
+        let Some(table) = self.section(key) else {
+            return T::default();
+        };
+        let name = self.path(key);
+        let mut section = Reader::new(Some(name), Some(table), &mut *self.problems);
+        let read = read(&mut section);
+        section.finish();
+        read
+    }
+
     fn section(&mut self, key: &'static str) -> Option<&'a Table> {
         let value = self.raw(key)?;
         match value.as_table() {

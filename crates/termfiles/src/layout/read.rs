@@ -380,40 +380,103 @@ fn length(raw: RawLength, at: &str) -> Result<Length, String> {
     })
 }
 
-fn node(raw: RawNode, at: &str) -> Result<Node, String> {
+/// The node at `at`: a split of children, or a group of tabs.
+fn node(mut raw: RawNode, at: &str) -> Result<Node, String> {
     if raw.tabs.is_none() {
-        if raw.name.is_some() {
-            return Err(format!("`{at}.name`: only a tab group has a name"));
-        }
-        if raw.keep.is_some() {
-            return Err(format!("`{at}.keep`: only a tab group can be kept"));
-        }
-        if raw.hide_empty.is_some() {
-            return Err(format!("`{at}.hide-empty`: only a tab group can be hidden"));
-        }
-        if raw.hidden.is_some() {
-            return Err(format!("`{at}.hidden`: only a tab group can be hidden"));
-        }
-        if raw.immutable.is_some() {
-            return Err(format!(
-                "`{at}.immutable`: only a tab group can be immutable"
-            ));
-        }
-        if raw.icon.is_some() {
-            return Err(format!(
-                "`{at}.icon`: only a tab group has a button in the bar"
-            ));
-        }
-        if raw.focus.is_some() {
-            return Err(format!("`{at}.focus`: only a tab group takes the keyboard"));
+        refuse_group_keys(&raw, at)?;
+    }
+    match (raw.split.take(), raw.children.take(), raw.tabs.take()) {
+        (Some(axis), Some(children), None) => split(axis, children, at),
+        (None, None, Some(tabs)) => group(raw, tabs, at),
+        (None, None, None) => Err(format!(
+            "`{at}` is empty: give it `tabs`, or `split` and `children`"
+        )),
+        (_, _, Some(_)) => Err(format!(
+            "`{at}` has both `tabs` and a split: a node is one or the other"
+        )),
+        (Some(_), None, None) => Err(format!("`{at}` has `split` but no `children`")),
+        (None, Some(_), None) => Err(format!(
+            "`{at}` has `children` but no `split` to say which way they go"
+        )),
+    }
+}
+
+/// Refuse what only a tab group can have on the node at `at`, which has no
+/// tabs.
+fn refuse_group_keys(raw: &RawNode, at: &str) -> Result<(), String> {
+    for (given, key, why) in [
+        (raw.name.is_some(), "name", "only a tab group has a name"),
+        (raw.keep.is_some(), "keep", "only a tab group can be kept"),
+        (
+            raw.hide_empty.is_some(),
+            "hide-empty",
+            "only a tab group can be hidden",
+        ),
+        (
+            raw.hidden.is_some(),
+            "hidden",
+            "only a tab group can be hidden",
+        ),
+        (
+            raw.immutable.is_some(),
+            "immutable",
+            "only a tab group can be immutable",
+        ),
+        (
+            raw.icon.is_some(),
+            "icon",
+            "only a tab group has a button in the bar",
+        ),
+        (
+            raw.focus.is_some(),
+            "focus",
+            "only a tab group takes the keyboard",
+        ),
+    ] {
+        if given {
+            return Err(format!("`{at}.{key}`: {why}"));
         }
     }
-    if let Some(icon) = &raw.icon
-        && !crate::panels::is_icon(icon)
-    {
+    Ok(())
+}
+
+/// The split at `at` along `axis`: each of its `children` with the size it
+/// asks for, the percentages adding up to the whole at most.
+fn split(axis: Axis, children: Vec<RawNode>, at: &str) -> Result<Node, String> {
+    if children.is_empty() {
+        return Err(format!("`{at}.children` is empty"));
+    }
+    let mut percent = 0.0;
+    let mut built = Vec::with_capacity(children.len());
+    for (ix, mut child) in children.into_iter().enumerate() {
+        let child_at = format!("{at}.children[{ix}]");
+        // Taken off before the child is checked, so the child's own
+        // check does not see it.
+        let size = child
+            .size
+            .take()
+            .map(|size| length(size, &format!("{child_at}.size")))
+            .transpose()?;
+        if let Some(Length::Percent(share)) = size {
+            percent += share;
+        }
+        built.push((size, node(child, &child_at)?));
+    }
+    if percent > 100.0 + f32::EPSILON {
         return Err(format!(
-            "`{at}.icon`: {icon:?} is not one of Lucide's icons (lucide.dev/icons names them, as \"square-terminal\")"
+            "`{at}.children`: the percentages add up to {percent}%, more than the whole split"
         ));
+    }
+    Ok(Node::Split {
+        axis,
+        children: built,
+    })
+}
+
+/// The tab group at `at` holding `tabs`, the rest of it in `raw`.
+fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str) -> Result<Node, String> {
+    if let Some(icon) = &raw.icon {
+        crate::panels::check_icon(icon, &format!("{at}.icon"))?;
     }
     let name = tab_name(raw.name, &format!("{at}.name"))?;
     if let Some(name) = &name
@@ -426,109 +489,65 @@ fn node(raw: RawNode, at: &str) -> Result<Node, String> {
     let keep = raw.keep.unwrap_or(false);
     let hidden = raw.hidden.unwrap_or(false);
     let hide_empty = raw.hide_empty.unwrap_or(false);
-    match (raw.split, raw.children, raw.tabs) {
-        (Some(axis), Some(children), None) => {
-            if children.is_empty() {
-                return Err(format!("`{at}.children` is empty"));
-            }
-            let mut percent = 0.0;
-            let mut built = Vec::with_capacity(children.len());
-            for (ix, mut child) in children.into_iter().enumerate() {
-                let child_at = format!("{at}.children[{ix}]");
-                // Taken off before the child is checked, so the child's own
-                // check does not see it.
-                let size = child
-                    .size
-                    .take()
-                    .map(|size| length(size, &format!("{child_at}.size")))
-                    .transpose()?;
-                if let Some(Length::Percent(share)) = size {
-                    percent += share;
-                }
-                built.push((size, node(child, &child_at)?));
-            }
-            if percent > 100.0 + f32::EPSILON {
-                return Err(format!(
-                    "`{at}.children`: the percentages add up to {percent}%, more than the whole split"
-                ));
-            }
-            Ok(Node::Split {
-                axis,
-                children: built,
-            })
-        }
-        (None, None, Some(tabs)) => {
-            if tabs.is_empty() && !keep {
-                return Err(format!(
-                    "`{at}.tabs` is empty: only a group with `keep = true` can start with none"
-                ));
-            }
-            let mut shown = None;
-            let mut built = Vec::with_capacity(tabs.len());
-            for (ix, raw) in tabs.into_iter().enumerate() {
-                let tab_at = format!("{at}.tabs[{ix}]");
-                let (tab, is_shown) = tab(raw, &tab_at)?;
-                if is_shown {
-                    if shown.is_some() {
-                        return Err(format!(
-                            "`{tab_at}.{}.shown`: another tab of the group is shown already; a group shows one",
-                            tab.kind()
-                        ));
-                    }
-                    shown = Some(ix);
-                }
-                built.push(tab);
-            }
-            let tabs: Vec<Tab> = built;
-            let focus = raw.focus.unwrap_or(false);
-            if focus && hidden {
-                return Err(format!(
-                    "`{at}.focus`: a hidden group is not shown to take the keyboard"
-                ));
-            }
-            if focus && tabs.is_empty() {
-                return Err(format!(
-                    "`{at}.focus`: the group has no tab to take the keyboard"
-                ));
-            }
-            if hidden && name.is_none() && raw.icon.is_none() {
-                return Err(format!(
-                    "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by, or an `icon`, for its button in the bar"
-                ));
-            }
-            if hide_empty && !keep {
-                return Err(format!(
-                    "`{at}.hide-empty`: only a kept group (`keep = true`) is ever empty"
-                ));
-            }
-            if hide_empty && name.is_none() {
-                return Err(format!(
-                    "`{at}.hide-empty`: the group needs a `name`, for a key to open a tab in it"
-                ));
-            }
-            Ok(Node::Tabs(Group {
-                tabs,
-                name,
-                keep,
-                hidden,
-                hide_empty,
-                icon: raw.icon,
-                immutable: raw.immutable.unwrap_or(false),
-                shown: shown.unwrap_or(0),
-                focus,
-            }))
-        }
-        (None, None, None) => Err(format!(
-            "`{at}` is empty: give it `tabs`, or `split` and `children`"
-        )),
-        (_, _, Some(_)) => Err(format!(
-            "`{at}` has both `tabs` and a split: a node is one or the other"
-        )),
-        (Some(_), None, None) => Err(format!("`{at}` has `split` but no `children`")),
-        (None, Some(_), None) => Err(format!(
-            "`{at}` has `children` but no `split` to say which way they go"
-        )),
+    if tabs.is_empty() && !keep {
+        return Err(format!(
+            "`{at}.tabs` is empty: only a group with `keep = true` can start with none"
+        ));
     }
+    let mut shown = None;
+    let mut built = Vec::with_capacity(tabs.len());
+    for (ix, raw) in tabs.into_iter().enumerate() {
+        let tab_at = format!("{at}.tabs[{ix}]");
+        let (tab, is_shown) = tab(raw, &tab_at)?;
+        if is_shown {
+            if shown.is_some() {
+                return Err(format!(
+                    "`{tab_at}.{}.shown`: another tab of the group is shown already; a group shows one",
+                    tab.kind()
+                ));
+            }
+            shown = Some(ix);
+        }
+        built.push(tab);
+    }
+    let tabs = built;
+    let focus = raw.focus.unwrap_or(false);
+    if focus && hidden {
+        return Err(format!(
+            "`{at}.focus`: a hidden group is not shown to take the keyboard"
+        ));
+    }
+    if focus && tabs.is_empty() {
+        return Err(format!(
+            "`{at}.focus`: the group has no tab to take the keyboard"
+        ));
+    }
+    if hidden && name.is_none() && raw.icon.is_none() {
+        return Err(format!(
+            "`{at}.hidden`: a hidden group needs a `name`, for a key to show it by, or an `icon`, for its button in the bar"
+        ));
+    }
+    if hide_empty && !keep {
+        return Err(format!(
+            "`{at}.hide-empty`: only a kept group (`keep = true`) is ever empty"
+        ));
+    }
+    if hide_empty && name.is_none() {
+        return Err(format!(
+            "`{at}.hide-empty`: the group needs a `name`, for a key to open a tab in it"
+        ));
+    }
+    Ok(Node::Tabs(Group {
+        tabs,
+        name,
+        keep,
+        hidden,
+        hide_empty,
+        icon: raw.icon,
+        immutable: raw.immutable.unwrap_or(false),
+        shown: shown.unwrap_or(0),
+        focus,
+    }))
 }
 
 /// A tab's directory: `~` expanded, home when left out.

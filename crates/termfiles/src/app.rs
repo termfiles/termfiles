@@ -85,25 +85,7 @@ pub fn open(
     // Settings first: the keymap and every panel read them.
     cx.set_global(settings);
 
-    // The layout's own rows are checked as strictly as the rest of it, but
-    // whether an action exists can only be asked once the app is up: a bad
-    // row stops termfiles here, before a window opens.
-    if let Err(errors) = keymap::install(&layout.keymap, cx) {
-        let file = source
-            .path
-            .as_ref()
-            .map_or("the layout".to_string(), |path| path.display().to_string());
-        for error in errors {
-            eprintln!(
-                "termfiles: {file}: keymap `{}` → `{}` in {}: {}",
-                error.binding.keys,
-                error.binding.runs(),
-                error.binding.context,
-                error.reason
-            );
-        }
-        std::process::exit(1);
-    }
+    install_keymap_or_exit(&layout, &source, cx);
 
     // gpui hides the mouse pointer on a key press until the mouse moves, and
     // by default also on any key that runs an action. In a file manager the
@@ -131,6 +113,59 @@ pub fn open(
 
     set_up_archives(cx);
 
+    let options = window_options(&layout, cx);
+    let info = ipc::Info {
+        pid: std::process::id(),
+        layout: layout_name(&source),
+        app_id: layout.app_id.clone(),
+    };
+    let opened = cx.open_window(options, move |window, cx| {
+        cx.new(|cx| {
+            Workspace::new(&layout.root, window, cx).with_saving(source, layout::layouts_dir())
+        })
+    });
+    let window = match opened {
+        Ok(window) => window,
+        Err(err) => window_failed(err),
+    };
+    if let Some(request) = picking {
+        let _ = window.update(cx, |workspace, window, cx| {
+            workspace.start_picking(request, window, cx);
+        });
+    }
+    listen_for_messages(window, info, cx);
+    cx.activate(true);
+}
+
+/// Install the keymap, the layout's rows over the config's and the
+/// built-in ones, or say what is wrong with them and stop.
+///
+/// The layout's own rows are checked as strictly as the rest of it, but
+/// whether an action exists can only be asked once the app is up: a bad
+/// row stops termfiles here, before a window opens.
+fn install_keymap_or_exit(layout: &Layout, source: &Source, cx: &mut App) {
+    let Err(errors) = keymap::install(&layout.keymap, cx) else {
+        return;
+    };
+    let file = source
+        .path
+        .as_ref()
+        .map_or("the layout".to_string(), |path| path.display().to_string());
+    for error in errors {
+        eprintln!(
+            "termfiles: {file}: keymap `{}` → `{}` in {}: {}",
+            error.binding.keys,
+            error.binding.runs(),
+            error.binding.context,
+            error.reason
+        );
+    }
+    std::process::exit(1);
+}
+
+/// The window `layout` asks for: its size, centered, its app id and icon,
+/// and a layer surface instead of a window if it asks for one.
+fn window_options(layout: &Layout, cx: &App) -> WindowOptions {
     // A percentage is of the screen the window opens on; with no screen to
     // measure, of the default size.
     let screen = cx
@@ -169,40 +204,21 @@ pub fn open(
         options.window_min_size = None;
         options.kind = WindowKind::LayerShell(layer_shell_options(shell, &layout.app_id));
     }
+    options
+}
 
-    let info = ipc::Info {
-        pid: std::process::id(),
-        layout: layout_name(&source),
-        app_id: layout.app_id.clone(),
-    };
-    let opened = cx.open_window(options, move |window, cx| {
-        cx.new(|cx| {
-            Workspace::new(&layout.root, window, cx).with_saving(source, layout::layouts_dir())
-        })
-    });
-    let window = match opened {
-        Ok(window) => window,
-        Err(err) => {
-            // The layout asked for this window; starting without it would be
-            // starting something else.
-            if err.downcast_ref::<LayerShellNotSupportedError>().is_some() {
-                eprintln!(
-                    "termfiles: the layout asks for a layer-shell window, and this compositor \
-                     does not support layer shell (zwlr_layer_shell_v1)"
-                );
-            } else {
-                eprintln!("termfiles: cannot open the window: {err:#}");
-            }
-            std::process::exit(1);
-        }
-    };
-    if let Some(request) = picking {
-        let _ = window.update(cx, |workspace, window, cx| {
-            workspace.start_picking(request, window, cx);
-        });
+/// Say why the window could not open, and stop: the layout asked for this
+/// window, and starting without it would be starting something else.
+fn window_failed(err: anyhow::Error) -> ! {
+    if err.downcast_ref::<LayerShellNotSupportedError>().is_some() {
+        eprintln!(
+            "termfiles: the layout asks for a layer-shell window, and this compositor \
+             does not support layer shell (zwlr_layer_shell_v1)"
+        );
+    } else {
+        eprintln!("termfiles: cannot open the window: {err:#}");
     }
-    listen_for_messages(window, info, cx);
-    cx.activate(true);
+    std::process::exit(1);
 }
 
 /// The name `termfiles msg --to` finds this window's layout by: its file's
