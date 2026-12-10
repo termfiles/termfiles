@@ -3,7 +3,7 @@
 //! A row drags a [`DraggedFiles`]. Inside the window it is gpui's own drag,
 //! which a pane takes by its type; leaving the window, it is handed to the
 //! platform as a file drag, for another application to take (where gpui can:
-//! Wayland, in gpui-pre 0.3.8). Files dragged in from outside arrive as
+//! Wayland, in gpui-pre 0.3.9). Files dragged in from outside arrive as
 //! gpui's [`ExternalPaths`] instead, and a listing takes either.
 //!
 //! What a drop does is not the listing's business: it says where the files

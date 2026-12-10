@@ -1336,11 +1336,11 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **The panes' rounded corners are painted over, not clipped.** gpui clips
   to rectangles only, so each docked group's four corners are covered in the
   `pane-gap` color, as gpui-kit's own `RoundedFrameCover` does for scroll
-  viewports (gpui-kit 0.7.1). The color is solid: a background that is not
+  viewports (gpui-kit 0.7.3). The color is solid: a background that is not
   one color (a gradient) would show the corners as notches of `pane-gap`.
   A collapsed group (only its tab bar) is rounded by its bar alone.
 - **Not everything can be themed yet.** The dock's own tab bar and dividers
-  are drawn by gpui-kit (0.7.1), which takes only part of the `[theme]`
+  are drawn by gpui-kit (0.7.3), which takes only part of the `[theme]`
   colors: its tab bar, dividers and drop zones follow `pane-*`, `title-*` and
   `button-*`, the rest of its palette stays its own dark one. The terminal's
   256-color palette is the built-in one.
@@ -1491,7 +1491,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   the layout gave them.
 - **A window cannot be hidden and shown again**, so a drop-down terminal
   cannot toggle on a key while keeping its shells. `termfiles msg` could
-  carry the request, but gpui-pre 0.3.8 has no way to do it: hiding the app
+  carry the request, but gpui-pre 0.3.9 has no way to do it: hiding the app
   is not implemented on Linux, and minimizing applies only to ordinary
   windows, not layer-shell surfaces. Until it does, a compositor key can
   start the layout and `termfiles msg --to <layout> close` can close it,
@@ -1660,7 +1660,7 @@ What a dependency imposes, or what termfiles works around in it, with the
 version it was found in. When one of these crates is updated, check its entry:
 the limit may be gone, and the workaround with it.
 
-**gpui-kit 0.7.1** (its dock lives in gpui-base 0.7.2)
+**gpui-kit 0.7.3** (its dock lives in gpui-base 0.7.3)
 
 - **The dock can be locked only as a whole** (`DockArea::set_locked`), not
   a group at a time, so an [immutable group](#immutable-groups) is kept by
@@ -1725,7 +1725,7 @@ the limit may be gone, and the workaround with it.
   target the host could choose, or zones for the enclosing splits, would
   make all of it unnecessary.
 
-**gpui-component 0.7.2**
+**gpui-component 0.7.3**
 
 - **A dragged tab's preview can show far left of the pointer.** gpui keeps
   a drag's view where the dragged element was, at the same place under the
@@ -1750,8 +1750,8 @@ the limit may be gone, and the workaround with it.
   show only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
   let `shortcut.rs` go.
-- **There is no web pane.** gpui-component 0.7.2 has no webview (earlier
-  versions had one, around wry), and gpui-pre 0.3.8 draws no native child
+- **There is no web pane.** gpui-component 0.7.3 has no webview (earlier
+  versions had one, around wry), and gpui-pre 0.3.9 draws no native child
   window in a pane. wry 0.57, the webview crate Tauri uses, embeds one in
   another window only on X11 (`build_as_child`), not on Wayland, which
   termfiles runs on; there it needs a GTK window (`build_gtk`) and GTK's
@@ -1783,7 +1783,7 @@ the limit may be gone, and the workaround with it.
   archive is mounted read-only instead, so archivemount does not write over
   it.
 
-**gpui-pre 0.3.8**
+**gpui-pre 0.3.9**
 
 - **It needs the system's shared libraries to draw and to read the
   keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
@@ -1805,7 +1805,7 @@ the limit may be gone, and the workaround with it.
   window either, so dragging out is not covered by them.
 - **What is dragged is not shown outside the window.** Inside it, gpui
   draws the files being dragged; once the drag leaves, only the pointer
-  shows, as gpui-pre-linux 0.3.8 starts the Wayland drag with no icon
+  shows, as gpui-pre-linux 0.3.9 starts the Wayland drag with no icon
   (`wl_data_device.start_drag` given `None`, in `start_external_drag`).
   Showing one would mean patching that crate to draw an icon surface; a
   gpui that took an icon for the drag would let termfiles hand it one.
@@ -1824,14 +1824,15 @@ the limit may be gone, and the workaround with it.
   two cannot be confused.
 - **Opening the window takes most of the start**: about 190 of 240 ms,
   where termfiles' own setup and its panes take under 40. gpui-pre-wgpu
-  (0.3.8, on wgpu 29) sets up a Vulkan device and its pipelines, and also
+  (0.3.9, on wgpu 29) sets up a Vulkan device and its pipelines, and also
   brings up OpenGL (EGL) for an adapter it then passes over, which costs
   about 30 ms; its instance's backends are fixed, with no setting to leave
   GL out. The Vulkan loader also loads every Vulkan driver installed (13 of
   Mesa's on NixOS), another 45 ms or so: naming the one in use with
   `VK_DRIVER_FILES` (on an AMD card,
   `/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) in
-  termfiles' environment saves that. Measured on Mesa 26.2 with radv.
+  termfiles' environment saves that. Measured on Mesa 26.2 with radv, with
+  0.3.8.
 
 **libghostty-vt 0.2.2**
 

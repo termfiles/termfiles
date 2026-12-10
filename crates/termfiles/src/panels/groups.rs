@@ -3,7 +3,7 @@
 //! can ask of it.
 //!
 //! The dock numbers its groups itself and drops one as soon as it is empty
-//! (gpui-base 0.7.2), so a group is known here by the node the dock gave it,
+//! (gpui-base 0.7.3), so a group is known here by the node the dock gave it,
 //! and a kept group is held with an [`EmptyPanel`] whenever it has no tabs.
 
 use gpui::{App, AppContext, Context, Entity, EntityId, KeyContext, SharedString, Window};

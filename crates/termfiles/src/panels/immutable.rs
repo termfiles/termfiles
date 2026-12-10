@@ -15,7 +15,7 @@
 //! menu in the bar.
 //!
 //! A drag is refused at its release, ahead of the dock (which has only a
-//! lock for the whole of it, gpui-base 0.7.2): one from an immutable group,
+//! lock for the whole of it, gpui-base 0.7.3): one from an immutable group,
 //! or onto one, is dropped nowhere. The dock is told which groups are
 //! immutable through [`super::dock_shared::DockShared`], so it draws no drop
 //! indicator over one.

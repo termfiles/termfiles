@@ -1,7 +1,7 @@
 //! What a kept tab group shows while it has no tabs.
 //!
 //! The dock removes a tab group the moment its last panel goes, and has no
-//! way to keep one (gpui-base 0.7.2). So a group a layout keeps holds an
+//! way to keep one (gpui-base 0.7.3). So a group a layout keeps holds an
 //! [`EmptyPanel`] whenever it would otherwise be empty, put there before its
 //! last tab leaves and taken away again once a tab arrives (see
 //! `Workspace::hold_group` and `Workspace::tidy_kept`). It is a panel only to

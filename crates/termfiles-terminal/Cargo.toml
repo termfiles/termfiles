@@ -34,4 +34,4 @@ nix = { version = "0.28", default-features = false, features = ["term"] }
 [dev-dependencies]
 # The IME path goes through the window's input handler, which needs a real
 # `Window` and `Context` to call into, so those tests use gpui's test app.
-gpui = { package = "gpui-pre", version = "=0.3.8", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }

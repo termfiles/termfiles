@@ -1,6 +1,6 @@
 //! A key binding as the UI shows it, every keystroke of it.
 //!
-//! gpui-component 0.7.2 shows an action's binding by its first keystroke
+//! gpui-component 0.7.3 shows an action's binding by its first keystroke
 //! alone (`Kbd::binding_for_action_in`, which its menus draw their hints
 //! with), so a sequence such as vim's `, n` shows as `,`, and every sort
 //! looks bound to the same key. [`Shortcut`] keeps the whole sequence and
