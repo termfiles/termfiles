@@ -94,8 +94,6 @@ impl Member {
         }
     }
 
-    /// Move the member to `dir`, as following another pane: a terminal's
-    /// shell is asked to, and neither passes the move on.
     /// Where the pane is going: for a terminal asked to move and still
     /// waiting for its shell to take it (a program is running), there; for
     /// any other, where it is ([`Self::dir`]). What a pane hands on, to the
@@ -110,6 +108,8 @@ impl Member {
         self.dir(cx)
     }
 
+    /// Move the member to `dir`, as following another pane: a terminal's
+    /// shell is asked to, and neither passes the move on.
     pub(super) fn follow(&self, dir: &Path, cx: &mut App) {
         match self {
             Self::Terminal(terminal) => {
@@ -286,6 +286,14 @@ impl ShellCd {
         {
             self.marked = std::fs::write(marker, "").is_ok();
         }
+    }
+
+    /// Drop the move waiting, if any: the shell is to stay where it is. A
+    /// key already sent finds nothing to take.
+    pub(super) fn give_up(&mut self) {
+        self.pending = None;
+        self.offered = false;
+        self.unmark();
     }
 
     /// Say no move waits any more.

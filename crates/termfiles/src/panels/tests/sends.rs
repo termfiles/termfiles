@@ -320,6 +320,36 @@ fn a_terminal_waiting_to_move_sends_where_it_is_going(cx: &mut TestAppContext) {
     );
 }
 
+/// A file pane that moves away and back while the terminal's shell runs a
+/// program takes back the move it asked for: the terminal waits for
+/// nothing, so gaining focus does not send the file pane to where it went
+/// in between.
+#[gpui::test]
+fn moving_back_while_a_program_runs_takes_the_move_back(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
+    let Panes { a, t, .. } = panes(&workspace, cx);
+    let id = t.entity_id().as_u64().to_string();
+    say(&workspace, &["shell-ready", &id], cx);
+    focus(cx.update(|_window, cx| a.read(cx).focus.clone()), cx);
+
+    cx.update(|_window, cx| a.update(cx, |files, cx| files.navigate_to(PathBuf::from("/var"), cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_window, cx| t.read(cx).pending_cd()),
+        Some(PathBuf::from("/var")),
+        "waiting: the shell is still in /usr"
+    );
+    cx.update(|_window, cx| a.update(cx, |files, cx| files.navigate_to(PathBuf::from("/usr"), cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_window, cx| t.read(cx).pending_cd()),
+        None,
+        "back where the shell is"
+    );
+    focus(cx.update(|_window, cx| t.read(cx).focus.clone()), cx);
+    assert_eq!(cwd_of(&a, cx), PathBuf::from("/usr"), "not sent to /var");
+}
+
 /// A file pane moved before the terminal's shell is up, as at the start,
 /// sends its move on all the same: the shell is asked once it is up, and
 /// focusing the terminal then does not take the file pane back to where the

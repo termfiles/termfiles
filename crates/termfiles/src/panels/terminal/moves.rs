@@ -88,6 +88,9 @@ impl TerminalPanel {
     pub(in crate::panels) fn request_cd(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let here = self.pane.read(cx).cwd();
         if here.as_deref() == Some(dir) {
+            // Back where the shell is before it took the move that came
+            // first: that one is no longer wanted.
+            self.shell_cd.give_up();
             return;
         }
         self.shell_cd.pending = Some(dir.to_path_buf());
