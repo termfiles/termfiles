@@ -6688,6 +6688,7 @@ dependencies = [
  "gpui-pre-platform",
  "image",
  "log",
+ "nix",
  "portable-pty",
  "resvg 0.46.0",
  "serde",

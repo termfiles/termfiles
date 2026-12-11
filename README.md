@@ -1690,9 +1690,12 @@ output is parsed; where there is one, it is named.
   a user still needs the setuid `fusermount3`, which is the kernel's rule.
   So no archive opens in a termfiles started with no_new_privs, as some apps
   and sandboxes start the programs they run (Claude Desktop's terminal, for
-  one): a setuid program gains nothing there. archivemount can say it
-  mounted all the same, so what is mounted is checked, and the failure says
-  why.
+  one): a setuid program gains nothing there, and the failure says why.
+  Each archivemount runs in the foreground as termfiles' own child, from
+  going into its archive until it is unmounted: a mount is taken as made
+  once the kernel's mount table shows it, and as failed once archivemount
+  exits first; an unmount waits for it to exit, having written the archive
+  back.
 - **xdg-desktop-portal-termfilechooser**, optional, runs termfiles as the
   desktop's file chooser through `shell/termfilechooser-wrapper.sh` (see
   [As the desktop's file chooser](#as-the-desktops-file-chooser)). A portal

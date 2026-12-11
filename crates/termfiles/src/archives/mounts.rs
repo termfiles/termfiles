@@ -97,7 +97,7 @@ impl Archives {
     /// directory to mount in.
     pub fn for_this_process() -> Option<Self> {
         let root = Self::base()?.join(std::process::id().to_string());
-        Some(Self::new(root, Arc::new(ArchiveMount)))
+        Some(Self::new(root, Arc::new(ArchiveMount::default())))
     }
 
     /// The archives, if termfiles is set up to mount them.

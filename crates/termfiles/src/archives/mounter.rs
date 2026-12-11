@@ -1,9 +1,17 @@
 //! Mounting an archive with archivemount and unmounting it with fusermount,
 //! behind a [`Mounter`] so that the tests can make a directory instead.
 
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{Read as _, Seek as _};
+use std::os::fd::AsFd as _;
 use std::os::unix::fs::MetadataExt as _;
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStderr, Command, Stdio};
+use std::sync::{Mutex, PoisonError};
+
+use nix::errno::Errno;
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
 /// archivemount, at the path the flake built in, or else on `PATH`.
 const ARCHIVEMOUNT: &str = match option_env!("TERMFILES_ARCHIVEMOUNT") {
@@ -37,7 +45,22 @@ pub trait Mounter: Send + Sync {
 }
 
 /// archivemount, and fusermount to unmount.
-pub struct ArchiveMount;
+///
+/// archivemount runs in the foreground (`-f`): the process started here is
+/// the one serving the mount, kept by where it mounts, rather than one it
+/// forks into the background and leaves unknown. After an unmount it writes
+/// the archive back and exits, so waiting for that is waiting on it.
+#[derive(Default)]
+pub struct ArchiveMount {
+    /// The archivemount serving each mount made here, by where it mounts.
+    serving: Mutex<HashMap<PathBuf, Child>>,
+}
+
+impl ArchiveMount {
+    fn serving(&self) -> std::sync::MutexGuard<'_, HashMap<PathBuf, Child>> {
+        self.serving.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 impl Mounter for ArchiveMount {
     fn mount(&self, archive: &Path, at: &Path, read_only: bool) -> Result<(), MountError> {
@@ -52,27 +75,42 @@ impl Mounter for ArchiveMount {
             options.push_str("readonly");
         }
         let mut command = Command::new(ARCHIVEMOUNT);
+        command.arg("-f");
         if !options.is_empty() {
             command.arg("-o").arg(options);
         }
-        let ran = command
+        let started = command
             .arg(archive)
             .arg(at)
             .args(["-o", "nobackup"])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
-            .output();
-        match ran {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(MountError::NotInstalled),
-            Err(err) => Err(MountError::Failed(format!("archivemount: {err}"))),
-            // It can say it worked when FUSE refused the mount (it has
-            // moved to the background by then): what was mounted is checked.
-            Ok(done) if done.status.success() && is_mount_point(at) => Ok(()),
-            Ok(done) => Err(MountError::Failed(why_not_mounted(
-                said(&done.stderr, "archivemount"),
-                gains_no_privileges(),
-            ))),
+            .spawn();
+        let mut child = match started {
+            Ok(child) => child,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(MountError::NotInstalled);
+            }
+            Err(err) => return Err(MountError::Failed(format!("archivemount: {err}"))),
+        };
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        match wait_until_mounted(at, &mut stderr) {
+            Ok(()) => {
+                // Read to its end, so that a word it says later finds room in
+                // the pipe rather than stopping it.
+                std::thread::spawn(move || std::io::copy(&mut stderr, &mut std::io::sink()));
+                self.serving().insert(at.to_path_buf(), child);
+                Ok(())
+            }
+            Err(said_so_far) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(MountError::Failed(why_not_mounted(
+                    said(&said_so_far, "archivemount"),
+                    gains_no_privileges(),
+                )))
+            }
         }
     }
 
@@ -87,10 +125,17 @@ impl Mounter for ArchiveMount {
                 Err(err) => return Err(format!("{program}: {err}")),
                 Ok(done) if done.status.success() => {
                     // Unmounted, but archivemount writes the archive back
-                    // after: done once it has exited. A lazy unmount waits
-                    // for nothing, as what holds the mount may hold it long.
-                    if !lazy {
-                        wait_for_archivemount(at);
+                    // after, and exits once it has. A lazy unmount waits for
+                    // nothing, as what holds the mount may hold it long: its
+                    // archivemount is only reaped once it exits. One this
+                    // process did not start (left by a termfiles that crashed)
+                    // has nothing here to wait on.
+                    if let Some(mut child) = self.serving().remove(at) {
+                        if lazy {
+                            std::thread::spawn(move || child.wait());
+                        } else {
+                            let _ = child.wait();
+                        }
                     }
                     return Ok(());
                 }
@@ -105,23 +150,44 @@ impl Mounter for ArchiveMount {
     }
 }
 
-/// Wait until the archivemount for the mount at `at` has exited, having
-/// written its archive back: the one process whose arguments name `at`.
-/// Gives up after ten minutes, a write back that long being stuck.
-fn wait_for_archivemount(at: &Path) {
-    let at = at.as_os_str().as_encoded_bytes();
-    let running = || {
-        let Ok(processes) = std::fs::read_dir("/proc") else {
-            return false;
-        };
-        processes.flatten().any(|process| {
-            std::fs::read(process.path().join("cmdline"))
-                .is_ok_and(|line| line.split(|&byte| byte == 0).any(|arg| arg == at))
-        })
-    };
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
-    while running() && std::time::Instant::now() < deadline {
-        std::thread::sleep(std::time::Duration::from_millis(50));
+/// Wait until something is mounted at `at`, or archivemount, whose stderr
+/// is `stderr`, has given up; `Err` is what it said by then. FUSE says
+/// nothing when a mount is made, but the kernel wakes a poll on
+/// `/proc/self/mountinfo` whenever the mount table changes, and an
+/// archivemount that fails exits, closing its stderr. Mounting a large
+/// archive can take long (a compressed tar is read through to list it), so
+/// there is no time limit.
+fn wait_until_mounted(at: &Path, stderr: &mut ChildStderr) -> Result<(), Vec<u8>> {
+    let mut said = Vec::new();
+    let mut table = File::open("/proc/self/mountinfo")
+        .map_err(|err| format!("cannot watch the mount table: {err}").into_bytes())?;
+    loop {
+        // Reading the table through is what the next change is told
+        // against, so it comes before looking.
+        let _ = table.rewind();
+        let _ = table.read_to_end(&mut Vec::new());
+        if is_mount_point(at) {
+            return Ok(());
+        }
+        let mut fds = [
+            PollFd::new(table.as_fd(), PollFlags::POLLPRI),
+            PollFd::new(stderr.as_fd(), PollFlags::POLLIN),
+        ];
+        match poll(&mut fds, PollTimeout::NONE) {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(err) => {
+                said.extend(format!("cannot watch the mount table: {err}").into_bytes());
+                return Err(said);
+            }
+        }
+        if fds[1].revents().is_some_and(|got| !got.is_empty()) {
+            let mut chunk = [0; 4096];
+            match stderr.read(&mut chunk) {
+                // Its end: archivemount has exited without mounting.
+                Ok(0) | Err(_) => return Err(said),
+                Ok(read) => said.extend_from_slice(&chunk[..read]),
+            }
+        }
     }
 }
 
@@ -206,5 +272,53 @@ mod tests {
             why.starts_with(&said) && why.contains("no_new_privs"),
             "{why}"
         );
+    }
+}
+
+/// With the real archivemount and FUSE, which a build sandbox has not:
+/// `cargo test -p termfiles real_archivemount -- --ignored`.
+#[cfg(test)]
+mod real {
+    use super::{ArchiveMount, MountError, Mounter as _};
+    use std::process::Command;
+
+    const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
+        Some(path) => path,
+        None => "bsdtar",
+    };
+
+    fn listed(archive: &std::path::Path) -> String {
+        let out = Command::new(BSDTAR).arg("-tf").arg(archive).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    }
+
+    /// The mount is there once `mount` returns, and once `unmount` returns
+    /// the archive has been written back, with no waiting of the caller's.
+    #[test]
+    #[ignore = "needs FUSE"]
+    fn real_archivemount_mounts_and_has_written_back_by_the_unmount() {
+        let dir = crate::scratch::TempDir::new("real-archivemount");
+        std::fs::write(dir.join("note"), "hi").unwrap();
+        let made = Command::new(BSDTAR)
+            .args(["-a", "-cf", "x.zip", "note"])
+            .current_dir(dir.join(""))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (archive, at) = (dir.join("x.zip"), dir.join("m"));
+        std::fs::create_dir(&at).unwrap();
+
+        let mounter = ArchiveMount::default();
+        mounter.mount(&archive, &at, false).expect("mounted");
+        assert_eq!(std::fs::read_to_string(at.join("note")).unwrap(), "hi");
+        std::fs::write(at.join("new"), "made").unwrap();
+        mounter.unmount(&at, false).expect("unmounted");
+        assert!(mounter.serving().is_empty(), "its archivemount was waited on");
+        assert!(listed(&archive).lines().any(|name| name == "new"), "written back");
+
+        std::fs::write(dir.join("plain"), "not an archive").unwrap();
+        let refused = mounter.mount(&dir.join("plain"), &at, false);
+        assert!(matches!(refused, Err(MountError::Failed(_))), "{refused:?}");
+        assert!(mounter.serving().is_empty());
     }
 }

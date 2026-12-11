@@ -29,6 +29,10 @@ flume = "0.11"
 portable-pty = "0.9"
 # One archive mount waited on by every pane going into it.
 futures = "0.3"
+# Waiting for an archive mount to be made: a poll on the mount table and on
+# archivemount's stderr (`archives::mounter`). The version the terminal
+# crate already builds.
+nix = { version = "0.28", default-features = false, features = ["poll"] }
 # The window's icon on X11 (`app_icon`): gpui takes an `image::RgbaImage`,
 # drawn from the SVG by resvg. Both are the versions gpui itself uses, so
 # they add nothing to the build; resvg without its text and font features.
