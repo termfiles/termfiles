@@ -6694,6 +6694,7 @@ dependencies = [
  "serde",
  "serde_json",
  "termfiles-files",
+ "termfiles-preview",
  "termfiles-terminal",
  "toml 0.8.23",
  "toml_edit 0.22.27",
@@ -6711,6 +6712,15 @@ dependencies = [
  "log",
  "notify",
  "rustix",
+]
+
+[[package]]
+name = "termfiles-preview"
+version = "0.1.0"
+dependencies = [
+ "gpui-kit",
+ "gpui-pre",
+ "termfiles-files",
 ]
 
 [[package]]

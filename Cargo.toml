@@ -1,6 +1,11 @@
 [workspace]
 resolver = "3"
-members = ["crates/termfiles", "crates/termfiles-files", "crates/termfiles-terminal"]
+members = [
+  "crates/termfiles",
+  "crates/termfiles-files",
+  "crates/termfiles-preview",
+  "crates/termfiles-terminal",
+]
 
 [workspace.package]
 edition = "2024"
@@ -21,7 +26,7 @@ gpui_platform = { package = "gpui-pre-platform", version = "=0.3.9", features = 
 ] }
 # The dock, the panels and the widgets. Its `component` layer is what the dock
 # renders through, so the feature is on by default and used. Its tree-sitter
-# grammars highlight a preview's text (`panels::preview`), as a Markdown code
+# grammars highlight a preview's text (`termfiles-preview`), as a Markdown code
 # block.
 gpui-kit = { version = "=0.7.3", features = ["tree-sitter-languages"] }
 anyhow = "1"

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 termfiles-files = { path = "../termfiles-files" }
+termfiles-preview = { path = "../termfiles-preview" }
 termfiles-terminal = { path = "../termfiles-terminal" }
 gpui.workspace = true
 gpui_platform.workspace = true

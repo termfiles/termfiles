@@ -1684,8 +1684,8 @@ output is parsed; where there is one, it is named.
 
 - **bsdtar** (libarchive) makes and extracts archives, and is given a
   password on a pty (`crates/termfiles/src/panels/bsdtar.rs`); a preview
-  lists an archive with it (`crates/termfiles/src/panels/preview/content.rs`). The `zip`
-  crate reads and writes zips, AES passwords included; `tar` with
+  lists an archive with it (`crates/termfiles-preview/src/content.rs`).
+  The `zip` crate reads and writes zips, AES passwords included; `tar` with
   `flate2`, `xz2` and `zstd` (those two bind C libraries) the tars; and
   `sevenz-rust2` 7z, with passwords. With them a password would be a
   function argument, and an error a value rather than text.

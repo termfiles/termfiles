@@ -1,0 +1,249 @@
+//! Drawing a preview: a header naming the path and what it is, and below
+//! it what it holds.
+
+use std::path::Path;
+
+use gpui::prelude::*;
+use gpui::{
+    AnyElement, App, Entity, EntityId, IntoElement, ObjectFit, SharedString, Window, div, img, px,
+    rgb, svg,
+};
+use gpui_kit::component::text::TextView;
+use termfiles_files::home_dir;
+
+use crate::content::{self, Content, ENTRY_LIMIT, TEXT_LIMIT};
+use crate::pane::PreviewPane;
+
+/// A preview's colors, as `0xRRGGBB`.
+#[derive(Clone, Copy, Debug)]
+pub struct PreviewStyle {
+    /// What is said and listed.
+    pub text: u32,
+    /// The header's folder and kind, and what is said in place of content.
+    pub muted: u32,
+    /// A folder's icon among a folder's entries. The icons are the
+    /// application's assets, `icons/folder.svg` and `icons/file.svg`.
+    pub accent: u32,
+}
+
+/// A preview drawn: its header and what it holds, filling the space given.
+/// The application frames it (focus, drops, background).
+#[derive(IntoElement)]
+pub struct PreviewView {
+    pane: Entity<PreviewPane>,
+    style: PreviewStyle,
+}
+
+impl PreviewView {
+    pub fn new(pane: Entity<PreviewPane>, style: PreviewStyle) -> Self {
+        Self { pane, style }
+    }
+}
+
+impl RenderOnce for PreviewView {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let id = self.pane.entity_id();
+        let PreviewStyle {
+            text,
+            muted,
+            accent,
+        } = self.style;
+        let pane = self.pane.read(cx);
+        let shown = pane.shown().map(|path| (path, pane.content()));
+        let inner = match shown {
+            None => said(
+                "Drop a file here, or name this pane in a file pane's `sends-to` to show \
+                 the file its cursor is on",
+                muted,
+            ),
+            Some((path, None)) => div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(header(path, None, muted))
+                .child(said("Reading…", muted))
+                .into_any_element(),
+            Some((path, Some(content))) => div()
+                .flex()
+                .flex_col()
+                .size_full()
+                .child(header(path, Some(content), muted))
+                .child(
+                    div()
+                        .debug_selector(move || format!("preview-body {id:?}"))
+                        .flex_1()
+                        .min_h_0()
+                        .child(body(id, path, content, accent, muted)),
+                )
+                .into_any_element(),
+        };
+        div().size_full().text_color(rgb(text)).child(inner)
+    }
+}
+
+/// A line saying something in place of what is shown.
+fn said(what: &'static str, muted: u32) -> AnyElement {
+    div()
+        .p(px(8.0))
+        .text_color(rgb(muted))
+        .child(what)
+        .into_any_element()
+}
+
+/// `dir` as a person reads it: under the home, from `~`.
+fn home_relative(dir: &Path) -> String {
+    match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => dir.display().to_string(),
+    }
+}
+
+/// The path's name and folder, and what kind of thing it is.
+fn header(path: &Path, content: Option<&Content>, muted: u32) -> impl IntoElement + use<> {
+    let name = path
+        .file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned();
+    let folder = path.parent().map(home_relative).unwrap_or_default();
+    let kind = content.map(|content| match content {
+        Content::Folder { entries, .. } => count(entries.len(), "entry", "entries"),
+        Content::Archive { entries, .. } => {
+            format!("archive, {}", count(entries.len(), "entry", "entries"))
+        }
+        Content::Image => "image".to_string(),
+        Content::Markdown { .. } => "Markdown".to_string(),
+        Content::Text { language, .. } => language.unwrap_or("text").to_string(),
+        Content::Other { kind, size } => format!("{kind}, {}", content::size_text(*size)),
+        Content::Unreadable(_) => "unreadable".to_string(),
+    });
+    div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .px(px(8.0))
+        .py(px(4.0))
+        .child(div().flex_none().child(name))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(muted))
+                .child(folder),
+        )
+        .children(kind.map(|kind| {
+            div()
+                .flex_none()
+                .text_xs()
+                .text_color(rgb(muted))
+                .debug_selector(|| "preview-kind".to_string())
+                .child(kind)
+        }))
+}
+
+/// "1 entry", "3 entries".
+fn count(count: usize, one: &str, many: &str) -> String {
+    if count == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{count} {many}")
+    }
+}
+
+/// What is shown of `content`, filling the pane below the header.
+fn body(id: EntityId, path: &Path, content: &Content, accent: u32, muted: u32) -> AnyElement {
+    let scroll = |name: &'static str| {
+        div()
+            .id((name, id))
+            .size_full()
+            .overflow_y_scroll()
+            .px(px(8.0))
+            .pb(px(8.0))
+    };
+    let note = |text: String| {
+        div()
+            .pt(px(6.0))
+            .text_xs()
+            .text_color(rgb(muted))
+            .child(text)
+    };
+    match content {
+        Content::Folder { entries, cut } => scroll("preview-folder")
+            .children(entries.iter().map(|(name, is_dir)| {
+                let icon = if *is_dir { "folder" } else { "file" };
+                let tint = if *is_dir { accent } else { muted };
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        svg()
+                            .path(format!("icons/{icon}.svg"))
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(rgb(tint)),
+                    )
+                    .child(div().truncate().child(name.clone()))
+            }))
+            .children(cut.then(|| note(format!("Only the first {ENTRY_LIMIT} are listed."))))
+            .into_any_element(),
+        Content::Archive { entries, cut } => scroll("preview-archive")
+            .children(
+                entries
+                    .iter()
+                    .map(|entry| div().truncate().child(entry.clone())),
+            )
+            .children(cut.then(|| note(format!("Only the first {ENTRY_LIMIT} are listed."))))
+            .into_any_element(),
+        Content::Image => div()
+            .size_full()
+            .p(px(8.0))
+            .child(
+                img(path.to_path_buf())
+                    .object_fit(ObjectFit::Contain)
+                    .size_full(),
+            )
+            .into_any_element(),
+        Content::Markdown { text, cut } => scroll("preview-markdown")
+            .child(
+                TextView::markdown(
+                    SharedString::from(format!("preview-md-{id:?}")),
+                    text.clone(),
+                )
+                .selectable(true),
+            )
+            .children(cut.then(|| note(cut_note())))
+            .into_any_element(),
+        Content::Text {
+            text,
+            language,
+            cut,
+        } => scroll("preview-text")
+            .child(
+                TextView::markdown(
+                    SharedString::from(format!("preview-text-{id:?}")),
+                    content::code_block(text, *language),
+                )
+                .selectable(true),
+            )
+            .children(cut.then(|| note(cut_note())))
+            .into_any_element(),
+        Content::Other { .. } => said("Nothing of it to show here", muted),
+        Content::Unreadable(why) => div()
+            .p(px(8.0))
+            .text_color(rgb(muted))
+            .child(why.clone())
+            .into_any_element(),
+    }
+}
+
+/// What a text cut short says.
+fn cut_note() -> String {
+    format!("Only the first {} KiB is shown.", TEXT_LIMIT / 1024)
+}

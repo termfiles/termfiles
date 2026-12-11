@@ -8,16 +8,22 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+/// libarchive's bsdtar, at the path the flake built in, or else on `PATH`.
+const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
+    Some(path) => path,
+    None => "bsdtar",
+};
+
 /// The most of a text file read: past this, the start is shown.
-pub(super) const TEXT_LIMIT: usize = 256 * 1024;
+pub const TEXT_LIMIT: usize = 256 * 1024;
 /// The most entries of a folder or an archive listed.
-pub(super) const ENTRY_LIMIT: usize = 2000;
+pub const ENTRY_LIMIT: usize = 2000;
 /// How long listing an archive may take before it is given up.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// What is shown of a path.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::panels) enum Content {
+pub enum Content {
     /// A folder's entries, folders first, each with whether it is one.
     Folder {
         entries: Vec<(String, bool)>,
@@ -42,8 +48,9 @@ pub(in crate::panels) enum Content {
     Unreadable(String),
 }
 
-/// What `path` shows. Blocks: reads the folder, the file or the archive.
-pub(super) fn load(path: &Path) -> Content {
+/// What `path` shows, `is_archive` telling whether a file holds an archive.
+/// Blocks: reads the folder, the file or the archive.
+pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
         Err(err) => return Content::Unreadable(err.to_string()),
@@ -62,7 +69,7 @@ pub(super) fn load(path: &Path) -> Content {
     if is_image(&extension) {
         return Content::Image;
     }
-    if crate::archives::holds_archive(path) {
+    if is_archive(path) {
         return archive(path);
     }
     let (bytes, cut) = match read_start(path) {
@@ -119,7 +126,7 @@ fn folder(path: &Path) -> Content {
 /// read from and is stopped past [`LIST_TIMEOUT`], as one asking a password
 /// of a terminal would wait forever.
 fn archive(path: &Path) -> Content {
-    let child = Command::new(super::super::bsdtar::BSDTAR)
+    let child = Command::new(BSDTAR)
         .arg("-tf")
         .arg(path)
         .stdin(Stdio::null())
@@ -239,19 +246,19 @@ fn language_of(name: &str, extension: &str) -> Option<&'static str> {
 
 /// `text` as a Markdown code block to be highlighted as `language`, fenced
 /// with more backticks than any run in it, so none of it ends the block.
-pub(super) fn code_block(text: &str, language: Option<&str>) -> String {
+pub(crate) fn code_block(text: &str, language: Option<&str>) -> String {
     let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let fence = "`".repeat(longest.max(2) + 1);
     format!("{fence}{}\n{text}\n{fence}\n", language.unwrap_or("text"))
 }
 
 /// A file's size, as a person reads it.
-pub(super) fn size_text(size: u64) -> String {
+pub(crate) fn size_text(size: u64) -> String {
     termfiles_files::format_size(size)
 }
 
 /// The path `paths` brings to show: the first.
-pub(super) fn first(paths: Vec<PathBuf>) -> Option<PathBuf> {
+pub fn first(paths: Vec<PathBuf>) -> Option<PathBuf> {
     paths.into_iter().next()
 }
 
@@ -259,6 +266,12 @@ pub(super) fn first(paths: Vec<PathBuf>) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use crate::scratch::TempDir;
+
+    /// Whether `path` holds an archive, told by its name alone: the app
+    /// tells it more fully.
+    fn by_name(path: &Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "zip")
+    }
 
     #[test]
     fn each_kind_of_path_is_told() {
@@ -271,7 +284,7 @@ mod tests {
         fs::write(dir.join("notes"), "plain").unwrap();
 
         assert_eq!(
-            load(&dir),
+            load(&dir, by_name),
             Content::Folder {
                 entries: vec![
                     ("sub".into(), true),
@@ -286,7 +299,7 @@ mod tests {
             "folders first"
         );
         assert_eq!(
-            load(&dir.join("b.rs")),
+            load(&dir.join("b.rs"), by_name),
             Content::Text {
                 text: "fn main() {}\n".into(),
                 language: Some("rust"),
@@ -294,39 +307,42 @@ mod tests {
             }
         );
         assert_eq!(
-            load(&dir.join("a.md")),
+            load(&dir.join("a.md"), by_name),
             Content::Markdown {
                 text: "# Title\n".into(),
                 cut: false
             }
         );
-        assert_eq!(load(&dir.join("pic.png")), Content::Image);
+        assert_eq!(load(&dir.join("pic.png"), by_name), Content::Image);
         assert_eq!(
-            load(&dir.join("blob")),
+            load(&dir.join("blob"), by_name),
             Content::Other {
                 kind: "binary".into(),
                 size: 3
             }
         );
         assert!(matches!(
-            load(&dir.join("notes")),
+            load(&dir.join("notes"), by_name),
             Content::Text { language: None, .. }
         ));
-        assert!(matches!(load(&dir.join("gone")), Content::Unreadable(_)));
+        assert!(matches!(
+            load(&dir.join("gone"), by_name),
+            Content::Unreadable(_)
+        ));
     }
 
     #[test]
     fn an_archive_lists_its_entries() {
         let dir = TempDir::new("preview-archive");
         fs::write(dir.join("note"), "hi").unwrap();
-        let made = Command::new(super::super::super::bsdtar::BSDTAR)
+        let made = Command::new(BSDTAR)
             .args(["-a", "-cf", "x.zip", "note"])
             .current_dir(dir.join(""))
             .status()
             .expect("bsdtar runs");
         assert!(made.success());
         assert_eq!(
-            load(&dir.join("x.zip")),
+            load(&dir.join("x.zip"), by_name),
             Content::Archive {
                 entries: vec!["note".into()],
                 cut: false
@@ -339,7 +355,7 @@ mod tests {
         let dir = TempDir::new("preview-long");
         let long = "a".repeat(TEXT_LIMIT + 10);
         fs::write(dir.join("long.txt"), &long).unwrap();
-        let Content::Text { text, cut, .. } = load(&dir.join("long.txt")) else {
+        let Content::Text { text, cut, .. } = load(&dir.join("long.txt"), by_name) else {
             panic!("text");
         };
         assert!(cut);

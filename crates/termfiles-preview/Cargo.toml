@@ -1,0 +1,13 @@
+[package]
+name = "termfiles-preview"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+gpui.workspace = true
+# Text highlighted by its grammars, and Markdown drawn as a document, both
+# through its TextView.
+gpui-kit.workspace = true
+# A size as a person reads it, and the icons a folder's entries are drawn
+# with.
+termfiles-files = { path = "../termfiles-files" }

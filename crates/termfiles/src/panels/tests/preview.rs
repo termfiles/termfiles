@@ -6,9 +6,9 @@ use std::fs;
 use super::file_drops::{Scratch, drag, focus_pane};
 use super::*;
 use crate::panels::preview::PreviewPanel;
-use crate::panels::preview::content::Content;
 use gpui::{point, px};
 use gpui_kit::base::TextSelection;
+use termfiles_preview::Content;
 
 /// A file pane on `a`, sending its cursor to the preview beside it, and a
 /// file pane on `b` that sends to nothing.
@@ -50,12 +50,12 @@ fn shown(
 ) -> (Option<PathBuf>, Option<Content>) {
     wait_until("the preview read", cx, |cx| {
         cx.update(|_, cx| {
-            let preview = preview.read(cx);
+            let preview = preview.read(cx).pane.read(cx);
             preview.shown().is_none() || preview.content().is_some()
         })
     });
     cx.update(|_, cx| {
-        let preview = preview.read(cx);
+        let preview = preview.read(cx).pane.read(cx);
         (
             preview.shown().map(Path::to_path_buf),
             preview.content().cloned(),
@@ -202,7 +202,7 @@ fn text_dragged_over_is_selected_and_copied(cx: &mut TestAppContext) {
     shown(&preview, cx);
     redraw(cx);
 
-    let id = preview.entity_id();
+    let id = cx.update(|_, cx| preview.read(cx).pane.entity_id());
     let selector: &'static str = format!("preview-body {id:?}").leak();
     let body = cx.debug_bounds(selector).expect("the preview's body");
     // On the first line, past the code block's padding: a drag that

@@ -36,7 +36,9 @@ A bare path copies the whole directory into the store, the ignored `target/`
 - `crates/termfiles-terminal`: a terminal pane (pty, emulator, drawing).
 - `crates/termfiles-files`: a file pane (listing, selection, file
   operations, trash).
-- `crates/termfiles`: the app. Neither crate above knows of the dock.
+- `crates/termfiles-preview`: a preview pane (reading what a file holds,
+  drawing it).
+- `crates/termfiles`: the app. None of the crates above knows of the dock.
   - `panels.rs` maps `panels/`, the window and everything in it.
   - `actions.rs`, `keymap.rs`: actions, the palette's commands, built-in keys.
   - `settings/`, `layout/`: the config file and layout files.
