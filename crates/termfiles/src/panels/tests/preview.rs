@@ -7,6 +7,8 @@ use super::file_drops::{Scratch, drag, focus_pane};
 use super::*;
 use crate::panels::preview::PreviewPanel;
 use crate::panels::preview::content::Content;
+use gpui::{point, px};
+use gpui_kit::base::TextSelection;
 
 /// A file pane on `a`, sending its cursor to the preview beside it, and a
 /// file pane on `b` that sends to nothing.
@@ -145,6 +147,51 @@ fn a_file_dropped_on_it_is_shown(cx: &mut TestAppContext) {
         "a folder, from a file pane that sends it nothing"
     );
     assert!(dir.path("b/sub").is_dir(), "dropping on it moves nothing");
+}
+
+/// A press and a drag over a text select it, Ctrl+C copies what is
+/// selected, and Ctrl+A selects all of it.
+#[gpui::test]
+fn text_dragged_over_is_selected_and_copied(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-select");
+    fs::write(dir.path("a/lines.txt"), "first line\nsecond line\n").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    cx.update(|window, _| window.activate_window());
+    let preview = the_preview(&workspace, cx);
+    cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(dir.path("a/lines.txt"), cx)));
+    shown(&preview, cx);
+    redraw(cx);
+
+    let id = preview.entity_id();
+    let selector: &'static str = format!("preview-body {id:?}").leak();
+    let body = cx.debug_bounds(selector).expect("the preview's body");
+    // On the first line, past the code block's padding: a drag that
+    // neither starts nor ends on text selects nothing.
+    let from = body.origin + point(px(30.0), px(35.0));
+    let to = body.bottom_right() - point(px(4.0), px(4.0));
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(cx);
+    let selected = cx.update(TextSelection::selected_text);
+    assert!(selected.contains("second line"), "{selected:?}");
+
+    cx.simulate_keystrokes("ctrl-c");
+    let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
+    // TextView's own Ctrl+C, the text having taken the keyboard when
+    // pressed; it trims what it copies.
+    assert_eq!(
+        copied.as_deref(),
+        Some(selected.trim()),
+        "Ctrl+C copies what is selected"
+    );
+
+    cx.simulate_keystrokes("ctrl-a");
+    let all = cx.update(TextSelection::selected_text);
+    assert!(
+        all.contains("first line"),
+        "Ctrl+A selects all of it: {all:?}"
+    );
 }
 
 #[test]

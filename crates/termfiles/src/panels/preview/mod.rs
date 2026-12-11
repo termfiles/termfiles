@@ -170,6 +170,7 @@ impl Render for PreviewPanel {
                 .child(header(path, Some(content), muted))
                 .child(
                     div()
+                        .debug_selector(move || format!("preview-body {id:?}"))
                         .flex_1()
                         .min_h_0()
                         .child(body(id, path, content, theme.cursor, muted)),

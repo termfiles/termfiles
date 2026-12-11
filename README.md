@@ -1202,6 +1202,11 @@ first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
 its size only. A header names the path and what kind it is.
 
+Text and Markdown can be selected: drag over it, or double-click a word
+and triple-click a line. Ctrl+C copies the selection, and Ctrl+A selects
+all of it, once the text has been clicked (see
+[Because of a library](#because-of-a-library)).
+
 It shows nothing until it is given a path:
 
 - **Drop** a file on it, from a file pane or from outside the window; it
@@ -1633,6 +1638,9 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **An archive that asks a password to list it shows nothing of it**:
   bsdtar is given nothing to read, and is stopped after 10 seconds.
 - **Only a file pane's cursor is followed**, not its selection.
+- **Copying and selecting all take a click in the text first**, and their
+  keys cannot be rebound: they are the text view's own, not termfiles'
+  actions (see [Because of a library](#because-of-a-library)).
 
 ### Messages (`termfiles msg`)
 
@@ -1708,6 +1716,16 @@ the limit may be gone, and the workaround with it.
 
 **gpui-kit 0.7.3** (its dock lives in gpui-base 0.7.3)
 
+- **A TextView's text is selected by a drag only under the window's
+  `TextSelectionLayer`**; without it, only a double or triple click
+  selects. gpui-base's `Root` mounts one, but also binds Tab, Shift+Tab and
+  Ctrl+C over the whole window, which a terminal needs, so termfiles mounts
+  the layer itself, as the first child of its window
+  (`crates/termfiles/src/panels/workspace.rs`, `Workspace::render`).
+- **A preview's Ctrl+C and Ctrl+A are the TextView's own**, bound in its own
+  key context: they are not in termfiles' keymap or the palette, and
+  cannot be rebound. Ctrl+C copies the selection trimmed of the whitespace
+  at its ends.
 - **The dock can be locked only as a whole** (`DockArea::set_locked`), not
   a group at a time, so an [immutable group](#immutable-groups) is kept by
   termfiles: a drag out of it or into it is refused at its release, ahead

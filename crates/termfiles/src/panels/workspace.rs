@@ -17,6 +17,7 @@ use gpui::{
     AnyView, App, Context, DragMoveEvent, Entity, EntityId, IntoElement, MouseUpEvent, Render,
     WeakEntity, Window, div, px, rgb,
 };
+use gpui_kit::base::TextSelectionLayer;
 use gpui_kit::component::dock::{
     AnyDrag, DockArea, DockPlacement, DragPanel, NodeId, PaneRef, PanelId,
 };
@@ -424,6 +425,11 @@ impl Render for Workspace {
                     },
                 ))
             })
+            // Where a press and a drag over a selectable text (a preview's)
+            // become a selection: gpui-kit's TextView only takes double and
+            // triple clicks by itself. The window's first child, as its docs
+            // ask; it takes no room.
+            .child(TextSelectionLayer)
             .children(picker)
             .child(
                 div()
