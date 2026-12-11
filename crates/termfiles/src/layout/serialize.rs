@@ -116,7 +116,7 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
                         fields.push(format!("shell = {}", string_value(shell)));
                     }
                 }
-                Pane::FileLog | Pane::Chosen => {}
+                Pane::FileLog | Pane::Chosen | Pane::Preview => {}
             }
             if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));

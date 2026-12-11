@@ -124,6 +124,7 @@ struct RawTab {
     terminal: Option<RawPane>,
     log: Option<RawPane>,
     chosen: Option<RawPane>,
+    preview: Option<RawPane>,
 }
 
 /// A pane's fields, as written.
@@ -315,9 +316,11 @@ fn check_tabs(root: &Node) -> Result<(), String> {
                 {
                     return Err(format!("`{at}.{key}[{ix}]`: no pane is named {to:?}"));
                 }
+                // A preview follows no directory, but shows what is sent.
                 let named = tabs
                     .iter()
                     .find(|(other, _)| other.name.as_ref() == Some(to))
+                    .filter(|(other, _)| other.kind() != "preview")
                     .and_then(|(other, _)| no_dir(other.kind()));
                 if key == "sends-to"
                     && let Some(what) = named
@@ -563,6 +566,7 @@ fn no_dir(kind: &str) -> Option<&'static str> {
     match kind {
         "log" => Some("a file log"),
         "chosen" => Some("a chosen pane"),
+        "preview" => Some("a preview pane"),
         _ => None,
     }
 }
@@ -574,6 +578,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         ("terminal", raw.terminal),
         ("log", raw.log),
         ("chosen", raw.chosen),
+        ("preview", raw.preview),
     ]
     .into_iter()
     .filter_map(|(kind, pane)| Some((kind, pane?)))
@@ -582,7 +587,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         1 => given.remove(0),
         0 => {
             return Err(format!(
-                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}` or `chosen = {{}}`"
+                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}`, `chosen = {{}}` or `preview = {{}}`"
             ));
         }
         _ => {
@@ -593,7 +598,8 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         }
     };
     let at = format!("{at}.{kind}");
-    // A file log, or a chosen pane, is in no directory, and follows none.
+    // A file log, a chosen pane or a preview is in no directory, and follows
+    // none.
     if let Some(what) = no_dir(kind) {
         let refused = [
             ("dir", raw.dir.is_some()),
@@ -653,6 +659,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         },
         "log" => Pane::FileLog,
         "chosen" => Pane::Chosen,
+        "preview" => Pane::Preview,
         _ => Pane::Terminal {
             dir,
             shell: raw.shell,

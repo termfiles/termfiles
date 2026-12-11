@@ -244,9 +244,20 @@ impl Workspace {
     /// `from` moved to `dir` itself, or gained the keyboard there: the panes
     /// it sends to follow, as it says (see [`super::sends`]).
     pub(super) fn send_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
+        // A file pane's previews follow its cursor instead (`preview_on`);
+        // a terminal's show the directory it is in.
+        let from_terminal = matches!(self.panel(from, cx), Some(Panel::Terminal(_)));
         for to in self.sends.receivers(from) {
-            if let Some(member) = self.panel(to, cx).and_then(|panel| panel.member()) {
-                member.follow(dir, cx);
+            match self.panel(to, cx) {
+                Some(Panel::Preview(preview)) if from_terminal => {
+                    preview.update(cx, |preview, cx| preview.show(dir.to_path_buf(), cx));
+                }
+                Some(panel) => {
+                    if let Some(member) = panel.member() {
+                        member.follow(dir, cx);
+                    }
+                }
+                None => {}
             }
         }
     }

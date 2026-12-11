@@ -158,6 +158,7 @@ impl Workspace {
             }
             layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
             layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            layout::Pane::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
         }
     }
 

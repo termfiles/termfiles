@@ -590,7 +590,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -791,9 +791,10 @@ children = [
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
-  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, or a
-  [chosen pane](#choosing-files), `chosen = {}`, each of which takes
-  `name`, `attached-to` and `shown`. Every field is optional, and `shell`
+  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, a
+  [chosen pane](#choosing-files), `chosen = {}`, or a
+  [preview](#previews), `preview = {}`, each of which takes `name`,
+  `attached-to` and `shown`. Every field is optional, and `shell`
   defaults to the configured one.
 - Where a file pane or a terminal starts: `dir` there always, or
   `default-dir` there unless termfiles is started on a folder
@@ -1190,6 +1191,40 @@ wants another arrangement.
 Sending sits beside [links](#linked-panes), which remain the quick way to
 have every pane follow every other. A layout keeps sends with `name`,
 `sends-to` and `send` (see [Layouts](#layouts)).
+
+## Previews
+
+A preview pane shows what one file or folder holds: a folder's entries
+(folders first), an archive's entries (as bsdtar lists them), an image,
+Markdown drawn as a document, or text, highlighted by what its name says
+it is (Rust, Python, TOML, shell and some thirty more). Of a long text, the
+first 256 KiB is shown; of a long folder or archive, the first 2000
+entries. A file that is not text (a NUL in its start, or not UTF-8) shows
+its size only. A header names the path and what kind it is.
+
+It shows nothing until it is given a path:
+
+- **Drop** a file on it, from a file pane or from outside the window; it
+  shows the first of them. Nothing is moved or copied.
+- **Send** it a file pane's cursor: a file pane that names it in its
+  `sends-to` (or chooses it in Send Moves To…, see
+  [Sending moves](#sending-moves)) shows it the entry its cursor comes to,
+  and the one it is on when the pane gains the keyboard. The entry a file
+  pane's first listing puts its cursor on is not sent, so a preview stays
+  empty until a cursor moves or a pane is clicked into. Several file panes
+  can send to one preview: the latest move is shown, and `send =
+  "last-focused"` works as it does for a terminal. A terminal sending to a
+  preview shows it the directory it is in.
+
+Workspace: New Preview Pane (`workspace::NewPreview`) opens one, and a
+layout places one with `preview = {}`, named for `sends-to`:
+
+```toml
+children = [
+  { tabs = [{ files = { default-dir = "~", sends-to = ["pv"] } }] },
+  { tabs = [{ preview = { name = "pv" } }] },
+]
+```
 
 ## Attached panes
 
@@ -1589,6 +1624,16 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **A save asks again only over a name taken**; what to do with the file
   is the app's.
 
+### Previews
+
+- **Video and PDF are not shown yet**: a video or a PDF shows its size only.
+- **Text is highlighted by its name**, not by what it holds: a script with
+  no extension is plain text. It is drawn as one Markdown code block, so a
+  very long one takes a moment to lay out.
+- **An archive that asks a password to list it shows nothing of it**:
+  bsdtar is given nothing to read, and is stopped after 10 seconds.
+- **Only a file pane's cursor is followed**, not its selection.
+
 ### Messages (`termfiles msg`)
 
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
@@ -1623,7 +1668,8 @@ crate would be steadier, and more natural to call than a program whose
 output is parsed; where there is one, it is named.
 
 - **bsdtar** (libarchive) makes and takes apart archives, and is given a
-  password on a pty (`crates/termfiles/src/panels/bsdtar.rs`). The `zip`
+  password on a pty (`crates/termfiles/src/panels/bsdtar.rs`); a preview
+  lists an archive with it (`crates/termfiles/src/panels/preview/content.rs`). The `zip`
   crate reads and writes zips, AES passwords included; `tar` with
   `flate2`, `xz2` and `zstd` (those two bind C libraries) the tars; and
   `sevenz-rust2` 7z, with passwords. With them a password would be a

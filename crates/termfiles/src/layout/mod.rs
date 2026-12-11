@@ -215,6 +215,9 @@ pub enum Pane {
     /// What `termfiles pick --multiple` has added (see
     /// `panels::chosen_pane`): `chosen = {}`.
     Chosen,
+    /// What a file holds, once one is dropped on it or a file pane sends it
+    /// its cursor's (see `panels::preview`): `preview = {}`.
+    Preview,
 }
 
 /// Where a file pane or a terminal starts.
@@ -344,14 +347,15 @@ impl Tab {
 }
 
 impl Tab {
-    /// The key the pane is written under: `files`, `terminal`, `log` or
-    /// `chosen`.
+    /// The key the pane is written under: `files`, `terminal`, `log`,
+    /// `chosen` or `preview`.
     pub(super) fn kind(&self) -> &'static str {
         match self.pane {
             Pane::Files { .. } => "files",
             Pane::Terminal { .. } => "terminal",
             Pane::FileLog => "log",
             Pane::Chosen => "chosen",
+            Pane::Preview => "preview",
         }
     }
 }

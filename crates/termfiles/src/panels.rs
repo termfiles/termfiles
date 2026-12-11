@@ -61,7 +61,10 @@
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout;
-//! - [`picker`] the window as a file chooser (`termfiles pick`).
+//! - [`preview`] a pane showing what a file holds, given it by a drop or a
+//!   file pane's cursor;
+//! - [`picker`] the window as a file chooser (`termfiles pick`), with
+//!   [`chosen_pane`] what it has added.
 //!
 //! Everything here is the window's business, so the parts share their
 //! internals freely (`pub(super)`), each importing from the part an item lives
@@ -107,6 +110,7 @@ mod opening;
 mod pane_menu;
 mod panel;
 mod picker;
+mod preview;
 mod prompts;
 mod saving;
 mod selection;

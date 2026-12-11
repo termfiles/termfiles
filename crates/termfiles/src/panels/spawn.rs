@@ -13,6 +13,7 @@ use super::files::FilesPanel;
 use super::link::Member;
 use super::log_pane::FileLogPanel;
 use super::panel::{Panel, PanelKind};
+use super::preview::PreviewPanel;
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use super::workspace::Workspace;
 
@@ -152,6 +153,7 @@ impl Workspace {
             PanelKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
             PanelKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
             PanelKind::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            PanelKind::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
         }
     }
 
@@ -194,6 +196,25 @@ impl Workspace {
         chosen
     }
 
+    /// Build a preview pane. Like a file log it is in no directory, and it
+    /// shows nothing until a path reaches it (see [`super::preview`]).
+    pub(super) fn spawn_preview(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<PreviewPanel> {
+        let preview = cx.new(PreviewPanel::new);
+        Self::watch_close(&preview, window, cx);
+        let workspace = cx.weak_entity();
+        preview.update(cx, |preview, _| preview.workspace = workspace);
+        let id = preview.entity_id();
+        let focus = preview.read(cx).focus.clone();
+        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
+            workspace.sends.focused(id);
+        })
+        .detach();
+        preview
+    }
+
     /// Build a file pane showing `dir`, start reading it, and watch it for
     /// changes. Every file pane is subscribed here, so a linked one's moves
     /// reach its group.
@@ -214,6 +235,8 @@ impl Workspace {
             }
         });
         cx.subscribe_in(&files, window, Self::on_files_moved)
+            .detach();
+        cx.subscribe_in(&files, window, Self::on_cursor_moved)
             .detach();
         Self::watch_close(&files, window, cx);
         let workspace = cx.weak_entity();
@@ -251,6 +274,7 @@ impl Workspace {
             if let Some(dir) = member.heading(cx) {
                 workspace.send_on(id, &dir, cx);
             }
+            workspace.preview_cursor_of(id, cx);
         })
         .detach();
     }

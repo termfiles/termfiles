@@ -20,6 +20,20 @@ fn files_style(theme: &Theme) -> FilesStyle {
 
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Drawn whenever the cursor moves, by a key, a click or a new
+        // listing alike: the one place that sees every move.
+        let cursor = self.cursor_path(cx);
+        match &self.cursor_told {
+            None if cursor.is_none() => {}
+            None => self.cursor_told = Some(cursor),
+            Some(told) if *told != cursor => {
+                self.cursor_told = Some(cursor.clone());
+                if let Some(path) = cursor {
+                    cx.emit(CursorMoved(path));
+                }
+            }
+            Some(_) => {}
+        }
         let theme = Settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();

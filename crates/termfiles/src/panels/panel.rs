@@ -30,16 +30,18 @@ use super::empty::EmptyPanel;
 use super::files::FilesPanel;
 use super::link::{Link, Member};
 use super::log_pane::FileLogPanel;
+use super::preview::PreviewPanel;
 use super::terminal::TerminalPanel;
 
 /// The kinds of panel a user opens (a terminal pane, a file pane, a file
-/// log, a chosen pane, as the UI says).
+/// log, a chosen pane, a preview, as the UI says).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PanelKind {
     Terminal,
     Files,
     FileLog,
     Chosen,
+    Preview,
 }
 
 /// What the window asks of a panel, whatever its kind.
@@ -82,6 +84,8 @@ pub(super) enum Panel {
     FileLog(Entity<FileLogPanel>),
     /// What a pick of many has added (see [`super::chosen_pane`]).
     Chosen(Entity<ChosenPanel>),
+    /// What a file holds (see [`super::preview`]).
+    Preview(Entity<PreviewPanel>),
     /// What a kept group holds while it has no tabs: a panel only to the
     /// dock (see [`super::empty`]).
     Empty(Entity<EmptyPanel>),
@@ -96,6 +100,7 @@ macro_rules! each_kind {
             Panel::Files($entity) => $body,
             Panel::FileLog($entity) => $body,
             Panel::Chosen($entity) => $body,
+            Panel::Preview($entity) => $body,
             Panel::Empty($entity) => $body,
         }
     };
@@ -118,6 +123,10 @@ impl Panel {
         };
         let view = match view.downcast::<ChosenPanel>() {
             Ok(chosen) => return Some(Self::Chosen(chosen)),
+            Err(view) => view,
+        };
+        let view = match view.downcast::<PreviewPanel>() {
+            Ok(preview) => return Some(Self::Preview(preview)),
             Err(view) => view,
         };
         view.downcast::<EmptyPanel>().ok().map(Self::Empty)

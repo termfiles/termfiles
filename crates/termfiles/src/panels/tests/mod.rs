@@ -98,4 +98,6 @@ mod cancelled_drags;
 mod bar_room;
 
 mod editing;
+/// The preview pane, and what reaches it.
+mod preview;
 mod selection;

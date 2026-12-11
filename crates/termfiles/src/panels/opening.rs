@@ -161,6 +161,7 @@ impl Workspace {
             }
             Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
             Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            Panel::Preview(_) => Panel::Preview(Self::spawn_preview(window, cx)),
             Panel::Empty(_) => return,
         };
         self.sends.split(panel, new.id());

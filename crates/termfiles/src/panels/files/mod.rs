@@ -64,6 +64,11 @@ pub struct FilesPanel {
     watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
     search: Option<SearchField>,
+    /// The entry the cursor was last drawn on, told to the previews it
+    /// sends to when it changes (see [`CursorMoved`]); `None` until the first
+    /// listing puts it on an entry, which is not told: a preview shows
+    /// nothing until it is asked to.
+    cursor_told: Option<Option<PathBuf>>,
 }
 
 /// How long a file pane waits after a change in its directory before it
@@ -91,6 +96,12 @@ pub struct FilesMoved(pub PathBuf);
 
 impl EventEmitter<FilesMoved> for FilesPanel {}
 
+/// Raised when a file pane's cursor comes to another entry, with its path:
+/// for the previews it sends to (see [`super::preview`]).
+pub struct CursorMoved(pub PathBuf);
+
+impl EventEmitter<CursorMoved> for FilesPanel {}
+
 impl Focusable for FilesPanel {
     fn focus_handle(&self, _cx: &App) -> FocusHandle {
         self.focus.clone()
@@ -113,12 +124,21 @@ impl FilesPanel {
             hidden: false,
             watching: None,
             search: None,
+            cursor_told: None,
         }
     }
 
     /// The directory now in view.
     pub(super) fn cwd(&self, cx: &App) -> PathBuf {
         self.pane.read(cx).cwd.clone()
+    }
+
+    /// The path of the entry under the cursor, if there is one.
+    pub(in crate::panels) fn cursor_path(&self, cx: &App) -> Option<PathBuf> {
+        self.pane
+            .read(cx)
+            .cursor_entry()
+            .map(|entry| entry.path.clone())
     }
 
     /// Read the directory now in view, off the UI thread — a listing touches

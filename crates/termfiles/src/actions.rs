@@ -32,6 +32,9 @@ pub mod workspace {
             /// Open a pane showing the file log, kept up to date
             /// (`panels::log_pane`).
             NewFileLog,
+            /// Open a preview pane, showing what a file holds once one is
+            /// dropped on it or a file pane sends it its cursor's (`panels::preview`).
+            NewPreview,
             /// Undo the newest file operation that can be undone and has not
             /// been (`panels::undo`).
             UndoFileOperation,
@@ -479,6 +482,7 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::SaveLayoutAs", "Workspace: Save Layout As…"),
     command("workspace::ShowFileLog", "Workspace: Show File Log"),
     command("workspace::NewFileLog", "Workspace: Open File Log Pane"),
+    command("workspace::NewPreview", "Workspace: New Preview Pane"),
     command(
         "workspace::UndoFileOperation",
         "Workspace: Undo Last File Operation",

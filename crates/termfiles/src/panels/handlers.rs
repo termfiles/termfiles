@@ -11,12 +11,12 @@ use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
     EqualizeSelectedGroups, FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups,
     MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
-    NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewTerminal, NewTerminalIn, NewTerminalTab,
-    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RedoFileOperation,
-    RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo, ShortenGroup,
-    ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
-    SwapSelectedGroups, ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable,
-    ToggleImmutableGroup, ToggleSelectedImmutable, UndoFileOperation, WidenGroup,
+    NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPreview, NewTerminal, NewTerminalIn,
+    NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget,
+    RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
+    ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft, SwapGroupRight,
+    SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup, ToggleGroupSelection,
+    ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable, UndoFileOperation, WidenGroup,
 };
 
 use super::editing::Direction;
@@ -80,6 +80,9 @@ impl WorkspaceActions for Div {
         }))
         .on_action(cx.listener(|workspace, _: &NewFileLog, window, cx| {
             workspace.open_new(PanelKind::FileLog, None, window, cx);
+        }))
+        .on_action(cx.listener(|workspace, _: &NewPreview, window, cx| {
+            workspace.open_new(PanelKind::Preview, None, window, cx);
         }))
         .on_action(
             cx.listener(|workspace, _: &UndoFileOperation, _window, cx| {
