@@ -21,8 +21,8 @@ fn a_terminal_starts_with_the_theme_and_the_font(cx: &mut TestAppContext) {
                 ..TerminalSettings::default()
             },
             theme: Theme {
-                background: 0x112233,
-                foreground: 0x445566,
+                terminal_background: 0x112233,
+                terminal_foreground: 0x445566,
                 ..Theme::default()
             },
             ..Settings::default()

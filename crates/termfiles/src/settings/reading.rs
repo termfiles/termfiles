@@ -136,45 +136,87 @@ fn layout_settings(layouts: &mut Reader) -> LayoutSettings {
     }
 }
 
-/// `[theme]`: each color or length given in place of the default one.
+/// `[theme]`: each color or length given in place of the default one. The
+/// colors of the whole window are its own keys; those of one part of it
+/// are in that part's table (`[theme.terminal]`, or `terminal.background`
+/// in `[theme]`, as Zed names them).
 fn theme(theme: &mut Reader) -> Theme {
     let mut t = Theme::default();
-    for (key, slot) in [
-        ("background", &mut t.background),
-        ("foreground", &mut t.foreground),
-        ("cursor", &mut t.cursor),
-        ("files-directory", &mut t.files_directory),
-        ("files-executable", &mut t.files_executable),
-        ("files-selection", &mut t.files_selection),
-        ("files-border", &mut t.files_border),
-        ("files-text", &mut t.files_text),
-        ("files-text-muted", &mut t.files_text_muted),
-        ("files-error", &mut t.files_error),
-        ("pane-background", &mut t.pane_background),
-        ("pane-border", &mut t.pane_border),
-        ("pane-gap", &mut t.pane_gap),
-        ("title-background", &mut t.title_background),
-        ("title-text", &mut t.title_text),
-        ("button-text", &mut t.button_text),
-        ("button-hover-background", &mut t.button_hover_background),
-        ("button-hover-text", &mut t.button_hover_text),
-    ] {
-        if let Some(color) = theme.color(key) {
+    colors(theme, [("text", &mut t.text), ("accent", &mut t.accent)]);
+    theme.read_section("terminal", |terminal| {
+        colors(
+            terminal,
+            [
+                ("background", &mut t.terminal_background),
+                ("foreground", &mut t.terminal_foreground),
+                ("cursor", &mut t.terminal_cursor),
+            ],
+        );
+    });
+    theme.read_section("files", |files| {
+        colors(
+            files,
+            [
+                ("directory", &mut t.files_directory),
+                ("executable", &mut t.files_executable),
+                ("selection", &mut t.files_selection),
+                ("border", &mut t.files_border),
+                ("text", &mut t.files_text),
+                ("text-muted", &mut t.files_text_muted),
+                ("error", &mut t.files_error),
+            ],
+        );
+    });
+    theme.read_section("pane", |pane| {
+        colors(
+            pane,
+            [
+                ("background", &mut t.pane_background),
+                ("border", &mut t.pane_border),
+                ("gap", &mut t.pane_gap),
+            ],
+        );
+        for (key, slot) in [
+            ("spacing", &mut t.pane_spacing),
+            ("radius", &mut t.pane_radius),
+        ] {
+            if let Some(length) = pane.length(key) {
+                *slot = length;
+            }
+        }
+        if let Some(on) = pane.value("divider") {
+            t.pane_divider = on;
+        }
+    });
+    theme.read_section("title", |title| {
+        colors(
+            title,
+            [
+                ("background", &mut t.title_background),
+                ("text", &mut t.title_text),
+            ],
+        );
+    });
+    theme.read_section("button", |button| {
+        colors(
+            button,
+            [
+                ("text", &mut t.button_text),
+                ("hover-background", &mut t.button_hover_background),
+                ("hover-text", &mut t.button_hover_text),
+            ],
+        );
+    });
+    t
+}
+
+/// Each color of `slots` that `table` gives, in place of the one there.
+fn colors<const N: usize>(table: &mut Reader, slots: [(&'static str, &mut u32); N]) {
+    for (key, slot) in slots {
+        if let Some(color) = table.color(key) {
             *slot = color;
         }
     }
-    for (key, slot) in [
-        ("pane-spacing", &mut t.pane_spacing),
-        ("pane-radius", &mut t.pane_radius),
-    ] {
-        if let Some(length) = theme.length(key) {
-            *slot = length;
-        }
-    }
-    if let Some(on) = theme.value("pane-divider") {
-        t.pane_divider = on;
-    }
-    t
 }
 
 /// `[layouts.default]`: the layout each way of starting opens.

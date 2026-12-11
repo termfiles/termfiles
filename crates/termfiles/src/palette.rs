@@ -337,7 +337,7 @@ impl Palette {
         Cancel: Fn(&mut Window, &mut App) + 'static,
     {
         let muted = rgb(theme.pane_border);
-        let text = rgb(theme.foreground);
+        let text = rgb(theme.text);
         let items = self.rows(cx).into_iter().map(move |row| {
             let title = SharedString::from(row.title);
             let key = row.key;

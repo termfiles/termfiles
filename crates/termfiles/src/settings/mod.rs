@@ -338,15 +338,23 @@ impl DefaultLayouts {
 }
 
 /// `[theme]`: every color the app draws with, as `0xRRGGBB`, and the shape
-/// of the panes.
+/// of the panes. The window's own colors are `[theme]`'s keys; each part's
+/// are in its table (`[theme.terminal]`, `[theme.files]`, `[theme.pane]`,
+/// `[theme.title]`, `[theme.button]`), the fields named for it.
 ///
 /// Written in the file as `"#rrggbb"`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Text drawn over the window rather than in a pane: the palette,
+    /// notices, dialogs.
+    pub text: u32,
+    /// What is picked out: the groups chosen while editing, the controls
+    /// acting on them, a folder's icon in a preview.
+    pub accent: u32,
     // The terminal's defaults; a program can still set its own colors.
-    pub background: u32,
-    pub foreground: u32,
-    pub cursor: u32,
+    pub terminal_background: u32,
+    pub terminal_foreground: u32,
+    pub terminal_cursor: u32,
     // The file pane.
     pub files_directory: u32,
     pub files_executable: u32,
@@ -384,9 +392,11 @@ impl Theme {
 impl Default for Theme {
     fn default() -> Self {
         Self {
-            background: 0x000000,
-            foreground: 0xe8e8e8,
-            cursor: 0x7cb0ff,
+            text: 0xe8e8e8,
+            accent: 0x7cb0ff,
+            terminal_background: 0x000000,
+            terminal_foreground: 0xe8e8e8,
+            terminal_cursor: 0x7cb0ff,
             files_directory: 0x7cb0ff,
             files_executable: 0x7ee0a1,
             files_selection: 0x1f1f1f,

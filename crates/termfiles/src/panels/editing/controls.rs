@@ -440,7 +440,7 @@ fn group_label(node: NodeId, edit: &GroupEdit, theme: &Theme) -> Option<gpui::Di
                         .debug_selector(move || format!("edit-order {node:?}"))
                         .px(px(5.0))
                         .rounded(px(4.0))
-                        .bg(rgb(theme.cursor))
+                        .bg(rgb(theme.accent))
                         .text_color(rgb(theme.pane_background))
                         .font_weight(FontWeight::BOLD)
                         .child((ix + 1).to_string()),
@@ -519,7 +519,7 @@ pub(in crate::panels) fn edit_controls(
         .children(pane);
     // Over the whole group, tab bar and all, taking every click: while the
     // window is edited, a group is a thing to edit, not to use.
-    let accent = theme.cursor;
+    let accent = theme.accent;
     div()
         .id(SharedString::from(format!("edit-over-{node:?}")))
         .debug_selector(move || format!("edit-over {node:?}"))
@@ -657,7 +657,7 @@ pub(super) fn selection_bar(chosen: &SelectionEdit, theme: &Theme) -> impl IntoE
                         .px(px(6.0))
                         .text_xs()
                         .text_color(rgb(if chosen.count > 0 {
-                            theme.cursor
+                            theme.accent
                         } else {
                             theme.title_text
                         }))

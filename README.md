@@ -554,27 +554,40 @@ pick-multiple-directory = "folders"        # pick --multiple --directory
 pick-save = "saving"                       # pick --save
 
 [theme]                                    # colors as "#rrggbb"; the lengths in px
-background = "#000000"                     # the terminal's defaults
+text = "#e8e8e8"                           # the palette, notices and dialogs
+accent = "#7cb0ff"                         # chosen groups, their controls, a
+                                           # preview's folder icons
+
+[theme.terminal]                           # the terminal's defaults
+background = "#000000"
 foreground = "#e8e8e8"
 cursor = "#7cb0ff"
-files-directory = "#7cb0ff"                # the file pane
-files-executable = "#7ee0a1"
-files-selection = "#1f1f1f"
-files-border = "#1c1c1c"
-files-text = "#e8e8e8"
-files-text-muted = "#808080"
-files-error = "#ff6b7a"
-pane-background = "#000000"                # the chrome around the panes
-pane-border = "#262626"                    # a floating pane or dialog's outline
-pane-gap = "#121212"                       # the margin around the docked panes
-pane-spacing = 6                           # px between panes, and from them to the window's edge
-pane-radius = 10                           # px, the corners of a pane, a floating pane and a dialog
-pane-divider = false                       # a line between docked panes, in pane-border
-title-background = "#000000"
-title-text = "#bdbdbd"
-button-text = "#707070"
-button-hover-background = "#1c1c1c"
-button-hover-text = "#ffffff"
+
+[theme.files]                              # the file pane
+directory = "#7cb0ff"
+executable = "#7ee0a1"
+selection = "#1f1f1f"
+border = "#1c1c1c"
+text = "#e8e8e8"
+text-muted = "#808080"
+error = "#ff6b7a"
+
+[theme.pane]                               # the chrome around the panes
+background = "#000000"
+border = "#262626"                         # a floating pane or dialog's outline
+gap = "#121212"                            # the margin around the docked panes
+spacing = 6                                # px between panes, and from them to the window's edge
+radius = 10                                # px, the corners of a pane, a floating pane and a dialog
+divider = false                            # a line between docked panes, in pane.border
+
+[theme.title]
+background = "#000000"
+text = "#bdbdbd"
+
+[theme.button]
+text = "#707070"
+hover-background = "#1c1c1c"
+hover-text = "#ffffff"
 
 # Rows laid over the built-in keymap. A row wins over a built-in one on the
 # same keys in the same context.
@@ -585,8 +598,16 @@ context = "Terminal"
 ```
 
 The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]`, `[bar]` and `[theme]` values shown are the defaults; the
-`[terminal]` ones are examples, with each default in its comment. The
-actions a keymap row can name:
+`[terminal]` ones are examples, with each default in its comment.
+
+`[theme]` holds the colors of the whole window, `text` and `accent`, and a
+table for each part of it: `[theme.terminal]`, `[theme.files]`,
+`[theme.pane]`, `[theme.title]` and `[theme.button]`. A part's key can
+also be written in `[theme]` with its table's name in front, as Zed names
+its theme's colors: `terminal.background = "#000000"` is the same as
+`background` in `[theme.terminal]`.
+
+The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
@@ -1023,7 +1044,7 @@ layout as any change is.
 
 Groups can be chosen, to act on together: a click on a group, off its
 buttons, chooses it or deselects it, as its box does. A chosen group is
-drawn in the accent color (`[theme] cursor`) and outlined in it, in place
+drawn in the accent color (`[theme] accent`) and outlined in it, in place
 of darker, and numbered in the order chosen. One bar over the top of the
 window acts on the groups chosen, saying how many are, with a check mark
 after it that stops editing:
@@ -1410,15 +1431,15 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   a row of your own.
 - **The panes' rounded corners are painted over, not clipped.** gpui clips
   to rectangles only, so each docked group's four corners are covered in the
-  `pane-gap` color, as gpui-kit's own `RoundedFrameCover` does for scroll
+  `pane.gap` color, as gpui-kit's own `RoundedFrameCover` does for scroll
   viewports (gpui-kit 0.7.3). The color is solid: a background that is not
-  one color (a gradient) would show the corners as notches of `pane-gap`.
+  one color (a gradient) would show the corners as notches of `pane.gap`.
   A collapsed group (only its tab bar) is rounded by its bar alone.
 - **Not everything can be themed yet.** The dock's own tab bar and dividers
   are drawn by gpui-kit (0.7.3), which takes only part of the `[theme]`
-  colors: its tab bar, dividers and drop zones follow `pane-*`, `title-*` and
-  `button-*`, the rest of its palette stays its own dark one. The terminal's
-  256-color palette is the built-in one.
+  colors: its tab bar, dividers and drop zones follow `[theme.pane]`,
+  `[theme.title]` and `[theme.button]`, the rest of its palette stays its
+  own dark one. The terminal's 256-color palette is the built-in one.
 
 ### Terminal
 

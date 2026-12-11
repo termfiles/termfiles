@@ -98,7 +98,7 @@ impl Workspace {
                     theme.pane_border
                 }))
                 .bg(rgb(theme.pane_background))
-                .text_color(rgb(theme.foreground))
+                .text_color(rgb(theme.text))
                 .child(notice.text.clone()),
         )
     }

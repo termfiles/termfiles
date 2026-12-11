@@ -109,7 +109,7 @@ impl Render for PreviewPanel {
         let style = PreviewStyle {
             text: theme.files_text,
             muted: theme.files_text_muted,
-            accent: theme.cursor,
+            accent: theme.accent,
         };
         let (background, ring) = (theme.pane_background, theme.files_directory);
         let id = cx.entity_id();

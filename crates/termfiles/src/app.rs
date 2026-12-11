@@ -44,7 +44,7 @@ fn paint_dock(settings: &Settings, cx: &mut App) {
     let accent = |alpha: u32| -> Hsla { rgba(theme.files_directory << 8 | alpha).into() };
     gpui_kit::component::Theme::update(cx, |dock| {
         dock.background = solid(theme.pane_background);
-        dock.foreground = solid(theme.foreground);
+        dock.foreground = solid(theme.text);
         dock.border = solid(theme.pane_border);
         dock.tab_bar = solid(theme.title_background);
         dock.tab = solid(theme.title_background);

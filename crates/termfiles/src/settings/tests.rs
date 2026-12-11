@@ -43,8 +43,11 @@ fn every_section_is_read() {
         default-icon = "bot"
 
         [theme]
-        background = "#000000"
-        files-directory = "#ABCDEF"
+        accent = "#123456"
+        terminal.background = "#000000"
+
+        [theme.files]
+        directory = "#ABCDEF"
 
         [[keymap]]
         keys = "ctrl-shift-x"
@@ -84,11 +87,15 @@ fn every_section_is_read() {
         settings.name_taken.new_name.apply("a.txt", false, 2),
         "a_2.txt"
     );
-    assert_eq!(settings.theme.background, 0x000000);
-    assert_eq!(settings.theme.files_directory, 0xabcdef);
+    assert_eq!(settings.theme.accent, 0x123456);
     assert_eq!(
-        settings.theme.foreground,
-        Theme::default().foreground,
+        settings.theme.terminal_background, 0x000000,
+        "as Zed names it"
+    );
+    assert_eq!(settings.theme.files_directory, 0xabcdef, "in its own table");
+    assert_eq!(
+        settings.theme.terminal_foreground,
+        Theme::default().terminal_foreground,
         "a color left out keeps its default"
     );
     assert_eq!(settings.keymap.len(), 1);
@@ -106,6 +113,9 @@ fn a_mistake_costs_only_its_own_item() {
         font-family = "Iosevka"
 
         [theme]
+        foreground = "#ffffff"
+
+        [theme.terminal]
         background = "black"
         cursor = "#ff0000"
 
@@ -129,14 +139,21 @@ fn a_mistake_costs_only_its_own_item() {
         settings.terminal.font_size, 13.0,
         "the bad value kept its default"
     );
-    assert_eq!(settings.theme.background, Theme::default().background);
-    assert_eq!(settings.theme.cursor, 0xff0000);
+    assert_eq!(
+        settings.theme.terminal_background,
+        Theme::default().terminal_background
+    );
+    assert_eq!(settings.theme.terminal_cursor, 0xff0000);
     assert!(settings.keymap.is_empty(), "the incomplete row is dropped");
 
     let mentions = |needle: &str| problems.iter().any(|problem| problem.contains(needle));
     assert!(mentions("terminal.font-size"), "{problems:#?}");
     assert!(mentions("terminal.font-famly"), "{problems:#?}");
-    assert!(mentions("theme.background"), "{problems:#?}");
+    assert!(mentions("theme.terminal.background"), "{problems:#?}");
+    assert!(
+        mentions("theme.foreground"),
+        "a key no theme has: {problems:#?}"
+    );
     assert!(mentions("keymap row 1"), "{problems:#?}");
     assert!(mentions("colours"), "{problems:#?}");
     assert!(mentions("name-taken.do"), "{problems:#?}");
@@ -146,7 +163,7 @@ fn a_mistake_costs_only_its_own_item() {
     );
     assert!(mentions("bar.default-icon"), "{problems:#?}");
     assert_eq!(settings.bar.default_icon, "app-window", "the default kept");
-    assert_eq!(problems.len(), 8, "{problems:#?}");
+    assert_eq!(problems.len(), 9, "{problems:#?}");
 }
 
 /// A file that is not TOML at all applies nothing, and reports it.
@@ -184,17 +201,17 @@ fn a_section_written_twice_is_a_problem() {
 fn the_panes_shape_is_a_length_of_zero_or_more() {
     let (settings, problems) = Settings::parse(
         r##"
-        [theme]
-        pane-spacing = 0
-        pane-radius = -2
-        pane-divider = true
+        [theme.pane]
+        spacing = 0
+        radius = -2
+        divider = true
         "##,
     );
     assert_eq!(settings.theme.pane_spacing, 0.0, "zero is no space");
     assert!(settings.theme.pane_divider);
     assert_eq!(settings.theme.pane_radius, Theme::default().pane_radius);
     assert!(
-        problems.iter().any(|p| p.contains("theme.pane-radius")),
+        problems.iter().any(|p| p.contains("theme.pane.radius")),
         "{problems:#?}"
     );
 }

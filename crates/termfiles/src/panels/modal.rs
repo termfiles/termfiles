@@ -62,7 +62,7 @@ pub(super) fn card<V: 'static>(
         .border_1()
         .border_color(rgb(theme.pane_border))
         .bg(rgb(theme.pane_background))
-        .text_color(rgb(theme.foreground))
+        .text_color(rgb(theme.text))
         .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();

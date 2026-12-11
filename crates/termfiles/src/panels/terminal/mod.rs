@@ -220,9 +220,9 @@ impl TerminalPanel {
             .collect();
         let mut pane = TerminalPane::with_env(program, &start.args, cwd, &env, pty_size)?;
         pane.set_default_colors(
-            rgb8(theme.foreground),
-            rgb8(theme.background),
-            rgb8(theme.cursor),
+            rgb8(theme.terminal_foreground),
+            rgb8(theme.terminal_background),
+            rgb8(theme.terminal_cursor),
         );
         Ok(Self {
             pane: cx.new(|_| pane),
@@ -273,9 +273,9 @@ impl TerminalPanel {
         )?;
         let theme = &Settings::get(cx).theme;
         pane.set_default_colors(
-            rgb8(theme.foreground),
-            rgb8(theme.background),
-            rgb8(theme.cursor),
+            rgb8(theme.terminal_foreground),
+            rgb8(theme.terminal_background),
+            rgb8(theme.terminal_cursor),
         );
         self.pane = cx.new(|_| pane);
         self.shell_cd = ShellCd::new(cx.entity_id());
