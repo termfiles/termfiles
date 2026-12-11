@@ -73,8 +73,7 @@ impl FilesPanel {
             let changes = cx.subscribe(&input, |panel, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && panel.searching() {
                     let text = input.read(cx).value();
-                    panel.pane.update(cx, |pane, _| pane.set_filter(&text));
-                    cx.notify();
+                    panel.by_hand(cx, |pane| pane.set_filter(&text));
                 }
             });
             SearchField {
@@ -109,8 +108,7 @@ impl FilesPanel {
         if let Some(field) = self.search.as_mut() {
             field.open = false;
         }
-        self.pane.update(cx, |pane, _| pane.set_filter(""));
-        cx.notify();
+        self.by_hand(cx, |pane| pane.set_filter(""));
     }
 
     /// The filter is gone with the directory it narrowed (see

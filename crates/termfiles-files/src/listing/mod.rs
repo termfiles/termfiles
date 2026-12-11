@@ -72,6 +72,9 @@ pub struct FilesPane {
     rows: Vec<Row>,
     /// The entry the arrow keys move and Enter opens; always one shown.
     pub cursor: Option<usize>,
+    /// Whether the user has moved the cursor to another entry since
+    /// [`Self::take_hand_move`] last asked; see [`Self::by_hand`].
+    moved_by_hand: bool,
     /// The entries selected, all of them shown.
     selection: BTreeSet<usize>,
     /// Where a Shift range starts: the entry last picked without Shift.
@@ -111,6 +114,7 @@ impl FilesPane {
             },
             rows: Vec::new(),
             cursor: None,
+            moved_by_hand: false,
             selection: BTreeSet::new(),
             anchor: None,
             pressed: None,

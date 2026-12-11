@@ -404,3 +404,37 @@ fn a_sort_reorders_the_rows_and_the_cursor_keeps_its_name() {
     assert_eq!(cursor(&pane), Some("b"));
     assert_eq!(pane.view_options(), reversed);
 }
+
+/// Only a move the user makes is told, once, and only to another entry:
+/// not where a listing, a reload or the program puts the cursor.
+#[test]
+fn only_a_move_by_hand_to_another_entry_is_told() {
+    let mut pane = pane(&["a", "b", "c"]);
+    assert_eq!(pane.take_hand_move(), None, "the first listing's cursor");
+
+    pane.move_cursor(1);
+    assert_eq!(pane.take_hand_move(), Some(PathBuf::from("/tmp/b")));
+    assert_eq!(pane.take_hand_move(), None, "told once");
+
+    pane.extend_cursor(-5);
+    assert_eq!(pane.take_hand_move(), Some(PathBuf::from("/tmp/a")));
+    pane.extend_cursor(-1);
+    assert_eq!(pane.take_hand_move(), None, "it stayed on a");
+
+    pane.set_filter("c");
+    assert_eq!(
+        pane.take_hand_move(),
+        Some(PathBuf::from("/tmp/c")),
+        "the search"
+    );
+    pane.set_filter("");
+
+    pane.take_hand_move();
+    pane.put_cursor_on("b");
+    pane.set_listing(Path::new("/tmp"), Ok(vec![entry("c"), entry("b")]));
+    assert_eq!(
+        pane.take_hand_move(),
+        None,
+        "put there, or kept by a reload"
+    );
+}

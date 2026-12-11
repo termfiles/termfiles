@@ -20,24 +20,26 @@ impl FilesPane {
         if filter == self.filter {
             return;
         }
-        self.filter = filter.to_owned();
-        self.pressed = None;
-        let cursor = self.cursor;
-        self.match_rows();
-        let shown = |ix: &usize| self.rows.iter().any(|row| row.entry == *ix);
-        let cursor = match cursor.filter(shown) {
-            Some(ix) if self.filter.is_empty() => Some(ix),
-            _ => self.rows.first().map(|row| row.entry),
-        };
-        match cursor {
-            Some(ix) => self.pick(ix),
-            None => {
-                self.cursor = None;
-                self.anchor = None;
-                self.selection.clear();
+        self.by_hand(|pane| {
+            pane.filter = filter.to_owned();
+            pane.pressed = None;
+            let cursor = pane.cursor;
+            pane.match_rows();
+            let shown = |ix: &usize| pane.rows.iter().any(|row| row.entry == *ix);
+            let cursor = match cursor.filter(shown) {
+                Some(ix) if pane.filter.is_empty() => Some(ix),
+                _ => pane.rows.first().map(|row| row.entry),
+            };
+            match cursor {
+                Some(ix) => pane.pick(ix),
+                None => {
+                    pane.cursor = None;
+                    pane.anchor = None;
+                    pane.selection.clear();
+                }
             }
-        }
-        self.scroll_to_cursor();
+            pane.scroll_to_cursor();
+        });
     }
 
     /// Work out the rows shown from the entries and the filter.

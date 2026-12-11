@@ -122,6 +122,46 @@ fn it_follows_the_cursor_of_a_file_pane_that_sends_to_it(cx: &mut TestAppContext
     );
 }
 
+/// A click on a row is a move too, and entering a folder is not: the
+/// cursor the new listing puts down is not the user's.
+#[gpui::test]
+fn a_click_is_shown_and_entering_a_folder_is_not(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-click");
+    fs::create_dir(dir.path("a/inner")).unwrap();
+    fs::write(dir.path("a/inner/deep"), "").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    cx.update(|window, _| window.activate_window());
+    let preview = the_preview(&workspace, cx);
+    redraw(cx);
+
+    // Already with the keyboard, so the clicks below are told as moves,
+    // not by the pane gaining it.
+    focus_pane(&workspace, &dir.path("a"), cx);
+    redraw(cx);
+    assert_eq!(shown(&preview, cx).0, Some(dir.path("a/inner")), "focused");
+    let click = |name: &str, cx: &mut VisualTestContext| {
+        let row: &'static str = format!("file-row {}", dir.path(name).display()).leak();
+        let at = cx.debug_bounds(row).expect("the row").center();
+        cx.simulate_click(at, Modifiers::none());
+        redraw(cx);
+    };
+    click("a/note", cx);
+    assert_eq!(shown(&preview, cx).0, Some(dir.path("a/note")), "clicked");
+    click("a/inner", cx);
+    assert_eq!(shown(&preview, cx).0, Some(dir.path("a/inner")), "clicked");
+
+    cx.simulate_keystrokes("enter");
+    redraw(cx);
+    let files = files_on(&workspace, &dir.path("a/inner"), cx);
+    let cursor = cx.update(|_, cx| files.read(cx).cursor_path(cx));
+    assert_eq!(cursor, Some(dir.path("a/inner/deep")), "in the folder");
+    assert_eq!(
+        shown(&preview, cx).0,
+        Some(dir.path("a/inner")),
+        "the folder's listing put the cursor down, not the user"
+    );
+}
+
 #[gpui::test]
 fn a_file_dropped_on_it_is_shown(cx: &mut TestAppContext) {
     let dir = Scratch::new("preview-drop");

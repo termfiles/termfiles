@@ -1213,10 +1213,12 @@ It shows nothing until it is given a path:
   shows the first of them. Nothing is moved or copied.
 - **Send** it a file pane's cursor: a file pane that names it in its
   `sends-to` (or chooses it in Send Moves To…, see
-  [Sending moves](#sending-moves)) shows it the entry its cursor comes to,
-  and the one it is on when the pane gains the keyboard. The entry a file
-  pane's first listing puts its cursor on is not sent, so a preview stays
-  empty until a cursor moves or a pane is clicked into. Several file panes
+  [Sending moves](#sending-moves)) shows it the entry you move its cursor
+  to, by a key, a click or a search, and the one it is on when the pane
+  gains the keyboard. Where a listing puts the cursor (a pane's first, a
+  folder just entered, a file just made) is not sent, so a preview stays
+  empty until a cursor is moved or a pane is clicked into, and shows a
+  folder you enter until you move in it. Several file panes
   can send to one preview: the latest move is shown, and `send =
   "last-focused"` works as it does for a terminal. A terminal sending to a
   preview shows it the directory it is in.

@@ -1,6 +1,7 @@
 //! The cursor and the selection: moved by the keys, and by the mouse.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 use gpui::Modifiers;
 
@@ -38,6 +39,27 @@ impl FilesPane {
         }
     }
 
+    /// Make `change`, one the user asked for (a key, a click, the search),
+    /// noting whether it took the cursor to another entry: see
+    /// [`Self::take_hand_move`]. Where a listing or the program puts the
+    /// cursor (a new directory, a file just made) is not noted.
+    pub(super) fn by_hand(&mut self, change: impl FnOnce(&mut Self)) {
+        let before = self.cursor_entry().map(|entry| entry.path.clone());
+        change(self);
+        if self.cursor_entry().map(|entry| &entry.path) != before.as_ref() {
+            self.moved_by_hand = true;
+        }
+    }
+
+    /// The entry the user has moved the cursor to since this was last
+    /// asked, if they have: the one it is on now.
+    pub fn take_hand_move(&mut self) -> Option<PathBuf> {
+        if !std::mem::take(&mut self.moved_by_hand) {
+            return None;
+        }
+        self.cursor_entry().map(|entry| entry.path.clone())
+    }
+
     /// Put the cursor on entry `ix`, picking it alone.
     pub(super) fn pick(&mut self, ix: usize) {
         self.cursor = Some(ix);
@@ -72,45 +94,51 @@ impl FilesPane {
     /// Move the cursor by `delta` rows, picking the row it lands on alone.
     /// Wraps at both ends.
     pub fn move_cursor(&mut self, delta: isize) {
-        let len = self.rows.len();
-        if len == 0 {
-            return;
-        }
-        let current = self.place_of_cursor().unwrap_or(0) as isize;
-        // Wrapping keeps `j` at the bottom jumping to the top, which is what
-        // arrow-key navigation in a short listing wants.
-        let next = (current + delta).rem_euclid(len as isize) as usize;
-        self.pick(self.rows[next].entry);
-        self.scroll_to_cursor();
+        self.by_hand(|pane| {
+            let len = pane.rows.len();
+            if len == 0 {
+                return;
+            }
+            let current = pane.place_of_cursor().unwrap_or(0) as isize;
+            // Wrapping keeps `j` at the bottom jumping to the top, which is what
+            // arrow-key navigation in a short listing wants.
+            let next = (current + delta).rem_euclid(len as isize) as usize;
+            pane.pick(pane.rows[next].entry);
+            pane.scroll_to_cursor();
+        });
     }
 
     /// Move the cursor by `delta` rows, selecting every row from the anchor
     /// to where it lands. Stops at the ends rather than wrapping, which
     /// would turn the range inside out.
     pub fn extend_cursor(&mut self, delta: isize) {
-        let len = self.rows.len();
-        if len == 0 {
-            return;
-        }
-        let Some(current) = self.place_of_cursor() else {
-            return self.move_cursor(0);
-        };
-        let next = (current as isize + delta).clamp(0, len as isize - 1) as usize;
-        self.reach(self.rows[next].entry);
-        self.scroll_to_cursor();
+        self.by_hand(|pane| {
+            let len = pane.rows.len();
+            if len == 0 {
+                return;
+            }
+            let Some(current) = pane.place_of_cursor() else {
+                return pane.move_cursor(0);
+            };
+            let next = (current as isize + delta).clamp(0, len as isize - 1) as usize;
+            pane.reach(pane.rows[next].entry);
+            pane.scroll_to_cursor();
+        });
     }
 
     /// Move the cursor by `delta` rows, picking the row it lands on alone,
     /// and stopping at the ends: a jump of a page, not a step that wraps.
     pub fn jump_cursor(&mut self, delta: isize) {
-        let len = self.rows.len();
-        if len == 0 {
-            return;
-        }
-        let current = self.place_of_cursor().unwrap_or(0) as isize;
-        let next = (current + delta).clamp(0, len as isize - 1) as usize;
-        self.pick(self.rows[next].entry);
-        self.scroll_to_cursor();
+        self.by_hand(|pane| {
+            let len = pane.rows.len();
+            if len == 0 {
+                return;
+            }
+            let current = pane.place_of_cursor().unwrap_or(0) as isize;
+            let next = (current + delta).clamp(0, len as isize - 1) as usize;
+            pane.pick(pane.rows[next].entry);
+            pane.scroll_to_cursor();
+        });
     }
 
     /// Put the cursor on the first row shown, or the last.
@@ -130,18 +158,20 @@ impl FilesPane {
     /// Add the cursor's row to the selection, or take it out, and step the
     /// cursor down to the next row (staying on the last), the selection kept.
     pub fn toggle_and_step(&mut self) {
-        let Some(ix) = self.cursor else {
-            return;
-        };
-        if !self.selection.remove(&ix) {
-            self.selection.insert(ix);
-        }
-        let place = self.place(ix).unwrap_or(0);
-        if let Some(next) = self.rows.get(place + 1) {
-            self.cursor = Some(next.entry);
-        }
-        self.anchor = self.cursor;
-        self.scroll_to_cursor();
+        self.by_hand(|pane| {
+            let Some(ix) = pane.cursor else {
+                return;
+            };
+            if !pane.selection.remove(&ix) {
+                pane.selection.insert(ix);
+            }
+            let place = pane.place(ix).unwrap_or(0);
+            if let Some(next) = pane.rows.get(place + 1) {
+                pane.cursor = Some(next.entry);
+            }
+            pane.anchor = pane.cursor;
+            pane.scroll_to_cursor();
+        });
     }
 
     /// Select every row shown.
@@ -160,14 +190,16 @@ impl FilesPane {
     /// acts on the cursor, so it goes there, keeping the selection if the row
     /// is in it and picking the row alone if not.
     pub fn point_at(&mut self, ix: usize) {
-        if self.place(ix).is_none() {
-            return;
-        }
-        if self.is_selected(ix) {
-            self.cursor = Some(ix);
-        } else {
-            self.pick(ix);
-        }
+        self.by_hand(|pane| {
+            if pane.place(ix).is_none() {
+                return;
+            }
+            if pane.is_selected(ix) {
+                pane.cursor = Some(ix);
+            } else {
+                pane.pick(ix);
+            }
+        });
     }
 
     /// The left button pressed on entry `ix`'s row, `modifiers` held: Shift
@@ -175,23 +207,25 @@ impl FilesPane {
     /// its own a press picks it alone. On a row already selected, Ctrl and a
     /// plain press wait for the release: see [`Self::release`].
     pub fn press(&mut self, ix: usize, modifiers: Modifiers) {
-        self.pressed = None;
-        if self.place(ix).is_none() {
-            return;
-        }
-        if modifiers.shift {
-            self.reach(ix);
-        } else if self.is_selected(ix) {
-            self.cursor = Some(ix);
-            self.anchor = Some(ix);
-            self.pressed = Some(ix);
-        } else if modifiers.control {
-            self.cursor = Some(ix);
-            self.anchor = Some(ix);
-            self.selection.insert(ix);
-        } else {
-            self.pick(ix);
-        }
+        self.by_hand(|pane| {
+            pane.pressed = None;
+            if pane.place(ix).is_none() {
+                return;
+            }
+            if modifiers.shift {
+                pane.reach(ix);
+            } else if pane.is_selected(ix) {
+                pane.cursor = Some(ix);
+                pane.anchor = Some(ix);
+                pane.pressed = Some(ix);
+            } else if modifiers.control {
+                pane.cursor = Some(ix);
+                pane.anchor = Some(ix);
+                pane.selection.insert(ix);
+            } else {
+                pane.pick(ix);
+            }
+        });
     }
 
     /// The left button released on entry `ix`'s row without the press
@@ -199,13 +233,15 @@ impl FilesPane {
     /// with Ctrl the row leaves the selection, without it the row is picked
     /// alone.
     pub fn release(&mut self, ix: usize, modifiers: Modifiers) {
-        if self.pressed.take() != Some(ix) || modifiers.shift {
-            return;
-        }
-        if modifiers.control {
-            self.selection.remove(&ix);
-        } else {
-            self.pick(ix);
-        }
+        self.by_hand(|pane| {
+            if pane.pressed.take() != Some(ix) || modifiers.shift {
+                return;
+            }
+            if modifiers.control {
+                pane.selection.remove(&ix);
+            } else {
+                pane.pick(ix);
+            }
+        });
     }
 }

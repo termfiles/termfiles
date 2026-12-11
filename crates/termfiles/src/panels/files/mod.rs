@@ -16,7 +16,7 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    Task, WeakEntity, Window, div,
+    Subscription, Task, WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
@@ -64,11 +64,9 @@ pub struct FilesPanel {
     watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
     search: Option<SearchField>,
-    /// The entry the cursor was last drawn on, told to the previews it
-    /// sends to when it changes (see [`CursorMoved`]); `None` until the first
-    /// listing puts it on an entry, which is not told: a preview shows
-    /// nothing until it is asked to.
-    cursor_told: Option<Option<PathBuf>>,
+    /// Tells the previews it sends to of each move of the cursor the user
+    /// makes (see [`CursorMoved`]).
+    _cursor_moves: Subscription,
 }
 
 /// How long a file pane waits after a change in its directory before it
@@ -96,8 +94,9 @@ pub struct FilesMoved(pub PathBuf);
 
 impl EventEmitter<FilesMoved> for FilesPanel {}
 
-/// Raised when a file pane's cursor comes to another entry, with its path:
-/// for the previews it sends to (see [`super::preview`]).
+/// Raised when the user moves a file pane's cursor to another entry (see
+/// `FilesPane::take_hand_move`), with its path: for the previews it sends
+/// to (see [`super::preview`]).
 pub struct CursorMoved(pub PathBuf);
 
 impl EventEmitter<CursorMoved> for FilesPanel {}
@@ -110,13 +109,19 @@ impl Focusable for FilesPanel {
 
 impl FilesPanel {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
+        let pane = cx.new(|cx| {
+            // How a new pane shows its rows, as the settings say.
+            let mut pane = FilesPane::new(cwd);
+            pane.set_view_options(Settings::get(cx).files.view);
+            pane
+        });
+        let cursor_moves = cx.observe(&pane, |_panel, pane, cx| {
+            if let Some(path) = pane.update(cx, |pane, _| pane.take_hand_move()) {
+                cx.emit(CursorMoved(path));
+            }
+        });
         Self {
-            pane: cx.new(|cx| {
-                // How a new pane shows its rows, as the settings say.
-                let mut pane = FilesPane::new(cwd);
-                pane.set_view_options(Settings::get(cx).files.view);
-                pane
-            }),
+            pane,
             focus: cx.focus_handle(),
             link: None,
             workspace: WeakEntity::new_invalid(),
@@ -124,8 +129,20 @@ impl FilesPanel {
             hidden: false,
             watching: None,
             search: None,
-            cursor_told: None,
+            _cursor_moves: cursor_moves,
         }
+    }
+
+    /// Make `change` to the listing, one the user asked for, telling the
+    /// previews it sends to if it moved the cursor: it is noted by the
+    /// listing and told when the listing says it changed, as a click on a
+    /// row does too.
+    pub(super) fn by_hand(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut FilesPane)) {
+        self.pane.update(cx, |pane, cx| {
+            change(pane);
+            cx.notify();
+        });
+        cx.notify();
     }
 
     /// The directory now in view.

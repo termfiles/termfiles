@@ -11,13 +11,11 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane.update(cx, |files, _| files.move_cursor(-1));
-        cx.notify();
+        self.by_hand(cx, |files| files.move_cursor(-1));
     }
 
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.move_cursor(1));
-        cx.notify();
+        self.by_hand(cx, |files| files.move_cursor(1));
     }
 
     pub(super) fn extend_selection_up(
@@ -26,8 +24,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane.update(cx, |files, _| files.extend_cursor(-1));
-        cx.notify();
+        self.by_hand(cx, |files| files.extend_cursor(-1));
     }
 
     pub(super) fn extend_selection_down(
@@ -36,8 +33,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane.update(cx, |files, _| files.extend_cursor(1));
-        cx.notify();
+        self.by_hand(cx, |files| files.extend_cursor(1));
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -84,19 +80,17 @@ impl FilesPanel {
     }
 
     pub(super) fn go_to_top(&mut self, _: &GoToTop, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.cursor_to_end(false));
-        cx.notify();
+        self.by_hand(cx, |files| files.cursor_to_end(false));
     }
 
     pub(super) fn go_to_bottom(&mut self, _: &GoToBottom, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.cursor_to_end(true));
-        cx.notify();
+        self.by_hand(cx, |files| files.cursor_to_end(true));
     }
 
     /// Move the cursor `pages` pages of rows (half ones allowed), as many
     /// rows as the list shows at once.
     pub(super) fn jump_pages(&mut self, pages: f32, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| {
+        self.by_hand(cx, |files| {
             let rows = (files.page_rows() as f32 * pages).round() as isize;
             files.jump_cursor(if rows == 0 {
                 pages.signum() as isize
@@ -104,7 +98,6 @@ impl FilesPanel {
                 rows
             });
         });
-        cx.notify();
     }
 
     pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -134,8 +127,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane.update(cx, |files, _| files.toggle_and_step());
-        cx.notify();
+        self.by_hand(cx, |files| files.toggle_and_step());
     }
 
     pub(super) fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {

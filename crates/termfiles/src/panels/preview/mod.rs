@@ -5,10 +5,11 @@
 //! It shows nothing until it is given a path: a file dropped on it, from a
 //! file pane or from outside the window, or the file under a file pane's
 //! cursor, when the file pane names it in its `sends-to` (see
-//! [`super::sends`]): then each move of that cursor, and that pane gaining
-//! the keyboard, shows the file it is on. A terminal that sends to it shows
-//! its directory. A path is read off the UI thread, and what is read last
-//! is what is shown, however the reads finish.
+//! [`super::sends`]): then each move the user makes of that cursor (not
+//! where a listing puts it), and that pane gaining the keyboard, shows the
+//! file it is on. A terminal that sends to it shows its directory. A path
+//! is read off the UI thread, and what is read last is what is shown,
+//! however the reads finish.
 //!
 //! A layout places one with `preview = {}`, and Workspace: New Preview Pane
 //! (`workspace::NewPreview`) opens one. It is in no directory of its own.
