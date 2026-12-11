@@ -370,7 +370,7 @@ impl Workspace {
             .filter(|panel| !panel.hidden(cx))
             .collect();
         let previous = self
-            .sends
+            .feeds
             .most_recent(|id| shown.iter().any(|panel| panel.id() == id));
         let target = previous
             .and_then(|id| shown.iter().find(|panel| panel.id() == id))

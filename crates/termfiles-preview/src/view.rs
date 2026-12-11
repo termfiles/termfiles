@@ -52,8 +52,8 @@ impl RenderOnce for PreviewView {
         let shown = pane.shown().map(|path| (path, pane.content()));
         let inner = match shown {
             None => said(
-                "Drop a file here, or name this pane in a file pane's `sends-to` to show \
-                 the file its cursor is on",
+                "Drop a file here, or feed this pane the entry under a file pane's cursor \
+                 (Feed ▸ Entry Under Cursor To… on the file pane)",
                 muted,
             ),
             Some((path, None)) => div()

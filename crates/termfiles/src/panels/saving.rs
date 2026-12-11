@@ -11,10 +11,10 @@ use crate::layout;
 use crate::palette::Palette;
 
 use super::attach::Attachments;
+use super::feeds::{Feeds, Reach};
 use super::groups::Groups;
 use super::link::Link;
 use super::panel::Panel;
-use super::sends::Sends;
 use super::workspace::Workspace;
 
 /// What saving the layout needs.
@@ -52,8 +52,8 @@ fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
 /// Links are named 1, 2, ... in reading order, so a save does not depend on
 /// how many this run has made, and one left on a single pane is dropped:
 /// its others are floating, which a layout leaves out. The same goes for
-/// attachments and sends: a pane is named only if another is attached to it
-/// or sends to it, the names numbered the same way, and one to a floating
+/// attachments and feeds: a pane is named only if another is attached to it
+/// or feeds it, the names numbered the same way, and one to a floating
 /// pane is dropped. A pane its layout gave a name (`given`, by id) keeps it,
 /// for the keys that name it; the numbers skip those names.
 fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
@@ -73,8 +73,12 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     let mut targets: Vec<String> = Vec::new();
     each_tab(root, &mut |tab| {
         tab.attached_to.retain(|to| panes.contains(to));
-        tab.sends_to.retain(|to| panes.contains(to));
-        for to in tab.attached_to.iter().chain(&tab.sends_to) {
+        for feed in &mut tab.feeds {
+            feed.to.retain(|to| panes.contains(to));
+        }
+        tab.feeds.retain(|feed| !feed.to.is_empty());
+        let fed = tab.feeds.iter().flat_map(|feed| &feed.to);
+        for to in tab.attached_to.iter().chain(fed) {
             if !targets.contains(to) {
                 targets.push(to.clone());
             }
@@ -127,14 +131,14 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
             .iter()
             .filter_map(|id| rename(&pane_names, id))
             .collect();
-        tab.sends_to = tab
-            .sends_to
-            .iter()
-            .filter_map(|id| rename(&pane_names, id))
-            .collect();
-        if tab.sends_to.is_empty() {
-            tab.send = layout::Send::All;
+        for feed in &mut tab.feeds {
+            feed.to = feed
+                .to
+                .iter()
+                .filter_map(|id| rename(&pane_names, id))
+                .collect();
         }
+        tab.feeds.retain(|feed| !feed.to.is_empty());
     });
 }
 
@@ -175,7 +179,7 @@ fn drop_default_focus(root: &mut layout::Node) {
 }
 
 /// A layout tab for a docked panel, if it is one of this app's panels. Its
-/// link, its name, what it is attached to and sends to are given as ids, which
+/// link, its name, what it is attached to and feeds are given as ids, which
 /// [`name_tabs`] turns into names once the whole layout is known.
 fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::Tab> {
     let id = view.entity_id();
@@ -191,16 +195,15 @@ fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::
             .attached_to(id)
             .map(|to| to.as_u64().to_string())
             .collect(),
-        sends_to: relations
-            .sends
-            .targets(id)
-            .map(|to| to.as_u64().to_string())
+        feeds: relations
+            .feeds
+            .of(id)
+            .map(|feed| layout::FeedTo {
+                what: feed.what,
+                to: feed.to.iter().map(|to| to.as_u64().to_string()).collect(),
+                last_focused: feed.reach == Reach::LastFocused,
+            })
             .collect(),
-        send: if relations.sends.is_last_focused_only(id) {
-            layout::Send::LastFocused
-        } else {
-            layout::Send::All
-        },
     })
 }
 
@@ -208,7 +211,7 @@ fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::
 /// each pane holds itself.
 struct Relations<'a> {
     attachments: &'a Attachments,
-    sends: &'a Sends,
+    feeds: &'a Feeds,
     groups: &'a Groups,
     /// The docked pane that had focus last, whose group a save
     /// gives `focus`.
@@ -334,10 +337,10 @@ impl Workspace {
             &dock.dump(cx).center,
             &Relations {
                 attachments: &self.attachments,
-                sends: &self.sends,
+                feeds: &self.feeds,
                 groups: &self.groups,
                 focused: self
-                    .sends
+                    .feeds
                     .most_recent(|panel| self.group_of(PanelId::from(panel), cx).is_some())
                     .map(PanelId::from),
             },

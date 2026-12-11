@@ -1,5 +1,5 @@
 //! A terminal's shell and the directories it moves to: telling its links
-//! and the panes it sends to when it moves, and asking it to move for a
+//! and the panes it feeds its directory when it moves, and asking it to move for a
 //! linked pane, once its prompt can take the request (see [`ShellCd`]).
 
 use super::*;
@@ -18,7 +18,7 @@ thread_local! {
 impl TerminalPanel {
     /// Report the shell's move to a new directory, if it has moved since this
     /// last looked; the workspace decides who hears it (a link, the panes it
-    /// sends to). Runs after each chunk of output: a `cd` is followed by a
+    /// feeds). Runs after each chunk of output: a `cd` is followed by a
     /// prompt, which is output. A move another pane asked for is not
     /// reported as one (whoever sent it is there already), only as
     /// [`TerminalArrived`].

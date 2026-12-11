@@ -370,7 +370,7 @@ pub(super) fn bare_workspace(
         drag: Default::default(),
         editing: None,
         attachments: Default::default(),
-        sends: Default::default(),
+        feeds: Default::default(),
         pane_names: Default::default(),
         heard: None,
         pick: None,

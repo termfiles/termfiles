@@ -72,7 +72,7 @@ fn the_cursor_and_the_selection_keep_their_names_across_a_reload() {
     assert_eq!(cursor(&pane), Some("a"));
     assert_eq!(selected(&pane), ["a", "c"]);
 
-    // A different directory order must not move the highlight off the entry
+    // A different directory order must not move the cursor off the entry
     // the user was looking at.
     pane.set_listing(
         Path::new("/tmp"),

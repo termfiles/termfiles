@@ -33,7 +33,7 @@ pub mod workspace {
             /// (`panels::log_pane`).
             NewFileLog,
             /// Open a preview pane, showing what a file holds once one is
-            /// dropped on it or a file pane sends it its cursor's (`panels::preview`).
+            /// dropped on it or a pane feeds it one (`panels::preview`).
             NewPreview,
             /// Undo the newest file operation that can be undone and has not
             /// been (`panels::undo`).
@@ -241,15 +241,23 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct AttachTo(pub PaneTarget);
 
-    /// Choose the panes the pane sends its moves to, and whether
-    /// they reach only the one focused last.
+    /// Choose the panes the pane feeds its directory (`panels::feeds`),
+    /// and for each, whether always or only when it is the one focused
+    /// last.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
-    pub struct SendMovesTo(pub PaneTarget);
+    pub struct FeedDirectory(pub PaneTarget);
+
+    /// Choose the previews a file pane feeds the entry under its cursor
+    /// (`panels::feeds`), and for each, whether always or only when it is
+    /// the one focused last.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct FeedCursor(pub PaneTarget);
 
     /// Open another pane like the pane, beside it, in its place in
-    /// the sends: each pane sending there sends to both, to the one focused
-    /// last, and the new pane sends where the first does.
+    /// the feeds: each feed reaching it reaches both, the one focused
+    /// last, and the new pane feeds what the first does.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct SplitPane(pub PaneTarget);
@@ -509,7 +517,11 @@ pub const COMMANDS: &[Command] = &[
     ),
     command("workspace::SplitPane", "Workspace: Split Pane"),
     command("workspace::AttachTo", "Workspace: Attach To…"),
-    command("workspace::SendMovesTo", "Workspace: Send Moves To…"),
+    command("workspace::FeedDirectory", "Workspace: Feed Directory To…"),
+    command(
+        "workspace::FeedCursor",
+        "Workspace: Feed Entry Under Cursor To…",
+    ),
     command("workspace::ChangeBarIcon", "Workspace: Change Bar Icon…"),
     command(
         "workspace::RemoveFromBar",

@@ -9,17 +9,19 @@ use gpui_kit::component::dock::NodeId;
 
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
-    EqualizeSelectedGroups, FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups,
-    MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
-    NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPreview, NewTerminal, NewTerminalIn,
-    NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget,
-    RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SendMovesTo,
-    ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft, SwapGroupRight,
-    SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup, ToggleGroupSelection,
-    ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable, UndoFileOperation, WidenGroup,
+    EqualizeSelectedGroups, FeedCursor, FeedDirectory, FloatPanel, GroupTarget, HeightenGroup,
+    HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
+    MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPreview,
+    NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
+    OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
+    SaveLayout, SaveLayoutAs, ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft,
+    SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup,
+    ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable,
+    UndoFileOperation, WidenGroup,
 };
 
 use super::editing::Direction;
+use super::feeds::Feed;
 use super::panel::PanelKind;
 use super::prompts::PickFor;
 use super::workspace::Workspace;
@@ -171,9 +173,16 @@ impl WorkspaceActions for Div {
             cx,
         )
         .on_pane(
-            |action: &SendMovesTo| &action.0,
+            |action: &FeedDirectory| &action.0,
             |workspace, panel, window, cx| {
-                workspace.ask_panel_pick(PickFor::Send, panel, window, cx)
+                workspace.ask_panel_pick(PickFor::Feed(Feed::Dir), panel, window, cx)
+            },
+            cx,
+        )
+        .on_pane(
+            |action: &FeedCursor| &action.0,
+            |workspace, panel, window, cx| {
+                workspace.ask_panel_pick(PickFor::Feed(Feed::Cursor), panel, window, cx)
             },
             cx,
         )

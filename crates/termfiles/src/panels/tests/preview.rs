@@ -1,5 +1,5 @@
 //! The preview pane: nothing until a file is dropped on it or a file pane
-//! sends it its cursor's entry, then what that file holds.
+//! feeds it the entry under its cursor, then what that entry holds.
 
 use std::fs;
 
@@ -10,8 +10,8 @@ use gpui::{point, px};
 use gpui_kit::base::TextSelection;
 use termfiles_preview::Content;
 
-/// A file pane on `a`, sending its cursor to the preview beside it, and a
-/// file pane on `b` that sends to nothing.
+/// A file pane on `a`, feeding the entry under its cursor to the preview
+/// beside it, and a file pane on `b` that feeds nothing.
 fn layout(dir: &Scratch) -> String {
     format!(
         r#"
@@ -19,7 +19,7 @@ fn layout(dir: &Scratch) -> String {
         [root]
         split = "horizontal"
         children = [
-          {{ tabs = [{{ files = {{ dir = "{a}", sends-to = ["pv"] }} }}] }},
+          {{ tabs = [{{ files = {{ dir = "{a}", feeds = [{{ cursor = ["pv"] }}] }} }}] }},
           {{ tabs = [{{ files = {{ dir = "{b}" }} }}] }},
           {{ tabs = [{{ preview = {{ name = "pv" }} }}] }},
         ]
@@ -77,7 +77,7 @@ fn it_shows_nothing_until_a_file_reaches_it(cx: &mut TestAppContext) {
     let preview = the_preview(&workspace, cx);
     focus_pane(&workspace, &dir.path("b"), cx);
     redraw(cx);
-    assert_eq!(shown(&preview, cx), (None, None), "b sends it nothing");
+    assert_eq!(shown(&preview, cx), (None, None), "b feeds it nothing");
 }
 
 #[gpui::test]
@@ -103,7 +103,7 @@ fn it_follows_the_cursor_of_a_file_pane_that_sends_to_it(cx: &mut TestAppContext
                 cut: false
             })
         ),
-        "gaining focus sends the cursor's entry"
+        "gaining focus feeds the entry under the cursor"
     );
 
     cx.simulate_keystrokes("down");
@@ -184,7 +184,7 @@ fn a_file_dropped_on_it_is_shown(cx: &mut TestAppContext) {
                 cut: false
             })
         ),
-        "a folder, from a file pane that sends it nothing"
+        "a folder, from a file pane that feeds it nothing"
     );
     assert!(dir.path("b/sub").is_dir(), "dropping on it moves nothing");
 }
@@ -242,7 +242,11 @@ fn a_preview_is_kept_in_a_saved_layout() {
     .expect("a layout");
     let text = crate::layout::replace_root(crate::layout::BUILTIN, &layout.root).unwrap();
     assert!(text.contains("preview = {"), "{text}");
-    for refused in ["dir = \"/\"", "sends-to = [\"x\"]", "shell = \"sh\""] {
+    for refused in [
+        "dir = \"/\"",
+        "feeds = [{ dir = [\"x\"] }]",
+        "shell = \"sh\"",
+    ] {
         let err = crate::layout::Layout::parse(&format!(
             "version = 1\n[root]\ntabs = [{{ preview = {{ {refused} }} }}]"
         ))

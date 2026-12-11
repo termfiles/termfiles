@@ -48,9 +48,10 @@
 //!   who takes focus) when a group goes, [`wide_drop`] dropping a
 //!   pane beside a whole split, and [`dock_shared`] what the workspace and
 //!   the dock's renderer share;
-//! - how panes go together: [`link`] following each other, [`sends`] sending
-//!   their moves one way, [`attach`] closing with others; [`targets`] which
-//!   pane or group an action acts on;
+//! - how panes go together: [`link`] following each other, [`feeds`]
+//!   feeding their directory or the entry under their cursor one way,
+//!   [`attach`] closing with others; [`targets`] which pane or group an
+//!   action acts on;
 //! - [`bsdtar`] running bsdtar, which makes and extracts archives;
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), [`compress`] making an archive of them, [`extract`]
@@ -91,6 +92,7 @@ mod dragging;
 mod editing;
 mod empty;
 mod extract;
+mod feeds;
 mod file_log;
 mod file_ops;
 mod files;
@@ -114,7 +116,6 @@ mod preview;
 mod prompts;
 mod saving;
 mod selection;
-mod sends;
 mod shares;
 mod spawn;
 mod targets;

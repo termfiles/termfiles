@@ -143,8 +143,10 @@ struct RawPane {
     #[serde(default)]
     attached_to: Vec<String>,
     #[serde(default)]
-    sends_to: Vec<String>,
-    send: Option<Send>,
+    feeds: Vec<RawFeed>,
+    // The keys `feeds` replaced, read only to say so.
+    sends_to: Option<toml::Value>,
+    send: Option<toml::Value>,
     /// The tab its group shows at first.
     shown: Option<bool>,
     // How a file pane shows its rows, as `[files]` says it for a new one.
@@ -152,6 +154,24 @@ struct RawPane {
     sort_by: Option<SortBy>,
     sort_reverse: Option<bool>,
     columns: Option<Vec<Column>>,
+}
+
+/// One of a pane's `feeds`, as written: what it feeds (`dir` or `cursor`,
+/// naming the panes), and to which of them.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawFeed {
+    dir: Option<Vec<String>>,
+    cursor: Option<Vec<String>>,
+    only: Option<Only>,
+}
+
+/// Which of the panes a feed names are fed, past every one of them.
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Only {
+    /// The one focused last.
+    LastFocused,
 }
 
 impl Layout {
@@ -255,7 +275,7 @@ fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> R
 /// The checks that need the whole layout: every link name is on two panes
 /// or more (one alone links nothing, and is most likely a misspelling of
 /// another), no two panes have the same `name`, and every `attached-to` and
-/// `sends-to` names another pane.
+/// `feeds` entry names another pane, one that takes what is fed.
 fn check_tabs(root: &Node) -> Result<(), String> {
     check_group_names(root, "root", &mut Vec::new())?;
     check_focus(root, "root", &mut false)?;
@@ -299,35 +319,48 @@ fn check_tabs(root: &Node) -> Result<(), String> {
             ));
         }
     }
+    let named = |to: &String| {
+        tabs.iter()
+            .find(|(other, _)| other.name.as_ref() == Some(to))
+            .map(|(other, _)| *other)
+    };
     for (tab, at) in &tabs {
-        for (key, names) in [
-            ("attached-to", &tab.attached_to),
-            ("sends-to", &tab.sends_to),
-        ] {
+        let lists = std::iter::once(("attached-to".to_string(), None, &tab.attached_to)).chain(
+            tab.feeds.iter().enumerate().map(|(ix, feed)| {
+                (
+                    format!("feeds[{ix}].{}", feed.what.key()),
+                    Some(feed.what),
+                    &feed.to,
+                )
+            }),
+        );
+        for (key, fed, names) in lists {
             for (ix, to) in names.iter().enumerate() {
                 if tab.name.as_ref() == Some(to) {
                     return Err(format!(
                         "`{at}.{key}[{ix}]`: {to:?} is this pane; it can only name others"
                     ));
                 }
-                if !tabs
-                    .iter()
-                    .any(|(other, _)| other.name.as_ref() == Some(to))
-                {
+                let Some(other) = named(to) else {
                     return Err(format!("`{at}.{key}[{ix}]`: no pane is named {to:?}"));
-                }
-                // A preview follows no directory, but shows what is sent.
-                let named = tabs
-                    .iter()
-                    .find(|(other, _)| other.name.as_ref() == Some(to))
-                    .filter(|(other, _)| other.kind() != "preview")
-                    .and_then(|(other, _)| no_dir(other.kind()));
-                if key == "sends-to"
-                    && let Some(what) = named
-                {
-                    return Err(format!(
-                        "`{at}.{key}[{ix}]`: {to:?} is {what}, which follows no directory"
-                    ));
+                };
+                // A directory is followed by a file pane or a terminal, and
+                // shown by a preview; the entry under a cursor, by a preview only.
+                let takes = match fed {
+                    None => true,
+                    Some(Feed::Dir) => matches!(other.kind(), "files" | "terminal" | "preview"),
+                    Some(Feed::Cursor) => other.kind() == "preview",
+                };
+                if !takes {
+                    let what = no_dir(other.kind()).unwrap_or(match other.kind() {
+                        "files" => "a file pane",
+                        _ => "a terminal",
+                    });
+                    let shows = match fed {
+                        Some(Feed::Cursor) => "only a preview shows the entry under a cursor",
+                        _ => "it follows no directory",
+                    };
+                    return Err(format!("`{at}.{key}[{ix}]`: {to:?} is {what}; {shows}"));
                 }
             }
         }
@@ -592,6 +625,18 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         }
     };
     let at = format!("{at}.{kind}");
+    let old_key = [
+        ("sends-to", raw.sends_to.is_some()),
+        ("send", raw.send.is_some()),
+    ]
+    .into_iter()
+    .find_map(|(key, given)| given.then_some(key));
+    if let Some(key) = old_key {
+        return Err(format!(
+            "`{at}.{key}` is no more: write `feeds = [{{ dir = [\"name\", ...] }}]`, \
+             with `only = \"last-focused\"` in it for what `send = \"last-focused\"` did"
+        ));
+    }
     // A file log, a chosen pane or a preview is in no directory, and follows
     // none.
     if let Some(what) = no_dir(kind) {
@@ -600,8 +645,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             ("default-dir", raw.default_dir.is_some()),
             ("shell", raw.shell.is_some()),
             ("link", raw.link.is_some()),
-            ("sends-to", !raw.sends_to.is_empty()),
-            ("send", raw.send.is_some()),
+            ("feeds", !raw.feeds.is_empty()),
         ]
         .into_iter()
         .find_map(|(key, given)| given.then_some(key));
@@ -668,19 +712,38 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             .collect::<Result<Vec<_>, _>>()
     };
     let attached_to = names(raw.attached_to, "attached-to")?;
-    let sends_to = names(raw.sends_to, "sends-to")?;
-    if raw.send.is_some() && sends_to.is_empty() {
-        return Err(format!(
-            "`{at}.send` says which panes a move reaches, but there is no `sends-to`"
-        ));
+    let mut feeds = Vec::new();
+    for (ix, feed) in raw.feeds.into_iter().enumerate() {
+        let at = format!("{at}.feeds[{ix}]");
+        let (what, to) = match (feed.dir, feed.cursor) {
+            (Some(to), None) => (Feed::Dir, to),
+            (None, Some(to)) if kind == "files" => (Feed::Cursor, to),
+            (None, Some(_)) => {
+                return Err(format!(
+                    "`{at}.cursor`: only a file pane has a cursor to feed"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "`{at}` feeds `dir` or `cursor`, and one of them: the panes it names"
+                ));
+            }
+        };
+        if to.is_empty() {
+            return Err(format!("`{at}.{}` names no pane", what.key()));
+        }
+        feeds.push(FeedTo {
+            what,
+            to: names(to, &format!("feeds[{ix}].{}", what.key()))?,
+            last_focused: matches!(feed.only, Some(Only::LastFocused)),
+        });
     }
     let tab = Tab {
         pane,
         link: tab_name(raw.link, &format!("{at}.link"))?,
         name: tab_name(raw.name, &format!("{at}.name"))?,
         attached_to,
-        sends_to,
-        send: raw.send.unwrap_or_default(),
+        feeds,
     };
     Ok((tab, raw.shown.unwrap_or(false)))
 }

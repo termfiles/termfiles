@@ -64,7 +64,7 @@ pub struct FilesPanel {
     watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
     search: Option<SearchField>,
-    /// Tells the previews it sends to of each move of the cursor the user
+    /// Tells the previews it feeds of each move of the cursor the user
     /// makes (see [`CursorMoved`]).
     _cursor_moves: Subscription,
 }
@@ -95,8 +95,8 @@ pub struct FilesMoved(pub PathBuf);
 impl EventEmitter<FilesMoved> for FilesPanel {}
 
 /// Raised when the user moves a file pane's cursor to another entry (see
-/// `FilesPane::take_hand_move`), with its path: for the previews it sends
-/// to (see [`super::preview`]).
+/// `FilesPane::take_hand_move`), with its path: for the previews it feeds
+/// the entry under its cursor (see [`super::feeds`]).
 pub struct CursorMoved(pub PathBuf);
 
 impl EventEmitter<CursorMoved> for FilesPanel {}
@@ -134,7 +134,7 @@ impl FilesPanel {
     }
 
     /// Make `change` to the listing, one the user asked for, telling the
-    /// previews it sends to if it moved the cursor: it is noted by the
+    /// previews it feeds if it moved the cursor: it is noted by the
     /// listing and told when the listing says it changed, as a click on a
     /// row does too.
     pub(super) fn by_hand(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut FilesPane)) {

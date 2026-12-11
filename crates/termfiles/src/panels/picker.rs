@@ -112,7 +112,7 @@ impl Workspace {
         from.and_then(by_id)
             .or_else(|| self.focused_panel(window, cx).and_then(files))
             .or_else(|| {
-                self.sends
+                self.feeds
                     .most_recent(|id| panes.iter().any(|pane| pane.entity_id() == id))
                     .and_then(by_id)
             })

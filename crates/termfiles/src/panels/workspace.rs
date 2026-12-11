@@ -33,13 +33,14 @@ use crate::palette::Palette;
 use crate::settings::Settings;
 
 use super::attach::Attachments;
-use super::building::{Built, attachments_by_name, link_by_name, sends_by_name};
+use super::building::{Built, attachments_by_name, feeds_by_name, link_by_name};
 use super::chrome::dock_area;
 use super::compress::CompressDialog;
 use super::dock_shared::DockShared;
 use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
 use super::editing::{Editing, over_edit_controls};
 use super::extract::AskingPassword;
+use super::feeds::{Feed, Feeds};
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
 use super::floating::{FloatingPanel, floating_panel};
@@ -52,7 +53,6 @@ use super::panel::{Panel, PanelKind};
 use super::picker::Picker;
 use super::prompts::Pick;
 use super::saving::Saving;
-use super::sends::Sends;
 use super::targets::PaneNames;
 use super::terminal::{TerminalMoved, TerminalPanel};
 
@@ -83,8 +83,8 @@ pub struct Workspace {
     pub(super) editing: Option<Editing>,
     /// Which pane closes with which. See [`super::attach`].
     pub(super) attachments: Attachments,
-    /// Which pane sends its moves to which. See [`super::sends`].
-    pub(super) sends: Sends,
+    /// Which pane feeds what to which. See [`super::feeds`].
+    pub(super) feeds: Feeds,
     /// The names a layout gave its panes, for a key to name one. See
     /// [`super::targets`].
     pub(super) pane_names: PaneNames,
@@ -163,7 +163,7 @@ impl Workspace {
             drag: Drags::default(),
             editing: None,
             attachments: attachments_by_name(&built.names, &built.attached),
-            sends: sends_by_name(&built.names, &built.sends, &built.last_focused_only),
+            feeds: feeds_by_name(&built.names, &built.feeds),
             pane_names: PaneNames::new(&built.names),
             heard: None,
             pick: None,
@@ -180,7 +180,7 @@ impl Workspace {
         // `Self::watch_focus`), which it is not for this first one, set
         // before the window is drawn.
         if let Some(member) = focus.and_then(|panel| panel.member()) {
-            workspace.sends.focused(member.id());
+            workspace.feeds.focused(member.id());
         }
         workspace.watch_dock(window, cx);
         // Groups the layout hides start hidden, focus going to a
@@ -242,15 +242,13 @@ impl Workspace {
             .collect()
     }
 
-    /// `from` moved to `dir` itself, or gained focus there: the panes
-    /// it sends to follow, as it says (see [`super::sends`]).
-    pub(super) fn send_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
-        // A file pane's previews follow its cursor instead (`preview_on`);
-        // a terminal's show the directory it is in.
-        let from_terminal = matches!(self.panel(from, cx), Some(Panel::Terminal(_)));
-        for to in self.sends.receivers(from) {
+    /// `from` moved to `dir` itself, or gained focus there: the panes it
+    /// feeds its directory follow, or show it, as it says (see
+    /// [`super::feeds`]).
+    pub(super) fn feed_dir(&self, from: EntityId, dir: &Path, cx: &mut App) {
+        for to in self.feeds.receivers(from, Feed::Dir) {
             match self.panel(to, cx) {
-                Some(Panel::Preview(preview)) if from_terminal => {
+                Some(Panel::Preview(preview)) => {
                     preview.update(cx, |preview, cx| preview.show(dir.to_path_buf(), cx));
                 }
                 Some(panel) => {
@@ -263,8 +261,8 @@ impl Workspace {
         }
     }
 
-    /// A terminal's shell moved by itself: its link and the panes it sends
-    /// to follow.
+    /// A terminal's shell moved by itself: its link and the panes it feeds
+    /// its directory follow.
     pub(super) fn on_terminal_moved(
         &mut self,
         terminal: &Entity<TerminalPanel>,
@@ -275,11 +273,12 @@ impl Workspace {
         if let Some(link) = terminal.read(cx).link.clone() {
             link.pass_on(terminal.entity_id(), dir, cx);
         }
-        self.send_on(terminal.entity_id(), dir, cx);
+        self.feed_dir(terminal.entity_id(), dir, cx);
         self.release_archives(window, cx);
     }
 
-    /// A file pane moved by itself: its link and the panes it sends to follow.
+    /// A file pane moved by itself: its link and the panes it feeds its
+    /// directory follow.
     pub(super) fn on_files_moved(
         &mut self,
         files: &Entity<FilesPanel>,
@@ -290,7 +289,7 @@ impl Workspace {
         if let Some(link) = files.read(cx).link.clone() {
             link.pass_on(files.entity_id(), dir, cx);
         }
-        self.send_on(files.entity_id(), dir, cx);
+        self.feed_dir(files.entity_id(), dir, cx);
         self.release_archives(window, cx);
     }
 

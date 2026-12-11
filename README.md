@@ -191,7 +191,7 @@ In a terminal:
 - Middle click pastes the primary selection.
 - Right click opens a menu with Copy, Paste and Select All, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
-  Split, Send Moves To… (see [Sending moves](#sending-moves)) and Attach To…
+  Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To…
   (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
@@ -211,8 +211,8 @@ Shift+click and Shift with the arrows select every row from the last one
 picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
 alone. The cursor is outlined when the selection is more than its row.
 Right click puts the cursor on the row and opens a menu with Open With…,
-Open Linked Terminal, Open Linked File Pane, Split, Send Moves To… and
-Attach To….
+Open Linked Terminal, Open Linked File Pane, Split, Feed ▸ (Directory To…,
+Entry Under Cursor To…) and Attach To….
 
 Open With… (also `files::OpenWith` in the palette) asks which application to
 open the row under the cursor with: those the desktop has for the file's type
@@ -392,7 +392,7 @@ Workspace: Open File Log Pane (`workspace::NewFileLog`) opens one, and a
 layout places one with `log = {}`. An entry that worked on several items
 opens with a click to list them, and closes with another. It is a pane
 like the others, to put in a group, float, close or save in a layout,
-but in no directory: it takes no part in links or sends.
+but in no directory: it takes no part in links or feeds.
 
 An entry there that can be undone has an **Undo** at its end. What was
 made (a file or folder, a copy, an archive made or extracted) goes to
@@ -590,7 +590,7 @@ actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -624,7 +624,7 @@ no layout names, or that has been removed, does nothing, and a notice reports it
 ### A pane or a group to act on
 
 What a pane's title bar and right-click menu do (close it, float it, open a
-tab beside it, a linked pane, Split, Attach To…, Send Moves To…) and what a
+tab beside it, a linked pane, Split, Attach To…, Feed ▸) and what a
 bar button's menu does to its group (another icon, out of the bar,
 immutable or mutable) are actions a key can run too. With no `args`, one
 acts on the focused pane, or that pane's group; the command
@@ -790,8 +790,8 @@ children = [
   they are shares of its part, not of the window. Children without a size
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
-  shell = ... }`, each also taking `link`, `name`, `attached-to`, `sends-to`,
-  `send` and `shown`, or a [file log](#working-on-files), `log = {}`, a
+  shell = ... }`, each also taking `link`, `name`, `attached-to`, `feeds`
+  and `shown`, or a [file log](#working-on-files), `log = {}`, a
   [chosen pane](#choosing-files), `chosen = {}`, or a
   [preview](#previews), `preview = {}`, each of which takes `name`,
   `attached-to` and `shown`. Every field is optional, and `shell`
@@ -811,22 +811,36 @@ children = [
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
   `dir`, and they follow each other from the first move on.
-- `name` gives a pane a name for `attached-to` and `sends-to` to use, and
+- `name` gives a pane a name for `attached-to` and `feeds` to use, and
   for a key to [act on it](#a-pane-or-a-group-to-act-on) by.
   `attached-to` lists the panes it [closes with](#attached-panes):
   `files = { attached-to = ["shell"] }` closes when the pane with
-  `name = "shell"` does. `sends-to` lists the panes its moves are
-  [sent to](#sending-moves), and `send = "last-focused"` sends them to the
-  one of those focused last instead of to all (`send = "all"`, the default).
+  `name = "shell"` does. `feeds` lists what it [feeds](#feeding) which
+  panes, one entry per feed: `{ dir = ["term"] }` its directory, which a
+  file pane or a terminal follows and a preview shows, and, from a file
+  pane, `{ cursor = ["pv"] }` the entry under its cursor, which a preview
+  shows. `only = "last-focused"` in an entry feeds only the one of its
+  panes focused last, instead of every one:
+
+  ```toml
+  { files = { name = "files1", feeds = [
+    { dir = ["term1", "term2"], only = "last-focused" },
+    { dir = ["term3"] },
+    { cursor = ["pv"] },
+  ] } }
+  ```
 
 A layout is checked strictly: an unknown key, a node or tab that is two
 things at once, percentages adding up to more than 100%, a `shell` on a file
 pane, an empty `link`, `name` or name in a list, a `link` name on one pane
-alone, two panes with one `name`, an `attached-to` or `sends-to` naming no
-other pane, a `send` with no `sends-to`, `show-hidden`, `sort-by`,
-`sort-reverse` or `columns` on a terminal or a file log, both `dir` and
-`default-dir`, a `dir`, `default-dir`, `shell`, `link`, `sends-to` or
-`send` on a file log, or a `sends-to` naming one, `tabs = []` in a group not kept, a
+alone, two panes with one `name`, an `attached-to` or `feeds` entry naming
+no other pane, a feed with both or neither of `dir` and `cursor`, or
+naming no pane, `cursor` fed by a terminal or to anything but a
+preview, `dir` fed to a file log or a chosen pane, `sends-to` or `send` (the
+keys `feeds` replaced, refused saying how to write them), `show-hidden`,
+`sort-by`, `sort-reverse` or `columns` on a terminal or a file log, both
+`dir` and `default-dir`, a `dir`, `default-dir`, `shell`, `link` or `feeds`
+on a file log, `tabs = []` in a group not kept, a
 `name`, `keep`, `hidden`, `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`,
@@ -1059,8 +1073,8 @@ Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
 link whose other panes are floating is left out, since they are. A pane
 its layout gave a `name` keeps it, for the keys that name it; one that
 others are attached to and has none gets a `name`, numbered the same way
-past the names kept, and each pane its `attached-to`; an attachment to a floating pane is left out. Sends
-are saved the same way, with `sends-to` and `send`. A group the layout
+past the names kept, and each pane its `attached-to`; an attachment to a floating pane is left out. Feeds
+are saved the same way, with `feeds`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
 saved as `tabs = []`. A hidden group is saved `hidden = true`. The tab each
 group shows is saved `shown = true`, unless it is the first, and the group
@@ -1144,7 +1158,7 @@ it first starts each shell. A terminal runs nushell unless `[terminal] shell`
 or the layout names another, whatever `$SHELL` says. The shell then moves at
 once while it is at its prompt — whatever is typed on the line stays — and,
 while a program runs, just before the prompt after it. Any other shell is still
-followed by the panes linked with it, or that it sends to, but does not
+followed by the panes linked with it, or that it feeds, but does not
 follow other panes.
 
 The script is a small protocol any shell could implement, over
@@ -1152,7 +1166,7 @@ The script is a small protocol any shell could implement, over
 (its executable), `TERMFILES_TO` (its pid), `TERMFILES_TERMINAL` (the
 terminal's id) and `TERMFILES_CD_WAITING` (a file's path, in the runtime
 directory). The shell sends `shell-ready <terminal>` once, to say it takes
-part. When a pane linked with it, or [sending](#sending-moves) to it, moves,
+part. When a pane linked with it, or [feeding](#feeding) it, moves,
 termfiles keeps the directory (one that comes before `shell-ready` too,
 sent once it comes), and the shell asks for it with `take-cd <terminal>`,
 which replies with the directory, and changes there. It asks on F17, which
@@ -1162,39 +1176,55 @@ instead, and the shell asks from a hook that runs before each prompt and
 looks for the file, so a prompt with nothing waiting starts no process.
 Asking takes the file away. Where to go is never written to disk.
 
-## Sending moves
+## Feeding
 
-A pane can send its moves to others, one way: they follow it, and it does
-not follow them. Right-click the pane and choose **Send Moves To…**: the
-other panes are listed, the ones it sends to marked ✓, and choosing one
-adds or removes it. The first row chooses where a move goes: to every pane
-it sends to, or **only to the one of them focused last**.
+A pane can feed others, one way: they follow it, and it does not follow
+them. What it feeds is one of two things:
 
-A pane sends its directory when it moves by itself, and when it gains
-focus, so clicking into it brings the panes it sends to round to it. A
-pane that moved because it was sent a move does not send that on, so two
-panes can send to each other without a move bouncing back.
+- **Its directory**, which a file pane or a terminal it feeds follows, and
+  a preview shows. A file pane and a terminal can feed it.
+- **The entry under its cursor** (a file or a folder), which a preview
+  shows. Only a file pane can feed it.
 
-For example, two file panes in different directories can both send to one
-terminal, and the terminal send to the one of them focused last: click into
-either file pane and the terminal goes there; `cd` in the terminal and only
-that file pane follows, while the other stays where it is. A file pane
-sending to a terminal that sends nothing back is a terminal that follows it,
-and not the other way.
+Right-click the pane and choose **Feed ▸ Directory To…** or **Feed ▸
+Entry Under Cursor To…**: the panes that can take it are listed, each
+marked with how it is fed (✓ always, ◐ only when it is the one focused
+last). Choosing one asks how it is to be fed: **Always**, **Only when it is
+the one focused last** (of the panes fed that way, which the row names),
+or **Not at all**.
+
+A pane feeds its directory when it moves by itself, and when it gains
+focus, so clicking into it brings the panes it feeds round to it. A file
+pane feeds the entry under its cursor as you move the cursor, by a key, a
+click or a search, and when it gains focus; where a listing puts the
+cursor (a pane's first, a folder just entered, a file just made) is
+not fed. A pane that moved because it was fed does not feed that on, so
+two panes can feed each other without a move bouncing back.
+
+For example, two file panes in different directories can both feed their
+directory to one terminal, and the terminal feed its own to the one of
+them focused last: click into either file pane and the terminal goes
+there; `cd` in the terminal and only that file pane follows, while the
+other stays where it is. A file pane feeding a terminal that feeds nothing
+back is a terminal that follows it, and not the other way.
+
+A pane can have any number of feeds: a file pane can feed its directory to
+two terminals, only the one of them focused last, and to a third always,
+and the entry under its cursor to a preview.
 
 **Split** opens another pane like the one right-clicked (a file pane or a
 terminal), in its directory, beside it, and puts it in that pane's place in
-the sends, both ways: every pane sending to it sends to the new one too, to
-the one of the two focused last, and the new pane sends where it does, the
-same way. Starting from a file pane and a terminal sending to each other,
+the feeds, both ways: every feed reaching it reaches the new one too, only
+the one of the two focused last, and the new pane feeds what it does, the
+same way. Starting from a file pane and a terminal feeding each other,
 splitting the file pane gives the example above. Split is off for a pane
-that something sends to two or more panes at once: that pane wants all of
+that a feed reaches together with others at once: that feed wants all of
 them to follow, which turning it to the last focused would undo, so it
 wants another arrangement.
 
-Sending sits beside [links](#linked-panes), which remain the quick way to
-have every pane follow every other. A layout keeps sends with `name`,
-`sends-to` and `send` (see [Layouts](#layouts)).
+Feeding sits beside [links](#linked-panes), which remain the quick way to
+have every pane follow every other. A layout keeps feeds with `name` and
+`feeds` (see [Layouts](#layouts)).
 
 ## Previews
 
@@ -1215,24 +1245,23 @@ It shows nothing until it is given a path:
 
 - **Drop** a file on it, from a file pane or from outside the window; it
   shows the first of them. Nothing is moved or copied.
-- **Send** it a file pane's cursor: a file pane that names it in its
-  `sends-to` (or chooses it in Send Moves To…, see
-  [Sending moves](#sending-moves)) shows it the entry you move its cursor
+- **Feed** it the entry under a file pane's cursor: a file pane that
+  feeds it that (`feeds = [{ cursor = [...] }]`, or Feed ▸ Entry Under
+  Cursor To…, see [Feeding](#feeding)) shows it the entry you move the cursor
   to, by a key, a click or a search, and the one it is on when the pane
   gains focus. Where a listing puts the cursor (a pane's first, a
-  folder just entered, a file just made) is not sent, so a preview stays
+  folder just entered, a file just made) is not fed, so a preview stays
   empty until a cursor is moved or a pane is clicked into, and shows a
-  folder you enter until you move in it. Several file panes
-  can send to one preview: the latest move is shown, and `send =
-  "last-focused"` works as it does for a terminal. A terminal sending to a
-  preview shows it the directory it is in.
+  folder you enter until you move in it. Several file panes can feed one
+  preview: the latest move is shown. A pane can also feed a preview its
+  directory, which it then shows.
 
 Workspace: New Preview Pane (`workspace::NewPreview`) opens one, and a
-layout places one with `preview = {}`, named for `sends-to`:
+layout places one with `preview = {}`, named for `feeds`:
 
 ```toml
 children = [
-  { tabs = [{ files = { default-dir = "~", sends-to = ["pv"] } }] },
+  { tabs = [{ files = { default-dir = "~", feeds = [{ cursor = ["pv"] }] } }] },
   { tabs = [{ preview = { name = "pv" } }] },
 ]
 ```
@@ -1271,7 +1300,7 @@ termfiles msg list                           # every termfiles running
 ```
 
 A terminal's shell also sends `shell-ready` and `take-cd`, to follow other
-panes ([Linked panes](#linked-panes), [Sending moves](#sending-moves)); they
+panes ([Linked panes](#linked-panes), [Feeding](#feeding)); they
 are not meant to be sent by hand.
 
 With one termfiles running, that is the one a message goes to. With more,
@@ -1597,19 +1626,24 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   line editor, never asks at its prompt; a move that comes while it is
   there waits until the next prompt, or until the next move replaces it.
 
-### Sending moves
+### Feeding
 
-- **What sends to what is hard to see.** Nothing on screen shows a send;
-  only Send Moves To… does, one pane at a time. In a layout file they are
-  spread over the panes' `name` and `sends-to`, so the more there are, the
+- **What feeds what is hard to see.** Nothing on screen shows a feed; only
+  Feed ▸ does, one pane and one kind at a time. In a layout file they are
+  spread over the panes' `name` and `feeds`, so the more there are, the
   harder they are to follow.
-- **Every send is set up one by one**, a pane at a time: there is no way to
+- **Every feed is set up one by one**, a pane at a time: there is no way to
   make a whole arrangement of them in one step.
+- **The right-click menu makes one "only when focused last" feed per kind**:
+  choosing it for a pane adds the pane to the first such feed of the pane
+  right-clicked. Two separate ones of the same kind (two pairs of panes,
+  each fed only the one of the pair focused last) can only be written in
+  a layout.
 - **"Focused last" means the window's keyboard focus**: a pane counts as
   focused when focus goes into it, by a click or a key, and only
   while the window itself is active.
-- **Focusing a pane that sends moves the panes it sends to**, even when that
-  was not the point of the click. A pane that sends back to it (as the
+- **Focusing a pane that feeds moves the panes it feeds**, even when that
+  was not the point of the click. A pane that feeds back to it (as the
   terminal in the example does) is moved to where the pane is, which is
   where it already is unless its shell could not follow.
 
@@ -1644,7 +1678,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   very long one takes a moment to lay out.
 - **An archive that asks a password to list it shows nothing of it**:
   bsdtar is given nothing to read, and is stopped after 10 seconds.
-- **Only a file pane's cursor is followed**, not its selection.
+- **Only the entry under a file pane's cursor is fed**, not its selection.
 - **Copying and selecting all take a click in the text first**, and their
   keys cannot be rebound: they are the text view's own, not termfiles'
   actions (see [Because of a library](#because-of-a-library)).

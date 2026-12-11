@@ -127,15 +127,16 @@ impl Workspace {
         self.open_beside(panel.handle(), source, window, cx);
     }
 
-    /// Whether `pane` can be split: see [`Sends::can_split`](super::sends::Sends::can_split).
+    /// Whether `pane` can be split: see [`Feeds::can_split`](super::feeds::Feeds::can_split).
     pub(super) fn can_split(&self, panel: EntityId) -> bool {
-        self.sends.can_split(panel)
+        self.feeds.can_split(panel)
     }
 
     /// Open a pane like `pane`, in its directory, beside it, and have every
-    /// pane that sends to `pane` send to the new one too, to the one of the
-    /// two focused last, and the new one send where `pane` does (see
-    /// [`Sends::split`](super::sends::Sends::split)). A terminal starts the shell `pane`'s layout named,
+    /// feed reaching `pane` reach the new one too, the one of the two
+    /// focused last, and the new one feed what `pane` does (see
+    /// [`Feeds::split`](super::feeds::Feeds::split)). A terminal starts the
+    /// shell `pane`'s layout named,
     /// if any; a file pane shows its rows as `pane` does (hidden names,
     /// order, columns). Nothing happens when it cannot be split.
     pub(super) fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
@@ -164,7 +165,7 @@ impl Workspace {
             Panel::Preview(_) => Panel::Preview(Self::spawn_preview(window, cx)),
             Panel::Empty(_) => return,
         };
-        self.sends.split(panel, new.id());
+        self.feeds.split(panel, new.id());
         self.open_beside(new.handle(), panel, window, cx);
     }
 }

@@ -391,7 +391,7 @@ fn pane_controls(edit: &GroupEdit) -> Option<Vec<Control>> {
                 "Split pane",
                 format!(
                     "Open another pane like {title} beside it, in its directory, in its place \
-                     in the sends."
+                     in the feeds."
                 ),
                 edit.can_split,
                 Box::new(SplitPane(panel.into())),

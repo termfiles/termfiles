@@ -6,7 +6,7 @@
 //! and says `undone` once it is; an undo has a Redo, and says `redone`.
 //!
 //! It is in no directory and follows none, so it takes no part in links or
-//! sends; it can be named, attached and closed with others, and floated,
+//! feeds; it can be named, attached and closed with others, and floated,
 //! like any pane. A layout opens one with `log = {}`, and Workspace: Open
 //! File Log (`workspace::NewFileLog`) opens one.
 

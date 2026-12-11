@@ -501,7 +501,7 @@ impl Render for TerminalPanel {
         let workspace = self.workspace.clone();
         let focus = self.focus.clone();
         panel
-            .context_menu(move |menu, _window, cx| {
+            .context_menu(move |menu, window, cx| {
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
                 let menu = menu
@@ -510,7 +510,7 @@ impl Render for TerminalPanel {
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll));
-                pane_items(menu, this, &workspace, cx)
+                pane_items(menu, this, false, &workspace, window, cx)
             })
             .into_any_element()
     }

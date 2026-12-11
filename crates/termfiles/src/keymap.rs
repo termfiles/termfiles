@@ -20,12 +20,12 @@ use gpui::{
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ChangeBarIcon, ClosePanel, FloatPanel, GroupTarget, HeightenGroup, HideGroup,
-    MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
-    NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal,
-    PaneTarget, RemoveFromBar, RenameGroup, RunSteps, SendMovesTo, ShortenGroup, SplitPane, Step,
-    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
-    ToggleImmutableGroup, WidenGroup,
+    AttachTo, ChangeBarIcon, ClosePanel, FeedCursor, FeedDirectory, FloatPanel, GroupTarget,
+    HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
+    MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
+    OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
+    ShortenGroup, SplitPane, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, WidenGroup,
 };
 use crate::settings::Settings;
 
@@ -299,7 +299,8 @@ pub(crate) fn build_action(
         "workspace::OpenLinkedFiles" => Ok(Box::new(OpenLinkedFiles(pane()?))),
         "workspace::OpenLinkedTerminal" => Ok(Box::new(OpenLinkedTerminal(pane()?))),
         "workspace::AttachTo" => Ok(Box::new(AttachTo(pane()?))),
-        "workspace::SendMovesTo" => Ok(Box::new(SendMovesTo(pane()?))),
+        "workspace::FeedDirectory" => Ok(Box::new(FeedDirectory(pane()?))),
+        "workspace::FeedCursor" => Ok(Box::new(FeedCursor(pane()?))),
         "workspace::SplitPane" => Ok(Box::new(SplitPane(pane()?))),
         "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
         "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),

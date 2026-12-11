@@ -112,7 +112,7 @@ pub(super) struct GroupEdit {
     pub(super) immutable: bool,
     /// The tab it shows, and its title; `None` for a kept group with none.
     pub(super) pane: Option<(EntityId, SharedString)>,
-    /// Whether that tab can be split (see `Sends::can_split`).
+    /// Whether that tab can be split (see `Feeds::can_split`).
     pub(super) can_split: bool,
     /// Whether there is a group beside it, each way of [`Direction::ALL`].
     pub(super) beside: [bool; 4],

@@ -3,11 +3,10 @@
 //! framed here.
 //!
 //! It shows nothing until it is given a path: a file dropped on it, from a
-//! file pane or from outside the window, or the file under a file pane's
-//! cursor, when the file pane names it in its `sends-to` (see
-//! [`super::sends`]): then each move the user makes of that cursor (not
-//! where a listing puts it), and that pane gaining focus, shows the
-//! file it is on. A terminal that sends to it shows its directory.
+//! file pane or from outside the window, or what a pane feeds it (see
+//! [`super::feeds`]): a file pane's file, the one under its cursor, as the
+//! user moves it (not where a listing puts it) and as the pane gains
+//! focus, or a pane's directory, as it moves.
 //!
 //! A layout places one with `preview = {}`, and Workspace: New Preview Pane
 //! (`workspace::NewPreview`) opens one. It is in no directory of its own.
@@ -162,8 +161,8 @@ impl WindowPanel for PreviewPanel {
 }
 
 impl Workspace {
-    /// The file pane `files`'s cursor came to an entry: the previews it
-    /// sends to show it.
+    /// The user moved file pane `files`'s cursor to an entry: the previews
+    /// it feeds its cursor show that entry.
     pub(super) fn on_cursor_moved(
         &mut self,
         files: &gpui::Entity<super::files::FilesPanel>,
@@ -171,24 +170,24 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.preview_on(files.entity_id(), path, cx);
+        self.feed_cursor(files.entity_id(), path, cx);
     }
 
-    /// The pane `from` gained focus: when it is a file pane, the
-    /// previews it sends to show the entry its cursor is on.
-    pub(super) fn preview_cursor_of(&self, from: gpui::EntityId, cx: &mut App) {
+    /// The pane `from` gained focus: when it is a file pane, the previews
+    /// it feeds its cursor show the entry its cursor is on.
+    pub(super) fn feed_cursor_of(&self, from: gpui::EntityId, cx: &mut App) {
         let Some(super::panel::Panel::Files(files)) = self.panel(from, cx) else {
             return;
         };
         if let Some(path) = files.read(cx).cursor_path(cx) {
-            self.preview_on(from, &path, cx);
+            self.feed_cursor(from, &path, cx);
         }
     }
 
-    /// Show `path` in the previews `from` sends to, as its `send` says
-    /// (see [`super::sends`]).
-    pub(super) fn preview_on(&self, from: gpui::EntityId, path: &Path, cx: &mut App) {
-        for to in self.sends.receivers(from) {
+    /// Show `path` in the previews `from` feeds the entry under its cursor,
+    /// as it says (see [`super::feeds`]).
+    pub(super) fn feed_cursor(&self, from: gpui::EntityId, path: &Path, cx: &mut App) {
+        for to in self.feeds.receivers(from, super::feeds::Feed::Cursor) {
             if let Some(super::panel::Panel::Preview(preview)) = self.panel(to, cx) {
                 preview.update(cx, |preview, cx| preview.show(path.to_path_buf(), cx));
             }

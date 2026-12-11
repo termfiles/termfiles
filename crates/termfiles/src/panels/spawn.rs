@@ -158,7 +158,7 @@ impl Workspace {
     }
 
     /// Build a pane showing the file log. It is in no directory, so it
-    /// follows none and sends nothing; gaining focus is still noted,
+    /// follows none and feeds nothing; gaining focus is still noted,
     /// for a save to say where focus was.
     pub(super) fn spawn_file_log(
         window: &mut Window,
@@ -171,7 +171,7 @@ impl Workspace {
         let id = log.entity_id();
         let focus = log.read(cx).focus.clone();
         cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.sends.focused(id);
+            workspace.feeds.focused(id);
         })
         .detach();
         log
@@ -190,7 +190,7 @@ impl Workspace {
         let id = chosen.entity_id();
         let focus = chosen.read(cx).focus.clone();
         cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.sends.focused(id);
+            workspace.feeds.focused(id);
         })
         .detach();
         chosen
@@ -209,7 +209,7 @@ impl Workspace {
         let id = preview.entity_id();
         let focus = preview.read(cx).focus.clone();
         cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.sends.focused(id);
+            workspace.feeds.focused(id);
         })
         .detach();
         preview
@@ -252,7 +252,7 @@ impl Workspace {
     fn watch_close<T: 'static>(panel: &Entity<T>, window: &Window, cx: &mut Context<Self>) {
         let id = panel.entity_id();
         cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
-            workspace.sends.closed(id);
+            workspace.feeds.closed(id);
             for panel in workspace.attachments.closed(id) {
                 workspace.remove_panel(panel, window, cx);
             }
@@ -260,8 +260,8 @@ impl Workspace {
         .detach();
     }
 
-    /// Note when `member` gains focus, which decides where the panes
-    /// sending to the last focused send, and send its directory on.
+    /// Note when `member` gains focus, which decides which pane a feed
+    /// reaching the last focused reaches, and feed its directory on.
     fn watch_focus(
         member: Member,
         focus: &FocusHandle,
@@ -270,11 +270,11 @@ impl Workspace {
     ) {
         cx.on_focus_in(focus, window, move |workspace, _window, cx| {
             let id = member.id();
-            workspace.sends.focused(id);
+            workspace.feeds.focused(id);
             if let Some(dir) = member.heading(cx) {
-                workspace.send_on(id, &dir, cx);
+                workspace.feed_dir(id, &dir, cx);
             }
-            workspace.preview_cursor_of(id, cx);
+            workspace.feed_cursor_of(id, cx);
         })
         .detach();
     }

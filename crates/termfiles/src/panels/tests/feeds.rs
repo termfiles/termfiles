@@ -1,21 +1,22 @@
-//! Panes sending their moves one way: who follows whom, the last focused
-//! choosing where a move goes, and keeping it in a layout.
+//! Panes feeding their directory one way: who follows whom, the last
+//! focused choosing which pane a feed reaches, and keeping it in a layout.
 
 use super::*;
-use crate::actions::workspace::{SendMovesTo, SplitPane};
+use crate::actions::workspace::{FeedDirectory, SplitPane};
 use crate::layout;
+use crate::panels::feeds::{Feed, Reach};
 use termfiles_files::{Columns, Sort, SortKey, ViewOptions};
 
-/// Two file panes in different directories, each sending to a terminal,
-/// which sends to the one of them focused last.
+/// Two file panes in different directories, each feeding its directory to
+/// a terminal, which feeds its own to the one of them focused last.
 const TWO_TO_ONE: &str = r#"
     version = 1
     [root]
     split = "horizontal"
     children = [
-      { tabs = [{ files = { dir = "/", name = "a", sends-to = ["t"] } }] },
-      { tabs = [{ files = { dir = "/tmp", name = "b", sends-to = ["t"] } }] },
-      { tabs = [{ terminal = { dir = "/usr", shell = "@cat@", name = "t", sends-to = ["a", "b"], send = "last-focused" } }] },
+      { tabs = [{ files = { dir = "/", name = "a", feeds = [{ dir = ["t"] }] } }] },
+      { tabs = [{ files = { dir = "/tmp", name = "b", feeds = [{ dir = ["t"] }] } }] },
+      { tabs = [{ terminal = { dir = "/usr", shell = "@cat@", name = "t", feeds = [{ dir = ["a", "b"], only = "last-focused" }] } }] },
     ]
 "#;
 
@@ -73,7 +74,7 @@ fn the_last_focused_file_pane_and_the_terminal_follow_each_other(cx: &mut TestAp
     assert_eq!(
         say(&workspace, &["take-cd", &id], cx),
         "/tmp",
-        "focusing b sends it"
+        "focusing b feeds it"
     );
     focus(cx.update(|_window, cx| a.read(cx).focus.clone()), cx);
     assert_eq!(say(&workspace, &["take-cd", &id], cx), "/", "then a");
@@ -99,10 +100,10 @@ fn a_move_goes_only_where_it_is_sent(cx: &mut TestAppContext) {
     assert_eq!(cwd_of(&b, cx), PathBuf::from("/tmp"));
 }
 
-/// Send Moves To… lists how moves go first, then the other panes, each
-/// marked when sent to; choosing a row toggles it.
+/// Feed ▸ Directory To… lists the panes that can follow, each marked with
+/// how it is fed; choosing one asks how it is to be, and the answer sets it.
 #[gpui::test]
-fn send_moves_to_toggles_its_rows(cx: &mut TestAppContext) {
+fn feed_directory_to_asks_which_pane_and_then_how(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
     let Panes { a, t, .. } = panes(&workspace, cx);
     let titles = |cx: &mut VisualTestContext| {
@@ -121,41 +122,48 @@ fn send_moves_to_toggles_its_rows(cx: &mut TestAppContext) {
         });
     };
 
-    cx.dispatch_action(SendMovesTo(t.entity_id().into()));
+    let reach = |cx: &mut VisualTestContext| {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .feeds
+                .reach(t.entity_id(), Feed::Dir, a.entity_id())
+        })
+    };
+
+    cx.dispatch_action(FeedDirectory(t.entity_id().into()));
+    cx.run_until_parked();
+    let rows = titles(cx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].starts_with("◐ File pane in /"), "{rows:?}");
+    assert!(rows[1].starts_with("◐ File pane in /tmp"), "{rows:?}");
+
+    choose(0, cx);
     cx.run_until_parked();
     let rows = titles(cx);
     assert_eq!(rows.len(), 3, "{rows:?}");
-    assert!(rows[0].starts_with("✓ Only to the one"), "{rows:?}");
-    assert!(rows[1].starts_with("✓ File pane in /"), "{rows:?}");
-    assert!(rows[2].starts_with("✓ File pane in /tmp"), "{rows:?}");
-
+    assert!(rows[0].starts_with("   Always"), "{rows:?}");
+    assert!(
+        rows[1].starts_with("✓ Only when it is the one focused last, of it and File pane in /tmp"),
+        "{rows:?}"
+    );
+    assert!(rows[2].starts_with("   Not at all"), "{rows:?}");
     choose(0, cx);
-    let (only, to_a) = cx.update(|_window, cx| {
-        let sends = &workspace.read(cx).sends;
-        (
-            sends.is_last_focused_only(t.entity_id()),
-            sends.sends_to(t.entity_id(), a.entity_id()),
-        )
-    });
-    assert!(!only, "now to all of them");
-    assert!(to_a);
+    assert_eq!(reach(cx), Some(Reach::All), "now always");
 
-    cx.dispatch_action(SendMovesTo(t.entity_id().into()));
+    cx.dispatch_action(FeedDirectory(t.entity_id().into()));
     cx.run_until_parked();
-    choose(1, cx);
-    let to_a = cx.update(|_window, cx| {
-        workspace
-            .read(cx)
-            .sends
-            .sends_to(t.entity_id(), a.entity_id())
-    });
-    assert!(!to_a, "a chosen again: no longer sent to");
+    assert!(titles(cx)[0].starts_with("✓ File pane in /"));
+    choose(0, cx);
+    cx.run_until_parked();
+    choose(2, cx);
+    assert_eq!(reach(cx), None, "no longer fed");
 }
 
-/// A save writes the sends back, naming the panes sent to, and reads
-/// back as what it was.
+/// A save writes the feeds back, naming the panes fed, and reads back as
+/// what it was.
 #[gpui::test]
-fn a_save_keeps_the_sends(cx: &mut TestAppContext) {
+fn a_save_keeps_the_feeds(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
     let root = cx
         .update(|_window, cx| workspace.read(cx).layout_root(cx))
@@ -172,40 +180,43 @@ fn a_save_keeps_the_sends(cx: &mut TestAppContext) {
         .collect();
     let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<_>>();
     assert_eq!(tabs[0].name.as_deref(), Some("a"), "the layout's name");
-    assert_eq!(tabs[0].sends_to, names(&["t"]));
-    assert_eq!(tabs[1].sends_to, names(&["t"]));
-    assert_eq!(tabs[2].sends_to, names(&["a", "b"]));
-    assert_eq!(tabs[2].send, layout::Send::LastFocused);
-    assert_eq!(tabs[0].send, layout::Send::All);
+    let dir_to = |to: &[&str], last_focused| layout::FeedTo {
+        what: Feed::Dir,
+        to: names(to),
+        last_focused,
+    };
+    assert_eq!(tabs[0].feeds, [dir_to(&["t"], false)]);
+    assert_eq!(tabs[1].feeds, [dir_to(&["t"], false)]);
+    assert_eq!(tabs[2].feeds, [dir_to(&["a", "b"], true)]);
 
     let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
     assert_eq!(layout::Layout::parse(&text).unwrap().root, root, "{text}");
 }
 
-/// A terminal sending to one file pane, or to two at once, and the first
-/// file pane sending to the terminal.
-fn sending(to: &str, send: &str) -> String {
+/// A terminal feeding its directory to one file pane, or to two at once,
+/// `only` (`""` or `, only = "last-focused"`) saying which it reaches, and
+/// the first file pane feeding its own to the terminal.
+fn feeding(to: &str, only: &str) -> String {
     format!(
         r#"
         version = 1
         [root]
         split = "horizontal"
         children = [
-          {{ tabs = [{{ files = {{ dir = "/tmp", name = "a", sends-to = ["t"] }} }}] }},
+          {{ tabs = [{{ files = {{ dir = "/tmp", name = "a", feeds = [{{ dir = ["t"] }}] }} }}] }},
           {{ tabs = [{{ files = {{ dir = "/", name = "b" }} }}] }},
-          {{ tabs = [{{ terminal = {{ shell = "@cat@", name = "t", sends-to = {to}, send = "{send}" }} }}] }},
+          {{ tabs = [{{ terminal = {{ shell = "@cat@", name = "t", feeds = [{{ dir = {to}{only} }}] }} }}] }},
         ]
         "#
     )
 }
 
-/// Splitting a file pane the terminal sends to opens another beside it,
-/// in its directory, and the terminal then sends to the one of the two
-/// focused last, while the new pane sends to the terminal as the first
-/// does.
+/// Splitting a file pane the terminal feeds opens another beside it, in
+/// its directory, and the terminal then feeds the one of the two focused
+/// last, while the new pane feeds the terminal as the first does.
 #[gpui::test]
-fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
-    let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a"]"#, "all"));
+fn a_split_pane_joins_what_feeds_the_pane(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &feeding(r#"["a"]"#, ""));
     let Panes { a, b, t } = panes(&workspace, cx);
     cx.dispatch_action(SplitPane(a.entity_id().into()));
     cx.run_until_parked();
@@ -215,7 +226,7 @@ fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
     assert_eq!(ids[0], a.entity_id());
     let new = ids[1];
     assert_eq!(ids[2..], [b.entity_id(), t.entity_id()], "beside a");
-    let (dir, targets, only, new_targets) = cx.update(|_window, cx| {
+    let (dir, targets, new_targets) = cx.update(|_window, cx| {
         let workspace = workspace.read(cx);
         let dock = workspace.dock.read(cx);
         let files: Entity<FilesPanel> = dock
@@ -226,15 +237,24 @@ fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
             .expect("a file pane, like a");
         (
             files.read(cx).cwd(cx),
-            workspace.sends.targets(t.entity_id()).collect::<Vec<_>>(),
-            workspace.sends.is_last_focused_only(t.entity_id()),
-            workspace.sends.targets(new).collect::<Vec<_>>(),
+            workspace
+                .feeds
+                .of(t.entity_id())
+                .next()
+                .cloned()
+                .expect("t feeds"),
+            workspace
+                .feeds
+                .of(new)
+                .next()
+                .cloned()
+                .expect("the new pane feeds"),
         )
     });
     assert_eq!(dir, PathBuf::from("/tmp"), "where a is");
-    assert_eq!(targets, [a.entity_id(), new]);
-    assert!(only, "to the one focused last");
-    assert_eq!(new_targets, [t.entity_id()], "and it sends where a does");
+    assert_eq!(targets.to, [a.entity_id(), new]);
+    assert_eq!(targets.reach, Reach::LastFocused, "the one focused last");
+    assert_eq!(new_targets.to, [t.entity_id()], "and it feeds what a does");
 }
 
 /// A file pane split off another shows its rows as that one does (hidden
@@ -242,7 +262,7 @@ fn a_split_pane_joins_what_is_sent_to_the_pane(cx: &mut TestAppContext) {
 /// each pane's are its own.
 #[gpui::test]
 fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
-    let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a"]"#, "all"));
+    let (workspace, _, cx) = workspace_from(cx, &feeding(r#"["a"]"#, ""));
     let Panes { a, .. } = panes(&workspace, cx);
     let shown = ViewOptions {
         show_hidden: true,
@@ -277,28 +297,29 @@ fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
     );
 }
 
-/// A terminal that sends to two panes at once wants both to follow, so
-/// a pane it sends to cannot be split; one sending to the last focused
-/// already can.
+/// A terminal that feeds two panes at once wants both to follow, so a
+/// pane it feeds cannot be split; one feeding the last focused already
+/// can.
 #[gpui::test]
-fn a_pane_sent_to_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
-    let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a", "b"]"#, "all"));
+fn a_pane_fed_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &feeding(r#"["a", "b"]"#, ""));
     let Panes { a, .. } = panes(&workspace, cx);
     assert!(!cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
     cx.dispatch_action(SplitPane(a.entity_id().into()));
     cx.run_until_parked();
     assert_eq!(group_panels(&workspace, cx).len(), 3, "nothing opened");
 
-    let (workspace, _, cx) = workspace_from(cx, &sending(r#"["a", "b"]"#, "last-focused"));
+    let (workspace, _, cx) =
+        workspace_from(cx, &feeding(r#"["a", "b"]"#, r#", only = "last-focused""#));
     let Panes { a, .. } = panes(&workspace, cx);
     assert!(cx.update(|_window, cx| workspace.read(cx).can_split(a.entity_id())));
 }
 
 /// A terminal asked to move and still waiting for its shell (a program is
-/// running) sends, when it gains focus, where it is going, not
-/// where it still is: the pane that moved it is not sent back.
+/// running) feeds, when it gains focus, where it is going, not where it
+/// still is: the pane that moved it is not sent back.
 #[gpui::test]
-fn a_terminal_waiting_to_move_sends_where_it_is_going(cx: &mut TestAppContext) {
+fn a_terminal_waiting_to_move_feeds_where_it_is_going(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, TWO_TO_ONE);
     let Panes { a, t, .. } = panes(&workspace, cx);
     let id = t.entity_id().as_u64().to_string();
@@ -351,7 +372,7 @@ fn moving_back_while_a_program_runs_takes_the_move_back(cx: &mut TestAppContext)
 }
 
 /// A file pane moved before the terminal's shell is up, as at the start,
-/// sends its move on all the same: the shell is asked once it is up, and
+/// feeds its move on all the same: the shell is asked once it is up, and
 /// focusing the terminal then does not take the file pane back to where the
 /// terminal began.
 #[gpui::test]

@@ -124,17 +124,32 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
             if let Some(name) = &tab.name {
                 fields.push(format!("name = {}", string_value(name)));
             }
-            for (key, names) in [
-                ("attached-to", &tab.attached_to),
-                ("sends-to", &tab.sends_to),
-            ] {
-                if !names.is_empty() {
-                    let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
-                    fields.push(format!("{key} = [{}]", names.join(", ")));
-                }
+            let names_value = |names: &[String]| {
+                let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
+                format!("[{}]", names.join(", "))
+            };
+            if !tab.attached_to.is_empty() {
+                fields.push(format!("attached-to = {}", names_value(&tab.attached_to)));
             }
-            if tab.send == Send::LastFocused && !tab.sends_to.is_empty() {
-                fields.push("send = \"last-focused\"".to_string());
+            let feeds: Vec<String> = tab
+                .feeds
+                .iter()
+                .filter(|feed| !feed.to.is_empty())
+                .map(|feed| {
+                    let only = if feed.last_focused {
+                        ", only = \"last-focused\""
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{{ {} = {}{only} }}",
+                        feed.what.key(),
+                        names_value(&feed.to)
+                    )
+                })
+                .collect();
+            if !feeds.is_empty() {
+                fields.push(format!("feeds = [{}]", feeds.join(", ")));
             }
             if shown == Some(ix) {
                 fields.push("shown = true".to_string());

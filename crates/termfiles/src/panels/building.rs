@@ -1,6 +1,6 @@
 //! Building the workspace from a layout: every panel it names, in the
 //! dock's own tree, and what the layout says between them (links,
-//! attachments, sends, the groups it names or keeps), put together once
+//! attachments, feeds, the groups it names or keeps), put together once
 //! every pane is built, since a pane can name one after it.
 
 use std::path::{Path, PathBuf};
@@ -12,11 +12,11 @@ use crate::layout;
 use crate::settings::Settings;
 
 use super::attach::Attachments;
+use super::feeds::{Feeds, Reach};
 use super::files::FilesPanel;
 use super::groups::PlannedGroup;
 use super::link::{Member, join};
 use super::panel::Panel;
-use super::sends::Sends;
 use super::workspace::Workspace;
 
 /// What building a layout collects on the way: the first file pane, in
@@ -30,10 +30,8 @@ pub(super) struct Built {
     /// together once every pane is built, since a pane can name one after it.
     pub(super) names: Vec<(String, EntityId)>,
     pub(super) attached: Vec<(EntityId, String)>,
-    /// Each pane's `sends-to`, by name, and the panes that send to the last
-    /// focused only.
-    pub(super) sends: Vec<(EntityId, String)>,
-    pub(super) last_focused_only: Vec<EntityId>,
+    /// Each pane's `feeds`, the panes by name.
+    pub(super) feeds: Vec<(EntityId, layout::FeedTo)>,
     /// The groups the layout named or keeps, each by a panel in it: the
     /// dock numbers its groups itself, so a group is found by its panel
     /// once the dock has been built.
@@ -207,7 +205,7 @@ impl Workspace {
 }
 
 /// Note what `tab` says of its `panel` in `built`: its link and name, and
-/// the panes it closes with and sends its moves to, matched by name once
+/// the panes it closes with and feeds, matched by name once
 /// every pane is built.
 fn note_tab(tab: &layout::Tab, panel: &Panel, built: &mut Built) {
     let id = panel.id();
@@ -220,11 +218,8 @@ fn note_tab(tab: &layout::Tab, panel: &Panel, built: &mut Built) {
     for to in &tab.attached_to {
         built.attached.push((id, to.clone()));
     }
-    for to in &tab.sends_to {
-        built.sends.push((id, to.clone()));
-    }
-    if tab.send == layout::Send::LastFocused {
-        built.last_focused_only.push(id);
+    for feed in &tab.feeds {
+        built.feeds.push((id, feed.clone()));
     }
 }
 
@@ -244,21 +239,26 @@ pub(super) fn attachments_by_name(
     attachments
 }
 
-/// The sends a layout asked for: each pane's `sends-to` names, as the panes
-/// given those names, and the panes whose moves reach the last focused only.
-pub(super) fn sends_by_name(
+/// The feeds a layout asked for: each pane's `feeds`, the names as the panes
+/// given them. The layout has made sure each name is one pane's.
+pub(super) fn feeds_by_name(
     names: &[(String, EntityId)],
-    sends: &[(EntityId, String)],
-    last_focused_only: &[EntityId],
-) -> Sends {
-    let mut by_name = Sends::default();
-    for (from, to) in sends {
-        if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
-            by_name.add(*from, *to);
-        }
-    }
-    for from in last_focused_only {
-        by_name.set_last_focused_only(*from, true);
+    feeds: &[(EntityId, layout::FeedTo)],
+) -> Feeds {
+    let mut by_name = Feeds::default();
+    for (from, feed) in feeds {
+        let to = feed
+            .to
+            .iter()
+            .filter_map(|to| names.iter().find(|(name, _)| name == to))
+            .map(|(_, id)| *id)
+            .collect();
+        let reach = if feed.last_focused {
+            Reach::LastFocused
+        } else {
+            Reach::All
+        };
+        by_name.add(*from, feed.what, to, reach);
     }
     by_name
 }

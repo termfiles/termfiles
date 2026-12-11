@@ -1,28 +1,32 @@
 //! What every pane's right-click menu ends with, a terminal's and a file
 //! pane's alike: panes opened from it (linked, or a split), how it goes
-//! with others (its sends, its attachments), and its group made immutable
+//! with others (its feeds, its attachments), and its group made immutable
 //! or mutable.
 
 use gpui::prelude::*;
-use gpui::{App, EntityId, WeakEntity};
+use gpui::{Context, EntityId, WeakEntity, Window};
 use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
-    AttachTo, OpenLinkedFiles, OpenLinkedTerminal, SendMovesTo, SplitPane, ToggleImmutableGroup,
+    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, SplitPane,
+    ToggleImmutableGroup,
 };
 
 use super::workspace::Workspace;
 
 /// `menu` with the items every pane's has, for `pane`, after a separator.
 /// Built as the menu opens: whether a split is allowed depends on what
-/// sends to the pane, and the group's lock on the group as it is, both of
-/// which the workspace keeps.
+/// feeds the pane, and the group's lock on the group as it is, both of
+/// which the workspace keeps. Feed holds what the pane can feed: its
+/// directory, and for a file pane (`files`) the entry under its cursor.
 pub(super) fn pane_items(
     menu: PopupMenu,
     pane: EntityId,
+    files: bool,
     workspace: &WeakEntity<Workspace>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let workspace = workspace.upgrade();
     let workspace = workspace.as_ref().map(|workspace| workspace.read(cx));
@@ -42,7 +46,12 @@ pub(super) fn pane_items(
         )
         .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)
         .separator()
-        .menu("Send Moves To…", Box::new(SendMovesTo(pane.into())))
+        .submenu("Feed", window, cx, move |menu, _window, _cx| {
+            menu.menu("Directory To…", Box::new(FeedDirectory(pane.into())))
+                .when(files, |menu| {
+                    menu.menu("Entry Under Cursor To…", Box::new(FeedCursor(pane.into())))
+                })
+        })
         .menu("Attach To…", Box::new(AttachTo(pane.into())))
         .when_some(group_lock, |menu, (node, immutable)| {
             menu.separator().menu(

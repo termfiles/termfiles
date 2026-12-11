@@ -352,8 +352,8 @@ fn a_file_log_tab_is_read_and_saved() {
         "has both `files` and `log`",
     );
     refused(
-        "tabs = [{ files = { sends-to = [\"log\"] } }, { log = { name = \"log\" } }]",
-        "\"log\" is a file log, which follows no directory",
+        "tabs = [{ files = { feeds = [{ dir = [\"log\"] }] } }, { log = { name = \"log\" } }]",
+        "\"log\" is a file log; it follows no directory",
     );
 }
 
@@ -864,11 +864,12 @@ fn a_link_joins_two_panes_or_more() {
     );
 }
 
-/// `attached-to` and `sends-to` name a pane by its `name`: one that is
-/// there, not the pane itself, and no two panes share a name. A file pane
-/// has no shell, and `send` needs a `sends-to`.
+/// `attached-to` and `feeds` name a pane by its `name`: one that is there,
+/// not the pane itself, and no two panes share a name. A file pane has no
+/// shell. A feed is of `dir` or `cursor`, to panes that take it; the
+/// keys it replaced are refused, saying so.
 #[test]
-fn attachments_and_sends_name_other_panes() {
+fn attachments_and_feeds_name_other_panes() {
     let layout = |a: &str, b: &str| {
         format!(
             r#"
@@ -925,16 +926,57 @@ fn attachments_and_sends_name_other_panes() {
     );
     refused(r#"shell = "/bin/sh""#, "", "a file pane runs no shell");
     refused(
-        r#"sends-to = ["x"]"#,
+        r#"feeds = [{ dir = ["x"] }]"#,
         r#"name = "t""#,
-        "`root.children[0].tabs[0].files.sends-to[0]`: no pane is named \"x\"",
+        "`root.children[0].tabs[0].files.feeds[0].dir[0]`: no pane is named \"x\"",
+    );
+    refused(
+        r#"feeds = [{ cursor = ["t"] }]"#,
+        r#"name = "t""#,
+        "\"t\" is a terminal; only a preview shows the entry under a cursor",
+    );
+    refused(
+        r#"name = "f""#,
+        r#"feeds = [{ cursor = ["f"] }]"#,
+        "`root.children[1].tabs[0].terminal.feeds[0].cursor`: only a file pane",
+    );
+    refused(
+        r#"feeds = [{ dir = ["t"], cursor = ["t"] }]"#,
+        r#"name = "t""#,
+        "feeds `dir` or `cursor`, and one of them",
+    );
+    refused(
+        r#"feeds = [{ dir = [] }]"#,
+        "",
+        "`root.children[0].tabs[0].files.feeds[0].dir` names no pane",
+    );
+    refused(
+        r#"feeds = [{ dir = ["t"], only = "some" }]"#,
+        r#"name = "t""#,
+        "unknown variant",
+    );
+    refused(
+        r#"sends-to = ["t"]"#,
+        r#"name = "t""#,
+        "`root.children[0].tabs[0].files.sends-to` is no more: write `feeds = ",
     );
     refused(
         r#"send = "last-focused""#,
         "",
-        "`root.children[0].tabs[0].files.send` says which panes a move reaches",
+        "`root.children[0].tabs[0].files.send` is no more",
     );
-    refused(r#"send = "some""#, "", "unknown variant");
+
+    let read = Layout::parse(&layout(
+        r#"name = "f", feeds = [{ dir = ["t"], only = "last-focused" }]"#,
+        r#"name = "t", feeds = [{ dir = ["f"] }]"#,
+    ))
+    .unwrap();
+    let text = replace_root(BUILTIN, &read.root).unwrap();
+    assert!(
+        text.contains(r#"feeds = [{ dir = ["t"], only = "last-focused" }]"#),
+        "{text}"
+    );
+    assert_eq!(Layout::parse(&text).unwrap().root, read.root, "{text}");
 
     let root = Node::Tabs(Group::of(vec![
         Tab {
@@ -1029,8 +1071,8 @@ fn a_chosen_pane_is_written_and_saved_as_chosen() {
             "a chosen pane is in no directory",
         ),
         (
-            "tabs = [{ files = { sends-to = [\"c\"] } }, { chosen = { name = \"c\" } }]",
-            "\"c\" is a chosen pane, which follows no directory",
+            "tabs = [{ files = { feeds = [{ dir = [\"c\"] }] } }, { chosen = { name = \"c\" } }]",
+            "\"c\" is a chosen pane; it follows no directory",
         ),
     ] {
         let err = error(&format!("version = 1\n[root]\n{root}"));

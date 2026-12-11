@@ -1,6 +1,6 @@
 //! What the workspace asks through the palette: the commands, a name to
 //! save the layout under, and a choice from a list (the panes to attach to
-//! or send to, an application to open a file with, a name for a file, and
+//! or feed, and how, an application to open a file with, a name for a file, and
 //! whether to go ahead). The palette itself is [`crate::palette`]; this is
 //! what opens it, and what is done with the row chosen.
 
@@ -10,14 +10,23 @@ use gpui::{App, Context, EntityId, IntoElement, MouseButton, MouseDownEvent, Win
 use crate::palette::{Chosen, Palette};
 use crate::settings::Settings;
 
+use super::feeds::{Feed, Reach};
 use super::file_ops::{ConfirmFor, NameFor};
 use super::open_with::AppPick;
+use super::panel::Panel;
 use super::workspace::Workspace;
 
 /// What the palette is choosing, when it is asking to pick one of a list.
 pub(super) enum Pick {
-    /// Panes for a pane to attach to or send to.
+    /// Panes for a pane to attach to or feed.
     Panels(PanelPick),
+    /// How a pane feeds one other, once that pane is picked: always, only
+    /// when it is the one focused last, or not at all, in that order.
+    FeedReach {
+        panel: EntityId,
+        what: Feed,
+        to: EntityId,
+    },
     /// The application to open a file with. See [`super::open_with`].
     App(AppPick),
     /// A name for a file. See [`super::file_ops`].
@@ -41,12 +50,12 @@ pub(super) enum Pick {
     CloseGroups(Vec<gpui_kit::component::dock::NodeId>),
 }
 
-/// What the palette is choosing for a pane: the pane, what for, and what
-/// each row it lists stands for, in its order.
+/// What the palette is choosing for a pane: the pane, what for, and the
+/// panes it lists, in its order.
 pub(super) struct PanelPick {
     purpose: PickFor,
     panel: EntityId,
-    rows: Vec<PickRow>,
+    rows: Vec<EntityId>,
 }
 
 /// What a [`PanelPick`] is choosing.
@@ -54,23 +63,18 @@ pub(super) struct PanelPick {
 pub(super) enum PickFor {
     /// The panes it closes with ([`super::attach`]).
     Attach,
-    /// The panes its moves are sent to ([`super::sends`]).
-    Send,
+    /// The panes it feeds this ([`super::feeds`]).
+    Feed(Feed),
 }
 
-/// One row of a [`PanelPick`].
-#[derive(Clone, Copy, Debug)]
-enum PickRow {
-    Panel(EntityId),
-    /// Whether its moves reach only the pane focused last.
-    LastFocusedOnly,
-}
+/// The ways one pane can be fed, as [`Pick::FeedReach`] lists them.
+const REACHES: [Option<Reach>; 3] = [Some(Reach::All), Some(Reach::LastFocused), None];
 
 impl Workspace {
-    /// Offer the other panes for `pane` to attach to, or to send its moves
-    /// to, each marked when it is already; choosing one adds or removes it.
-    /// Sending has one more row first, choosing between all the panes it
-    /// sends to and the one of them focused last.
+    /// Offer the other panes for `pane` to attach to, or to feed: for
+    /// attaching, each marked when it is already, and choosing one adds or
+    /// removes it; for feeding, the panes that take what is fed, each with
+    /// how it is fed, and choosing one asks how it is to be.
     pub(super) fn ask_panel_pick(
         &mut self,
         purpose: PickFor,
@@ -78,31 +82,38 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mark = |on: bool| if on { "✓" } else { "  " };
         let mut rows = Vec::new();
         let mut choices = Vec::new();
-        if purpose == PickFor::Send {
-            rows.push(PickRow::LastFocusedOnly);
-            choices.push(format!(
-                "{} Only to the one of them focused last",
-                mark(self.sends.is_last_focused_only(panel))
-            ));
-        }
         for each in self.all_panels(cx) {
             let other = each.id();
-            if other == panel {
+            if other == panel || !takes(purpose, &each) {
                 continue;
             }
-            let on = match purpose {
-                PickFor::Attach => self.attachments.is_attached(panel, other),
-                PickFor::Send => self.sends.sends_to(panel, other),
+            let state = match purpose {
+                PickFor::Attach => {
+                    if self.attachments.is_attached(panel, other) {
+                        "✓"
+                    } else {
+                        "  "
+                    }
+                }
+                PickFor::Feed(what) => match self.feeds.reach(panel, what, other) {
+                    Some(Reach::All) => "✓",
+                    Some(Reach::LastFocused) => "◐",
+                    None => "  ",
+                },
             };
-            rows.push(PickRow::Panel(other));
-            choices.push(format!("{} {}", mark(on), each.description(cx)));
+            rows.push(other);
+            choices.push(format!("{state} {}", each.description(cx)));
         }
         let prompt = match purpose {
             PickFor::Attach => "Close with which pane?",
-            PickFor::Send => "Send moves to which pane?",
+            PickFor::Feed(Feed::Dir) => {
+                "Feed the directory to which pane? (✓ always, ◐ when focused last)"
+            }
+            PickFor::Feed(Feed::Cursor) => {
+                "Feed the entry under the cursor to which preview? (✓ always, ◐ when focused last)"
+            }
         };
         self.open_palette(
             Palette::pick(prompt, choices, window, cx),
@@ -116,16 +127,80 @@ impl Workspace {
     }
 
     /// Act on a row of [`Self::ask_panel_pick`]'s.
-    pub(super) fn picked(&mut self, pick: PanelPick, ix: usize) {
-        let panel = pick.panel;
-        match (pick.purpose, pick.rows.get(ix)) {
-            (PickFor::Attach, Some(PickRow::Panel(to))) => self.attachments.toggle(panel, *to),
-            (PickFor::Send, Some(PickRow::Panel(to))) => self.sends.toggle(panel, *to),
-            (_, Some(PickRow::LastFocusedOnly)) => {
-                let only = self.sends.is_last_focused_only(panel);
-                self.sends.set_last_focused_only(panel, !only);
-            }
-            (_, None) => {}
+    pub(super) fn picked(
+        &mut self,
+        pick: PanelPick,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(&to) = pick.rows.get(ix) else {
+            return;
+        };
+        match pick.purpose {
+            PickFor::Attach => self.attachments.toggle(pick.panel, to),
+            PickFor::Feed(what) => self.ask_feed_reach(pick.panel, what, to, window, cx),
+        }
+    }
+
+    /// Ask how `panel` is to feed `what` to `to`: always, only when `to` is
+    /// the one focused last of those it feeds that way, or not at all.
+    fn ask_feed_reach(
+        &mut self,
+        panel: EntityId,
+        what: Feed,
+        to: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.feeds.reach(panel, what, to);
+        // The others fed only when focused last, by name, so the choice
+        // says which it is among.
+        let among: Vec<String> = self
+            .feeds
+            .of(panel)
+            .filter(|feed| feed.what == what && feed.reach == Reach::LastFocused)
+            .flat_map(|feed| feed.to.clone())
+            .filter(|each| *each != to)
+            .filter_map(|each| Some(self.panel(each, cx)?.description(cx)))
+            .collect();
+        let last_focused = if among.is_empty() {
+            "Only when it is the one focused last".to_string()
+        } else {
+            format!(
+                "Only when it is the one focused last, of it and {}",
+                among.join(", ")
+            )
+        };
+        let choices = REACHES
+            .iter()
+            .map(|reach| {
+                let mark = if *reach == now { "✓" } else { "  " };
+                let label = match reach {
+                    Some(Reach::All) => "Always",
+                    Some(Reach::LastFocused) => last_focused.as_str(),
+                    None => "Not at all",
+                };
+                format!("{mark} {label}")
+            })
+            .collect();
+        self.open_palette(
+            Palette::pick("Feed that pane how?", choices, window, cx),
+            Some(Pick::FeedReach { panel, what, to }),
+            cx,
+        );
+    }
+
+    /// Act on a row of [`Self::ask_feed_reach`]'s.
+    pub(super) fn feed_reach_picked(
+        &mut self,
+        panel: EntityId,
+        what: Feed,
+        to: EntityId,
+        ix: usize,
+    ) {
+        if let Some(reach) = REACHES.get(ix) {
+            self.feeds.set(panel, what, to, *reach);
         }
     }
 
@@ -181,7 +256,10 @@ impl Workspace {
                 let _ = self.save_layout_as(&name, cx);
             }
             Some(Chosen::Picked(ix)) => match pick {
-                Some(Pick::Panels(pick)) => self.picked(pick, ix),
+                Some(Pick::Panels(pick)) => self.picked(pick, ix, window, cx),
+                Some(Pick::FeedReach { panel, what, to }) => {
+                    self.feed_reach_picked(panel, what, to, ix)
+                }
                 Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
                 Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
                 Some(Pick::FileLog(entries)) => self.file_log_picked(entries, ix, window, cx),
@@ -253,5 +331,19 @@ impl Workspace {
                         .child(palette),
                 ),
         )
+    }
+}
+
+/// Whether `panel` can be picked for `purpose`: any pane to close with; to
+/// be fed a directory, a pane that follows or shows one; to be fed a
+/// entry under the cursor, a preview.
+fn takes(purpose: PickFor, panel: &Panel) -> bool {
+    match purpose {
+        PickFor::Attach => true,
+        PickFor::Feed(Feed::Dir) => matches!(
+            panel,
+            Panel::Files(_) | Panel::Terminal(_) | Panel::Preview(_)
+        ),
+        PickFor::Feed(Feed::Cursor) => matches!(panel, Panel::Preview(_)),
     }
 }

@@ -55,7 +55,7 @@ mod links;
 
 mod attachments;
 
-mod sends;
+mod feeds;
 
 mod kept_groups;
 
