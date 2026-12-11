@@ -5,11 +5,13 @@
 # It does nothing outside termfiles: there TERMFILES_TERMINAL is unset.
 #
 # termfiles starts the shell with TERMFILES_BIN (its executable), TERMFILES_TO
-# (its pid) and TERMFILES_TERMINAL (this terminal). The shell says once that it
-# takes part; after that, when a pane linked with it moves, termfiles sends F17
-# as soon as the shell is at its prompt (it waits while a program runs), and F17
-# asks termfiles where to go and changes there, leaving what is typed on the
-# line alone. A move is never written to disk.
+# (its pid), TERMFILES_TERMINAL (this terminal) and TERMFILES_CD_WAITING (a
+# file's path). The shell says once that it takes part; after that, when a
+# pane linked with it moves, it asks termfiles where to go and changes there:
+# on F17, which termfiles sends while the shell is at its prompt, leaving what
+# is typed on the line alone, or, while a program runs, before the next prompt,
+# when the file TERMFILES_CD_WAITING is there to say a move waits. Where to go
+# is never written to disk.
 
 def --env termfiles-cd [] {
   if ($env.TERMFILES_TERMINAL? | is-empty) { return }
@@ -34,3 +36,12 @@ $env.config.keybindings ++= [{
   mode: [emacs vi_normal vi_insert]
   event: { send: executehostcommand cmd: "termfiles-cd" }
 }]
+
+# Before each prompt, first, so the user's own hooks see where the shell went.
+$env.config.hooks.pre_prompt = (
+  [{||
+    let waiting = $env.TERMFILES_CD_WAITING? | default ""
+    if $waiting != "" and ($waiting | path exists) { termfiles-cd }
+  }]
+  | append ($env.config.hooks.pre_prompt? | default [])
+)

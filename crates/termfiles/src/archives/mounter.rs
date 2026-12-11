@@ -288,7 +288,11 @@ mod real {
     };
 
     fn listed(archive: &std::path::Path) -> String {
-        let out = Command::new(BSDTAR).arg("-tf").arg(archive).output().unwrap();
+        let out = Command::new(BSDTAR)
+            .arg("-tf")
+            .arg(archive)
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
@@ -313,8 +317,14 @@ mod real {
         assert_eq!(std::fs::read_to_string(at.join("note")).unwrap(), "hi");
         std::fs::write(at.join("new"), "made").unwrap();
         mounter.unmount(&at, false).expect("unmounted");
-        assert!(mounter.serving().is_empty(), "its archivemount was waited on");
-        assert!(listed(&archive).lines().any(|name| name == "new"), "written back");
+        assert!(
+            mounter.serving().is_empty(),
+            "its archivemount was waited on"
+        );
+        assert!(
+            listed(&archive).lines().any(|name| name == "new"),
+            "written back"
+        );
 
         std::fs::write(dir.join("plain"), "not an archive").unwrap();
         let refused = mounter.mount(&dir.join("plain"), &at, false);

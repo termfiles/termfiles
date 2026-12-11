@@ -22,3 +22,5 @@ pub const BASH: &str = program!("TERMFILES_TEST_BASH", "bash");
 pub const ZSH: &str = program!("TERMFILES_TEST_ZSH", "zsh");
 pub const FISH: &str = program!("TERMFILES_TEST_FISH", "fish");
 pub const NU: &str = program!("TERMFILES_TEST_NU", "nu");
+/// `sleep`: a program a shell waits on for a moment.
+pub const SLEEP: &str = program!("TERMFILES_TEST_SLEEP", "sleep");

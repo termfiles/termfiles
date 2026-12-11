@@ -211,7 +211,8 @@ impl TerminalPanel {
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
-        let link_env = ShellCd::env(cx.entity_id());
+        let shell_cd = ShellCd::new(cx.entity_id());
+        let link_env = shell_cd.env(cx.entity_id());
         let env: Vec<_> = link_env
             .iter()
             .chain(&start.env)
@@ -238,7 +239,7 @@ impl TerminalPanel {
             grab: None,
             drag_at: None,
             edge_scroll: None,
-            shell_cd: ShellCd::default(),
+            shell_cd,
             link: None,
             workspace: WeakEntity::new_invalid(),
             hidden: false,
@@ -256,7 +257,7 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) -> Result<(), anyhow::Error> {
         let start = crate::shells::start_for(&self.shell);
-        let link_env = ShellCd::env(cx.entity_id());
+        let link_env = self.shell_cd.env(cx.entity_id());
         let env: Vec<_> = link_env
             .iter()
             .chain(&start.env)
@@ -277,7 +278,7 @@ impl TerminalPanel {
             rgb8(theme.cursor),
         );
         self.pane = cx.new(|_| pane);
-        self.shell_cd = ShellCd::default();
+        self.shell_cd = ShellCd::new(cx.entity_id());
         self.start_pump(window, cx);
         cx.notify();
         Ok(())
@@ -328,6 +329,7 @@ impl TerminalPanel {
                         terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
                     });
                     panel.notice_move(cx);
+                    panel.offer_cd(cx);
                     cx.notify();
                     panel.pane.read(cx).is_running()
                 });

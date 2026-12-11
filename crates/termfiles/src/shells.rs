@@ -425,18 +425,29 @@ mod real_shells {
         user: &'static [(&'static str, &'static str)],
         /// A command printing `user=` and `USERCFG`.
         show_user: &'static str,
+        /// What runs a program by its path: `^` in nushell.
+        external: &'static str,
+        /// A command printing `status=` and the last command's status.
+        show_status: &'static str,
     }
 
     /// Run the shell as a terminal would, with a user config of the test's
     /// own, and check the protocol end to end: the user's config ran, the
-    /// script ran after it, and F17 moves the shell.
+    /// script ran after it, F17 moves the shell, and so does the file that
+    /// says a move waits, before the prompt after a program, keeping the
+    /// program's status for the prompt.
     fn follows_a_request(case: Case) {
         let Case {
             shell,
             program,
             user,
             show_user,
+            external,
+            show_status,
         } = case;
+        // A program the shell waits on for a moment, and one that fails.
+        let busy = format!("{external}{} 0.5", crate::test_programs::SLEEP);
+        let fail = format!("{external}{} -c 'exit 1'", crate::test_programs::SH);
         // Built without the flake, a shell not on PATH is passed over.
         if !usable(shell, program) {
             eprintln!("{program} is not installed and usable; skipped");
@@ -455,14 +466,19 @@ mod real_shells {
         std::fs::create_dir_all(&home).unwrap();
 
         let log = dir.join("sent");
+        // Where `take-cd` sends the shell: the directory the file `next` names.
+        let next = dir.join("next");
+        let go_next = |to: &Path| std::fs::write(&next, format!("{}\n", to.display())).unwrap();
+        go_next(&target);
+        let waiting = dir.join("waiting");
         let bin = dir.join("termfiles");
         std::fs::write(
             &bin,
             format!(
-                "#!{}\necho \"$*\" >> '{}'\n[ \"$4\" = take-cd ] && echo '{}'\nexit 0\n",
+                "#!{}\necho \"$*\" >> '{}'\n[ \"$4\" = take-cd ] && read -r to < '{}' && echo \"$to\"\nexit 0\n",
                 crate::test_programs::SH,
                 log.display(),
-                target.display()
+                next.display()
             ),
         )
         .unwrap();
@@ -491,6 +507,7 @@ mod real_shells {
             ("TERMFILES_BIN", bin.as_os_str()),
             ("TERMFILES_TO", "1234".as_ref()),
             ("TERMFILES_TERMINAL", "7".as_ref()),
+            ("TERMFILES_CD_WAITING", waiting.as_os_str()),
         ];
         env.extend(
             start
@@ -535,6 +552,49 @@ mod real_shells {
             "{program}: what was typed is still there:\n{}",
             screen(&pane)
         );
+        let asked = || sent().matches(" take-cd 7\n").count();
+        assert_eq!(asked(), 1, "{program}: no prompt asks while nothing waits");
+
+        // A move while a program runs: the file says it waits, and the shell
+        // asks before its next prompt. termfiles takes the file away as it
+        // answers, which the test does once the shell has gone.
+        let later = dir.join("later");
+        std::fs::create_dir(&later).unwrap();
+        go_next(&later);
+        pane.type_text(&format!("{busy}\r"));
+        assert!(
+            until(&mut pane, |pane| !pane.at_prompt()),
+            "{program}: running {busy}"
+        );
+        std::fs::write(&waiting, "").unwrap();
+        assert!(
+            until(&mut pane, |pane| pane.cwd().as_deref()
+                == Some(later.as_path())),
+            "{program}: moved after the program; sent {:?}, screen:\n{}",
+            sent(),
+            screen(&pane)
+        );
+        std::fs::remove_file(&waiting).unwrap();
+
+        // The prompt still has the status of the command before it.
+        let last = dir.join("last");
+        std::fs::create_dir(&last).unwrap();
+        go_next(&last);
+        std::fs::write(&waiting, "").unwrap();
+        pane.type_text(&format!("{fail}\r"));
+        assert!(
+            until(&mut pane, |pane| pane.cwd().as_deref()
+                == Some(last.as_path())),
+            "{program}: moved after {fail}; screen:\n{}",
+            screen(&pane)
+        );
+        std::fs::remove_file(&waiting).unwrap();
+        pane.type_text(&format!("{show_status}\r"));
+        assert!(
+            until(&mut pane, |pane| screen(pane).contains("\nstatus=1")),
+            "{program}: the status kept:\n{}",
+            screen(&pane)
+        );
 
         // The shell goes before its directory does.
         drop(pane);
@@ -552,6 +612,8 @@ mod real_shells {
                 "$env.USERCFG = 'ran'\n$env.config.keybindings = []\n",
             )],
             show_user: "print $\"user=($env.USERCFG)\"",
+            external: "^",
+            show_status: "print $\"status=($env.LAST_EXIT_CODE)\"",
         });
     }
 
@@ -564,6 +626,8 @@ mod real_shells {
             program: crate::test_programs::BASH,
             user: &[(".bashrc", "USERCFG=ran\n")],
             show_user: "echo user=$USERCFG",
+            external: "",
+            show_status: "echo status=$?",
         });
     }
 
@@ -580,6 +644,8 @@ mod real_shells {
                 ("zsh/.zshrc", "USERCFG=ran\nbindkey -d\n"),
             ],
             show_user: "[[ $ZDOTDIR == $HOME/zsh ]] && echo user=$USERCFG",
+            external: "",
+            show_status: "echo status=$?",
         });
     }
 
@@ -590,6 +656,8 @@ mod real_shells {
             program: crate::test_programs::FISH,
             user: &[(".config/fish/config.fish", "set -g USERCFG ran\n")],
             show_user: "echo user=$USERCFG",
+            external: "",
+            show_status: "echo status=$status",
         });
     }
 }

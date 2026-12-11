@@ -15,10 +15,6 @@ thread_local! {
         const { std::cell::Cell::new(false) };
 }
 
-/// How often a waiting directory change checks whether the shell is back at
-/// its prompt.
-const PROMPT_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
-
 impl TerminalPanel {
     /// Report the shell's move to a new directory, if it has moved since this
     /// last looked; the workspace decides who hears it (a link, the panes it
@@ -73,6 +69,7 @@ impl TerminalPanel {
                 terminal.pump();
             });
             self.notice_move(cx);
+            self.offer_cd(cx);
         }
         any
     }
@@ -83,49 +80,36 @@ impl TerminalPanel {
         self.last_cwd.as_deref()
     }
 
-    /// Ask the shell to change to `dir`, unless it is there already: as soon
-    /// as it is at its prompt, which is at once unless a program is running.
-    /// A shell not up yet is asked once it says it runs the script, as a
-    /// pane sent a start path does before its shell has started; one that
-    /// never reports that is never asked. See [`ShellCd`].
+    /// Ask the shell to change to `dir`, unless it is there already: at once
+    /// if it is at its prompt, else as it comes back to it. A shell not up
+    /// yet is asked once it says it runs the script, as a pane sent a start
+    /// path does before its shell has started; one that never reports that
+    /// is never asked. See [`ShellCd`].
     pub(in crate::panels) fn request_cd(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let here = self.pane.read(cx).cwd();
         if here.as_deref() == Some(dir) {
             return;
         }
         self.shell_cd.pending = Some(dir.to_path_buf());
-        if self.shell_cd.takes_part {
-            self.offer_at_prompt(cx);
-        }
+        self.shell_cd.offered = false;
+        self.offer_cd(cx);
     }
 
-    /// Send the shell the key that has it ask for the waiting move once it
-    /// is at its prompt, polling until then.
-    fn offer_at_prompt(&mut self, cx: &mut Context<Self>) {
-        self.shell_cd.waiter = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let done = this.update(cx, |panel, cx| panel.offer_cd(cx));
-                if !matches!(done, Ok(false)) {
-                    break;
-                }
-                cx.background_executor().timer(PROMPT_POLL_INTERVAL).await;
-            }
-        }));
-    }
-
-    /// Send the shell the key that has it ask for its directory, once its
-    /// line editor is reading keys; whether there is nothing left to wait
-    /// for. Polled, since nothing says when a program has ended.
-    fn offer_cd(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.shell_cd.pending.is_none() {
-            return true;
+    /// Offer the waiting move, if there is one: by the file the shell's next
+    /// prompt looks for, and, if its line editor is reading keys, by the key
+    /// too, once. Run as a move comes, as the shell says it takes part, and
+    /// after each chunk of output, which is how a prompt drawn just after
+    /// the shell looked for the file is seen.
+    pub(super) fn offer_cd(&mut self, cx: &mut Context<Self>) {
+        if !self.shell_cd.takes_part || self.shell_cd.pending.is_none() {
+            return;
         }
-        if !self.pane.read(cx).at_prompt() {
-            return false;
+        self.shell_cd.mark_waiting();
+        if !self.shell_cd.offered && self.pane.read(cx).at_prompt() {
+            self.shell_cd.offered = true;
+            self.pane
+                .update(cx, |pane, _| pane.type_text(crate::shells::CD_KEY));
         }
-        self.pane
-            .update(cx, |pane, _| pane.type_text(crate::shells::CD_KEY));
-        true
     }
 
     /// Where the shell has been asked to go and has not yet: a program it
@@ -142,9 +126,7 @@ impl TerminalPanel {
     /// the one that came before it was up first.
     pub(in crate::panels) fn shell_ready(&mut self, cx: &mut Context<Self>) {
         self.shell_cd.takes_part = true;
-        if self.shell_cd.pending.is_some() {
-            self.offer_at_prompt(cx);
-        }
+        self.offer_cd(cx);
     }
 
     /// The shell asks where to go: the waiting move, if there is one. Held
@@ -153,7 +135,8 @@ impl TerminalPanel {
         if !self.shell_cd.takes_part {
             return None;
         }
-        self.shell_cd.waiter = None;
+        self.shell_cd.unmark();
+        self.shell_cd.offered = false;
         let dir = self.shell_cd.pending.take();
         self.shell_cd.taken.clone_from(&dir);
         dir

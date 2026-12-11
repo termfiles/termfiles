@@ -1143,20 +1143,24 @@ termfiles writes those files under `$XDG_RUNTIME_DIR/termfiles/shells/` when
 it first starts each shell. A terminal runs nushell unless `[terminal] shell`
 or the layout names another, whatever `$SHELL` says. The shell then moves at
 once while it is at its prompt — whatever is typed on the line stays — and,
-while a program runs, as soon as the prompt is back. Any other shell is still
+while a program runs, just before the prompt after it. Any other shell is still
 followed by the panes linked with it, or that it sends to, but does not
 follow other panes.
 
 The script is a small protocol any shell could implement, over
 [`termfiles msg`](#messages). termfiles starts the shell with `TERMFILES_BIN`
-(its executable), `TERMFILES_TO` (its pid) and `TERMFILES_TERMINAL` (the
-terminal's id). The shell sends `shell-ready <terminal>` once, to say it takes
+(its executable), `TERMFILES_TO` (its pid), `TERMFILES_TERMINAL` (the
+terminal's id) and `TERMFILES_CD_WAITING` (a file's path, in the runtime
+directory). The shell sends `shell-ready <terminal>` once, to say it takes
 part. When a pane linked with it, or [sending](#sending-moves) to it, moves,
 termfiles keeps the directory (one that comes before `shell-ready` too,
-sent once it comes) and, as soon as the shell's line editor is reading
-keys, sends F17; the shell binds
-F17 to `take-cd <terminal>`, which replies with the directory, and changes
-there. A move is never written to disk.
+sent once it comes), and the shell asks for it with `take-cd <terminal>`,
+which replies with the directory, and changes there. It asks on F17, which
+termfiles sends if its line editor is reading keys when the move comes;
+while a program runs, termfiles makes the file `TERMFILES_CD_WAITING`
+instead, and the shell asks from a hook that runs before each prompt and
+looks for the file, so a prompt with nothing waiting starts no process.
+Asking takes the file away. Where to go is never written to disk.
 
 ## Sending moves
 
@@ -1590,7 +1594,8 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **F17 is taken** in a terminal whose shell runs the script: it makes the
   shell ask for a waiting move.
 - **A shell that runs the script but has another key bound to F17**, or no
-  line editor, never asks; the move waits until the next one replaces it.
+  line editor, never asks at its prompt; a move that comes while it is
+  there waits until the next prompt, or until the next move replaces it.
 
 ### Sending moves
 

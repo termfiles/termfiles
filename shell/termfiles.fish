@@ -6,13 +6,18 @@
 # TERMFILES_TERMINAL is unset.
 #
 # The protocol is termfiles.nu's: the shell says once that it takes part, and
-# F17 (which termfiles sends once the shell is at its prompt) asks termfiles
-# where to go and changes there, leaving what is typed on the line alone.
+# asks termfiles where to go and changes there on F17 (which termfiles sends
+# while the shell is at its prompt), leaving what is typed on the line alone,
+# or before a prompt, when the file TERMFILES_CD_WAITING says a move waits.
 
-function termfiles_cd
+function termfiles_take_cd
     set -q TERMFILES_TERMINAL; or return
     set -l dir ($TERMFILES_BIN msg --to $TERMFILES_TO take-cd $TERMFILES_TERMINAL); or return
     test -n "$dir"; and cd $dir
+end
+
+function termfiles_cd
+    termfiles_take_cd
     commandline -f repaint
 end
 
@@ -21,4 +26,9 @@ if set -q TERMFILES_TERMINAL
     # fish names keys only up to F12, so F17 is bound by its sequence.
     bind \e\[34~ termfiles_cd
     bind -M insert \e\[34~ termfiles_cd
+
+    # Before each prompt.
+    function termfiles_prompt --on-event fish_prompt
+        test -e "$TERMFILES_CD_WAITING"; and termfiles_take_cd
+    end
 end

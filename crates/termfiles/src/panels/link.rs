@@ -8,14 +8,15 @@
 //!
 //! Only a move a pane makes itself is passed on. A pane moved by its link
 //! does not report it, so a move reaches each member once and nothing echoes
-//! back: a terminal following a stale move, for example, would otherwise pull the
-//! group back to where it was.
+//! back: a terminal following a stale move, for example, would otherwise
+//! pull the group back to where it was.
 //!
 //! A file pane is told where to go directly. A shell cannot be: its directory
 //! is its own, and only it can change it. So the shell is asked, through
 //! `termfiles msg`, by a script in its configuration; [`ShellCd`] has the
-//! protocol. Nothing is written to disk: a request waits in the terminal's
-//! panel, and goes with it.
+//! protocol. Where to go is never written to disk: a request waits in the
+//! terminal's panel, and goes with it; at most an empty file in the
+//! runtime directory says that one waits.
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{App, Entity, EntityId, Task, WeakEntity};
+use gpui::{App, Entity, EntityId, WeakEntity};
 
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
@@ -213,43 +214,92 @@ pub(super) fn join(with: Member, joining: Member, cx: &mut App) {
 /// The protocol, which the scripts in `shell/` implement (see [`crate::shells`]):
 ///
 /// - The shell is started with `TERMFILES_BIN` (this termfiles' executable),
-///   `TERMFILES_TO` (its pid, for `msg --to`) and `TERMFILES_TERMINAL` (the
-///   terminal's id).
+///   `TERMFILES_TO` (its pid, for `msg --to`), `TERMFILES_TERMINAL` (the
+///   terminal's id) and `TERMFILES_CD_WAITING` (the path of the file that
+///   says a move waits for it).
 /// - Once started, it sends `shell-ready <terminal>`. Until it does, nothing
 ///   is asked of it: a shell without the script would not know what to do.
 ///   A move that comes before then waits, and is asked once it is sent.
-/// - A move for it waits here ([`Self::pending`]). As soon as the shell's line
-///   editor is reading keys — at once, or when the program it is running ends
-///   — termfiles sends [`crate::shells::CD_KEY`], which the shell binds to sending
-///   `take-cd <terminal>`; the reply is the directory, and the shell changes
-///   there. A key in the middle of a line leaves what is typed alone.
-#[derive(Default)]
+/// - A move for it waits here ([`Self::pending`]), and the shell asks for it
+///   with `take-cd <terminal>`; the reply is the directory, and the shell
+///   changes there. Asking takes the move, and the file below, away.
+/// - While a move waits, the file `TERMFILES_CD_WAITING` is there, and the
+///   shell asks from a hook that runs before each prompt and looks for it:
+///   so a move that comes while a program runs is taken as the shell comes
+///   back to its prompt, and no prompt starts a process when nothing waits.
+/// - If its line editor is reading keys, termfiles also sends
+///   [`crate::shells::CD_KEY`], which the shell binds to asking, so it need
+///   not wait for a prompt. A key in the middle of a line leaves what is
+///   typed alone. This is looked at as the move comes and after each chunk
+///   of output, which catches a prompt drawn just after its hook ran.
 pub(super) struct ShellCd {
     /// The shell has said it runs the script.
     pub(super) takes_part: bool,
     /// Where the shell is to go, until it asks; a later move replaces it.
     pub(super) pending: Option<PathBuf>,
-    /// Sends the key once the shell is at its prompt; replaced by each move,
-    /// and dropped when the shell takes the directory.
-    pub(super) waiter: Option<Task<()>>,
+    /// The key has been sent for the move waiting, which is not sent twice.
+    pub(super) offered: bool,
+    /// The file that says a move waits (see the protocol), where there is a
+    /// runtime directory for it.
+    marker: Option<PathBuf>,
+    /// The file is there.
+    marked: bool,
     /// Where the shell last went when asked, until the terminal sees it
     /// there: that move followed the link, so it is not passed on.
     pub(super) taken: Option<PathBuf>,
 }
 
 impl ShellCd {
+    /// For the terminal `terminal`.
+    pub(super) fn new(terminal: EntityId) -> Self {
+        Self {
+            takes_part: false,
+            pending: None,
+            offered: false,
+            marker: crate::ipc::socket_dir()
+                .map(|dir| dir.join(format!("{}-{}.cd", std::process::id(), terminal.as_u64()))),
+            marked: false,
+            taken: None,
+        }
+    }
+
     /// The environment to start `terminal`'s shell with. Empty when there is
     /// no way for the shell to reach this termfiles: without a runtime
     /// directory there is no socket, and without the executable's path no
     /// way to run `msg`.
-    pub(super) fn env(terminal: EntityId) -> Vec<(&'static str, OsString)> {
-        let (Some(_), Ok(bin)) = (crate::ipc::socket_dir(), std::env::current_exe()) else {
+    pub(super) fn env(&self, terminal: EntityId) -> Vec<(&'static str, OsString)> {
+        let (Some(marker), Ok(bin)) = (&self.marker, std::env::current_exe()) else {
             return Vec::new();
         };
         vec![
             ("TERMFILES_BIN", bin.into_os_string()),
             ("TERMFILES_TO", std::process::id().to_string().into()),
             ("TERMFILES_TERMINAL", terminal.as_u64().to_string().into()),
+            ("TERMFILES_CD_WAITING", marker.clone().into_os_string()),
         ]
+    }
+
+    /// Say to the shell that a move waits for its next prompt.
+    pub(super) fn mark_waiting(&mut self) {
+        if let Some(marker) = &self.marker
+            && !self.marked
+        {
+            self.marked = std::fs::write(marker, "").is_ok();
+        }
+    }
+
+    /// Say no move waits any more.
+    pub(super) fn unmark(&mut self) {
+        if let Some(marker) = &self.marker
+            && std::mem::take(&mut self.marked)
+        {
+            let _ = std::fs::remove_file(marker);
+        }
+    }
+}
+
+impl Drop for ShellCd {
+    fn drop(&mut self) {
+        self.unmark();
     }
 }
