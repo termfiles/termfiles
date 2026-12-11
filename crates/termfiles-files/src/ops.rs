@@ -1,6 +1,6 @@
 //! What a file pane does to the files themselves, besides moving and
 //! copying them (see [`mod@crate::transfer`]): moving them to the trash,
-//! deleting them for good, renaming one, and making a file or a directory.
+//! deleting them permanently, renaming one, and making a file or a directory.
 //!
 //! As with a transfer, nothing is ever written over: a name taken refuses
 //! the whole operation, and the error says why.
@@ -64,7 +64,7 @@ pub fn restore(trashed: &[Trashed]) -> Result<(), String> {
 
 /// Delete each of `paths`, a directory with everything in it. There is no
 /// getting them back.
-pub fn delete_for_good(paths: &[PathBuf]) -> Result<(), String> {
+pub fn delete_permanently(paths: &[PathBuf]) -> Result<(), String> {
     for path in paths {
         let gone = match path.symlink_metadata() {
             Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
@@ -175,9 +175,9 @@ fn home_trash() -> Option<PathBuf> {
 /// Move `path` to the trash on its filesystem.
 ///
 /// The home trash takes it only when it is on the same mount as the home
-/// trash, not just the same device: a bind mount (`/tmp` of the disk home
-/// is on, say) shares the device, but a rename across it still fails with
-/// `EXDEV`. If the rename says so all the same, the file goes to its
+/// trash, not just the same device: a bind mount (for example, `/tmp` of the disk home
+/// is on) shares the device, but a rename across it still fails with
+/// `EXDEV`. If the rename fails that way all the same, the file goes to its
 /// mount's own trash.
 fn trash_one(path: &Path, home_trash: &Path) -> io::Result<Trashed> {
     let path = std::path::absolute(path)?;
@@ -443,10 +443,10 @@ mod tests {
         fs::create_dir_all(dir.join("sub/deeper")).unwrap();
         fs::write(dir.join("sub/deeper/file"), "").unwrap();
         fs::write(dir.join("file"), "").unwrap();
-        delete_for_good(&[dir.join("sub"), dir.join("file")]).unwrap();
+        delete_permanently(&[dir.join("sub"), dir.join("file")]).unwrap();
         assert!(!dir.join("sub").exists());
         assert!(!dir.join("file").exists());
-        assert!(delete_for_good(&[dir.join("gone")]).is_err());
+        assert!(delete_permanently(&[dir.join("gone")]).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Tab groups a layout keeps when their tabs are gone, and the layout's
+//! Tab groups a layout keep when their tabs have all closed, and the layout's
 //! own key bindings that open a pane in a group it named.
 
 use super::*;

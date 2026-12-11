@@ -103,7 +103,7 @@ fn it_follows_the_cursor_of_a_file_pane_that_sends_to_it(cx: &mut TestAppContext
                 cut: false
             })
         ),
-        "gaining the keyboard sends the cursor's entry"
+        "gaining focus sends the cursor's entry"
     );
 
     cx.simulate_keystrokes("down");
@@ -134,7 +134,7 @@ fn a_click_is_shown_and_entering_a_folder_is_not(cx: &mut TestAppContext) {
     let preview = the_preview(&workspace, cx);
     redraw(cx);
 
-    // Already with the keyboard, so the clicks below are told as moves,
+    // Already focused, so the clicks below are told as moves,
     // not by the pane gaining it.
     focus_pane(&workspace, &dir.path("a"), cx);
     redraw(cx);
@@ -218,7 +218,7 @@ fn text_dragged_over_is_selected_and_copied(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-c");
     let copied = cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()));
-    // TextView's own Ctrl+C, the text having taken the keyboard when
+    // TextView's own Ctrl+C, the text having taken focus when
     // pressed; it trims what it copies.
     assert_eq!(
         copied.as_deref(),

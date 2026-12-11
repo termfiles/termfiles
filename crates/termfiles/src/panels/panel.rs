@@ -160,7 +160,7 @@ impl Panel {
         matches!(self, Self::Empty(_))
     }
 
-    /// What gives the panel the keyboard.
+    /// What gives the panel focus.
     pub(super) fn focus(&self, cx: &App) -> FocusHandle {
         each_kind!(self, panel => panel.read(cx).focus_handle(cx))
     }
@@ -170,7 +170,7 @@ impl Panel {
         each_kind!(self, panel => panel.read(cx).hidden())
     }
 
-    /// Redraw the panel: its title bar, say, which shows its group's lock.
+    /// Redraw the panel: its title bar, for example, which shows its group's lock.
     pub(super) fn notify(&self, cx: &mut App) {
         each_kind!(self, panel => panel.update(cx, |_, cx| cx.notify()))
     }

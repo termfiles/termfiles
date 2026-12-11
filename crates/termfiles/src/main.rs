@@ -92,7 +92,7 @@ fn main() {
                 cx,
             )
         });
-    // The window has gone. `pick` says by its status whether it chose.
+    // The window has closed. `pick` says by its status whether it chose.
     if picked_nothing() {
         std::process::exit(1);
     }

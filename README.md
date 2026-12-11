@@ -35,7 +35,7 @@ The package also installs `assets/termfiles.desktop` and the icon,
 `assets/termfiles.svg`, into `share/applications` and
 `share/icons/hicolor/scalable/apps`, by which a desktop lists termfiles
 and finds the icon of its windows. Built without the flake, copy the two
-there yourself (under `~/.local/share`, say).
+there yourself (for example, under `~/.local/share`).
 
 Going into archives (see [Archives](#archives)) uses archivemount, whose
 path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
@@ -133,7 +133,7 @@ and links the files made into `~/.config/termfiles`:
 pane and terminal the layout gives a `default-dir`, or no directory,
 starts there, while one with a `dir` starts in its `dir` (see
 [Layouts](#layouts)). Each file pane there puts its cursor on the file, and
-the first takes the keyboard; a layout with no file pane has one opened
+the first takes focus; a layout with no file pane has one opened
 there. `--reveal` (`-r`) starts in the folder a folder is in too, the
 cursor on it. A folder named `layout`, `config` or `file-manager` is
 written `./layout`, as those words start subcommands.
@@ -178,10 +178,10 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
 | `+` on a pane's title bar | Open a terminal or file pane as a tab beside it |
-| ⇱ / × on a title bar | Float the pane / close it (the last of its group: the keyboard goes to the group that takes its space) |
+| ⇱ / × on a title bar | Float the pane / close it (the last of its group: focus goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole split the group is in |
-| Esc while dragging | Let go of the drag, dropping nothing (see [Dragging files](#dragging-files)) |
+| Esc while dragging | Cancel the drag, dropping nothing (see [Dragging files](#dragging-files)) |
 | Ctrl+Shift+E | Edit the panes and groups on screen; Esc stops (see [Editing on screen](#editing-on-screen)) |
 
 In a terminal:
@@ -222,7 +222,7 @@ Each is shown with its icon, from the icon theme KDE or GTK is set to (and
 the themes it inherits), then `hicolor`.
 An application that runs in a terminal (nvim, Helix), marked "(terminal)",
 opens in a terminal pane of termfiles' own, right of the file pane, in the
-file's directory; it takes the keyboard, and the pane closes when the
+file's directory; it takes focus, and the pane closes when the
 application ends.
 
 A file pane narrows its rows to the names in its directory that hold what
@@ -289,7 +289,7 @@ The keys above keep working beside these.
 | `.` | Show or hide names starting with `.` |
 | `,n` / `,s` / `,m` | Sort by name / size / modified; again, the other way round |
 | `y` / `x` / `p` | Copy / cut / paste (see [Working on files](#working-on-files)) |
-| `d` / `D` | Move to the trash / delete for good |
+| `d` / `D` | Move to the trash / delete permanently |
 | `r` / `a` | Rename / make a file or folder |
 | `u` | Undo the newest file operation not undone yet (as Ctrl+Z) |
 | `Ctrl+r` | Redo the newest undo not redone yet (as Ctrl+Shift+Z) |
@@ -312,7 +312,7 @@ nothing is selected; they are also in the right-click menu.
 | Ctrl+C / Ctrl+X | Copy / cut, to paste in this pane or another |
 | Ctrl+V | Paste into the directory listed: what was copied moves if it was cut, once |
 | Delete | Move to the trash |
-| Shift+Delete | Delete for good, asked first (see `[confirm]`) |
+| Shift+Delete | Delete permanently, asked first (see `[confirm]`) |
 | F2 | Rename the row under the cursor, starting from its name |
 | Ctrl+N | Make a file, or a folder for a name ending in `/` (`src/lib.rs` makes `src` too) |
 | Ctrl+Z | Undo the newest file operation not undone yet; again, the one before (see the file log below) |
@@ -340,7 +340,7 @@ original is finds its own name taken, so with `rename` it is a duplicate.
 
 Each of these, and a drop, can ask first, by `[confirm]` in the config file
 (see [Configuration](#configuration)): a palette question naming what is to
-happen, Enter going ahead and Escape cancelling. Only deleting for good asks
+happen, Enter confirming and Escape cancelling. Only deleting permanently asks
 by default. Making a file asks its name already, so nothing more is asked.
 
 Compress… in the right-click menu (`files::Compress`) opens a modal to make
@@ -366,12 +366,12 @@ Escape, Cancel or a click outside closes the modal. A name taken is dealt
 with as for a copy, and what is wrong with the form is said in the modal.
 
 Extract Here, in the same menu for a file with an archive inside
-(`files::Extract`, the selection or the row under the cursor), takes it
-apart beside it, smartly. One that holds a single thing at its top, a
+(`files::Extract`, the selection or the row under the cursor), extracts it
+beside it, smartly. One that holds a single thing at its top, a
 folder or a file, has it put straight beside the archive; one that holds
 several has them put in a new folder named after the archive
 (`photos.tar.gz` → `photos/`). A name taken there is dealt with as for a
-copy. It is taken apart in a hidden folder of its own first, so a failure
+copy. It is extracted into a hidden folder of its own first, so a failure
 halfway, or a cancel, leaves nothing but the archive. A zip with a password
 asks it in a modal (shown as dots), and again, saying so, while the one
 given is wrong; Cancel gives up, on the rest too. bsdtar is given it at its
@@ -380,8 +380,8 @@ own prompt, on a pty of its own, so it is in no command line.
 Workspace: Show File Log in the palette (`workspace::ShowFileLog`) lists
 what termfiles has done to files since it started, newest first, each with
 its time: copies and moves (with the names they were given), the trash,
-deleting for good, renames, files made, archives made and taken apart,
-archives written back or their changes thrown away, and what was left out
+deleting permanently, renames, files made, archives made and extracted,
+archives written back or their changes discarded, and what was left out
 or refused for a taken name. One that failed is marked `✗`, with why.
 Choosing an entry that worked on several items lists them, each with where
 it went, and what was put in the trash to make room. The log is shared by
@@ -395,10 +395,10 @@ like the others, to put in a group, float, close or save in a layout,
 but in no directory: it takes no part in links or sends.
 
 An entry there that can be undone has an **Undo** at its end. What was
-made (a file or folder, a copy, an archive made or taken apart) goes to
+made (a file or folder, a copy, an archive made or extracted) goes to
 the trash; what was moved or renamed moves back; what went to the trash,
 by the trash or to make room for a name taken, comes back from it.
-Deleting for good, and an archive written back or its changes thrown away,
+Deleting permanently, and an archive written back or its changes discarded,
 have no undo. The files are checked first: one no longer where the
 operation left it, or a place taken since, refuses the undo with nothing
 done. The undo goes in the log, and the entry says `undone`. Ctrl+Z in a
@@ -433,7 +433,7 @@ for any file with an archive inside, whatever its extension.
 An archive is mounted with archivemount, a FUSE file system, under
 `/termfiles/archives/`, so what is inside is real files: a
 terminal can `cd` there, and opening, copying, dragging, pasting, renaming,
-making and deleting for good all work in it. What is changed is written back
+making and deleting permanently all work in it. What is changed is written back
 into the archive when it is unmounted, which happens once no pane, file pane
 or terminal, is in it any more, and when termfiles quits. A `.rar`, `.iso` or
 `.cab` is read-only, since libarchive cannot write those. A layout saved with
@@ -445,9 +445,9 @@ pane gone elsewhere meanwhile stays there, and another pane going into it
 waits on the same mount.
 
 With `[confirm] archive = true`, leaving an archive whose contents changed
-(by any pane, a terminal too) asks first: write the changes back, throw them
-away (the archive stays as it was), or keep it open to decide the next time
-it is left. One left unchanged goes without asking.
+(by any pane, a terminal too) asks first: write the changes back, discard
+them (the archive stays as it was), or keep it open to decide the next time
+it is left. One left unchanged is unmounted without asking.
 
 ### Dragging files
 
@@ -469,11 +469,11 @@ many. It goes:
   bash's quoting, and a program that is no shell (vim, ssh) gets POSIX
   quoting. The foreground is read from `/proc`; where it cannot be, the
   quoting is that of the shell the terminal started. It is typed as a
-  paste, so nothing runs until Enter, and the terminal takes the keyboard.
+  paste, so nothing runs until Enter, and the terminal takes focus.
 - **Out of the window**, it is handed to the other application as a file
   (on Wayland; see [Because of a library](#because-of-a-library)).
 
-Esc lets go of a drag before its drop, whether of files, of a pane's tab,
+Esc cancels a drag before its drop, whether of files, of a pane's tab,
 or of a floating pane by its title bar: what was dragged stays where it was
 (a floating pane goes back where it was grabbed), and releasing the button
 then drops nothing. Out of the window, a drag is the other application's
@@ -489,7 +489,7 @@ when `XDG_CONFIG_HOME` is unset) at startup. Every setting is optional, and a
 missing file means the defaults. A mistake in it stops termfiles before a
 window opens, every problem said on stderr: an unknown key, a value of the
 wrong type, a color that does not parse, or a file that is not TOML at all
-(a section written twice, say). Starting with part of it, or with none, would
+(for example, a section written twice). Starting with part of it, or with none, would
 hide the mistake.
 
 `termfiles --config <path>` (`-c`) reads that file instead. A file named this
@@ -527,7 +527,7 @@ copy = false                               # copying in, by a paste or a drop
 move = false                               # moving, by a paste of a cut or a drop
 rename = false                             # renaming, once the name is typed
 trash = false                              # moving to the trash
-delete = true                              # deleting for good
+delete = true                              # deleting permanently
 archive = false                            # writing back an archive changed inside,
                                            # on leaving it
 
@@ -592,20 +592,20 @@ actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::SendMovesTo`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeleteForGood`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
-| `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have the keyboard: the `files::` actions, on vim's keys |
+| `Files && vim` | a file pane while `[files] vim-keys` is on and its search bar does not have focus: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
 
 `Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
-while that kind of pane has the keyboard. In a terminal, a key with no binding
+while that kind of pane has focus. In a terminal, a key with no binding
 goes to the program.
 
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
 file pane as a tab in the tab group a layout named, given by the row's
 `args`, even one [kept](#kept-groups) with no tabs left. In a
-[hidden](#hidden-groups) group the new pane is hidden with it, and the
-keyboard stays where it is: nothing shows a group but a key that says so.
+[hidden](#hidden-groups) group the new pane is hidden with it, and
+focus stays where it is: only a key that names a group shows it.
 `workspace::ToggleGroup` hides that group, or shows it if it is hidden:
 
 ```toml
@@ -619,7 +619,7 @@ args = { group = "side" }
 These need a group name, so the command palette does not offer them; a
 keymap row, or `termfiles msg action` with the args, is the way to reach
 them. A row for a group
-no layout names, or that has gone, does nothing, and says so in a notice.
+no layout names, or that has been removed, does nothing, and a notice reports it.
 
 ### A pane or a group to act on
 
@@ -627,13 +627,13 @@ What a pane's title bar and right-click menu do (close it, float it, open a
 tab beside it, a linked pane, Split, Attach To…, Send Moves To…) and what a
 bar button's menu does to its group (another icon, out of the bar,
 immutable or mutable) are actions a key can run too. With no `args`, one
-acts on the pane with the keyboard, or that pane's group; the command
+acts on the focused pane, or that pane's group; the command
 palette and `termfiles msg action` run them so. A row's `args` can name
 another:
 
 | `args` | Acts on |
 |---|---|
-| none | the pane with the keyboard, or its group |
+| none | the focused pane, or its group |
 | `{ pane = "shell" }` | the pane a layout gave `name = "shell"` |
 | `{ pane = { shown-in = "side" } }` | the tab the group named `side` shows |
 | `{ group = "side" }` | the group named `side`, as a whole (a group's actions only) |
@@ -650,9 +650,9 @@ A pane's action is always given a pane: a group only says where to find
 one, so nothing acts on the whole of it by mistake. A new tab beside the tab
 a group shows (`workspace::NewTerminalTab`, `workspace::NewFilesTab`) goes
 into that group as `workspace::NewTerminalIn` puts one there, so a hidden or
-empty group takes it too. What names nothing there now says so in a notice
+empty group takes it too. What names nothing there now is reported in a notice
 and does nothing: no pane of that name open, a hidden group or one with no
-tab, a floating pane with the keyboard for a group's action.
+tab, a focused floating pane for a group's action.
 `workspace::ToggleImmutable` is `workspace::ToggleImmutableGroup` with no
 `args`.
 
@@ -719,8 +719,8 @@ actions = [
 ]
 ```
 
-Each step is sent from where the keyboard is when it runs, as its own key
-would be; a step that moves the keyboard moves where the next one is sent
+Each step is sent from where focus is when it runs, as its own key
+would be; a step that moves focus moves where the next one is sent
 from.
 
 ## Layouts
@@ -781,7 +781,7 @@ children = [
   ([The bar](#the-bar)), and one with `immutable = true` keeps its tabs
   ([Immutable groups](#immutable-groups)).
 - A group shows its first tab, unless a tab says `shown = true`:
-  `tabs = [{ files = {} }, { terminal = { shown = true } }]`. The keyboard
+  `tabs = [{ files = {} }, { terminal = { shown = true } }]`. Focus
   starts on the tab the group with `focus = true` shows; one group at
   most has it. With none, it starts on the first terminal a group shows, in
   reading order, or else the first file pane.
@@ -887,7 +887,7 @@ context = "Workspace"
 args = { group = "side" }
 ```
 
-The keyboard follows. Hiding the group that has it hands it back to the
+Focus follows. Hiding the group that has it moves it back to the
 pane that had it before it went into the group; showing a group gives it
 to the tab the group shows, since a group is shown to be used. A pane
 opened in a hidden group (`workspace::NewTerminalIn`) is hidden with it, and
@@ -912,7 +912,7 @@ into a hidden group.
 
 A group whose layout gives it an `icon` has a button in a bar along the
 window's bottom, as Zed has: clicking it hides the group, and clicking it
-again shows it, as `workspace::ToggleGroup` does (the keyboard following as
+again shows it, as `workspace::ToggleGroup` does (focus following as
 it does there). The button is lit while its group is shown. A group in the
 window's left half has its button at the bar's left, one in its right half
 at the right; which half is read from where the group is in the layout's
@@ -952,7 +952,7 @@ stay as they are. While it is, no tab is opened in it (its `+`, a
 `workspace::NewTerminalIn` key), closed (its `×`, or a pane it is attached
 to closing), floated out, or dragged out, in, or along it; and its button
 is not added to the bar, given another icon, or taken out. What is refused
-says so in a notice. It can still be hidden and shown, and resized, by the
+is reported in a notice. It can still be hidden and shown, and resized, by the
 line between groups or a Split beside it making room: its size is not
 kept. Its panes are used as ever: a file pane moves about, a terminal
 runs. A terminal in it whose shell ends gets a new shell in the same
@@ -963,7 +963,7 @@ makes the group mutable again. It is made immutable, or mutable, from a
 pane's right-click menu (**Make Group Immutable** / **Make Group
 Mutable**), from its button's menu in the bar, or with **Workspace: Toggle
 Immutable Group** in the palette (`workspace::ToggleImmutable`, for the
-group with the keyboard). A layout starts one immutable with
+group with focus). A layout starts one immutable with
 `immutable = true`, and saving keeps it so.
 
 ```toml
@@ -1003,12 +1003,12 @@ close are greyed. Each button is an action
 `workspace::SwapGroupLeft` and the other three, `workspace::WidenGroup`,
 `workspace::NarrowGroup`, `workspace::HeightenGroup`,
 `workspace::ShortenGroup`, `workspace::MovePaneLeft` and the other three),
-in the palette too, for the group or pane with the keyboard, and a key can
+in the palette too, for the group or pane with focus, and a key can
 run one with or without the mode. What is changed is saved with the
 layout as any change is.
 
 Groups can be chosen, to act on together: a click on a group, off its
-buttons, chooses it or lets go of it, as its box does. A chosen group is
+buttons, chooses it or deselects it, as its box does. A chosen group is
 drawn in the accent color (`[theme] cursor`) and outlined in it, in place
 of darker, and numbered in the order chosen. One bar over the top of the
 window acts on the groups chosen, saying how many are, with a check mark
@@ -1024,11 +1024,11 @@ after it that stops editing:
   first, numbered 1; a group so emptied goes, its place to the groups
   beside it (a kept one stays, empty).
 - **Hide**, **lock** (or unlock, once all are immutable), **close** (asked
-  first) act on every one chosen; the last lets go of them all.
+  first) act on every one chosen; the last deselects them all.
 
 A choice is of a place, not of the tabs in it, so after a swap the same
-places are chosen. Groups are chosen only in the mode, and leaving it lets
-go of all. These are actions too (`workspace::ToggleGroupSelection`,
+places are chosen. Groups are chosen only in the mode, and leaving it
+deselects all. These are actions too (`workspace::ToggleGroupSelection`,
 `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`,
 `workspace::SwapSelectedGroups`, `workspace::MergeSelectedGroups` into
 the group it names, the bar's into the one chosen first,
@@ -1064,7 +1064,7 @@ are saved the same way, with `sends-to` and `send`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
 saved as `tabs = []`. A hidden group is saved `hidden = true`. The tab each
 group shows is saved `shown = true`, unless it is the first, and the group
-of the pane that had the keyboard last `focus = true`, unless the keyboard
+of the pane that had focus last `focus = true`, unless focus
 would start there anyway.
 
 Only `[root]` is rewritten. Everything else in the file stays as you wrote
@@ -1166,8 +1166,8 @@ other panes are listed, the ones it sends to marked ✓, and choosing one
 adds or removes it. The first row chooses where a move goes: to every pane
 it sends to, or **only to the one of them focused last**.
 
-A pane sends its directory when it moves by itself, and when it gains the
-keyboard, so clicking into it brings the panes it sends to round to it. A
+A pane sends its directory when it moves by itself, and when it gains
+focus, so clicking into it brings the panes it sends to round to it. A
 pane that moved because it was sent a move does not send that on, so two
 panes can send to each other without a move bouncing back.
 
@@ -1215,7 +1215,7 @@ It shows nothing until it is given a path:
   `sends-to` (or chooses it in Send Moves To…, see
   [Sending moves](#sending-moves)) shows it the entry you move its cursor
   to, by a key, a click or a search, and the one it is on when the pane
-  gains the keyboard. Where a listing puts the cursor (a pane's first, a
+  gains focus. Where a listing puts the cursor (a pane's first, a
   folder just entered, a file just made) is not sent, so a preview stays
   empty until a cursor is moved or a pane is clicked into, and shows a
   folder you enter until you move in it. Several file panes
@@ -1276,7 +1276,7 @@ when several run the same layout. A window started from the built-in
 layout is `default`.
 
 `action` takes the names in [Configuration](#configuration)'s table and
-runs the action where the keyboard is, so a terminal's action acts on the
+runs the action where focus is, so a terminal's action acts on the
 terminal that has it. An action that nothing there handles is refused
 instead of doing nothing, and one that goes wrong as it runs (no pane of
 that name, an immutable group) replies with what its notice says. A word after the name is the action's `args`,
@@ -1309,7 +1309,7 @@ termfiles pick --save ~/notes/new.md   # a place to save, new.md offered
 - **A file**: Enter or a double click on one chooses it; with `--multiple`
   (`-m`), the selection's files with it (Ctrl+A, Space with vim's keys).
   Ctrl+Enter, or Choose, chooses what the pane has. An archive is chosen as
-  a file, not gone into (Open as Folder still goes in).
+  a file, not entered (Open as Folder still enters it).
 - **A folder** (`--directory`, `-d`): go into it, and Choose (Ctrl+Enter)
   takes the folder the pane is in; with `--multiple`, the folders selected,
   if any are.
@@ -1322,7 +1322,7 @@ termfiles pick --save ~/notes/new.md   # a place to save, new.md offered
   Chosen Pane (`picker::OpenChosen`) opens one.
 - **A place to save** (`--save`, `-s`): type the name in the bar (Enter on
   a file puts its name there), and Save (or Enter in the name) takes it in
-  the folder the pane is in. A name taken says so, and Save again replaces
+  the folder the pane is in. A name already taken is reported, and Save again replaces
   it.
 
 The keys are the built-in ones; the bar and the chosen pane name the keys
@@ -1343,8 +1343,8 @@ context, which the window has only while choosing.
 
 ### As the desktop's file chooser
 
-An app asking for a file through the desktop portal (a browser's Open or
-Save dialog, say) can get termfiles through
+An app asking for a file through the desktop portal (for example, a
+browser's Open or Save dialog) can get termfiles through
 [xdg-desktop-portal-termfilechooser](https://github.com/boydaihungst/xdg-desktop-portal-termfilechooser),
 which runs a wrapper script. termfiles has one,
 `shell/termfilechooser-wrapper.sh`, installed by the flake as
@@ -1431,7 +1431,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file
   system is at its top, which would be inside the archive); it can be
-  deleted for good.
+  permanently deleted.
 - Going up (`cd ..`) from the top of an archive in a terminal goes to the
   directory the mounts are in, not to where the archive is, and a file pane
   linked with it follows it there. With `[terminal] cd-up-to-archive-dir =
@@ -1446,7 +1446,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   first bytes. One with another extension opens as a file; one with none
   that is a compressed tar (gzip, xz, zstd, ...) does too, as telling it
   from any other compressed file would mean decompressing it. A file named
-  as an archive that is not one says so when it fails to mount.
+  as an archive that is not one reports an error when it fails to mount.
 - An archivemount left mounted by a termfiles that crashed is unmounted at
   the next start, which writes its changes back; the `<name>.orig` backup
   that leaves stays (see [Because of a library](#because-of-a-library)).
@@ -1458,13 +1458,13 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   on files, not the rest of yazi's: no visual mode, no `n`/`N` through the
   matches, and no history to go back and forth in.
 - Ctrl+Z undoes the newest operation that can be undone, passing over
-  one that cannot (deleting for good, say) for the one before it: it does
-  not stop to say so.
+  one that cannot (for example, deleting permanently) for the one before it: it does
+  not report the one it skipped.
 - The system clipboard gets the paths as text only, so another file
   manager pastes them as text, not as files.
 - A file on another filesystem goes to the trash at that filesystem's top
-  (`.Trash-`); where that cannot be made (a read-only top, say), it
-  cannot be trashed, only deleted for good.
+  (`.Trash-`); where that cannot be made (for example, a read-only top), it
+  cannot be trashed, only permanently deleted.
 - Open With… does not remember the choice or make it the default. It reads
   the desktop's entries and asks `xdg-mime`, so it works where those are
   (Linux and the BSDs), not on macOS.
@@ -1473,11 +1473,11 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   application.
 - Enter or a double click opens a file in a terminal pane when the
   desktop's default for it runs in a terminal only with the opener left at
-  `xdg-open`: another opener (`handlr open`, say) picks the application
+  `xdg-open`: another opener (for example, `handlr open`) picks the application
   itself, and one that runs in a terminal gets none.
 - Asking `xdg-mime` a file's type and the default for that type each runs
   its shell script through the desktop's settings, most of a second where
-  it has no shortcut for the desktop (niri, say). So Open With… takes that
+  it has no shortcut for the desktop (for example, niri). So Open With… takes that
   long to open, and Enter or a double click opens a file that long after
   the key.
 - An application's icon is looked for only in the theme KDE (`kdeglobals`)
@@ -1490,7 +1490,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   desktops) cannot say whether the application then managed to open it.
 - The character that opens the search bar goes in as the key gives it,
   before an input method has a field to compose in: to search by text typed
-  through one (Japanese, say), open the bar with Ctrl+F first.
+  through one (for example, Japanese), open the bar with Ctrl+F first.
 - Filtering looks only at the names in the directory listed, not in its
   subdirectories, and while it is on the rows go best match first, not
   directories first.
@@ -1498,10 +1498,10 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   on watches (`fs.inotify.max_user_watches`), or on a filesystem that does
   not report changes, such as a network mount changed from another machine.
   Its listing stays as it was read, until the pane moves or a drop changes
-  it, and the log says so.
+  it, and the log records that.
 - Only the directory's own entries are watched, not what is inside its
   subdirectories, which the listing does not show.
-- A pane inside a directory that was moved away shows it is gone, rather
+- A pane inside a directory that was moved away shows it no longer exists, rather
   than following it to its new name.
 - Whether Ctrl is held is the window's last word on it. For files dragged in
   from another application, the window may not have heard the key, and the
@@ -1555,11 +1555,11 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   ([Editing on screen](#editing-on-screen)), but its name cannot be taken
   away again, only changed; a key bound to the old name then finds nothing.
 - **A group is found by its name only while the dock has it**: an unkept
-  named group that lost its last tab is gone, and its bindings do nothing.
+  named group that lost its last tab is removed, and its bindings do nothing.
 - **A hidden group with no icon shows nowhere on screen**, and nothing
   offers to show it: only its key brings it back, so a layout that hides
   such a group should bind one. One with an icon has its button in the bar.
-- **The dock's own close is gone**, its tab × and its group menu's: every
+- **The dock's own close is removed**, its tab × and its group menu's: every
   pane closes by the × in its title bar, which keeps the window's
   proportions and a kept group as the dock's own close could not.
 
@@ -1580,7 +1580,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   puts first on `PATH` (so `shell = "bash"` under `nix develop` finds it):
   name the system's bash by its path instead.
 - **A shell that will not start is replaced by `/bin/sh`**, which does not
-  follow other panes: nushell not installed with no `[terminal] shell` set, say,
+  follow other panes: nushell not installed with no `[terminal] shell` set, for example,
   or a `shell` naming no program.
 - **A terminal passes on only its shell's own moves**, read from `/proc`
   (so on Linux only): a program running in it that changes directory (an
@@ -1601,7 +1601,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **Every send is set up one by one**, a pane at a time: there is no way to
   make a whole arrangement of them in one step.
 - **"Focused last" means the window's keyboard focus**: a pane counts as
-  focused when the keyboard goes into it, by a click or a key, and only
+  focused when focus goes into it, by a click or a key, and only
   while the window itself is active.
 - **Focusing a pane that sends moves the panes it sends to**, even when that
   was not the point of the click. A pane that sends back to it (as the
@@ -1647,7 +1647,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 ### Messages (`termfiles msg`)
 
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
-  nothing can reach it, and `msg` says so.
+  nothing can reach it, and `msg` reports it.
 - **An action's reply says only what went wrong as it started.** One
   that goes on afterwards (asking in the palette, as Attach To… does, or
   finding something off the UI thread, as Open With… does) has replied
@@ -1677,7 +1677,7 @@ word its errors and prompts differently, which termfiles reads. A Rust
 crate would be steadier, and more natural to call than a program whose
 output is parsed; where there is one, it is named.
 
-- **bsdtar** (libarchive) makes and takes apart archives, and is given a
+- **bsdtar** (libarchive) makes and extracts archives, and is given a
   password on a pty (`crates/termfiles/src/panels/bsdtar.rs`); a preview
   lists an archive with it (`crates/termfiles/src/panels/preview/content.rs`). The `zip`
   crate reads and writes zips, AES passwords included; `tar` with
@@ -1733,7 +1733,7 @@ the limit may be gone, and the workaround with it.
   termfiles: a drag out of it or into it is refused at its release, ahead
   of the dock's drop handlers, and the dock's drop indicator is not drawn
   over it (`crates/termfiles/src/panels/immutable.rs`). The dock still lets
-  such a tab be picked up, and draws its drag, until it is let go.
+  such a tab be picked up, and draws its drag, until it is released.
 - **The dock does not keep proportions when a group goes.** A group that
   loses its last pane leaves its slot to nobody, and the survivors are
   rescaled to fill; a move that dissolves a split can leave the row's sizes
@@ -1851,8 +1851,8 @@ the limit may be gone, and the workaround with it.
 
 **gpui-pre 0.3.9**
 
-- **It needs the system's shared libraries to draw and to read the
-  keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
+- **It needs the system's shared libraries to draw and to read
+  the keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
   library, libGL/EGL, the Vulkan loader and the GPU's driver, and
   fontconfig (opened at run time). A build outside Nix has to find them on
   the system, and the flake's package puts them on its library path

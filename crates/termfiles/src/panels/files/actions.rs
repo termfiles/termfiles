@@ -239,16 +239,16 @@ impl FilesPanel {
             .update(cx, |w, cx| w.trash_files(paths, window, cx));
     }
 
-    pub(super) fn delete_for_good(
+    pub(super) fn delete_permanently(
         &mut self,
-        _: &DeleteForGood,
+        _: &DeletePermanently,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let paths = self.target_paths(cx);
         let _ = self
             .workspace
-            .update(cx, |w, cx| w.ask_delete_for_good(paths, window, cx));
+            .update(cx, |w, cx| w.ask_delete_permanently(paths, window, cx));
     }
 
     pub(super) fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,8 +290,8 @@ impl FilesPanel {
     }
 
     /// Go into the file under the cursor as an archive, whatever its name
-    /// says it is. One that is not an archive says so when it fails to
-    /// mount; a directory is gone into as ever.
+    /// says it is. One that is not an archive reports an error when it fails to
+    /// mount; a directory is entered as usual.
     pub(super) fn open_as_folder(
         &mut self,
         _: &OpenAsFolder,
@@ -324,7 +324,7 @@ impl FilesPanel {
         });
     }
 
-    /// Take the selected archives, or the one under the cursor, apart beside
+    /// Extract the selected archives, or the one under the cursor, beside
     /// them (see `panels::extract`).
     pub(super) fn extract(&mut self, _: &Extract, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity_id();

@@ -351,7 +351,7 @@ pub(super) fn names(list: &[&str]) -> Vec<String> {
 
 /// A workspace put together by hand around `dock`, with nothing set up but
 /// `floating` afloat over it, new panels starting where `primary_files` is,
-/// and `escape` the Esc that lets go of a drag or of editing (or a
+/// and `escape` the Esc that cancels a drag or leaves editing (or a
 /// subscription to nothing). For a test of one piece of the window, not of a layout.
 pub(super) fn bare_workspace(
     dock: Entity<DockArea>,

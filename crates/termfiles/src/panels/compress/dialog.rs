@@ -40,7 +40,7 @@ pub(in crate::panels) struct CompressDialog {
     part_size: Entity<InputState>,
     /// What is wrong with what is filled in, after a try.
     problem: Option<SharedString>,
-    /// What had the keyboard before, to give it back.
+    /// What had focus before, to give it back.
     target: Option<FocusHandle>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -96,7 +96,7 @@ impl CompressDialog {
         }
     }
 
-    /// Give the keyboard back to what had it before the modal opened.
+    /// Give focus back to what had it before the modal opened.
     pub(in crate::panels) fn restore_focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(target) = &self.target {
             target.focus(window, cx);

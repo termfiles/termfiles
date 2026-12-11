@@ -20,7 +20,7 @@ pub(in crate::panels) struct PasswordDialog {
     /// Whether the last password tried was wrong.
     wrong: bool,
     password: Entity<InputState>,
-    /// What had the keyboard before, to give it back.
+    /// What had focus before, to give it back.
     target: Option<FocusHandle>,
     _subscription: gpui::Subscription,
 }
@@ -63,7 +63,7 @@ impl PasswordDialog {
         }
     }
 
-    /// Give the keyboard back to what had it before the modal opened.
+    /// Give focus back to what had it before the modal opened.
     pub(super) fn restore_focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(target) = &self.target {
             target.focus(window, cx);

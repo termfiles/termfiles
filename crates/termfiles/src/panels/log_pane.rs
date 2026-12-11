@@ -1,6 +1,6 @@
 //! A pane showing the file log (see [`super::file_log`]): what this
 //! termfiles has done to files, newest first, kept up to date as more is
-//! done. A row that did more than its line says (a copy of many items, say)
+//! done. A row that did more than its line says (for example, a copy of many items)
 //! opens with a click to list it item by item, and closes with another.
 //! One that can be undone has an Undo at its end (see [`super::undo`]),
 //! and says `undone` once it is; an undo has a Redo, and says `redone`.

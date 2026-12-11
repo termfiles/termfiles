@@ -27,7 +27,7 @@ fn split_sizes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec
 /// The dock folds a split nested in the same direction into its
 /// parent, so the tree ends up as one split of three — which is why
 /// the percentages are resolved into pixels before the dock sees
-/// them: by then the nesting they were relative to is gone.
+/// them: by then the nesting they were relative to no longer exists.
 #[gpui::test]
 fn a_nested_percentage_is_a_share_of_its_parent(cx: &mut TestAppContext) {
     let (workspace, (width, _), cx) = workspace_from(
@@ -138,9 +138,9 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
     );
 }
 
-/// With a terminal in the layout, the keyboard starts on it.
+/// With a terminal in the layout, focus starts on it.
 #[gpui::test]
-fn the_keyboard_starts_on_the_first_terminal(cx: &mut TestAppContext) {
+fn focus_starts_on_the_first_terminal(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(
         cx,
         r#"

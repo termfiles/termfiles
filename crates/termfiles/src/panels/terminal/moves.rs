@@ -87,7 +87,7 @@ impl TerminalPanel {
     /// as it is at its prompt, which is at once unless a program is running.
     /// A shell not up yet is asked once it says it runs the script, as a
     /// pane sent a start path does before its shell has started; one that
-    /// never says so is never asked. See [`ShellCd`].
+    /// never reports that is never asked. See [`ShellCd`].
     pub(in crate::panels) fn request_cd(&mut self, dir: &Path, cx: &mut Context<Self>) {
         let here = self.pane.read(cx).cwd();
         if here.as_deref() == Some(dir) {

@@ -205,14 +205,14 @@ impl Layout {
     }
 }
 
-/// No two groups take the keyboard at start (`focus`). `found` says whether
+/// No two groups take focus at start (`focus`). `found` says whether
 /// one has been found so far.
 fn check_focus(node: &Node, at: &str, found: &mut bool) -> Result<(), String> {
     match node {
         Node::Tabs(group) if group.focus => {
             if *found {
                 return Err(format!(
-                    "`{at}.focus`: another group takes the keyboard at start already"
+                    "`{at}.focus`: another group takes focus at start already"
                 ));
             }
             *found = true;
@@ -429,11 +429,7 @@ fn refuse_group_keys(raw: &RawNode, at: &str) -> Result<(), String> {
             "icon",
             "only a tab group has a button in the bar",
         ),
-        (
-            raw.focus.is_some(),
-            "focus",
-            "only a tab group takes the keyboard",
-        ),
+        (raw.focus.is_some(), "focus", "only a tab group takes focus"),
     ] {
         if given {
             return Err(format!("`{at}.{key}`: {why}"));
@@ -516,13 +512,11 @@ fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str) -> Result<Node, String> {
     let focus = raw.focus.unwrap_or(false);
     if focus && hidden {
         return Err(format!(
-            "`{at}.focus`: a hidden group is not shown to take the keyboard"
+            "`{at}.focus`: a hidden group is not shown to take focus"
         ));
     }
     if focus && tabs.is_empty() {
-        return Err(format!(
-            "`{at}.focus`: the group has no tab to take the keyboard"
-        ));
+        return Err(format!("`{at}.focus`: the group has no tab to take focus"));
     }
     if hidden && name.is_none() && raw.icon.is_none() {
         return Err(format!(
@@ -552,8 +546,8 @@ fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str) -> Result<Node, String> {
     }))
 }
 
-/// A name a tab gives (`link`, `name`, an `attached-to` entry), which has to
-/// say something.
+/// A name a tab gives (`link`, `name`, an `attached-to` entry), which must not
+/// be empty.
 fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
     match raw {
         Some(name) if name.trim().is_empty() => Err(format!("`{at}` is empty")),

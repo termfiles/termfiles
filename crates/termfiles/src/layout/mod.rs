@@ -144,7 +144,7 @@ pub struct Group {
     /// The tab it shows at first, by its place in `tabs`: the first, unless
     /// one says `shown = true`.
     pub shown: usize,
-    /// The keyboard starts here, on the tab it shows (`focus = true`); one
+    /// Focus starts here, on the tab it shows (`focus = true`); one
     /// group at most. With none, it starts on the first terminal shown, or
     /// else the first file pane.
     pub focus: bool,
@@ -193,7 +193,7 @@ pub enum Send {
     /// Every one of them.
     #[default]
     All,
-    /// Only the one of them that had the keyboard last.
+    /// Only the one of them that had focus last.
     LastFocused,
 }
 
@@ -411,7 +411,7 @@ pub enum Edge {
     Right,
 }
 
-/// When the surface gets the keyboard.
+/// When the surface gets focus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Keyboard {

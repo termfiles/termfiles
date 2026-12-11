@@ -299,7 +299,7 @@ fn listen_for_messages(window: WindowHandle<Workspace>, info: ipc::Info, cx: &mu
                 .update(cx, |workspace, window, cx| {
                     workspace.handle_message(&request.args, window, cx)
                 })
-                .unwrap_or_else(|_| Err("the window is gone".into()));
+                .unwrap_or_else(|_| Err("the window has closed".into()));
             // An action dispatched above has run by now (gpui runs it as
             // that update ends); its reply says what went wrong in it.
             let reply = window
@@ -349,7 +349,7 @@ fn layer_shell_options(shell: &LayerShell, app_id: &str) -> LayerShellOptions {
 }
 
 /// Let file panes go into archives (see [`crate::archives`]): mounts go
-/// under the runtime directory, ones a termfiles that is gone left there are
+/// under the runtime directory, ones a termfiles that has exited left there are
 /// unmounted (in the background), and this one's are unmounted at quit,
 /// which writes back what was changed in them.
 fn set_up_archives(cx: &mut App) {
@@ -369,8 +369,8 @@ fn set_up_archives(cx: &mut App) {
             let mounter = mounts.mounter();
             let all = cx.global_mut::<Archives>().take_all();
             for mount in all {
-                // Still in use (a shell in it, say): detached, to go, and be
-                // written back, once that is gone too.
+                // Still in use (for example, a shell in it): detached, to be
+                // unmounted and written back once that has exited too.
                 if let Err(err) = archives::unmount(&*mounter, &mount, false) {
                     log::warn!("{}: {err}; detaching it", mount.archive.display());
                     let _ = archives::unmount(&*mounter, &mount, true);

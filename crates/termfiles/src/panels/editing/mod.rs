@@ -12,7 +12,7 @@
 //! Every control is an action, as a title-bar button is, since the dock's
 //! renderer draws the buttons and has no handle on the workspace. So each
 //! can be bound to a key too, and run from the palette or `termfiles msg`,
-//! on the group or pane with the keyboard. The renderer learns what each
+//! on the group or pane with focus. The renderer learns what each
 //! group's controls offer from [`super::dock_shared::DockShared`], which
 //! the workspace fills as it is drawn, ahead of the dock
 //! ([`Workspace::show_edit_controls`]).
@@ -124,7 +124,7 @@ pub(super) struct GroupEdit {
 }
 
 /// The window being edited, with what lasts only as long as that: so
-/// leaving the mode lets go of it all.
+/// leaving the mode deselects them all.
 #[derive(Debug, Default)]
 pub(super) struct Editing {
     /// The groups chosen, in the order they were chosen. See

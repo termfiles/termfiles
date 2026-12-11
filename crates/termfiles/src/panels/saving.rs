@@ -138,7 +138,7 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     });
 }
 
-/// Leave `focus` out where the keyboard would start anyway: on the group
+/// Leave `focus` out where focus would start anyway: on the group
 /// whose shown tab is the first terminal shown, or else the first file
 /// pane (see `Workspace::new`), so a save says it only when it differs.
 fn drop_default_focus(root: &mut layout::Node) {
@@ -161,7 +161,7 @@ fn drop_default_focus(root: &mut layout::Node) {
             .is_some_and(|tab| match tab.pane {
                 layout::Pane::Terminal { .. } => terminal,
                 layout::Pane::Files { .. } => !terminal,
-                // The keyboard never starts on a file log of itself.
+                // Focus never starts on a file log of itself.
                 layout::Pane::FileLog | layout::Pane::Chosen | layout::Pane::Preview => false,
             })
     };
@@ -210,7 +210,7 @@ struct Relations<'a> {
     attachments: &'a Attachments,
     sends: &'a Sends,
     groups: &'a Groups,
-    /// The docked pane that had the keyboard last, whose group a save
+    /// The docked pane that had focus last, whose group a save
     /// gives `focus`.
     focused: Option<PanelId>,
 }
@@ -248,7 +248,7 @@ fn layout_node(
                 focus |= relations.focused == Some(*panel);
                 tabs.push(tab);
             }
-            // A group the layout named or keeps says so again; a kept one
+            // A group the layout named or keeps is written with its name and `keep` again; a kept one
             // is saved even with no tabs, as it is on screen.
             let info = relations.groups.at(node.id());
             let keep = info.is_some_and(|group| group.keep);
@@ -262,7 +262,7 @@ fn layout_node(
                     icon: info.and_then(|group| group.icon.as_ref().map(ToString::to_string)),
                     immutable: info.is_some_and(|group| group.immutable),
                     shown,
-                    // A hidden group is not shown to take the keyboard.
+                    // A hidden group is not shown to take focus.
                     focus: focus && !info.is_some_and(|group| group.hidden),
                 })
             })

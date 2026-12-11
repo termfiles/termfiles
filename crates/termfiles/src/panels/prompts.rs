@@ -142,7 +142,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open the command palette over whatever has the keyboard; the same key
+    /// Open the command palette over whatever has focus; the same key
     /// again closes it.
     pub(super) fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.palette.is_some() {

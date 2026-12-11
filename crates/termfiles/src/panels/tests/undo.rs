@@ -170,7 +170,7 @@ fn a_rename_and_a_file_made_are_undone(cx: &mut TestAppContext) {
 }
 
 /// Ctrl+Z in a file pane undoes the newest operation not undone yet, and
-/// again the one before it; with none left, it says so.
+/// again the one before it; with none left, it reports that.
 #[gpui::test]
 fn ctrl_z_undoes_the_newest_and_then_the_one_before(cx: &mut TestAppContext) {
     let dir = Scratch::new("undo-last");

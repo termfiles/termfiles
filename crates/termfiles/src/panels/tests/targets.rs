@@ -1,5 +1,5 @@
 //! What a pane's or a group's action acts on, given a target in place of
-//! the panel a menu was used on: the pane with the keyboard, a pane the
+//! the panel a menu was used on: the focused pane, a pane the
 //! layout named, the tab a named group shows, a named group; and what one
 //! naming nothing there says.
 
@@ -126,7 +126,7 @@ fn a_groups_shown_tab_is_the_one_acted_on(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn with_no_target_the_pane_with_the_keyboard_is_acted_on(cx: &mut TestAppContext) {
+fn with_no_target_the_focused_pane_is_acted_on(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, NAMED);
     let left = named(&workspace, "left", cx);
     focus(&workspace, left, cx);
@@ -139,7 +139,7 @@ fn with_no_target_the_pane_with_the_keyboard_is_acted_on(cx: &mut TestAppContext
 }
 
 #[gpui::test]
-fn a_group_is_named_or_the_keyboards(cx: &mut TestAppContext) {
+fn a_group_is_named_or_the_focused_one(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, NAMED);
     let (node, _) = side(&workspace, cx);
     let immutable =
@@ -148,11 +148,11 @@ fn a_group_is_named_or_the_keyboards(cx: &mut TestAppContext) {
     dispatch(ToggleImmutableGroup(GroupTarget::Named("side".into())), cx);
     assert!(immutable(cx), "side by its name");
 
-    // The keyboard in side, its group is side.
+    // Focus in side, its group is side.
     let left = named(&workspace, "left", cx);
     focus(&workspace, left, cx);
     dispatch(ToggleImmutableGroup(GroupTarget::Focused), cx);
-    assert!(!immutable(cx), "side as the keyboard's group");
+    assert!(!immutable(cx), "side as the focused group");
 
     dispatch(
         ToggleImmutableGroup(GroupTarget::Named("nowhere".into())),
@@ -178,11 +178,11 @@ fn a_floating_pane_has_no_group(cx: &mut TestAppContext) {
     assert!(said.contains("floats"), "{said}");
 }
 
-/// The keyboard starts on a tab a group shows: the first terminal of the
+/// Focus starts on a tab a group shows: the first terminal of the
 /// layout is behind another tab here, so it goes to a shown one, where the
 /// window's keys and messages reach the workspace.
 #[gpui::test]
-fn the_keyboard_starts_on_a_shown_tab(cx: &mut TestAppContext) {
+fn focus_starts_on_a_shown_tab(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, NAMED);
     let (focused, shown) = cx.update(|window, cx| {
         let workspace = workspace.read(cx);
@@ -195,7 +195,7 @@ fn the_keyboard_starts_on_a_shown_tab(cx: &mut TestAppContext) {
             .collect();
         (focused, shown)
     });
-    let focused = focused.expect("a pane has the keyboard");
+    let focused = focused.expect("a pane has focus");
     assert!(shown.contains(&focused), "{focused:?} is shown");
 
     dispatch(FloatPanel(PaneTarget::Named("left".into())), cx);
@@ -206,10 +206,10 @@ fn the_keyboard_starts_on_a_shown_tab(cx: &mut TestAppContext) {
     assert!(floats, "the action reached the workspace");
 }
 
-/// A layout says which tab a group shows and which group takes the
-/// keyboard; a save says so again.
+/// A layout says which tab a group shows and which group takes
+/// focus; a save writes both again.
 #[gpui::test]
-fn a_layout_chooses_the_shown_tabs_and_the_keyboards_group(cx: &mut TestAppContext) {
+fn a_layout_chooses_the_shown_tabs_and_the_focused_group(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(
         cx,
         r#"
@@ -234,7 +234,7 @@ fn a_layout_chooses_the_shown_tabs_and_the_keyboards_group(cx: &mut TestAppConte
             .focused_panel(window, cx)
             .map(|panel| panel.id())
     });
-    assert_eq!(focused, Some(picked), "the keyboard starts in side, on it");
+    assert_eq!(focused, Some(picked), "focus starts in side, on it");
 
     let root = cx
         .update(|_, cx| workspace.read(cx).layout_root(cx))

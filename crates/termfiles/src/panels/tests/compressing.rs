@@ -1,5 +1,5 @@
 //! Compress… and Extract Here: the modal opened on the files, filled in,
-//! the archive made beside them, and taken apart again, by the real bsdtar.
+//! the archive made beside them, and extracted again, by the real bsdtar.
 
 use super::file_drops::{Scratch, focus_pane, listed};
 use super::name_taken::{answer, asking, offered};
@@ -61,7 +61,7 @@ fn the_modal_makes_an_archive_beside_the_files(cx: &mut TestAppContext) {
     });
     assert_eq!(cursor.as_deref(), Some("note.zip"), "the cursor on it");
     let focused = cx.update(|window, cx| files.read(cx).focus.is_focused(window));
-    assert!(focused, "the keyboard back in the pane");
+    assert!(focused, "focus back in the pane");
 
     // Again: the name is taken, and nothing is written over; a new name
     // is asked, numbered before the ending.
@@ -123,7 +123,7 @@ fn smart_contents_and_what_the_modal_refuses(cx: &mut TestAppContext) {
     );
 }
 
-/// Extract Here takes the archive apart beside it: one file at its top
+/// Extract Here extracts the archive beside it: one file at its top
 /// comes back as it was, the cursor on it.
 #[gpui::test]
 fn extract_here_brings_back_what_was_compressed(cx: &mut TestAppContext) {

@@ -26,7 +26,7 @@ pub use fuzzy::{Match, fuzzy_match};
 pub use icon::{FILES_ICON, icon_path};
 pub use listing::{FilesPane, Listing, Row, read_listing};
 pub use ops::{
-    Trashed, create, delete_for_good, is_makeable, is_name, rename, restore, trash,
+    Trashed, create, delete_permanently, is_makeable, is_name, rename, restore, trash,
     use_trash_on_this_thread,
 };
 pub use style::FilesStyle;

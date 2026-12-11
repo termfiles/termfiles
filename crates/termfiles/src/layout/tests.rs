@@ -80,7 +80,7 @@ fn a_single_pane_layout_needs_no_split() {
 }
 
 /// A group can have a name and be kept, a kept one may start with no
-/// tabs, and either says so again when saved.
+/// tabs, and both are written again when saved.
 #[test]
 fn a_group_is_named_and_kept() {
     let layout = parse(
@@ -268,10 +268,10 @@ fn a_group_with_an_icon_can_start_hidden_without_a_name() {
 }
 
 /// A tab says it is the one its group shows (`shown`), and a group that it
-/// takes the keyboard at start (`focus`); saved as they were read, with
+/// takes focus at start (`focus`); saved as they were read, with
 /// nothing written for a group showing its first tab.
 #[test]
-fn a_group_says_which_tab_it_shows_and_one_takes_the_keyboard() {
+fn a_group_says_which_tab_it_shows_and_one_takes_focus() {
     let layout = parse(
         r#"
         version = 1
@@ -369,19 +369,19 @@ fn shown_and_focus_mistakes_are_refused() {
     );
     refused(
         "split = \"horizontal\"\nchildren = [{ focus = true, tabs = [{ files = {} }] }, { focus = true, tabs = [{ files = {} }] }]",
-        "`root.children[1].focus`: another group takes the keyboard at start already",
+        "`root.children[1].focus`: another group takes focus at start already",
     );
     refused(
         "split = \"horizontal\"\nfocus = true\nchildren = [{ tabs = [{ files = {} }] }]",
-        "`root.focus`: only a tab group takes the keyboard",
+        "`root.focus`: only a tab group takes focus",
     );
     refused(
         "name = \"side\"\nhidden = true\nfocus = true\ntabs = [{ files = {} }]",
-        "`root.focus`: a hidden group is not shown to take the keyboard",
+        "`root.focus`: a hidden group is not shown to take focus",
     );
     refused(
         "keep = true\nfocus = true\ntabs = []",
-        "`root.focus`: the group has no tab to take the keyboard",
+        "`root.focus`: the group has no tab to take focus",
     );
 }
 

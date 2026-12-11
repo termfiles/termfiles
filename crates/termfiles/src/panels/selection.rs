@@ -9,7 +9,7 @@
 //! in one bar over the top of the window, drawn with the edit controls. The
 //! choice is by the dock's node, so it stays with the place, not the tabs:
 //! after a swap, the places chosen are still chosen. A group the dock no
-//! longer has, or hidden, drops out of it; leaving the mode lets go of all.
+//! longer has, or hidden, drops out of it; leaving the mode deselects all.
 
 use gpui::{App, Context, Pixels, Window};
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef};
@@ -60,7 +60,7 @@ impl Workspace {
         }
     }
 
-    /// Choose the group `node`, or let go of it if it was. Groups are
+    /// Choose the group `node`, or deselect it if it was chosen. Groups are
     /// chosen only while the window is being edited.
     pub(super) fn toggle_selected(&mut self, node: NodeId, cx: &mut Context<Self>) {
         let mut chosen = self.selection(cx);
@@ -77,7 +77,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Let go of every group chosen.
+    /// Deselect every group chosen.
     pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
         if let Some(editing) = &mut self.editing {
             editing.selected.clear();

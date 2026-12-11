@@ -206,7 +206,7 @@ fn renaming_unasked_by_the_pattern(cx: &mut TestAppContext) {
     assert_eq!(read(dir.path("a/note-2")), "hi");
 }
 
-/// `skip` leaves the taken out, does the rest, and says so.
+/// `skip` leaves the taken out, does the rest, and reports it.
 #[gpui::test]
 fn skipping_unasked(cx: &mut TestAppContext) {
     let dir = Scratch::new("taken-skip");

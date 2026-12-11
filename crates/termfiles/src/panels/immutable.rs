@@ -3,14 +3,14 @@
 //! `workspace::NewTerminalIn`), closed (its `×`, a pane it is attached to
 //! closing), floated out, or dragged into it, out of it, or along it; and
 //! its button is not added to the bar, given another icon, or taken out.
-//! What is refused says so in a notice. It can still be hidden and shown,
+//! What is refused is reported in a notice. It can still be hidden and shown,
 //! and resized (its size is not kept), and its panes used as ever. A
 //! terminal in it whose shell ends gets a new shell in the same place, so
 //! the tab stays.
 //!
 //! A layout starts a group immutable with `immutable = true`. It is made
 //! immutable and mutable again from a pane's right-click menu, the command
-//! palette (`workspace::ToggleImmutable`, for the group with the keyboard),
+//! palette (`workspace::ToggleImmutable`, for the focused group),
 //! the lock in its title bar (which makes it mutable), and its button's
 //! menu in the bar.
 //!

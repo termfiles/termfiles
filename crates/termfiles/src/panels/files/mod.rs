@@ -28,7 +28,7 @@ use termfiles_files::{
 
 use crate::actions::context;
 use crate::actions::files::{
-    ClearSelection, Compress, Copy, Create, Cut, DeleteForGood, EnterDirectory,
+    ClearSelection, Compress, Copy, Create, Cut, DeletePermanently, EnterDirectory,
     ExtendSelectionDown, ExtendSelectionUp, Extract, GoHome, GoToBottom, GoToParent, GoToTop,
     HalfPageDown, HalfPageUp, Open, OpenAsFolder, OpenWith, PageDown, PageUp, Paste, Rename,
     SelectAll, SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, ToggleHidden,
@@ -59,7 +59,7 @@ pub struct FilesPanel {
     pub(super) fixed_dir: bool,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
-    /// The watch on the directory in view, once started; see
+    /// The watch on the directory shown, once started; see
     /// [`Self::start_watching`].
     watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
@@ -79,7 +79,7 @@ struct Watching {
     /// What the watcher tells of a change, kept to give to the next
     /// directory's watcher.
     changes: flume::Sender<()>,
-    /// The watch on the directory in view: `None` where it cannot be
+    /// The watch on the directory shown: `None` where it cannot be
     /// watched (inotify's limit reached, a filesystem without it), which
     /// leaves the listing as it was read.
     watcher: Option<DirWatcher>,
@@ -145,7 +145,7 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// The directory now in view.
+    /// The directory now shown.
     pub(super) fn cwd(&self, cx: &App) -> PathBuf {
         self.pane.read(cx).cwd.clone()
     }
@@ -158,7 +158,7 @@ impl FilesPanel {
             .map(|entry| entry.path.clone())
     }
 
-    /// Read the directory now in view, off the UI thread — a listing touches
+    /// Read the directory now shown, off the UI thread — a listing touches
     /// the filesystem, and on a network mount that stalls.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
         let dir = self.cwd(cx);
@@ -182,7 +182,7 @@ impl FilesPanel {
         .detach();
     }
 
-    /// Watch the directory in view, and each one the pane moves to after,
+    /// Watch the directory shown, and each one the pane moves to after,
     /// rereading the listing when it changes on disk.
     ///
     /// Separate from [`Self::new`] for the same reason as a terminal's
@@ -207,7 +207,7 @@ impl FilesPanel {
         self.watch_cwd(cx);
     }
 
-    /// Point the watch, if there is one, at the directory now in view.
+    /// Point the watch, if there is one, at the directory now shown.
     fn watch_cwd(&mut self, cx: &App) {
         let dir = self.cwd(cx);
         let Some(watching) = self.watching.as_mut() else {
@@ -224,7 +224,7 @@ impl FilesPanel {
         .ok();
     }
 
-    /// Show `path`: a folder, gone into, or a file, in its folder with the
+    /// Show `path`: a folder, entered, or a file, in its folder with the
     /// cursor on it; with `reveal`, a folder too is shown in the folder it is
     /// in.
     pub(in crate::panels) fn show_path(

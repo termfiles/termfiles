@@ -1,6 +1,6 @@
 //! What this termfiles has done to files, for as long as it runs: each
-//! copy, move, trash, deletion, rename, file made, archive made or taken
-//! apart, and archive written back, in the order they ended, with whether
+//! copy, move, trash, deletion, rename, file made, archive made or
+//! extracted, and archive written back, in the order they ended, with whether
 //! each went through. Workspace: Show File Log (`workspace::ShowFileLog`)
 //! lists them in the palette, newest first; choosing one lists what it
 //! did item by item. A file log pane (`log = {}` in a layout, or

@@ -1,4 +1,4 @@
-//! Moving files to the trash, and deleting them for good.
+//! Moving files to the trash, and deleting them permanently.
 
 use super::*;
 
@@ -21,7 +21,7 @@ impl Workspace {
                 .any(|path| archives.mount_holding(path).is_some())
         });
         if in_archive {
-            let why = "a file in an archive has no trash to go to: delete it for good instead";
+            let why = "a file in an archive has no trash to go to: delete it permanently instead";
             let _ = self.show_notice(Err(why.into()), cx);
             return;
         }
@@ -46,8 +46,8 @@ impl Workspace {
         });
     }
 
-    /// Delete `paths` for good, asking first unless `[confirm]` says not to.
-    pub(in crate::panels) fn ask_delete_for_good(
+    /// Delete `paths` permanently, asking first unless `[confirm]` says not to.
+    pub(in crate::panels) fn ask_delete_permanently(
         &mut self,
         paths: Vec<PathBuf>,
         window: &mut Window,
@@ -57,26 +57,26 @@ impl Workspace {
             return;
         }
         if !Settings::get(cx).confirm.delete {
-            return self.run_delete_for_good(paths, cx);
+            return self.run_delete_permanently(paths, cx);
         }
         let row = format!(
-            "Delete {} for good: there is no getting it back",
+            "Delete {} permanently: this cannot be undone",
             called(&paths)
         );
-        let what = ConfirmFor::DeleteForGood { paths };
-        self.ask_confirm("Delete for good?", row, what, window, cx);
+        let what = ConfirmFor::DeletePermanently { paths };
+        self.ask_confirm("Delete permanently?", row, what, window, cx);
     }
 
-    pub(super) fn run_delete_for_good(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub(super) fn run_delete_permanently(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let changed = parents(&paths);
         let logged = on_paths(
             &paths,
-            |one| format!("Deleted {one} for good"),
-            |many| format!("Deleted {many} for good"),
+            |one| format!("Deleted {one} permanently"),
+            |many| format!("Deleted {many} permanently"),
             cx,
         );
         self.run_file_op(logged, changed, None, cx, move || {
-            delete_for_good(&paths).map(|()| Done::default())
+            delete_permanently(&paths).map(|()| Done::default())
         });
     }
 }

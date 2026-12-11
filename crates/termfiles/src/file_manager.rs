@@ -9,7 +9,7 @@
 //! window of its own, as starting termfiles by hand would; the service only
 //! hands the paths on. D-Bus starts it when it is called and nothing has the
 //! name, from a service file (see the README), and it ends once [`IDLE`]
-//! has gone by with no call, so nothing is left running between them. It
+//! has passed with no call, so nothing is left running between them. It
 //! has to be a process on the bus at all because D-Bus hands the call to
 //! whatever has the name, and only starts a program, with no arguments, to
 //! take it.
@@ -71,7 +71,7 @@ pub fn serve() -> Result<(), String> {
 }
 
 /// How much longer to wait for a call, the last at `last`; `None` once
-/// [`IDLE`] has gone by.
+/// [`IDLE`] has passed.
 fn idle_left(last: Instant, now: Instant) -> Option<Duration> {
     IDLE.checked_sub(now.saturating_duration_since(last))
         .filter(|left| !left.is_zero())

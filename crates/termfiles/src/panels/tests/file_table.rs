@@ -54,7 +54,7 @@ fn a_pane_shows_and_hides_each_column(cx: &mut TestAppContext) {
     assert!(cell("size", cx).is_some(), "the size back");
 }
 
-/// The right-click menu's Sort By sorts this pane: driven by the keyboard,
+/// The right-click menu's Sort By sorts this pane: driven by focus,
 /// as the menu has no selectors to click. Down from nothing picked reaches
 /// Sort By as the tenth item (Open With…, the eight on files, then it),
 /// Right opens it on Name, and Down Enter picks Size; doing it again turns

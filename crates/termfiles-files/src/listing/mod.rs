@@ -93,7 +93,7 @@ pub struct FilesPane {
     /// A name the cursor is to go to once the next listing has it: one just
     /// made or renamed. See [`Self::put_cursor_on`].
     wanted: Option<String>,
-    /// The path the header shows for the directory in view, where that is
+    /// The path the header shows for the directory shown, where that is
     /// not the directory's own: an archive's, for its mount. See
     /// [`Self::set_shown_path`].
     shown_path: Option<PathBuf>,
@@ -217,7 +217,7 @@ impl FilesPane {
         }
     }
 
-    /// Show `dir` in place of the directory in view, nothing picked or
+    /// Show `dir` in place of the directory shown, nothing picked or
     /// filtered in it until its listing arrives. Where the trail goes on below
     /// `dir`, the cursor then lands on its next step: from `/a/b/c` up to `/a`
     /// on `b`, and back down to `/a/b` on `c`. Elsewhere it starts at the top.
@@ -296,7 +296,7 @@ impl FilesPane {
         self.place(self.cursor?)
     }
 
-    /// The directory in view as the header shows it (see
+    /// The directory shown as the header shows it (see
     /// [`Self::set_shown_path`]), without reading it.
     pub fn display_path(&self) -> String {
         self.shown_path
@@ -306,7 +306,7 @@ impl FilesPane {
             .to_string()
     }
 
-    /// Show `path` for the directory in view, in place of its own, until the
+    /// Show `path` for the directory shown, in place of its own, until the
     /// pane moves: what the directory stands for, such as the archive a
     /// mount is of.
     pub fn set_shown_path(&mut self, path: PathBuf) {

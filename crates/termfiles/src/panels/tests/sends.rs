@@ -38,7 +38,7 @@ fn panes(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Panes {
     })
 }
 
-/// Give `focus` the keyboard, in a window that is active: only then does
+/// Give `focus` focus, in a window that is active: only then does
 /// gpui report the focus moving in.
 fn focus(focus: FocusHandle, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
@@ -295,7 +295,7 @@ fn a_pane_sent_to_with_others_at_once_cannot_split(cx: &mut TestAppContext) {
 }
 
 /// A terminal asked to move and still waiting for its shell (a program is
-/// running) sends, when it gains the keyboard, where it is going, not
+/// running) sends, when it gains focus, where it is going, not
 /// where it still is: the pane that moved it is not sent back.
 #[gpui::test]
 fn a_terminal_waiting_to_move_sends_where_it_is_going(cx: &mut TestAppContext) {

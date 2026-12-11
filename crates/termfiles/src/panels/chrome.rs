@@ -268,7 +268,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
 /// The frame a text field is drawn in, in the theme's colors (the kit's own
 /// look for the field is its light one): a faint wash of the text color,
 /// which lifts it off what is behind, ringed in the directory color while
-/// it has the keyboard. Its text takes the color around it.
+/// it has focus. Its text takes the color around it.
 pub(super) fn field_frame(theme: &Theme, focused: bool) -> Div {
     let ring = if focused {
         theme.files_directory

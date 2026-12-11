@@ -140,7 +140,7 @@ fn a_drag_out_of_it_or_into_it_is_refused(cx: &mut TestAppContext) {
 
 /// Its title bar shows a lock in place of `+`, `⇱` and `×`; clicked, the
 /// group is mutable again. The palette's command makes the group with
-/// the keyboard immutable again.
+/// focus immutable again.
 #[gpui::test]
 fn its_lock_makes_it_mutable_and_the_command_immutable(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, LOCKED);

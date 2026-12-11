@@ -201,7 +201,7 @@ fn default_layouts(default: &mut Reader) -> DefaultLayouts {
     }
 }
 
-/// Takes one table apart, key by key, noting what it could not use.
+/// Reads one table, key by key, noting what it could not use.
 struct Reader<'a, 'p> {
     /// The table's name for messages, as `layouts.default`: `None` for the
     /// file's top level.

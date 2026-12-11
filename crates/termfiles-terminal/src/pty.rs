@@ -204,7 +204,7 @@ impl Drop for Pty {
                 let _ = child.wait();
             });
         if let Err(err) = spawned {
-            // The thread's closure, and the child in it, are gone with the
+            // The thread's closure, and the child in it, are dropped with the
             // error; dropping a `std::process::Child` does not end it, so
             // all that is left to say is that it was not reaped.
             log::warn!("could not start a thread to reap the pty's child: {err}");

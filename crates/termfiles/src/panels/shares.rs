@@ -8,9 +8,9 @@
 //!   split keeps what the survivors were drawn at and rescales all of them to
 //!   fill, so they all grow in proportion and the window drifts with every
 //!   move.
-//! - When a move dissolves a split (the last pane dragged out of a column,
-//!   say) and splices what is left into the row around it, the row can be left
-//!   with sizes that do not add up to the window at all.
+//! - When a move dissolves a split (for example, the last pane dragged out
+//!   of a column) and splices what is left into the row around it, the row
+//!   can be left with sizes that do not add up to the window at all.
 //!
 //! So after every such edit each slot is put back at the share it was drawn
 //! at, with two rules for the slots that changed. A vacated slot goes to the
@@ -153,7 +153,7 @@ impl SplitShares {
             .collect()
     }
 
-    /// Each slot's share after the slots no child came from have gone to
+    /// Each slot's share after the slots no child came from have been given to
     /// their heirs: the nearest kept slot before, else the nearest after.
     /// `None` when no slot was kept.
     fn hand_on_vacated(&self, origins: &[Option<usize>]) -> Option<Vec<Pixels>> {

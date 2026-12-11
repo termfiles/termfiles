@@ -1,6 +1,6 @@
 //! Building the panels: a terminal running the user's shell or a program,
 //! a file pane, a file log, and the wiring every one gets (closing with its child,
-//! following the keyboard, passing on its moves).
+//! following focus, passing on its moves).
 
 use std::path::{Path, PathBuf};
 
@@ -158,8 +158,8 @@ impl Workspace {
     }
 
     /// Build a pane showing the file log. It is in no directory, so it
-    /// follows none and sends nothing; gaining the keyboard is still noted,
-    /// for a save to say where the keyboard was.
+    /// follows none and sends nothing; gaining focus is still noted,
+    /// for a save to say where focus was.
     pub(super) fn spawn_file_log(
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -260,7 +260,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Note when `member` gains the keyboard, which decides where the panes
+    /// Note when `member` gains focus, which decides where the panes
     /// sending to the last focused send, and send its directory on.
     fn watch_focus(
         member: Member,

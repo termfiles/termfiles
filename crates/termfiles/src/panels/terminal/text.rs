@@ -29,7 +29,7 @@ impl TerminalPanel {
 
     /// Files dropped on the terminal: type their paths at the prompt, each
     /// quoted and followed by a space. Typed as a paste, so nothing runs
-    /// until Enter; and the terminal takes the keyboard, for the rest of the
+    /// until Enter; and the terminal takes focus, for the rest of the
     /// command.
     ///
     /// Quoted for the program in the foreground, not the shell this pane

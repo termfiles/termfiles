@@ -180,7 +180,7 @@ fn a_layout_keeps_and_finds_a_place_in_an_archive(cx: &mut TestAppContext) {
     );
 }
 
-/// In an archive there is no trash to move a file to: trashing says so and
+/// In an archive there is no trash to move a file to: trashing reports that and
 /// leaves the file.
 #[gpui::test]
 fn a_file_in_an_archive_is_not_trashed(cx: &mut TestAppContext) {
@@ -204,10 +204,10 @@ fn a_file_in_an_archive_is_not_trashed(cx: &mut TestAppContext) {
             .as_ref()
             .map(|notice| notice.text.to_string())
     });
-    assert!(notice.is_some_and(|text| text.contains("delete it for good")));
+    assert!(notice.is_some_and(|text| text.contains("delete it permanently")));
 }
 
-/// A terminal that got where another pane asked it to says so, and the
+/// A terminal that got where another pane asked it to reports it, and the
 /// archives are looked at again then: a mount no pane is in any more (the
 /// terminal having been the last, and left as it was asked) is unmounted.
 #[gpui::test]
@@ -238,7 +238,7 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(
         mount_of_a(&setup, cx).is_none(),
-        "looked at again, and let go"
+        "looked at again, and unmounted"
     );
     assert_eq!(*setup.mounts.unmounted.lock().unwrap(), [at]);
 }
@@ -285,9 +285,9 @@ fn answer(setup: &Setup, row: usize, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// With `[confirm] archive`, an archive left as it was is let go unasked.
+/// With `[confirm] archive`, an archive left as it was is unmounted unasked.
 #[gpui::test]
-fn an_unchanged_archive_is_let_go_unasked(cx: &mut TestAppContext) {
+fn an_unchanged_archive_is_unmounted_unasked(cx: &mut TestAppContext) {
     let (setup, cx) = set_up_asking(cx, "ask-unchanged");
     let files = the_pane(&setup, cx);
     go_in(&setup, &files, cx);
@@ -314,11 +314,11 @@ fn a_changed_archive_is_asked_about_and_written_back(cx: &mut TestAppContext) {
     assert_eq!(*setup.mounts.unmounted.lock().unwrap(), [at]);
 }
 
-/// Throwing the changes away puts back the archive from before, which
+/// Discarding the changes puts back the archive from before, which
 /// archivemount leaves as `<name>.orig` on writing it back.
 #[gpui::test]
-fn throwing_the_changes_away_puts_the_archive_back(cx: &mut TestAppContext) {
-    let (setup, cx) = set_up_asking(cx, "ask-throw");
+fn discarding_the_changes_puts_the_archive_back(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-discard");
     let files = the_pane(&setup, cx);
     let at = go_in(&setup, &files, cx);
     std::fs::create_dir(at.join("new")).unwrap();
@@ -335,7 +335,7 @@ fn throwing_the_changes_away_puts_the_archive_back(cx: &mut TestAppContext) {
     assert!(!setup.dir.join("a.zip.orig").exists());
 }
 
-/// Kept open, it is not asked about again until it is gone into and left
+/// Kept open, it is not asked about again until it is entered and left
 /// once more.
 #[gpui::test]
 fn a_changed_archive_kept_open_is_asked_about_the_next_time_it_is_left(cx: &mut TestAppContext) {
@@ -423,7 +423,7 @@ fn up_from_an_archive_can_be_left_where_it_lands(cx: &mut TestAppContext) {
 }
 
 /// Two panes going into an archive while it is being mounted wait on the
-/// one mount, and both go in; while it is mounted, the window says so.
+/// one mount, and both go in; while it is mounted, the window shows that.
 #[gpui::test]
 fn panes_going_in_while_it_mounts_share_the_mount(cx: &mut TestAppContext) {
     let (setup, cx) = set_up_with(cx, "share", None, ", { files = { dir = \"/\" } }");
@@ -457,7 +457,7 @@ fn panes_going_in_while_it_mounts_share_the_mount(cx: &mut TestAppContext) {
 }
 
 /// A pane moved elsewhere while the archive is mounted stays where it went,
-/// and the mount no one went into is let go.
+/// and the mount no one went into is unmounted.
 #[gpui::test]
 fn a_pane_that_moved_on_is_not_pulled_in(cx: &mut TestAppContext) {
     let (setup, cx) = set_up(cx, "moved-on", None);
@@ -472,11 +472,11 @@ fn a_pane_that_moved_on_is_not_pulled_in(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(cwd_of(&files, cx), elsewhere, "where it went");
-    assert!(mount_of_a(&setup, cx).is_none(), "let go");
+    assert!(mount_of_a(&setup, cx).is_none(), "unmounted");
     assert_eq!(setup.mounts.unmounted.lock().unwrap().len(), 1);
 }
 
-/// A file with no extension and a zip inside is gone into; one whose
+/// A file with no extension and a zip inside is entered; one whose
 /// extension names another type (an `.epub`, a zip too) is opened as itself.
 #[gpui::test]
 fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppContext) {
@@ -513,7 +513,7 @@ fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppCont
         "{said:?}"
     );
     open(&files, setup.dir.join("bundle"), cx);
-    let mount = mounted_for("bundle", cx).expect("gone into");
+    let mount = mounted_for("bundle", cx).expect("entered");
     assert_eq!(cwd_of(&files, cx), mount.at);
 }
 
@@ -550,6 +550,6 @@ fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppC
     assert_eq!(cwd_of(&files, cx), setup.dir.to_path_buf(), "not offered");
 
     second_menu_item_on(&setup, "book.epub", cx);
-    let mount = mounted_for("book.epub", cx).expect("gone into");
+    let mount = mounted_for("book.epub", cx).expect("entered");
     assert_eq!(cwd_of(&files, cx), mount.at);
 }

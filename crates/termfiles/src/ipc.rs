@@ -147,7 +147,7 @@ fn serve(stream: UnixStream, info: &Info, requests: &flume::Sender<Request>) {
             Ok(args) => {
                 let (reply, answer) = flume::bounded(1);
                 if requests.send(Request { args, reply }).is_err() {
-                    Err("the window is gone".into())
+                    Err("the window has closed".into())
                 } else {
                     answer
                         .recv_timeout(TIMEOUT)
@@ -308,7 +308,7 @@ mod tests {
         let dir = scratch_dir("list");
         let (first, _requests) = listen(&dir, info(7, "dropdown")).unwrap();
         let (second, _more) = listen(&dir, info(3, "default")).unwrap();
-        // A socket whose listener is gone, as after a crash.
+        // A socket whose listener has exited, as after a crash.
         let dead = dir.join("99.sock");
         drop(std::os::unix::net::UnixListener::bind(&dead).unwrap());
 

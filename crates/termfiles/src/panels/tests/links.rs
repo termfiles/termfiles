@@ -267,7 +267,7 @@ fn closing_a_pane_leaves_its_link(cx: &mut TestAppContext) {
     assert_eq!(
         terminal_link(&terminal, cx),
         None,
-        "the file pane is gone, and the link with it"
+        "the file pane is closed, and the link with it"
     );
     open_linked_files(&workspace, terminal.entity_id(), cx);
     assert!(terminal_link(&terminal, cx).is_some());

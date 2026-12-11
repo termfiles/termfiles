@@ -59,7 +59,7 @@ impl Workspace {
     }
 
     /// Offer `choices` for the file at `path`, shown in pane `from`, in the
-    /// palette. An application that runs in a terminal says so.
+    /// palette. An application that runs in a terminal is marked as one.
     pub(super) fn offer_apps(
         &mut self,
         path: PathBuf,
@@ -116,8 +116,8 @@ impl Workspace {
 
     /// Open the file at `path`, shown in pane `from`, with `app`: on its
     /// own, or for one that runs in a terminal, in a terminal pane opened
-    /// right of the file pane, in the file's directory, which takes the
-    /// keyboard and closes when the application ends. Why it could not
+    /// right of the file pane, in the file's directory, which takes
+    /// focus and closes when the application ends. Why it could not
     /// shows as a notice.
     fn open_in_app(
         &mut self,

@@ -67,7 +67,7 @@ impl Mounter for ArchiveMount {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Err(MountError::NotInstalled),
             Err(err) => Err(MountError::Failed(format!("archivemount: {err}"))),
             // It can say it worked when FUSE refused the mount (it has
-            // gone to the background by then): what was mounted is checked.
+            // moved to the background by then): what was mounted is checked.
             Ok(done) if done.status.success() && is_mount_point(at) => Ok(()),
             Ok(done) => Err(MountError::Failed(why_not_mounted(
                 said(&done.stderr, "archivemount"),
@@ -136,7 +136,7 @@ fn is_mount_point(at: &Path) -> bool {
 }
 
 /// Whether this process can gain no privileges (`NoNewPrivs`): started by a
-/// sandbox, say, as an app may start the programs it runs. Then the setuid
+/// sandbox, for example, as an app may start the programs it runs. Then the setuid
 /// `fusermount3` that archivemount mounts with runs as the user, and the
 /// kernel refuses the mount.
 fn gains_no_privileges() -> bool {

@@ -192,7 +192,7 @@ fn the_chosen_pane_lists_what_was_added_to_remove_or_show(cx: &mut TestAppContex
     let dir = Scratch::new("pick-chosen-pane");
     fs::write(dir.path("b/other"), "o").unwrap();
     let (workspace, _, cx) = workspace_from(cx, &with_chosen_pane(&dir));
-    // Gaining the keyboard is noted only in an active window.
+    // Gaining focus is noted only in an active window.
     cx.update(|window, _| window.activate_window());
     let request = PickRequest {
         multiple: true,

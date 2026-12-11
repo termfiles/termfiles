@@ -26,9 +26,9 @@ docs build without warnings. The one warning to expect is cargo's about
 first, or the build fails on a missing module. Python and jq are not in the
 dev shell.
 
-To use the flake from a Nix expression (trying the Home Manager module,
-say), name it `builtins.getFlake "git+file:///path/to/termfiles"`. A bare
-path copies the whole directory into the store, the ignored `target/`
+To use the flake from a Nix expression (for example, trying the Home
+Manager module), name it `builtins.getFlake "git+file:///path/to/termfiles"`.
+A bare path copies the whole directory into the store, the ignored `target/`
 (gigabytes) with it, again for every change, which fills the disk.
 
 ## Where things are
@@ -76,7 +76,7 @@ kind of panel starts at the top of `panels/panel.rs`.
 - Never touch the user's real trash: point it at a scratch directory with
   `termfiles_files::use_trash_on_this_thread`, and back with `None`.
 - Focus events reach only an active window: call `window.activate_window()`
-  in a test that depends on which pane had the keyboard last.
+  in a test that depends on which pane had focus last.
 
 ## README
 

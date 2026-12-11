@@ -306,7 +306,7 @@ fn pane_on(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext
 }
 
 /// An application that runs in a terminal opens in a terminal pane of
-/// its own, in the file's directory, which takes the keyboard.
+/// its own, in the file's directory, which takes focus.
 #[gpui::test]
 fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
     use crate::apps::{Choices, DesktopApp};
@@ -349,12 +349,12 @@ fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
         })
     });
     let (focused, cwd, running) = terminal.expect("a terminal pane");
-    assert!(focused, "it takes the keyboard");
+    assert!(focused, "it takes focus");
     assert_eq!(cwd, Some(dir.path("a")));
     assert!(running);
     assert_eq!(notice(&workspace, cx), None);
 
-    // One that is not there says so, and no pane opens for it.
+    // One that is not there is reported, and no pane opens for it.
     let missing = DesktopApp::new("x.desktop", "X", "termfiles-no-such-app %f", &[]).in_terminal();
     let choices = Choices {
         file_type: None,
@@ -385,7 +385,7 @@ fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
     assert_eq!(terminals, 1);
 }
 
-/// Give the keyboard to the file pane on `dir`.
+/// Give focus to the file pane on `dir`.
 pub(super) fn focus_pane(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext) {
     let files = files_on(workspace, dir, cx);
     cx.update(|window, cx| {
@@ -479,9 +479,9 @@ fn rename_and_create_ask_a_name_and_go_to_it(cx: &mut TestAppContext) {
     );
 }
 
-/// Shift+Delete asks first; only going ahead deletes.
+/// Shift+Delete asks first; only confirming deletes.
 #[gpui::test]
-fn delete_for_good_asks_first(cx: &mut TestAppContext) {
+fn delete_permanently_asks_first(cx: &mut TestAppContext) {
     let dir = Scratch::new("delete");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     focus_pane(&workspace, &dir.path("a"), cx);
@@ -489,7 +489,10 @@ fn delete_for_good_asks_first(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("shift-delete");
     let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
     assert_eq!(titles[1], "Cancel");
-    assert!(titles[0].starts_with("Delete note for good"), "{titles:?}");
+    assert!(
+        titles[0].starts_with("Delete note permanently"),
+        "{titles:?}"
+    );
     cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(1, window, cx)));
     cx.run_until_parked();
     assert!(dir.path("a/note").exists(), "cancelled");
@@ -526,7 +529,7 @@ fn a_drop_that_would_write_over_a_file_is_refused(cx: &mut TestAppContext) {
 
 /// `termfiles <path>`: a pane with a `default-dir`, or with no directory,
 /// starts in the folder asked for, a file pane there with its cursor on the
-/// file asked for and the keyboard; a pane with a `dir` stays there.
+/// file asked for and focus; a pane with a `dir` stays there.
 #[gpui::test]
 fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
     let dir = Scratch::new("start-at");
@@ -572,7 +575,7 @@ fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
         Some("note")
     );
     let focused = cx.update(|window, cx| panes[1].read(cx).focus.contains_focused(window, cx));
-    assert!(focused, "the pane there takes the keyboard");
+    assert!(focused, "the pane there takes focus");
     let terminal = terminals(&workspace, cx).remove(0);
     let started = cx.update(|_, cx| terminal.read(cx).start_dir.clone());
     assert_eq!(

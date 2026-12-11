@@ -75,7 +75,7 @@ pub(super) struct Settling {
     /// The places in `wanted` whose names are taken, still to answer; the
     /// first is the one asked.
     clashes: VecDeque<usize>,
-    /// Those left out, to say so.
+    /// Those left out, to report them.
     left_out: Vec<usize>,
     then: Then,
     pub(super) dialog: Entity<NameTakenDialog>,

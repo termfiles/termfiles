@@ -64,7 +64,7 @@ fn listing_has_keys(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> b
 /// A character typed on the listing opens the search bar with it; the
 /// field then takes the rest and edits it, the arrows still move the
 /// cursor, emptying it leaves it open (Backspace on nothing going
-/// nowhere), and Escape closes it, giving the listing the keyboard back.
+/// nowhere), and Escape closes it, giving the listing focus back.
 #[gpui::test]
 fn typing_on_the_listing_opens_the_search_bar(cx: &mut TestAppContext) {
     let (panel, dir, cx) = files_in(cx, "typed", &["alpha", "beta", "bravo", "lab"]);
@@ -97,7 +97,7 @@ fn typing_on_the_listing_opens_the_search_bar(cx: &mut TestAppContext) {
 }
 
 /// Enter in the field opens the row under the cursor; going into a
-/// directory closes the bar, and the listing has the keyboard.
+/// directory closes the bar, and the listing has focus.
 #[gpui::test]
 fn enter_in_the_search_bar_goes_into_the_directory(cx: &mut TestAppContext) {
     let (panel, dir, cx) = files_in(cx, "enter", &["inner/", "notes"]);

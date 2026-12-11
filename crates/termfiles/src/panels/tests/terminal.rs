@@ -147,7 +147,7 @@ fn a_selection_held_above_the_pane_scrolls_back(cx: &mut TestAppContext) {
         "it runs down to where the press was, three cells into {top:?}; selected {selected:?}"
     );
 
-    // Let go, the scrolling stops.
+    // Released, the scrolling stops.
     let now = visible_rows(&panel, cx)[0].clone();
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(500));
@@ -285,7 +285,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
     cx.run_until_parked();
     assert!(
         !terminal_has_focus(&panel, cx),
-        "the menu opened and took the keyboard"
+        "the menu opened and took focus"
     );
 
     cx.simulate_keystrokes("up up up up up enter");
@@ -294,7 +294,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));
     assert!(
         terminal_has_focus(&panel, cx),
-        "the keyboard goes back to the terminal once the menu is done"
+        "focus goes back to the terminal once the menu is done"
     );
 }
 

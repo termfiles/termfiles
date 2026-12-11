@@ -149,7 +149,7 @@ fn a_mistake_costs_only_its_own_item() {
     assert_eq!(problems.len(), 8, "{problems:#?}");
 }
 
-/// A file that is not TOML at all applies nothing, and says so.
+/// A file that is not TOML at all applies nothing, and reports it.
 #[test]
 fn a_file_that_is_not_toml_is_the_defaults() {
     let (settings, problems) = Settings::parse("[terminal\nfont-size = 14");

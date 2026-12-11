@@ -38,7 +38,7 @@ pub(super) struct Built {
     /// dock numbers its groups itself, so a group is found by its panel
     /// once the dock has been built.
     pub(super) groups: Vec<(EntityId, PlannedGroup)>,
-    /// The tab the keyboard starts on: the one shown by the group with
+    /// The tab focus starts on: the one shown by the group with
     /// `focus`, if one has it.
     pub(super) focus: Option<EntityId>,
 }
@@ -83,7 +83,7 @@ impl Workspace {
         } = group;
         let mut dock_group = DockLayout::tabs();
         // A kept group that starts with no tabs holds an empty panel, as it
-        // does whenever its tabs are gone.
+        // does whenever it has no tabs left.
         let mut first = None;
         if tabs.is_empty() {
             let empty = Self::spawn_empty(name.as_deref(), cx);
@@ -133,7 +133,7 @@ impl Workspace {
         // than `default-dir`.
         match pane {
             layout::Pane::Files { dir, view } => {
-                // A directory in an archive is gone to once the archive is
+                // A directory in an archive is opened once the archive is
                 // mounted, from where the archive is.
                 let start = start_dir(dir.path());
                 let files = Self::spawn_files(start.clone(), window, cx);

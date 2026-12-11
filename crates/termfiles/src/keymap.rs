@@ -41,7 +41,7 @@ pub struct Binding {
     pub context: Cow<'static, str>,
     /// What the action is given, for the ones that take something: the
     /// tab group of [`NewTerminalIn`], [`NewFilesIn`] and [`ToggleGroup`], or
-    /// the pane or group one acts on in place of the one with the keyboard.
+    /// the pane or group one acts on in place of the one with focus.
     /// See [`build_action`].
     pub args: Option<toml::Table>,
     /// The actions a row with `actions = [...]` runs in place of `action`,
@@ -126,7 +126,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("ctrl-x", "files::Cut", context::FILES),
     bind("ctrl-v", "files::Paste", context::FILES),
     bind("delete", "files::Trash", context::FILES),
-    bind("shift-delete", "files::DeleteForGood", context::FILES),
+    bind("shift-delete", "files::DeletePermanently", context::FILES),
     bind("f2", "files::Rename", context::FILES),
     bind("ctrl-n", "files::Create", context::FILES),
     bind("ctrl-z", "workspace::UndoFileOperation", context::FILES),
@@ -163,7 +163,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("x", "files::Cut", VIM_LIST),
     bind("p", "files::Paste", VIM_LIST),
     bind("d", "files::Trash", VIM_LIST),
-    bind("shift-d", "files::DeleteForGood", VIM_LIST),
+    bind("shift-d", "files::DeletePermanently", VIM_LIST),
     bind("r", "files::Rename", VIM_LIST),
     bind("a", "files::Create", VIM_LIST),
     bind("u", "workspace::UndoFileOperation", VIM_LIST),
@@ -263,11 +263,11 @@ pub fn load(rows: &[Binding], cx: &impl ActionNames) -> (Vec<KeyBinding>, Vec<Ke
 /// a tab group or a pane are built here from the args, since gpui builds an
 /// action with arguments only from JSON it can describe, which these do not.
 ///
-/// One that acts on a pane takes no args for the pane with the keyboard,
+/// One that acts on a pane takes no args for the focused pane,
 /// `pane = "shell"` for the pane a layout named so, or
 /// `pane = { shown-in = "side" }` for the tab the group named so shows. One
-/// that acts on a whole group takes no args for the group with the
-/// keyboard, or `group = "side"`.
+/// that acts on a whole group takes no args for the group with
+/// focus, or `group = "side"`.
 pub(crate) fn build_action(
     name: &str,
     args: Option<&toml::Table>,
@@ -465,9 +465,9 @@ mod tests {
         assert_eq!(bindings.len(), DEFAULT.len());
     }
 
-    /// A pane's action is built for the pane with the keyboard, the pane
-    /// named, or the tab a group shows; a group's for the group with the
-    /// keyboard or the one named. Anything else in `args` is refused.
+    /// A pane's action is built for the focused pane, the pane
+    /// named, or the tab a group shows; a group's for the group with
+    /// focus or the one named. Anything else in `args` is refused.
     #[gpui::test]
     fn a_pane_or_group_action_is_built_for_its_target(cx: &mut TestAppContext) {
         use crate::actions::workspace::{ClosePanel, GroupTarget, PaneTarget, RemoveFromBar};

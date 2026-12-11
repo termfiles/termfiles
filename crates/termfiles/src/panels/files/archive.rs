@@ -52,7 +52,7 @@ impl FilesPanel {
         let opening = format!("Opening {name}…");
         let joined =
             cx.update_global::<Archives, _>(|archives, _| archives.join_mounting(&archive));
-        // The one who mounts it says so, and why it failed.
+        // The mount reports the error, and why it failed.
         let first = joined.is_none();
         let mounting = joined.unwrap_or_else(|| {
             let mounting = start_mount(&archive, cx);

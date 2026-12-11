@@ -253,7 +253,7 @@ fn group_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
                 "select",
                 "square-check",
                 "Chosen",
-                "Let go of the group. A click on the group, off its buttons, does too.",
+                "Deselect the group. A click on the group, off its buttons, does too.",
                 true,
                 Box::new(ToggleGroupSelection(node.into())),
             )
@@ -478,7 +478,7 @@ fn group_label(node: NodeId, edit: &GroupEdit, theme: &Theme) -> Option<gpui::Di
 /// pointer rests on it. A chosen group is drawn in the accent color
 /// instead, outlined in it and numbered in the order chosen, so which are
 /// chosen shows at a glance; a click on the group, off its buttons,
-/// chooses it or lets go of it. What is done to the groups chosen is in
+/// chooses it or deselects it. What is done to the groups chosen is in
 /// one bar over the window ([`selection_bar`]).
 pub(in crate::panels) fn edit_controls(
     node: NodeId,
@@ -619,8 +619,8 @@ pub(super) fn selection_bar(chosen: &SelectionEdit, theme: &Theme) -> impl IntoE
         Control::new(
             "clear-chosen",
             "list-x",
-            "Let go of chosen",
-            "Let go of every group chosen.",
+            "Deselect chosen",
+            "Deselect every group chosen.",
             chosen.count > 0,
             Box::new(ClearGroupSelection),
         ),

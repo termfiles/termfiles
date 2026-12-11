@@ -38,7 +38,7 @@ pub(super) struct FloatingPanel {
 pub(super) struct Grab {
     /// How far the pointer was from the panel's corner when it was grabbed.
     pub(super) offset: gpui::Point<Pixels>,
-    /// Where the corner was then, for a drag let go with Esc to put it back.
+    /// Where the corner was then, for a drag cancelled with Esc to put it back.
     pub(super) from: gpui::Point<Pixels>,
 }
 

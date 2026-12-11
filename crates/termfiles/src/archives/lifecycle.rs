@@ -1,5 +1,5 @@
 //! A mount from start to end: made, looked into for changes, and taken
-//! down again, writing back what changed or throwing it away. Each blocks,
+//! down again, writing back what changed or discarding it. Each blocks,
 //! so it is run off the UI thread.
 
 use std::collections::hash_map::DefaultHasher;
@@ -36,12 +36,12 @@ pub fn unmount(mounter: &dyn Mounter, mount: &Mount, lazy: bool) -> Result<bool,
     Ok(written)
 }
 
-/// Unmount `mount` and throw away what changed in it: archivemount writes
+/// Unmount `mount` and discard what changed in it: archivemount writes
 /// the archive back regardless, leaving the one from before as its backup,
 /// which is put back in its place. Blocks. `Err` is that it is still
 /// mounted; `Ok(Some(why))` that it is not, but the archive from before
 /// could not be put back.
-pub fn throw_away(mounter: &dyn Mounter, mount: &Mount) -> Result<Option<String>, String> {
+pub fn discard_changes(mounter: &dyn Mounter, mount: &Mount) -> Result<Option<String>, String> {
     mounter.unmount(&mount.at, false)?;
     let _ = std::fs::remove_dir(&mount.at);
     let backup = backup_of(&mount.archive);
@@ -84,7 +84,7 @@ pub fn fingerprint(at: &Path) -> u64 {
     hasher.finish()
 }
 
-/// Unmount what a termfiles that is gone left mounted (it crashed, or was
+/// Unmount what a termfiles that has exited left mounted (it crashed, or was
 /// killed), writing back what was changed in it. Blocks. The backups such a
 /// write leaves stay: whether one was there before is not known.
 pub fn clean_up_after_others(base: &Path, mounter: &dyn Mounter) {

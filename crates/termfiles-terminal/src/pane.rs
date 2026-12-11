@@ -202,7 +202,7 @@ impl TerminalPane {
 
     /// Feed the child's output into the emulator and refresh the screen.
     ///
-    /// Returns `false` once the child is gone, which is how the caller learns to
+    /// Returns `false` once the child has exited, which is how the caller learns to
     /// stop pumping. Reading is non-blocking: the channel is drained with
     /// `try_recv`, so one call does bounded work no matter how chatty the child.
     pub fn pump(&mut self) -> bool {
@@ -257,7 +257,7 @@ impl TerminalPane {
     /// Feed one buffer of the child's output into the emulator.
     ///
     /// For callers that already hold a chunk taken off [`TerminalPane::output`]:
-    /// a chunk that the wait consumed is gone from the channel, so it has to be
+    /// a chunk that the wait consumed is no longer in the channel, so it has to be
     /// fed here rather than left to the next drain.
     pub fn feed(&mut self, chunk: &[u8]) {
         self.vt.feed(chunk);

@@ -1,4 +1,4 @@
-//! Esc during a drag lets go of it: whatever was dragged stays where it
+//! Esc during a drag cancels it: whatever was dragged stays where it
 //! was, and the release that follows drops nothing.
 
 use super::file_drops::Scratch;
@@ -6,7 +6,7 @@ use super::*;
 use gpui::{Bounds, Pixels};
 
 /// Press at `from`, drag to `to` in steps, press Esc there, then release:
-/// a drag let go of before its drop.
+/// a drag cancelled before its drop.
 fn drag_escape_release(
     cx: &mut VisualTestContext,
     from: gpui::Point<Pixels>,
@@ -26,7 +26,7 @@ fn drag_escape_release(
         "the drag is under way"
     );
     cx.simulate_keystrokes("escape");
-    assert!(!cx.update(|_, cx| cx.has_active_drag()), "Esc let go of it");
+    assert!(!cx.update(|_, cx| cx.has_active_drag()), "Esc cancelled it");
     cx.simulate_mouse_up(to, MouseButton::Left, modifiers);
     cx.run_until_parked();
 }

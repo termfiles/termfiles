@@ -55,7 +55,7 @@
 //! reload only has to replace the global and repaint.
 
 //!
-//! The types are here; [`reading`] takes the file apart into them.
+//! The types are here; [`reading`] parses the file into them.
 
 mod reading;
 #[cfg(test)]
@@ -209,7 +209,7 @@ pub struct ConfirmSettings {
     pub rename: bool,
     /// Moving files to the trash.
     pub trash: bool,
-    /// Deleting files for good.
+    /// Deleting files permanently.
     pub delete: bool,
     /// Writing back an archive whose contents were changed, once no pane is
     /// in it any more (see [`crate::archives`]); asked only when something
@@ -218,7 +218,7 @@ pub struct ConfirmSettings {
 }
 
 impl Default for ConfirmSettings {
-    /// Only what cannot be undone: deleting for good.
+    /// Only what cannot be undone: deleting permanently.
     fn default() -> Self {
         Self {
             copy: false,

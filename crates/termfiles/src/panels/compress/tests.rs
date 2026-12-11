@@ -41,7 +41,7 @@ fn listed(archive: &Path, passphrase: Option<&str>) -> Vec<String> {
 }
 
 #[test]
-fn smart_contents_take_a_lone_folder_apart() {
+fn smart_contents_extract_a_lone_folder() {
     let dir = scratch("compress-smart");
     let (base, names) = contents(&[dir.join("photos")], true).unwrap();
     assert_eq!(base, dir.join("photos"), "from inside the folder");

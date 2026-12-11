@@ -1,5 +1,5 @@
 //! Running libarchive's `bsdtar`, which makes archives ([`super::compress`])
-//! and takes them apart ([`super::extract`]), on a pty of its own.
+//! and extracts them ([`super::extract`]), on a pty of its own.
 //!
 //! bsdtar asks an encrypted archive's password on its controlling terminal
 //! ("Enter passphrase:"), or takes one on its command line (`--passphrase`),
@@ -7,7 +7,7 @@
 //! environment. So it is run on a pty, as the leader of a session of its
 //! own, and the password typed at its prompt, which does not echo it: it is
 //! in no command line and no environment. Making an archive asks it once.
-//! Taking one apart asks again when the one given is wrong: that second
+//! Extracting one asks again when the one given is wrong: that second
 //! prompt is how a wrong password is told, and it is answered by stopping
 //! bsdtar. One asked with no password to give is stopped too.
 
@@ -60,7 +60,7 @@ pub(super) fn run(args: &[OsString], cwd: &Path, password: Option<&str>) -> Resu
             Failed::Other(format!("bsdtar: {err}"))
         }
     })?;
-    // Only bsdtar's end stays open: once it is gone, a read gives no more.
+    // Only bsdtar's end stays open: once it has exited, a read gives no more.
     drop(pair.slave);
     let mut reader = pair
         .master

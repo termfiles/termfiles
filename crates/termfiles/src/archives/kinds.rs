@@ -78,7 +78,7 @@ pub fn is_archive(path: &Path) -> bool {
     kind_of(path).is_some()
 }
 
-/// Whether `path` could be gone into as an archive, whatever its extension
+/// Whether `path` could be entered as an archive, whatever its extension
 /// says: one [`is_archive`] takes, or one with an archive inside, as a
 /// `.docx`, an `.epub` or a `.jar` has (which reads its first bytes).
 pub fn holds_archive(path: &Path) -> bool {
@@ -114,7 +114,7 @@ fn kind_inside(file: &mut (impl Read + Seek)) -> Option<Kind> {
     if head.starts_with(b"Rar!\x1A\x07") || head.starts_with(b"MSCF") {
         return Some(Kind::ReadOnly);
     }
-    // An ISO 9660 image says so in its first volume descriptor, 32 KiB in.
+    // An ISO 9660 image is marked as one in its first volume descriptor, 32 KiB in.
     let mut iso = [0u8; 5];
     let at_iso = file.seek(SeekFrom::Start(0x8001)).is_ok();
     (at_iso && read_up_to(file, &mut iso) == iso.len() && &iso == b"CD001")

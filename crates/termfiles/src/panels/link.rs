@@ -8,7 +8,7 @@
 //!
 //! Only a move a pane makes itself is passed on. A pane moved by its link
 //! does not report it, so a move reaches each member once and nothing echoes
-//! back: a terminal following a stale move, say, would otherwise pull the
+//! back: a terminal following a stale move, for example, would otherwise pull the
 //! group back to where it was.
 //!
 //! A file pane is told where to go directly. A shell cannot be: its directory

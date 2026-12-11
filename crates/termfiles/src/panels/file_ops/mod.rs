@@ -1,19 +1,19 @@
 //! Working on the files a file pane shows: copying or cutting them to paste
 //! in another pane, dropping them on one, moving them to the trash or
-//! deleting them for good, renaming one, and making a file or a directory.
+//! deleting them permanently, renaming one, and making a file or a directory.
 //!
 //! The files are the selection, or the row under the cursor when nothing
 //! is selected (`FilesPane::targets`); a drop carries its own, from a
 //! pane's rows or from outside the window (`termfiles_files::DraggedFiles`).
 //! A drop on a terminal types their paths instead
 //! (`TerminalPanel::type_paths`). The work is the file pane crate's
-//! (`termfiles_files::{transfer, trash, delete_for_good, rename, create}`),
+//! (`termfiles_files::{transfer, trash, delete_permanently, rename, create}`),
 //! done off the UI thread; what can fail says why in a notice, and the
 //! panes on a directory changed are read again.
 //!
 //! Each change can ask first, as `[confirm]` says
 //! ([`crate::settings::ConfirmSettings`]): a copy or a move (a paste or a
-//! drop), a rename once its name is typed, the trash, deleting for good.
+//! drop), a rename once its name is typed, the trash, deleting permanently.
 //! Making a file asks its name, and nothing more.
 //!
 //! A name taken where a change would land is dealt with as `[name-taken]`
@@ -25,7 +25,7 @@
 //! application put there (as text, or as `file://` URIs) paste as a copy.
 //!
 //! The parts: [`clipboard`] copying and pasting, [`transfer`] moving and
-//! copying into a directory, [`removing`] the trash and deleting for good,
+//! copying into a directory, [`removing`] the trash and deleting permanently,
 //! [`naming`] renaming and making; here, asking to go ahead and running
 //! the work.
 
@@ -39,7 +39,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
 use termfiles_files::{
-    FileDrop, Transfer, create, delete_for_good, destinations, rename, transfer_each, trash,
+    FileDrop, Transfer, create, delete_permanently, destinations, rename, transfer_each, trash,
 };
 
 use crate::archives::Mount;
@@ -110,7 +110,7 @@ pub(super) enum ConfirmFor {
     Trash {
         paths: Vec<PathBuf>,
     },
-    DeleteForGood {
+    DeletePermanently {
         paths: Vec<PathBuf>,
     },
     /// What to do with an archive changed inside, that no pane is in any
@@ -139,7 +139,7 @@ impl Workspace {
         );
     }
 
-    /// A row of a confirmation chosen: the first goes ahead; for an
+    /// A row of a confirmation chosen: the first confirms; for an
     /// archive, the rows are its own.
     pub(super) fn confirmed(
         &mut self,
@@ -162,7 +162,7 @@ impl Workspace {
                 self.run_rename(panel, path, name, window, cx)
             }
             ConfirmFor::Trash { paths } => self.run_trash(paths, cx),
-            ConfirmFor::DeleteForGood { paths } => self.run_delete_for_good(paths, cx),
+            ConfirmFor::DeletePermanently { paths } => self.run_delete_permanently(paths, cx),
             ConfirmFor::WriteBack { .. } => {}
         }
     }

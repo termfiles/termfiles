@@ -3,7 +3,7 @@
 //! in it.
 //!
 //! With `[confirm] archive`, one whose contents changed while it was
-//! mounted is asked about first: written back, its changes thrown away, or
+//! mounted is asked about first: written back, its changes discarded, or
 //! kept open to decide later, which asks again the next time it is left.
 //! Whether anything changed is told by [`archives::fingerprint`], taken when
 //! it was mounted and again now, off the UI thread.
@@ -23,9 +23,9 @@ use super::workspace::Workspace;
 /// The rows of the question about a changed archive, in order; the last
 /// keeps it open.
 const WRITE_BACK: usize = 0;
-const THROW_AWAY: usize = 1;
+const DISCARD: usize = 1;
 
-/// The mounts no pane is in that are not to be let go yet, each by the
+/// The mounts no pane is in that are not to be unmounted yet, each by the
 /// directory it is mounted at.
 #[derive(Default)]
 pub(super) struct HeldArchives {
@@ -37,7 +37,7 @@ pub(super) struct HeldArchives {
 }
 
 impl Workspace {
-    /// Let go of the archives no pane is in any more, asking first about a
+    /// Unmount the archives no pane is in any more, asking first about a
     /// changed one if `[confirm] archive` says to. One that will not go
     /// (something else is still in it) is kept, and tried again the next
     /// time a pane moves or closes.
@@ -55,7 +55,7 @@ impl Workspace {
         for mount in free {
             match mount.contents {
                 Some(before) => self.check_archive(mount, before, window, cx),
-                None => self.let_go(mount, false, cx),
+                None => self.close_mount(mount, false, cx),
             }
         }
     }
@@ -70,7 +70,7 @@ impl Workspace {
         Archives::get(cx).map_or_else(Vec::new, |archives| archives.unused(&dirs))
     }
 
-    /// Whether `mount` changed from `before`: asked about if it did, let go
+    /// Whether `mount` changed from `before`: asked about if it did, unmounted
     /// if it did not.
     fn check_archive(
         &mut self,
@@ -89,9 +89,9 @@ impl Workspace {
             let _ = this.update_in(cx, |workspace, window, cx| {
                 if now == before {
                     workspace.stop_deciding(&mount);
-                    // A pane may have gone back in while it was looked at.
+                    // A pane may have entered it again while it was looked at.
                     if workspace.is_unused(&mount, cx) {
-                        workspace.let_go(mount, false, cx);
+                        workspace.close_mount(mount, false, cx);
                     }
                 } else {
                     workspace.ask_write_back(mount, window, cx);
@@ -116,7 +116,7 @@ impl Workspace {
             .into_owned();
         let rows = vec![
             format!("Write the changes back into {name}"),
-            format!("Throw the changes away: {name} stays as it was"),
+            format!("Discard the changes: {name} stays as it was"),
             "Keep it open, to decide later".to_string(),
         ];
         let prompt = "An archive was changed: write it back?";
@@ -128,16 +128,16 @@ impl Workspace {
     }
 
     /// The row chosen for a changed archive. Anything but writing back or
-    /// throwing away, closing the palette included, keeps it open.
+    /// discarding, closing the palette included, keeps it open.
     pub(super) fn write_back_chosen(&mut self, mount: Mount, row: usize, cx: &mut Context<Self>) {
         self.stop_deciding(&mount);
-        // Gone back into while it was asked about: nothing to let go of.
+        // Gone back into while it was asked about: nothing to unmount.
         if !self.is_unused(&mount, cx) {
             return;
         }
         match row {
-            WRITE_BACK => self.let_go(mount, false, cx),
-            THROW_AWAY => self.let_go(mount, true, cx),
+            WRITE_BACK => self.close_mount(mount, false, cx),
+            DISCARD => self.close_mount(mount, true, cx),
             _ => self.held_archives.kept.push(mount.at),
         }
     }
@@ -153,9 +153,9 @@ impl Workspace {
     }
 
     /// Unmount `mount`, off the UI thread, writing back what was changed in
-    /// it or, with `throw_away`, putting the archive from before back. One
+    /// it or, with `discard`, putting the archive from before back. One
     /// that will not go is kept, and says why.
-    fn let_go(&mut self, mount: Mount, throw_away: bool, cx: &mut Context<Self>) {
+    fn close_mount(&mut self, mount: Mount, discard: bool, cx: &mut Context<Self>) {
         let Some(archives) = Archives::get(cx) else {
             return;
         };
@@ -165,8 +165,8 @@ impl Workspace {
         // Unmounted: whether it changed the archive file (a write back, or
         // the one from before put back), and what went wrong on the way.
         let unmounting = cx.background_executor().spawn(async move {
-            let done = if throw_away {
-                archives::throw_away(&*mounter, &mount).map(|why| (true, why))
+            let done = if discard {
+                archives::discard_changes(&*mounter, &mount).map(|why| (true, why))
             } else {
                 archives::unmount(&*mounter, &mount, false).map(|written| (written, None))
             };
@@ -179,7 +179,7 @@ impl Workspace {
             let logged = match &done {
                 // Closed, the archive file as it was: nothing to log.
                 Ok((false, _)) => None,
-                Ok((true, why)) if throw_away => {
+                Ok((true, why)) if discard => {
                     Some((format!("Threw away the changes to {shown}"), why.clone()))
                 }
                 Ok((true, why)) => {

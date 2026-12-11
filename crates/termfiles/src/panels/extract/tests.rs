@@ -1,4 +1,4 @@
-//! Taking archives apart, by the real bsdtar: one thing at the top put
+//! Extracting archives, by the real bsdtar: one thing at the top put
 //! straight beside the archive, several in a folder named after it, and
 //! nothing left half done. What a taken name does is the pane tests'
 //! (`panels::tests::compressing`).
@@ -8,7 +8,7 @@ use std::process::Command;
 use super::super::bsdtar::BSDTAR;
 use super::*;
 
-/// Take `archive` apart and put it where it wants to go, as an extraction
+/// Extract `archive` and put it where it wants to go, as an extraction
 /// with no name taken does.
 fn extract_here(archive: &Path) -> Result<PathBuf, Failed> {
     let unpacked = unpack(archive, None)?;
@@ -118,7 +118,7 @@ fn a_file_that_is_not_an_archive_leaves_nothing() {
     assert_eq!(left(&dir), ["broken.zip"], "no hidden folder left");
 }
 
-/// A zip with a password: without one it says so at once, and leaves
+/// A zip with a password: without one it reports that at once, and leaves
 /// nothing; with a wrong one, says that, at once too; with its own, comes
 /// out. The password is typed at bsdtar's prompt, on its pty.
 #[test]

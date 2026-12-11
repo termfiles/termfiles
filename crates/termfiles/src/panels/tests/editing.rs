@@ -47,7 +47,7 @@ fn each_group_has_its_card_while_editing_and_esc_stops(cx: &mut TestAppContext) 
     assert!(
         cx.debug_bounds(format!("edit-card {left:?}").leak())
             .is_none(),
-        "the cards are gone"
+        "the cards are removed"
     );
 }
 

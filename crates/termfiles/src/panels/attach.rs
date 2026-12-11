@@ -52,7 +52,7 @@ impl Attachments {
     /// `closed` has closed: forget every attachment it was in, and hand back
     /// the panes attached to it, which are to close too. Each of those is
     /// closed in turn, and asked about in turn, so a chain closes to its end
-    /// and a ring stops once every pane in it is gone.
+    /// and a ring stops once every pane in it has closed.
     pub(super) fn closed(&mut self, closed: EntityId) -> Vec<EntityId> {
         let going = self
             .edges
@@ -93,7 +93,7 @@ mod tests {
         attachments.attach(id(3), id(1));
         assert_eq!(attachments.closed(id(1)), [id(3)]);
         assert_eq!(attachments.closed(id(3)), [id(2)]);
-        assert_eq!(attachments.closed(id(2)), [], "1 is gone already");
+        assert_eq!(attachments.closed(id(2)), [], "1 is closed already");
     }
 
     #[test]

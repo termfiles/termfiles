@@ -1,5 +1,5 @@
 //! Tab groups hidden and shown again by name: where the space goes, where
-//! the keyboard goes, and what a layout says of it.
+//! focus goes, and what a layout says of it.
 
 use super::*;
 use crate::actions::workspace::{NewTerminalIn, ToggleGroup};
@@ -118,10 +118,10 @@ fn a_hidden_group_gives_its_place_and_gets_it_back(cx: &mut TestAppContext) {
     );
 }
 
-/// Hiding the group that has the keyboard hands it back to the pane that
-/// had it before; showing a group gives it the keyboard.
+/// Hiding the group that has focus moves it back to the pane that
+/// had it before; showing a group gives it focus.
 #[gpui::test]
-fn the_keyboard_goes_back_where_it_was(cx: &mut TestAppContext) {
+fn focus_goes_back_where_it_was(cx: &mut TestAppContext) {
     let (workspace, cx) = workspace(cx, SIDE);
     let files = focus_of(&workspace, 0, cx);
     let terminal = focus_of(&workspace, 1, cx);
@@ -261,7 +261,7 @@ fn hidden_now(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool
     })
 }
 
-/// Its last tab closed, the group hides, the keyboard going back to the
+/// Its last tab closed, the group hides, focus going back to the
 /// file pane; a tab opened in it stays hidden until the key shows it.
 #[gpui::test]
 fn an_emptied_group_hides(cx: &mut TestAppContext) {
@@ -284,10 +284,7 @@ fn an_emptied_group_hides(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(hidden_now(&workspace, cx));
-    assert!(
-        has_focus(&files, cx),
-        "the keyboard is not given to a hidden pane"
-    );
+    assert!(has_focus(&files, cx), "focus is not given to a hidden pane");
     toggle(cx);
     assert_eq!(drawn(&workspace, cx).len(), 2);
 }
@@ -426,7 +423,7 @@ fn the_key_context_says_how_a_group_is(cx: &mut TestAppContext) {
     );
 }
 
-/// An unkept group that loses its last tab is gone, and says so.
+/// An unkept group that loses its last tab is removed, and reports it.
 #[gpui::test]
 fn the_key_context_says_a_group_is_gone(cx: &mut TestAppContext) {
     let (workspace, cx) = workspace(cx, SIDE);

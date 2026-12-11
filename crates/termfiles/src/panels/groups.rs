@@ -16,7 +16,7 @@ use super::empty::EmptyPanel;
 use super::panel::{Panel, PanelKind};
 use super::workspace::Workspace;
 
-/// A tab group a layout named, or keeps when its tabs are gone.
+/// A tab group a layout named, or keeps when its tabs have all closed.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct GroupInfo {
     pub(super) node: NodeId,
@@ -302,7 +302,7 @@ impl Workspace {
     /// key does not show it while it is empty (see [`Self::toggle_group`]).
     ///
     /// A tab still on its way out of a drop counts as being there, so the
-    /// group is hidden only once it has gone; hiding it sooner would hide the
+    /// group is hidden only once it has been removed; hiding it sooner would hide the
     /// tab with it.
     pub(super) fn hide_empty_groups(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let empty: Vec<NodeId> = self
@@ -321,7 +321,7 @@ impl Workspace {
     /// were, only not drawn, and a hidden group gives up its place to the
     /// groups beside it, which the dock gives back when it is shown.
     ///
-    /// The keyboard follows: hiding the group that has it hands it back to
+    /// Focus follows: hiding the group that has it moves it back to
     /// the pane that had it before it went into the group (the one focused
     /// most recently outside), and showing a group gives it to the tab the
     /// group shows, since a group is shown to be used.
@@ -360,7 +360,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Give the keyboard to the pane focused most recently that is still
+    /// Give focus to the pane focused most recently that is still
     /// shown and not one of `leaving`, or failing that, any shown pane.
     fn focus_a_shown_panel(&mut self, leaving: &[PanelId], window: &mut Window, cx: &mut App) {
         let shown: Vec<Panel> = self
@@ -382,7 +382,7 @@ impl Workspace {
 
     /// Hide the group named `name` if it is shown, show it if it is hidden.
     /// A group that hides when empty is not shown while it is: there is
-    /// nothing in it to show. A name no group has does nothing, and says so
+    /// nothing in it to show. A name no group has does nothing, and reports it
     /// in a notice.
     pub(super) fn toggle_group(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(group) = self.named_group(name, cx) else {
@@ -393,8 +393,8 @@ impl Workspace {
     }
 
     /// Open a pane of `kind` as a tab in the group named `name`, and give it
-    /// the keyboard. In a hidden group the pane is hidden with it, and the
-    /// keyboard stays where it is: opening a pane there does not show the
+    /// focus. In a hidden group the pane is hidden with it, and
+    /// focus stays where it is: opening a pane there does not show the
     /// group, which a key can do as a next step (`actions`, with
     /// `workspace::ToggleGroup`). A name no group has does nothing, and says
     /// so in a notice.

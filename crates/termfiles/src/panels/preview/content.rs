@@ -117,7 +117,7 @@ fn folder(path: &Path) -> Content {
 
 /// An archive's entries, as bsdtar lists them. bsdtar runs with nothing to
 /// read from and is stopped past [`LIST_TIMEOUT`], as one asking a password
-/// of a terminal would wait for ever.
+/// of a terminal would wait forever.
 fn archive(path: &Path) -> Content {
     let child = Command::new(super::super::bsdtar::BSDTAR)
         .arg("-tf")
@@ -177,7 +177,7 @@ fn read_start(path: &Path) -> Result<(Vec<u8>, bool), String> {
 }
 
 /// `bytes` as text, or `None` for what is not: a NUL in its start, or what
-/// is not UTF-8. A start cut off mid-character is let go of at the cut.
+/// is not UTF-8. A start cut off mid-character is dropped at the cut.
 fn as_text(bytes: &[u8], cut: bool) -> Option<String> {
     if bytes[..bytes.len().min(8192)].contains(&0) {
         return None;

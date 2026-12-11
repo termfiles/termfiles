@@ -1,5 +1,5 @@
 //! Which pane, or which group, an action acts on: the one a button or a menu
-//! was used on, the one with the keyboard, or one a keymap row's `args`
+//! was used on, the one with focus, or one a keymap row's `args`
 //! names (see [`PaneTarget`], [`GroupTarget`]).
 //!
 //! A pane is named by the layout it was built from (a tab's `name`), and
@@ -7,7 +7,7 @@
 //! same name again. A group's name is its layout's `name` too.
 //!
 //! What names nothing there is now (no pane of that name, a group hidden or
-//! with no tab, a floating pane asked for its group) says so in a notice, and
+//! with no tab, a floating pane asked for its group) is reported in a notice, and
 //! the action does nothing.
 
 use gpui::{App, Context, EntityId, SharedString, Window};
@@ -51,7 +51,7 @@ impl PaneNames {
 }
 
 impl Workspace {
-    /// The pane with the keyboard, docked or floating.
+    /// The focused pane, docked or floating.
     pub(super) fn focused_panel(&self, window: &Window, cx: &App) -> Option<Panel> {
         self.all_panels(cx)
             .into_iter()
@@ -70,7 +70,7 @@ impl Workspace {
             PaneTarget::Focused => self
                 .focused_panel(window, cx)
                 .map(|panel| panel.id())
-                .ok_or_else(|| "no pane has the keyboard".to_string()),
+                .ok_or_else(|| "no pane has focus".to_string()),
             PaneTarget::Named(name) => self
                 .pane_names
                 .panel(name)
@@ -124,9 +124,9 @@ impl Workspace {
             GroupTarget::Focused => {
                 let panel = self
                     .focused_panel(window, cx)
-                    .ok_or_else(|| "no pane has the keyboard".to_string())?;
+                    .ok_or_else(|| "no pane has focus".to_string())?;
                 self.group_of(PanelId::from(panel.id()), cx)
-                    .ok_or_else(|| "the pane with the keyboard floats, in no group".to_string())
+                    .ok_or_else(|| "the focused pane floats, in no group".to_string())
             }
         }
     }

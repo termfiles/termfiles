@@ -76,11 +76,11 @@ fn a_group_is_chosen_by_its_button_or_a_click_on_it(cx: &mut TestAppContext) {
     assert_eq!(
         chosen(&workspace, cx),
         vec![groups[1]],
-        "chosen again, let go"
+        "chosen again, deselected"
     );
 
     toggle_editing(&workspace, cx);
-    assert!(chosen(&workspace, cx).is_empty(), "leaving lets go of all");
+    assert!(chosen(&workspace, cx).is_empty(), "leaving deselects all");
     cx.update(|_, cx| {
         workspace.update(cx, |workspace, cx| workspace.toggle_selected(groups[0], cx))
     });

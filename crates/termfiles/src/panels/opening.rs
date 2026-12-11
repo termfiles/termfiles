@@ -20,7 +20,7 @@ impl Workspace {
     /// Show `path`, given to start at (`termfiles <path>`), once the panes
     /// have started in its `folder` (see [`crate::layout::Node::start_in`]):
     /// each file pane there puts its cursor on a file, or with `reveal`
-    /// (`--reveal`) a folder, and the first takes the keyboard. A layout
+    /// (`--reveal`) a folder, and the first takes focus. A layout
     /// with no file pane has one opened for it; one whose file panes all
     /// keep a `dir` of their own shows nothing of it.
     pub(crate) fn start_at(

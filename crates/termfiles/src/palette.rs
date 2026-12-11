@@ -1,18 +1,18 @@
-//! The command palette: every command that works where the keyboard is, by
+//! The command palette: every command that works where focus is, by
 //! name, with the key it is bound to — and the same box asking for a name,
 //! or for one of a list, when a command needs one.
 //!
 //! The palette is gpui-component's `Command`, but its items do not carry
-//! their actions. That component dispatches a chosen action from where the
-//! keyboard is — its own search field — and a panel's actions (`terminal::Copy`,
+//! their actions. That component dispatches a chosen action from where
+//! focus is — its own search field — and a panel's actions (`terminal::Copy`,
 //! `files::Open`) are handled on that panel, which is not on that path. So the
-//! palette remembers the element that had the keyboard when it opened, and
-//! running a command gives the keyboard back to it first and dispatches from
+//! palette remembers the element that had focus when it opened, and
+//! running a command gives focus back to it first and dispatches from
 //! there: the command acts on the panel it was asked for from.
 //!
 //! The list is decided when the palette opens: a command is offered if
 //! something on the path to that element handles it, so a terminal's
-//! commands appear when a terminal had the keyboard and not otherwise.
+//! commands appear when a terminal had focus and not otherwise.
 
 use std::path::PathBuf;
 
@@ -40,7 +40,7 @@ pub enum RowIcon {
 /// The palette while it is open.
 pub struct Palette {
     state: Entity<CommandState>,
-    /// What had the keyboard when the palette opened, and gets it back.
+    /// What had focus when the palette opened, and gets it back.
     target: Option<FocusHandle>,
     mode: Mode,
     /// Redraws whoever shows the palette when the query changes, for a list
@@ -88,7 +88,7 @@ pub enum Chosen {
 }
 
 impl Palette {
-    /// Open over whatever has the keyboard now, and take the keyboard.
+    /// Open over whatever has focus now, and take focus.
     pub fn open(window: &mut Window, cx: &mut App) -> Self {
         let target = window.focused(cx);
         let entries = COMMANDS
@@ -97,7 +97,7 @@ impl Palette {
                 let action = crate::keymap::build_action(command.action, None, &*cx).ok()?;
                 let available = match &target {
                     Some(target) => window.is_action_available_in(action.as_ref(), target),
-                    // Nothing has the keyboard: only the window's own
+                    // Nothing has focus: only the window's own
                     // commands can mean anything.
                     None => command.action.starts_with("workspace::"),
                 };
@@ -213,15 +213,15 @@ impl Palette {
         self.rows(cx).into_iter().map(|row| row.icon).collect()
     }
 
-    /// Give the keyboard back to what had it before the palette opened.
+    /// Give focus back to what had it before the palette opened.
     pub fn restore_focus(&self, window: &mut Window, cx: &mut App) {
         if let Some(target) = &self.target {
             target.focus(window, cx);
         }
     }
 
-    /// Close and act on `row`. The palette is consumed: it is gone, and the
-    /// keyboard back where it was, before a command runs.
+    /// Close and act on `row`. The palette is consumed: it is closed, and
+    /// focus back where it was, before a command runs.
     pub fn confirm(self, row: usize, window: &mut Window, cx: &mut App) -> Option<Chosen> {
         let chosen = match &self.mode {
             Mode::Commands(entries) => {

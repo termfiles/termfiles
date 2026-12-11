@@ -9,8 +9,8 @@ use super::workspace::Workspace;
 impl Workspace {
     /// Answer a `termfiles msg` message (see [`crate::ipc`]).
     ///
-    /// `action` runs an action as a key bound to it would: from wherever the
-    /// keyboard is, so a panel's action acts on the panel that has it. It is
+    /// `action` runs an action as a key bound to it would: from wherever
+    /// focus is, so a panel's action acts on the panel that has it. It is
     /// refused, rather than sent off to do nothing, when nothing there
     /// handles it. A word after the name is its `args`, written as a keymap
     /// row writes them (`{ pane = "shell" }`; see [`parse_args`]).
@@ -37,7 +37,7 @@ impl Workspace {
                     None => name.starts_with("workspace::"),
                 };
                 if !available {
-                    return Err(format!("nothing where the keyboard is handles {name} now"));
+                    return Err(format!("nothing where focus is handles {name} now"));
                 }
                 self.heard = Some(Vec::new());
                 window.dispatch_action(action, cx);

@@ -413,7 +413,7 @@ impl Rows {
     }
 
     /// The name, with the characters at `marks` in bold: it takes what the
-    /// columns leave, and gives way to them, a long one cut in the middle,
+    /// columns leave, and makes room for them, a long one cut in the middle,
     /// keeping its extension. Its icon comes first, in the name's color.
     fn name_cell(&self, entry: &Entry, marks: &[usize]) -> impl IntoElement + use<> {
         let color = self.style.name_color(entry.kind);

@@ -1,4 +1,4 @@
-//! Where the keyboard goes when the group that had it closes: to the
+//! Where focus goes when the group that had it closes: to the
 //! group that takes its space.
 
 use super::*;
@@ -30,8 +30,8 @@ fn three<'a>(
     (workspace, dir, cx)
 }
 
-/// Close the pane on `name`, having given it the keyboard; the name of
-/// the directory of the pane that has the keyboard after.
+/// Close the pane on `name`, having given it focus; the name of
+/// the directory of the pane that has focus after.
 fn close(
     workspace: &Entity<Workspace>,
     dir: &TempDir,
@@ -64,13 +64,13 @@ fn close(
 }
 
 #[gpui::test]
-fn the_group_before_takes_the_keyboard_as_it_takes_the_space(cx: &mut TestAppContext) {
+fn the_group_before_takes_focus_as_it_takes_the_space(cx: &mut TestAppContext) {
     let (workspace, dir, cx) = three(cx, "before");
     assert_eq!(close(&workspace, &dir, "B", cx).as_deref(), Some("A"));
 }
 
 #[gpui::test]
-fn a_first_group_hands_the_keyboard_to_the_one_after(cx: &mut TestAppContext) {
+fn a_first_group_hands_focus_to_the_one_after(cx: &mut TestAppContext) {
     let (workspace, dir, cx) = three(cx, "first");
     assert_eq!(close(&workspace, &dir, "A", cx).as_deref(), Some("B"));
 }

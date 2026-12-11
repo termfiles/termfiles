@@ -68,7 +68,7 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
 }
 
 /// A tab group's keys: its name and whether it is kept, and the rest, when
-/// it says so, then its tabs.
+/// it has any, then its tabs.
 fn group_fields(group: &Group) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(name) = &group.name {
@@ -92,7 +92,7 @@ fn group_fields(group: &Group) -> Vec<String> {
     if group.focus {
         fields.push("focus = true".to_string());
     }
-    // The first tab is shown unless another says so.
+    // The first tab is shown unless another is marked shown.
     let shown = (group.shown != 0).then_some(group.shown);
     fields.push(format!("tabs = {}", tabs_value(&group.tabs, shown)));
     fields

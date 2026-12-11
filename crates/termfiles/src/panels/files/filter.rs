@@ -1,7 +1,7 @@
 //! A file pane's search bar: the field a name filter is typed in, under the
 //! pane's header, and what opens and closes it.
 //!
-//! Typing a character while the listing has the keyboard opens the bar
+//! Typing a character while the listing has focus opens the bar
 //! with that character in it; Ctrl+F (`files::Search`) opens it empty, or
 //! goes back to it. What is typed narrows the rows to the names matching it
 //! fuzzily, best first (`FilesPane::set_filter`), and edits as any field's
@@ -49,7 +49,7 @@ impl FilesPanel {
         self.search.as_ref().is_some_and(|field| field.open)
     }
 
-    /// Whether the search bar's field has the keyboard.
+    /// Whether the search bar's field has focus.
     pub(super) fn search_focused(&self, window: &Window, cx: &App) -> bool {
         self.search.as_ref().is_some_and(|field| {
             field
@@ -60,7 +60,7 @@ impl FilesPanel {
         })
     }
 
-    /// Open the search bar, or go back to it, and give it the keyboard, with
+    /// Open the search bar, or go back to it, and give it focus, with
     /// `typed` added to what is in it.
     pub(super) fn open_search(
         &mut self,
@@ -97,7 +97,7 @@ impl FilesPanel {
     }
 
     /// Close the search bar, showing every row again, and give the listing
-    /// the keyboard if the field had it.
+    /// focus if the field had it.
     pub(super) fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.searching() {
             return;
@@ -111,9 +111,9 @@ impl FilesPanel {
         self.by_hand(cx, |pane| pane.set_filter(""));
     }
 
-    /// The filter is gone with the directory it narrowed (see
+    /// The filter is cleared with the directory it narrowed (see
     /// `FilesPane::set_cwd`): mark the bar closed. Without a window to move
-    /// the keyboard, [`Self::search_bar`] does that when it next draws.
+    /// focus, [`Self::search_bar`] does that when it next draws.
     pub(super) fn forget_search(&mut self) {
         if let Some(field) = self.search.as_mut() {
             field.open = false;
@@ -123,7 +123,7 @@ impl FilesPanel {
     /// The bar to draw under the header while it is open.
     /// The × button's tooltip, naming the key that closes the bar from its
     /// field: looked up from the field, so it is named while the listing
-    /// has the keyboard too.
+    /// has focus too.
     pub(in crate::panels) fn close_search_tip(&self, window: &Window, cx: &App) -> String {
         let keys = self.search.as_ref().and_then(|field| {
             let focus = field.input.read(cx).focus_handle(cx);
@@ -140,8 +140,8 @@ impl FilesPanel {
     ) -> Option<impl IntoElement + use<>> {
         let focused = self.search_focused(window, cx);
         if !self.searching() && focused {
-            // A bar closed while its field had the keyboard (the pane moved
-            // away under it) gives the keyboard back to the listing.
+            // A bar closed while its field had focus (the pane moved
+            // away under it) gives focus back to the listing.
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
@@ -189,9 +189,9 @@ impl FilesPanel {
         )
     }
 
-    /// A character typed while the listing has the keyboard: open the search
-    /// bar with it, or add it to the bar open already, which then takes the
-    /// keyboard.
+    /// A character typed while the listing has focus: open the search
+    /// bar with it, or add it to the bar open already, which then takes
+    /// focus.
     pub(super) fn type_to_search(
         &mut self,
         event: &KeyDownEvent,

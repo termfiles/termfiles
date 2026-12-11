@@ -5,7 +5,7 @@
 //! → `photos/`). A name taken there is dealt with as `[name-taken]` says
 //! (see [`super::name_taken`]).
 //!
-//! The archive is taken apart by libarchive's `bsdtar` into a hidden folder
+//! The archive is extracted by libarchive's `bsdtar` into a hidden folder
 //! of its own beside it first, and what is in that folder decides what
 //! name it wants; once that is settled, a rename puts it there. A failure
 //! halfway, or a cancel, leaves nothing but the archive. Off the UI
@@ -78,7 +78,7 @@ impl Workspace {
         self.unpack_with(panel, archive, None, archives, window, cx);
     }
 
-    /// Take `archive` apart, with `password` if it has one, then put it in
+    /// Extract `archive`, with `password` if it has one, then put it in
     /// place and go on with `rest`; or ask its password.
     fn unpack_with(
         &mut self,
@@ -96,14 +96,14 @@ impl Workspace {
             .into_owned();
         let saying = format!("Extracting {name}…");
         self.show_waiting(saying.clone(), cx);
-        let taken_apart = {
+        let extracting = {
             let archive = archive.clone();
             let password = password.clone();
             cx.background_executor()
                 .spawn(async move { unpack(&archive, password.as_deref()) })
         };
         cx.spawn_in(window, async move |this, cx| {
-            let unpacked = taken_apart.await;
+            let unpacked = extracting.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.end_waiting(&saying, cx);
                 match unpacked {
@@ -257,11 +257,11 @@ impl Workspace {
     }
 }
 
-/// An archive taken apart into its hidden folder, waiting to be put in
+/// An archive extracted into its hidden folder, waiting to be put in
 /// place.
 struct Unpacked {
     archive: PathBuf,
-    /// The hidden folder it was taken apart into.
+    /// The hidden folder it was extracted into.
     work: PathBuf,
     /// The one thing at its top, if that is all: it goes as it is.
     single: Option<OsString>,
@@ -286,7 +286,7 @@ impl Unpacked {
     }
 }
 
-/// Take `archive` apart into a hidden folder beside it, with `password` if
+/// Extract `archive` into a hidden folder beside it, with `password` if
 /// it has one, and see where it wants to go (see the module). Blocks. A
 /// failure leaves nothing.
 fn unpack(archive: &Path, password: Option<&str>) -> Result<Unpacked, Failed> {
@@ -297,7 +297,7 @@ fn unpack(archive: &Path, password: Option<&str>) -> Result<Unpacked, Failed> {
     let work = free_name(dir, &format!(".{name}.extracting"));
     std::fs::create_dir(&work)
         .map_err(|err| Failed::Other(format!("{}: {err}", work.display())))?;
-    let unpacked = take_apart(archive, &work, password).and_then(|()| {
+    let unpacked = extract_into(archive, &work, password).and_then(|()| {
         let top: Vec<OsString> = std::fs::read_dir(&work)
             .map_err(|err| Failed::Other(format!("{}: {err}", work.display())))?
             .flatten()
@@ -329,7 +329,7 @@ fn unpack(archive: &Path, password: Option<&str>) -> Result<Unpacked, Failed> {
 /// Extract `archive` into the empty folder `into`, with `password` if it
 /// has one. bsdtar keeps what it takes out inside `into`: it drops a
 /// leading `/` and refuses `..`. Blocks.
-fn take_apart(archive: &Path, into: &Path, password: Option<&str>) -> Result<(), Failed> {
+fn extract_into(archive: &Path, into: &Path, password: Option<&str>) -> Result<(), Failed> {
     let args: Vec<OsString> = vec![
         "-x".into(),
         "-f".into(),

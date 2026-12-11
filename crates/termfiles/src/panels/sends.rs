@@ -3,13 +3,13 @@
 //!
 //! A send has a direction, set pane by pane, and each sending pane says
 //! which of the panes it sends to a move reaches: all of them, or only the
-//! one that had the keyboard last. So two file panes in different
+//! one that had focus last. So two file panes in different
 //! directories can both send to one terminal, which goes to whichever was
 //! focused last, while the terminal sends only to the one focused last of
 //! the two, and the other stays where it is.
 //!
 //! A pane sends its directory both when it moves by itself and when it
-//! gains the keyboard, so focusing a pane brings the panes it sends to round
+//! gains focus, so focusing a pane brings the panes it sends to round
 //! to it (a terminal still waiting to move as asked sends where it is going,
 //! not where its shell still is). A pane that moved because something was
 //! sent to it does not send that on, as with links (see [`super::link`]):
@@ -21,7 +21,7 @@
 
 use gpui::EntityId;
 
-/// Which pane sends to which, how, and which pane had the keyboard when.
+/// Which pane sends to which, how, and which pane had focus when.
 #[derive(Debug, Default)]
 pub(super) struct Sends {
     /// `(from, to)`: `to` follows `from`'s moves.
@@ -29,7 +29,7 @@ pub(super) struct Sends {
     /// The panes whose moves reach only the one they send to that was
     /// focused last.
     last_focused_only: Vec<EntityId>,
-    /// Every pane that has had the keyboard, the most recent last.
+    /// Every pane that has had focus, the most recent last.
     focused: Vec<EntityId>,
 }
 
@@ -108,7 +108,7 @@ impl Sends {
         }
     }
 
-    /// Of the panes `among` allows, the one that had the keyboard most
+    /// Of the panes `among` allows, the one that had focus most
     /// recently, if any has.
     pub(super) fn most_recent(&self, among: impl Fn(EntityId) -> bool) -> Option<EntityId> {
         self.focused
@@ -118,7 +118,7 @@ impl Sends {
             .find(|panel| among(*panel))
     }
 
-    /// `pane` has just gained the keyboard.
+    /// `pane` has just gained focus.
     pub(super) fn focused(&mut self, panel: EntityId) {
         self.focused.retain(|each| *each != panel);
         self.focused.push(panel);
@@ -172,11 +172,7 @@ mod tests {
         assert_eq!(sends.receivers(term), [a], "none focused yet: the first");
         sends.focused(b);
         sends.focused(term);
-        assert_eq!(
-            sends.receivers(term),
-            [b],
-            "b had the keyboard last of the two"
-        );
+        assert_eq!(sends.receivers(term), [b], "b had focus last of the two");
         sends.focused(a);
         assert_eq!(sends.receivers(term), [a]);
     }

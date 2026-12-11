@@ -17,13 +17,13 @@ pub mod workspace {
         [
             NewTerminal,
             NewFiles,
-            /// List the commands that work where the keyboard is, and run one.
+            /// List the commands that work where focus is, and run one.
             OpenCommandPalette,
             /// Write the arrangement on screen over the layout it started from.
             SaveLayout,
             /// Write the arrangement on screen as a layout of a name to be asked.
             SaveLayoutAs,
-            /// Make the group of the pane with the keyboard immutable, or mutable
+            /// Make the group of the focused pane immutable, or mutable
             /// again (`panels::immutable`): [`ToggleImmutableGroup`] with no
             /// `args`, under the name the palette has always had for it.
             ToggleImmutable,
@@ -45,7 +45,7 @@ pub mod workspace {
             /// float, name and give an icon to its groups and panes, or stop
             /// (`panels::editing`).
             ToggleEditMode,
-            /// Let go of every group chosen while editing (`panels::selection`).
+            /// Deselect every group chosen while editing (`panels::selection`).
             ClearGroupSelection,
             /// Give the groups chosen the same share each of every split they
             /// are side by side in.
@@ -64,14 +64,14 @@ pub mod workspace {
 
     // These act on one pane, or one group: the one a title-bar button or a
     // right-click menu was used on, or, from a key, the palette or a
-    // message, the one with the keyboard or the one a keymap row's `args`
+    // message, the one with focus or the one a keymap row's `args`
     // names (see [`PaneTarget`], [`GroupTarget`]). gpui cannot build them
     // from JSON (`no_json`); `crate::keymap::build_action` builds them.
 
     /// The pane an action acts on.
     #[derive(Clone, Debug, PartialEq)]
     pub enum PaneTarget {
-        /// The one with the keyboard: a key's, the palette's, a message's.
+        /// The one with focus: a key's, the palette's, a message's.
         Focused,
         /// The one a button or a menu was used on.
         Panel(EntityId),
@@ -91,7 +91,7 @@ pub mod workspace {
     /// The tab group an action acts on, as a whole.
     #[derive(Clone, Debug, PartialEq)]
     pub enum GroupTarget {
-        /// The group of the pane with the keyboard.
+        /// The group of the focused pane.
         Focused,
         /// The one a button or a menu was used on.
         Node(NodeId),
@@ -218,7 +218,7 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct MovePaneDown(pub PaneTarget);
 
-    /// Choose the group while editing, to act on with others, or let go of
+    /// Choose the group while editing, to act on with others, or deselect
     /// it (`panels::selection`).
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
@@ -395,7 +395,7 @@ pub mod files {
             Search,
             /// Close the search bar, showing every entry again.
             CloseSearch,
-            /// Give the keyboard from the search bar's field back to the
+            /// Give focus from the search bar's field back to the
             /// listing, the bar staying open and the rows narrowed.
             FocusList,
             /// Enter the selected directory, or open the selected file.
@@ -411,8 +411,8 @@ pub mod files {
             /// Make an archive of the selected entries (the one under the
             /// cursor, if none is), choosing its format and name.
             Compress,
-            /// Take the selected archives (the one under the cursor, if none
-            /// is) apart beside them, smartly: see `panels::extract`.
+            /// Extract the selected archives (the one under the cursor, if none
+            /// is) beside them, smartly: see `panels::extract`.
             Extract,
             /// Go to the parent directory.
             GoToParent,
@@ -421,12 +421,12 @@ pub mod files {
             Copy,
             /// Cut the selected entries, to move them by pasting.
             Cut,
-            /// Paste what was copied or cut into the directory in view.
+            /// Paste what was copied or cut into the directory shown.
             Paste,
             /// Move the selected entries to the trash.
             Trash,
-            /// Delete the selected entries for good, once asked.
-            DeleteForGood,
+            /// Delete the selected entries permanently, once asked.
+            DeletePermanently,
             /// Give the entry under the cursor a new name.
             Rename,
             /// Make a file, or a folder with a name ending in `/`.
@@ -452,7 +452,7 @@ pub mod context {
     pub const FILES_SEARCH: &str = "FilesSearch";
     /// While vim's keys move about a file pane (`[files] vim-keys`): on its
     /// search bar's `FilesSearch`, and on its `Files` while the bar's field
-    /// does not have the keyboard, since the keys bound there are plain
+    /// does not have focus, since the keys bound there are plain
     /// characters, which the field would want.
     pub const VIM: &str = "vim";
 }
@@ -474,7 +474,7 @@ const fn command(action: &'static str, title: &'static str) -> Command {
 /// them. An action a keymap can bind belongs here too — a test holds the two
 /// together — so whatever has a key also has a name in the palette, and
 /// whatever is added later is not forgotten in it. The palette shows only the
-/// ones that work where the keyboard is.
+/// ones that work where focus is.
 pub const COMMANDS: &[Command] = &[
     command("workspace::NewTerminal", "Workspace: New Terminal"),
     command("workspace::NewFiles", "Workspace: New File Pane"),
@@ -535,11 +535,11 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::MovePaneDown", "Workspace: Move Pane Down"),
     command(
         "workspace::ToggleGroupSelection",
-        "Workspace: Choose or Let Go of Group",
+        "Workspace: Choose or Deselect Group",
     ),
     command(
         "workspace::ClearGroupSelection",
-        "Workspace: Let Go of Chosen Groups",
+        "Workspace: Deselect Chosen Groups",
     ),
     command(
         "workspace::EqualizeSelectedGroups",
@@ -611,7 +611,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::Cut", "Files: Cut"),
     command("files::Paste", "Files: Paste"),
     command("files::Trash", "Files: Move to Trash"),
-    command("files::DeleteForGood", "Files: Delete for Good"),
+    command("files::DeletePermanently", "Files: Delete Permanently"),
     command("files::Rename", "Files: Rename"),
     command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),

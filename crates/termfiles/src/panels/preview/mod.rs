@@ -6,7 +6,7 @@
 //! file pane or from outside the window, or the file under a file pane's
 //! cursor, when the file pane names it in its `sends-to` (see
 //! [`super::sends`]): then each move the user makes of that cursor (not
-//! where a listing puts it), and that pane gaining the keyboard, shows the
+//! where a listing puts it), and that pane gaining focus, shows the
 //! file it is on. A terminal that sends to it shows its directory. A path
 //! is read off the UI thread, and what is read last is what is shown,
 //! however the reads finish.
@@ -72,7 +72,7 @@ impl PreviewPanel {
     }
 
     /// Show `path`, reading it off the UI thread. The path shown already is
-    /// left as it is, so a file pane gaining the keyboard reads nothing
+    /// left as it is, so a file pane gaining focus reads nothing
     /// again.
     pub(super) fn show(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         if self.shown() == Some(path.as_path()) {
@@ -403,7 +403,7 @@ impl Workspace {
         self.preview_on(files.entity_id(), path, cx);
     }
 
-    /// The pane `from` gained the keyboard: when it is a file pane, the
+    /// The pane `from` gained focus: when it is a file pane, the
     /// previews it sends to show the entry its cursor is on.
     pub(super) fn preview_cursor_of(&self, from: gpui::EntityId, cx: &mut App) {
         let Some(super::panel::Panel::Files(files)) = self.panel(from, cx) else {

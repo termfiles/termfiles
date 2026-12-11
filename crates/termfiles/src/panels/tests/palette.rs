@@ -78,7 +78,7 @@ fn offered(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<
 /// From a terminal, the palette offers the terminal's commands and
 /// the window's, and not a file pane's.
 #[gpui::test]
-fn the_palette_offers_what_works_where_the_keyboard_is(cx: &mut TestAppContext) {
+fn the_palette_offers_what_works_where_focus_is(cx: &mut TestAppContext) {
     let (workspace, _files, _terminal, cx) = workspace_with_text(cx, b"");
     cx.simulate_keystrokes("ctrl-shift-p");
     let titles = offered(&workspace, cx).expect("the palette opened");
@@ -121,8 +121,8 @@ fn from_a_file_pane_it_offers_the_file_panes_commands(cx: &mut TestAppContext) {
 }
 
 /// A command chosen by typing and Enter runs on the terminal the
-/// palette was opened from — not on the palette, which is where the
-/// keyboard was when Enter was pressed.
+/// palette was opened from — not on the palette, which is where
+/// focus was when Enter was pressed.
 #[gpui::test]
 fn a_chosen_command_runs_on_the_pane_it_was_asked_from(cx: &mut TestAppContext) {
     let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
@@ -147,11 +147,11 @@ fn a_chosen_command_runs_on_the_pane_it_was_asked_from(cx: &mut TestAppContext) 
     );
     assert!(
         cx.update(|window, cx| terminal.read(cx).focus.is_focused(window)),
-        "and the keyboard is back on the terminal"
+        "and focus is back on the terminal"
     );
 }
 
-/// Escape closes it and gives the keyboard back.
+/// Escape closes it and gives focus back.
 #[gpui::test]
 fn escape_closes_the_palette(cx: &mut TestAppContext) {
     let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"");
@@ -261,7 +261,7 @@ fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
     );
     assert!(
         notice(&workspace, cx).is_some_and(|text| text.starts_with("Saved")),
-        "the save says so"
+        "the save reports it"
     );
 }
 
@@ -371,7 +371,7 @@ fn files_count(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> usi
     })
 }
 
-/// `action` runs an action as its key would, from where the keyboard is.
+/// `action` runs an action as its key would, from where focus is.
 #[gpui::test]
 fn a_message_runs_an_action(cx: &mut TestAppContext) {
     let (workspace, _files, terminal, cx) = workspace_with_text(cx, b"hello");
@@ -391,7 +391,7 @@ fn a_message_runs_an_action(cx: &mut TestAppContext) {
     );
     assert!(
         cx.update(|_window, cx| terminal.read(cx).pane.read(cx).has_selection()),
-        "Select All ran on the terminal with the keyboard"
+        "Select All ran on the focused terminal"
     );
 }
 
@@ -403,8 +403,8 @@ fn a_message_that_cannot_run_is_refused(cx: &mut TestAppContext) {
     };
     assert!(error(&["action", "workspace::Nope"], cx).contains("no action"));
     assert!(
-        error(&["action", "files::Open"], cx).contains("nothing where the keyboard is"),
-        "a file pane's action, while a terminal has the keyboard"
+        error(&["action", "files::Open"], cx).contains("nothing where focus is"),
+        "a file pane's action, while a terminal has focus"
     );
     assert!(
         error(&["action", "workspace::NewTerminalIn"], cx).contains("needs `args"),
@@ -440,7 +440,7 @@ fn a_message_saves_the_layout(cx: &mut TestAppContext) {
 
 /// A message's args name what the action acts on, as a keymap row's do:
 /// a pane of no such name is said in the reply, and a notice; with none,
-/// the action acts on the pane with the keyboard.
+/// the action acts on the focused pane.
 #[gpui::test]
 fn a_message_names_what_its_action_acts_on(cx: &mut TestAppContext) {
     let (workspace, files, terminal, cx) = workspace_with_text(cx, b"");
@@ -461,7 +461,7 @@ fn a_message_names_what_its_action_acts_on(cx: &mut TestAppContext) {
     let said = super::file_drops::notice(&workspace, cx).unwrap_or_default();
     assert!(said.contains("no pane is named"), "{said}");
 
-    // With no args, the pane with the keyboard.
+    // With no args, the focused pane.
     let terminal_id = terminal.entity_id();
     cx.update(|window, cx| terminal.read(cx).focus.clone().focus(window, cx));
     cx.run_until_parked();
@@ -470,5 +470,5 @@ fn a_message_names_what_its_action_acts_on(cx: &mut TestAppContext) {
         Ok(String::new())
     );
     let floats = cx.update(|_, cx| workspace.read(cx).floating_index(terminal_id).is_some());
-    assert!(floats, "the terminal with the keyboard floats");
+    assert!(floats, "the focused terminal floats");
 }

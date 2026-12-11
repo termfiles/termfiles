@@ -46,7 +46,7 @@ fn answer(workspace: &Entity<Workspace>, row: usize, cx: &mut VisualTestContext)
 }
 
 /// A move by a drop, a copy by a paste, a rename and the trash each ask
-/// first; cancelling leaves the files as they were, and going ahead does
+/// first; cancelling leaves the files as they were, and confirming does
 /// it.
 #[gpui::test]
 fn each_change_asks_first_where_it_is_set_to(cx: &mut TestAppContext) {
@@ -119,7 +119,7 @@ fn making_a_file_asks_only_its_name(cx: &mut TestAppContext) {
     assert_eq!(asked(&workspace, cx), None);
 }
 
-/// With nothing set, only deleting for good asks; set off, it does not
+/// With nothing set, only deleting permanently asks; set off, it does not
 /// either. A drop back where a file is asks nothing, as it does nothing.
 #[gpui::test]
 fn what_is_not_set_goes_ahead_unasked(cx: &mut TestAppContext) {

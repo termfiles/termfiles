@@ -25,7 +25,7 @@ impl Render for FilesPanel {
         let mut keys = gpui::KeyContext::default();
         keys.add(context::FILES);
         // vim's keys are characters, which the search field takes while it
-        // has the keyboard.
+        // has focus.
         if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) {
             keys.add(context::VIM);
         }
@@ -128,7 +128,7 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::cut))
             .on_action(cx.listener(FilesPanel::paste))
             .on_action(cx.listener(FilesPanel::trash))
-            .on_action(cx.listener(FilesPanel::delete_for_good))
+            .on_action(cx.listener(FilesPanel::delete_permanently))
             .on_action(cx.listener(FilesPanel::rename))
             .on_action(cx.listener(FilesPanel::create))
             .on_action(cx.listener(FilesPanel::go_to_parent))
@@ -183,7 +183,7 @@ impl Menu {
             .menu("New File or Folder…", Box::new(Create))
             .menu("Compress…", Box::new(Compress))
             .menu("Move to Trash", Box::new(Trash))
-            .menu("Delete for Good…", Box::new(DeleteForGood))
+            .menu("Delete Permanently…", Box::new(DeletePermanently))
             .separator()
             // The key sorted by is checked, with the way it goes;
             // choosing it again turns the order round.

@@ -94,7 +94,7 @@ impl Workspace {
         self.picker.as_ref().is_some_and(Picker::picks_files)
     }
 
-    /// The file pane to choose from: `from`, or the one with the keyboard,
+    /// The file pane to choose from: `from`, or the one with focus,
     /// or the one that had it last, or the first.
     fn picking_pane(
         &self,
@@ -451,7 +451,7 @@ impl Workspace {
             .collect::<Vec<_>>()
             .join(", ");
         let middle = match &picker.name {
-            // Framed as a file pane's search field is, with the keyboard. The
+            // Framed as a file pane's search field is, with focus. The
             // field pads its text itself, so the frame does not.
             Some(name) => field_frame(theme, true)
                 .flex_1()

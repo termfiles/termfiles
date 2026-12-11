@@ -103,7 +103,7 @@ pub struct Workspace {
     /// An archive's password being asked, while one is. See
     /// [`super::extract`].
     pub(super) asking_password: Option<AskingPassword>,
-    /// Archives no pane is in that are not let go yet. See
+    /// Archives no pane is in that are not unmounted yet. See
     /// [`super::leaving_archives`].
     pub(super) held_archives: HeldArchives,
     /// The tab groups a layout named or keeps. See [`super::groups`].
@@ -111,7 +111,7 @@ pub struct Workspace {
     /// What is being chosen, when termfiles runs as a file chooser
     /// (`termfiles pick`). See [`super::picker`].
     pub(super) picker: Option<Picker>,
-    /// Esc letting go of a drag, or of editing, while the workspace lasts.
+    /// Esc cancelling a drag, or leaving editing, while the workspace lasts.
     /// See [`super::dragging`].
     pub(super) _escape: gpui::Subscription,
 }
@@ -130,7 +130,7 @@ impl Workspace {
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
         let groups = Groups::numbered(dock.read(cx), &built.groups);
 
-        // The keyboard starts on the tab the group with `focus` shows, or
+        // Focus starts on the tab the group with `focus` shows, or
         // else the first terminal, or else the first file pane, in reading
         // order, of the tabs the groups show: one behind another tab is not
         // drawn, and the window's keys would not reach it there.
@@ -176,14 +176,14 @@ impl Workspace {
             picker: None,
             _escape: escape_lets_go(window, cx),
         };
-        // Gaining the keyboard is noted as a pane gains it later (see
+        // Gaining focus is noted as a pane gains it later (see
         // `Self::watch_focus`), which it is not for this first one, set
         // before the window is drawn.
         if let Some(member) = focus.and_then(|panel| panel.member()) {
             workspace.sends.focused(member.id());
         }
         workspace.watch_dock(window, cx);
-        // Groups the layout hides start hidden, the keyboard going to a
+        // Groups the layout hides start hidden, focus going to a
         // pane that is shown.
         let hidden: Vec<NodeId> = workspace
             .groups
@@ -242,7 +242,7 @@ impl Workspace {
             .collect()
     }
 
-    /// `from` moved to `dir` itself, or gained the keyboard there: the panes
+    /// `from` moved to `dir` itself, or gained focus there: the panes
     /// it sends to follow, as it says (see [`super::sends`]).
     pub(super) fn send_on(&self, from: EntityId, dir: &Path, cx: &mut App) {
         // A file pane's previews follow its cursor instead (`preview_on`);
@@ -315,7 +315,7 @@ impl Workspace {
         Panel::of(self.dock.read(cx).panel(panel)?.view())
     }
 
-    /// Run `steps` in order, each from where the keyboard is, as its key
+    /// Run `steps` in order, each from where focus is, as its key
     /// would, if its condition holds just before it runs.
     ///
     /// A step's action is dispatched for after this one is done, and the

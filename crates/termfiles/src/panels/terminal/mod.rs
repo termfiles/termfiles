@@ -145,7 +145,7 @@ pub struct TerminalPanel {
     ///
     /// Decided once, at the press, so a gesture cannot start as a report to
     /// the child and end as a selection (or the other way round) because the
-    /// child switched modes or Shift was let go halfway.
+    /// child switched modes or Shift was released halfway.
     grab: Option<MouseGrab>,
     /// Where a selecting drag last had the pointer, which may be outside
     /// the pane; `None` until it first moves.

@@ -45,7 +45,7 @@ impl Shortcut {
     }
 }
 
-/// The keys that run `action` from where the keyboard is now, as text
+/// The keys that run `action` from where focus is now, as text
 /// ("Ctrl+Enter", a sequence's keystrokes apart: ", n"), for a line that
 /// names them; `None` when none do.
 pub fn text_for_action(action: &dyn Action, window: &Window) -> Option<String> {
@@ -53,7 +53,7 @@ pub fn text_for_action(action: &dyn Action, window: &Window) -> Option<String> {
 }
 
 /// The keys that run `action` from `focus`, as [`text_for_action`] gives
-/// them: for what has the keyboard only while it is used, as a search
+/// them: for what has focus only while it is used, as a search
 /// field, named while something else has it.
 pub fn text_for_action_in(
     action: &dyn Action,

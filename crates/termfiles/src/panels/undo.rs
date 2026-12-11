@@ -3,17 +3,17 @@
 //! take it back, and a file log pane offers them on its entry.
 //!
 //! - What an operation made (a file or folder made, a copy, an archive
-//!   made, one taken apart) goes to the trash.
+//!   made, one extracted) goes to the trash.
 //! - What it moved (a move, a rename) moves back, and what it trashed (the
 //!   trash, a name taken that was put in the trash to make room) comes back
 //!   from the trash.
-//! - Deleting for good, and an archive written back or its changes thrown
-//!   away, cannot be undone.
+//! - Deleting permanently, and an archive written back or its changes
+//!   discarded, cannot be undone.
 //!
 //! The steps are checked before any is taken, each against what the ones
 //! before it leave: a file no longer where the operation left it, or a place
 //! taken since, refuses the undo with nothing done. An undo goes in the log
-//! too, and an entry undone says so and is not undone twice.
+//! too, and an entry undone is marked as such and is not undone twice.
 //!
 //! Workspace: Undo Last File Operation (`workspace::UndoFileOperation`,
 //! Ctrl+Z in a file pane) undoes the newest one that can be undone and has
@@ -205,7 +205,7 @@ impl Planned {
 impl Workspace {
     /// `workspace::UndoFileOperation`: undo the newest operation (or redo)
     /// that can be undone and has not been, so that undoing again goes
-    /// further back. One that cannot be undone (deleting for good, say) is
+    /// further back. One that cannot be undone (for example, deleting permanently) is
     /// passed over.
     pub(super) fn undo_last(&mut self, cx: &mut Context<Self>) {
         let last = FileLog::newest_first(cx).into_iter().find(|entry| {
