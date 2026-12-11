@@ -22,7 +22,7 @@ use crate::actions::workspace::{
 
 use super::editing::Direction;
 use super::feeds::Feed;
-use super::panel::PanelKind;
+use super::panel::PaneKind;
 use super::prompts::PickFor;
 use super::workspace::Workspace;
 
@@ -64,7 +64,7 @@ impl WorkspaceActions for Div {
             }),
         )
         .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
-            workspace.open_new(PanelKind::Terminal, None, window, cx);
+            workspace.open_new(PaneKind::Terminal, None, window, cx);
         }))
         .on_action(cx.listener(|workspace, _: &SaveLayout, _window, cx| {
             let _ = workspace.save_layout(cx);
@@ -81,10 +81,10 @@ impl WorkspaceActions for Div {
             workspace.show_file_log(window, cx);
         }))
         .on_action(cx.listener(|workspace, _: &NewFileLog, window, cx| {
-            workspace.open_new(PanelKind::FileLog, None, window, cx);
+            workspace.open_new(PaneKind::FileLog, None, window, cx);
         }))
         .on_action(cx.listener(|workspace, _: &NewPreview, window, cx| {
-            workspace.open_new(PanelKind::Preview, None, window, cx);
+            workspace.open_new(PaneKind::Preview, None, window, cx);
         }))
         .on_action(
             cx.listener(|workspace, _: &UndoFileOperation, _window, cx| {
@@ -97,23 +97,23 @@ impl WorkspaceActions for Div {
             }),
         )
         .on_action(cx.listener(|workspace, _: &NewFiles, window, cx| {
-            workspace.open_new(PanelKind::Files, None, window, cx);
+            workspace.open_new(PaneKind::Files, None, window, cx);
         }))
         .on_action(
             cx.listener(|workspace, action: &NewTerminalTab, window, cx| {
-                workspace.open_tab(PanelKind::Terminal, &action.0, window, cx);
+                workspace.open_tab(PaneKind::Terminal, &action.0, window, cx);
             }),
         )
         .on_action(cx.listener(|workspace, action: &NewFilesTab, window, cx| {
-            workspace.open_tab(PanelKind::Files, &action.0, window, cx);
+            workspace.open_tab(PaneKind::Files, &action.0, window, cx);
         }))
         .on_action(
             cx.listener(|workspace, action: &NewTerminalIn, window, cx| {
-                workspace.open_in_group(&action.group, PanelKind::Terminal, window, cx);
+                workspace.open_in_group(&action.group, PaneKind::Terminal, window, cx);
             }),
         )
         .on_action(cx.listener(|workspace, action: &NewFilesIn, window, cx| {
-            workspace.open_in_group(&action.group, PanelKind::Files, window, cx);
+            workspace.open_in_group(&action.group, PaneKind::Files, window, cx);
         }))
         .on_action(cx.listener(|workspace, action: &ToggleGroup, window, cx| {
             workspace.toggle_group(&action.group, window, cx);
@@ -154,14 +154,14 @@ impl WorkspaceActions for Div {
         .on_pane(
             |action: &OpenLinkedFiles| &action.0,
             |workspace, panel, window, cx| {
-                workspace.open_linked(PanelKind::Files, panel, window, cx)
+                workspace.open_linked(PaneKind::Files, panel, window, cx)
             },
             cx,
         )
         .on_pane(
             |action: &OpenLinkedTerminal| &action.0,
             |workspace, panel, window, cx| {
-                workspace.open_linked(PanelKind::Terminal, panel, window, cx)
+                workspace.open_linked(PaneKind::Terminal, panel, window, cx)
             },
             cx,
         )

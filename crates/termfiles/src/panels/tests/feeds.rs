@@ -2,7 +2,7 @@
 //! focused choosing which pane a feed reaches, and keeping it in a layout.
 
 use super::*;
-use crate::actions::workspace::{FeedDirectory, SplitPane};
+use crate::actions::workspace::{FeedCursor, FeedDirectory, SplitPane};
 use crate::layout;
 use crate::panels::feeds::{Feed, Reach};
 use termfiles_files::{Columns, Sort, SortKey, ViewOptions};
@@ -392,5 +392,71 @@ fn a_move_before_the_shell_is_up_waits_for_it(cx: &mut TestAppContext) {
         say(&workspace, &["take-cd", &id], cx),
         moved.to_string_lossy(),
         "the shell is asked to go there"
+    );
+}
+
+/// The panes offered to feed are those whose kind takes what is fed: a
+/// directory, file panes, terminals and previews, not a file log; a
+/// cursor, previews alone. A pane asked to feed what its kind has not is
+/// told so, and nothing is offered.
+#[gpui::test]
+fn the_panes_offered_are_those_that_take_what_is_fed(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { tabs = [{ terminal = { dir = "/usr", shell = "@cat@" } }] },
+          { tabs = [{ preview = {} }, { log = {} }] },
+        ]
+        "#,
+    );
+    let ids = group_panels(&workspace, cx);
+    let (files, terminal) = (ids[0], ids[1]);
+    let offered = |cx: &mut VisualTestContext| {
+        cx.update(|_window, cx| {
+            workspace
+                .read(cx)
+                .palette
+                .as_ref()
+                .map(|palette| palette.titles(cx))
+                .unwrap_or_default()
+        })
+    };
+    let close = |cx: &mut VisualTestContext| {
+        cx.update(|_window, cx| workspace.update(cx, |workspace, _| workspace.palette = None));
+    };
+
+    cx.dispatch_action(FeedDirectory(terminal.into()));
+    cx.run_until_parked();
+    let rows = offered(cx);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[0].contains("File pane"), "{rows:?}");
+    assert!(rows[1].contains("Preview"), "not the file log: {rows:?}");
+    close(cx);
+
+    cx.dispatch_action(FeedCursor(files.into()));
+    cx.run_until_parked();
+    let rows = offered(cx);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert!(rows[0].contains("Preview"), "{rows:?}");
+    close(cx);
+
+    cx.dispatch_action(FeedCursor(terminal.into()));
+    cx.run_until_parked();
+    assert!(offered(cx).is_empty(), "nothing offered");
+    let notice = cx.update(|_window, cx| {
+        workspace
+            .read(cx)
+            .notice
+            .as_ref()
+            .map(|notice| notice.text.to_string())
+    });
+    assert_eq!(
+        notice.as_deref(),
+        Some("a terminal has no `cursor` to feed")
     );
 }

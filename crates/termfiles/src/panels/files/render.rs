@@ -220,6 +220,13 @@ impl Menu {
                 columns.modified,
                 Box::new(ToggleModifiedColumn),
             );
-        pane_items(menu, self.panel, true, &self.workspace, window, cx)
+        pane_items(
+            menu,
+            self.panel,
+            PaneKind::Files,
+            &self.workspace,
+            window,
+            cx,
+        )
     }
 }

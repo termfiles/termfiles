@@ -40,7 +40,7 @@ use crate::settings::{Settings, Theme};
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member};
 use super::pane_menu::pane_items;
-use super::panel::WindowPanel;
+use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 use filter::SearchField;
 

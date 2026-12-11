@@ -199,11 +199,96 @@ pub enum Feed {
 }
 
 impl Feed {
+    /// Every kind of feed, in the order they are offered.
+    pub const ALL: [Feed; 2] = [Feed::Dir, Feed::Cursor];
+
     /// The key it is written under: `dir` or `cursor`.
     pub fn key(self) -> &'static str {
         match self {
             Self::Dir => "dir",
             Self::Cursor => "cursor",
+        }
+    }
+}
+
+/// The kinds of pane: what a layout's tab is, and what a user opens.
+///
+/// What each can feed and take is set here, and only here: a layout is
+/// checked against it, and the right-click menu and the panes offered to
+/// feed come from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaneKind {
+    Terminal,
+    Files,
+    FileLog,
+    Chosen,
+    Preview,
+}
+
+impl PaneKind {
+    pub const ALL: [PaneKind; 5] = [
+        PaneKind::Files,
+        PaneKind::Terminal,
+        PaneKind::Preview,
+        PaneKind::FileLog,
+        PaneKind::Chosen,
+    ];
+
+    /// The key a layout writes it under: `files`, `terminal`, `log`,
+    /// `chosen` or `preview`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Files => "files",
+            Self::Terminal => "terminal",
+            Self::FileLog => "log",
+            Self::Chosen => "chosen",
+            Self::Preview => "preview",
+        }
+    }
+
+    /// As a sentence names it: "a file pane".
+    pub fn named(self) -> &'static str {
+        match self {
+            Self::Files => "a file pane",
+            Self::Terminal => "a terminal",
+            Self::FileLog => "a file log",
+            Self::Chosen => "a chosen pane",
+            Self::Preview => "a preview pane",
+        }
+    }
+
+    /// Whether it can feed `what` to other panes: its directory, a file pane
+    /// or a terminal (one in no directory has none); the entry under its
+    /// cursor, a file pane.
+    pub fn feeds(self, what: Feed) -> bool {
+        match what {
+            Feed::Dir => matches!(self, Self::Files | Self::Terminal),
+            Feed::Cursor => self == Self::Files,
+        }
+    }
+
+    /// Whether it takes `what` when another pane feeds it: a directory, to
+    /// follow (a file pane, a terminal) or to show (a preview); the entry
+    /// under a cursor, to show (a preview).
+    pub fn takes(self, what: Feed) -> bool {
+        match what {
+            Feed::Dir => matches!(self, Self::Files | Self::Terminal | Self::Preview),
+            Feed::Cursor => self == Self::Preview,
+        }
+    }
+
+    /// The kinds that take `what`, as a sentence lists them: "a file pane,
+    /// a terminal or a preview pane".
+    pub fn takers(what: Feed) -> String {
+        let names: Vec<&str> = Self::ALL
+            .into_iter()
+            .filter(|kind| kind.takes(what))
+            .map(Self::named)
+            .collect();
+        match names.split_last() {
+            Some((last, [])) => last.to_string(),
+            Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+            None => "nothing".to_string(),
         }
     }
 }
@@ -370,12 +455,18 @@ impl Tab {
     /// The key the pane is written under: `files`, `terminal`, `log`,
     /// `chosen` or `preview`.
     pub(super) fn kind(&self) -> &'static str {
-        match self.pane {
-            Pane::Files { .. } => "files",
-            Pane::Terminal { .. } => "terminal",
-            Pane::FileLog => "log",
-            Pane::Chosen => "chosen",
-            Pane::Preview => "preview",
+        self.pane.kind().key()
+    }
+}
+
+impl Pane {
+    pub fn kind(&self) -> PaneKind {
+        match self {
+            Pane::Files { .. } => PaneKind::Files,
+            Pane::Terminal { .. } => PaneKind::Terminal,
+            Pane::FileLog => PaneKind::FileLog,
+            Pane::Chosen => PaneKind::Chosen,
+            Pane::Preview => PaneKind::Preview,
         }
     }
 }

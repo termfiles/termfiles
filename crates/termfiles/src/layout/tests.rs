@@ -353,7 +353,7 @@ fn a_file_log_tab_is_read_and_saved() {
     );
     refused(
         "tabs = [{ files = { feeds = [{ dir = [\"log\"] }] } }, { log = { name = \"log\" } }]",
-        "\"log\" is a file log; it follows no directory",
+        "\"log\" is a file log, which takes no `dir` fed; a file pane, a terminal or a preview pane does",
     );
 }
 
@@ -933,12 +933,12 @@ fn attachments_and_feeds_name_other_panes() {
     refused(
         r#"feeds = [{ cursor = ["t"] }]"#,
         r#"name = "t""#,
-        "\"t\" is a terminal; only a preview shows the entry under a cursor",
+        "\"t\" is a terminal, which takes no `cursor` fed; a preview pane does",
     );
     refused(
         r#"name = "f""#,
         r#"feeds = [{ cursor = ["f"] }]"#,
-        "`root.children[1].tabs[0].terminal.feeds[0].cursor`: only a file pane",
+        "`root.children[1].tabs[0].terminal.feeds[0].cursor`: a terminal has no `cursor` to feed",
     );
     refused(
         r#"feeds = [{ dir = ["t"], cursor = ["t"] }]"#,
@@ -1072,10 +1072,43 @@ fn a_chosen_pane_is_written_and_saved_as_chosen() {
         ),
         (
             "tabs = [{ files = { feeds = [{ dir = [\"c\"] }] } }, { chosen = { name = \"c\" } }]",
-            "\"c\" is a chosen pane; it follows no directory",
+            "\"c\" is a chosen pane, which takes no `dir` fed",
         ),
     ] {
         let err = error(&format!("version = 1\n[root]\n{root}"));
         assert!(err.contains(why), "{root}: {err}");
     }
+}
+
+/// What each kind of pane feeds and takes, as everything else asks it:
+/// directories go between file panes and terminals, and to previews; a
+/// cursor goes from a file pane to a preview; a file log and a chosen pane
+/// do neither.
+#[test]
+fn each_kind_feeds_and_takes_as_its_table_says() {
+    use super::{Feed, PaneKind};
+    let feeds = |what| -> Vec<PaneKind> {
+        PaneKind::ALL
+            .into_iter()
+            .filter(|kind| kind.feeds(what))
+            .collect()
+    };
+    let takes = |what| -> Vec<PaneKind> {
+        PaneKind::ALL
+            .into_iter()
+            .filter(|kind| kind.takes(what))
+            .collect()
+    };
+    assert_eq!(feeds(Feed::Dir), [PaneKind::Files, PaneKind::Terminal]);
+    assert_eq!(feeds(Feed::Cursor), [PaneKind::Files]);
+    assert_eq!(
+        takes(Feed::Dir),
+        [PaneKind::Files, PaneKind::Terminal, PaneKind::Preview]
+    );
+    assert_eq!(takes(Feed::Cursor), [PaneKind::Preview]);
+    assert_eq!(
+        PaneKind::takers(Feed::Dir),
+        "a file pane, a terminal or a preview pane"
+    );
+    assert_eq!(PaneKind::takers(Feed::Cursor), "a preview pane");
 }

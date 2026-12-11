@@ -248,9 +248,9 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct FeedDirectory(pub PaneTarget);
 
-    /// Choose the previews a file pane feeds the entry under its cursor
-    /// (`panels::feeds`), and for each, whether always or only when it is
-    /// the one focused last.
+    /// Choose the panes a file pane feeds the entry under its cursor (those
+    /// that take it: `panels::feeds`), and for each, whether always or only
+    /// when it is the one focused last.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct FeedCursor(pub PaneTarget);

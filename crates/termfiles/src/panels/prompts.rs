@@ -82,6 +82,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A pane asked to feed what its kind has not (a key binding the
+        // action on a preview, for example): nothing to choose.
+        if let PickFor::Feed(what) = purpose {
+            let kind = self.panel(panel, cx).and_then(|each| each.kind());
+            if let Some(kind) = kind.filter(|kind| !kind.feeds(what)) {
+                let _ = self.show_notice(
+                    Err(format!("{} has no `{}` to feed", kind.named(), what.key())),
+                    cx,
+                );
+                return;
+            }
+        }
         let mut rows = Vec::new();
         let mut choices = Vec::new();
         for each in self.all_panels(cx) {
@@ -112,7 +124,7 @@ impl Workspace {
                 "Feed the directory to which pane? (✓ always, ◐ when focused last)"
             }
             PickFor::Feed(Feed::Cursor) => {
-                "Feed the entry under the cursor to which preview? (✓ always, ◐ when focused last)"
+                "Feed the entry under the cursor to which pane? (✓ always, ◐ when focused last)"
             }
         };
         self.open_palette(
@@ -335,15 +347,10 @@ impl Workspace {
 }
 
 /// Whether `panel` can be picked for `purpose`: any pane to close with; to
-/// be fed a directory, a pane that follows or shows one; to be fed a
-/// entry under the cursor, a preview.
+/// be fed, one whose kind takes what is fed (see `PaneKind::takes`).
 fn takes(purpose: PickFor, panel: &Panel) -> bool {
     match purpose {
         PickFor::Attach => true,
-        PickFor::Feed(Feed::Dir) => matches!(
-            panel,
-            Panel::Files(_) | Panel::Terminal(_) | Panel::Preview(_)
-        ),
-        PickFor::Feed(Feed::Cursor) => matches!(panel, Panel::Preview(_)),
+        PickFor::Feed(what) => panel.kind().is_some_and(|kind| kind.takes(what)),
     }
 }

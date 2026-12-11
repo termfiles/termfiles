@@ -344,23 +344,16 @@ fn check_tabs(root: &Node) -> Result<(), String> {
                 let Some(other) = named(to) else {
                     return Err(format!("`{at}.{key}[{ix}]`: no pane is named {to:?}"));
                 };
-                // A directory is followed by a file pane or a terminal, and
-                // shown by a preview; the entry under a cursor, by a preview only.
-                let takes = match fed {
-                    None => true,
-                    Some(Feed::Dir) => matches!(other.kind(), "files" | "terminal" | "preview"),
-                    Some(Feed::Cursor) => other.kind() == "preview",
-                };
-                if !takes {
-                    let what = no_dir(other.kind()).unwrap_or(match other.kind() {
-                        "files" => "a file pane",
-                        _ => "a terminal",
-                    });
-                    let shows = match fed {
-                        Some(Feed::Cursor) => "only a preview shows the entry under a cursor",
-                        _ => "it follows no directory",
-                    };
-                    return Err(format!("`{at}.{key}[{ix}]`: {to:?} is {what}; {shows}"));
+                let kind = other.pane.kind();
+                if let Some(what) = fed
+                    && !kind.takes(what)
+                {
+                    return Err(format!(
+                        "`{at}.{key}[{ix}]`: {to:?} is {}, which takes no `{}` fed; {} does",
+                        kind.named(),
+                        what.key(),
+                        PaneKind::takers(what)
+                    ));
                 }
             }
         }
@@ -645,7 +638,6 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             ("default-dir", raw.default_dir.is_some()),
             ("shell", raw.shell.is_some()),
             ("link", raw.link.is_some()),
-            ("feeds", !raw.feeds.is_empty()),
         ]
         .into_iter()
         .find_map(|(key, given)| given.then_some(key));
@@ -717,18 +709,22 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         let at = format!("{at}.feeds[{ix}]");
         let (what, to) = match (feed.dir, feed.cursor) {
             (Some(to), None) => (Feed::Dir, to),
-            (None, Some(to)) if kind == "files" => (Feed::Cursor, to),
-            (None, Some(_)) => {
-                return Err(format!(
-                    "`{at}.cursor`: only a file pane has a cursor to feed"
-                ));
-            }
+            (None, Some(to)) => (Feed::Cursor, to),
             _ => {
                 return Err(format!(
                     "`{at}` feeds `dir` or `cursor`, and one of them: the panes it names"
                 ));
             }
         };
+        let kind = pane.kind();
+        if !kind.feeds(what) {
+            return Err(format!(
+                "`{at}.{}`: {} has no `{}` to feed",
+                what.key(),
+                kind.named(),
+                what.key()
+            ));
+        }
         if to.is_empty() {
             return Err(format!("`{at}.{}` names no pane", what.key()));
         }

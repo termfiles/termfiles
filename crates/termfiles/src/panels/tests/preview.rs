@@ -242,15 +242,18 @@ fn a_preview_is_kept_in_a_saved_layout() {
     .expect("a layout");
     let text = crate::layout::replace_root(crate::layout::BUILTIN, &layout.root).unwrap();
     assert!(text.contains("preview = {"), "{text}");
-    for refused in [
-        "dir = \"/\"",
-        "feeds = [{ dir = [\"x\"] }]",
-        "shell = \"sh\"",
+    for (refused, why) in [
+        ("dir = \"/\"", "a preview pane is in no directory"),
+        ("shell = \"sh\"", "a preview pane is in no directory"),
+        (
+            "feeds = [{ dir = [\"x\"] }]",
+            "a preview pane has no `dir` to feed",
+        ),
     ] {
         let err = crate::layout::Layout::parse(&format!(
             "version = 1\n[root]\ntabs = [{{ preview = {{ {refused} }} }}]"
         ))
         .expect_err("refused");
-        assert!(err.contains("a preview pane is in no directory"), "{err}");
+        assert!(err.contains(why), "{err}");
     }
 }

@@ -8,7 +8,7 @@
 //! A new kind of panel is a type that implements [`WindowPanel`] (and the
 //! dock's `Panel`), a variant of [`Panel`], and an arm in `each_kind!` and
 //! in [`Panel::of`]: everything the window asks then reaches it. Opening
-//! one by a key or a layout is the further step of a [`PanelKind`] and a
+//! one by a key or a layout is the further step of a [`PaneKind`] and a
 //! `layout::Pane`, which the compiler leads through.
 //!
 //! A panel, not a pane: in this code a pane is what a panel shows
@@ -33,16 +33,9 @@ use super::log_pane::FileLogPanel;
 use super::preview::PreviewPanel;
 use super::terminal::TerminalPanel;
 
-/// The kinds of panel a user opens (a terminal pane, a file pane, a file
-/// log, a chosen pane, a preview, as the UI says).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PanelKind {
-    Terminal,
-    Files,
-    FileLog,
-    Chosen,
-    Preview,
-}
+/// The kinds of panel a user opens are the layout's kinds of pane, with
+/// what each feeds and takes (see [`PaneKind`]).
+pub(super) use crate::layout::PaneKind;
 
 /// What the window asks of a panel, whatever its kind.
 pub(super) trait WindowPanel: Focusable + Sized + 'static {
@@ -134,6 +127,19 @@ impl Panel {
 
     pub(super) fn id(&self) -> EntityId {
         each_kind!(self, panel => panel.entity_id())
+    }
+
+    /// The kind of pane it is; `None` for a kept group's stand-in, which is
+    /// none to the user.
+    pub(super) fn kind(&self) -> Option<PaneKind> {
+        match self {
+            Self::Terminal(_) => Some(PaneKind::Terminal),
+            Self::Files(_) => Some(PaneKind::Files),
+            Self::FileLog(_) => Some(PaneKind::FileLog),
+            Self::Chosen(_) => Some(PaneKind::Chosen),
+            Self::Preview(_) => Some(PaneKind::Preview),
+            Self::Empty(_) => None,
+        }
     }
 
     /// The handle the dock keeps the panel by.

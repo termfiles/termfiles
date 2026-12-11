@@ -13,7 +13,7 @@ use crate::actions::workspace::PaneTarget;
 use super::docking::insert_panel;
 use super::files::FilesPanel;
 use super::link::join;
-use super::panel::{Panel, PanelKind};
+use super::panel::{PaneKind, Panel};
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -42,7 +42,7 @@ impl Workspace {
                 .collect()
         };
         if file_panes(self, cx).is_empty() {
-            self.open_new(PanelKind::Files, None, window, cx);
+            self.open_new(PaneKind::Files, None, window, cx);
         }
         let there: Vec<_> = file_panes(self, cx)
             .into_iter()
@@ -70,7 +70,7 @@ impl Workspace {
     /// was closed between the click and the action).
     pub(super) fn open_new(
         &mut self,
-        kind: PanelKind,
+        kind: PaneKind,
         beside: Option<EntityId>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -94,7 +94,7 @@ impl Workspace {
     /// one it keeps takes it too.
     pub(super) fn open_tab(
         &mut self,
-        kind: PanelKind,
+        kind: PaneKind,
         target: &PaneTarget,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -111,7 +111,7 @@ impl Workspace {
     /// beside it.
     pub(super) fn open_linked(
         &mut self,
-        kind: PanelKind,
+        kind: PaneKind,
         source: EntityId,
         window: &mut Window,
         cx: &mut Context<Self>,

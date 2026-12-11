@@ -12,7 +12,7 @@ use super::chosen_pane::ChosenPanel;
 use super::files::FilesPanel;
 use super::link::Member;
 use super::log_pane::FileLogPanel;
-use super::panel::{Panel, PanelKind};
+use super::panel::{PaneKind, Panel};
 use super::preview::PreviewPanel;
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use super::workspace::Workspace;
@@ -143,17 +143,17 @@ impl Workspace {
 
     /// Build a pane of `kind` in `dir`: a terminal runs the user's shell.
     pub(super) fn spawn(
-        kind: PanelKind,
+        kind: PaneKind,
         dir: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Panel {
         match kind {
-            PanelKind::Terminal => Panel::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
-            PanelKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
-            PanelKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
-            PanelKind::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
-            PanelKind::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
+            PaneKind::Terminal => Panel::Terminal(Self::spawn_terminal(&dir, None, window, cx)),
+            PaneKind::Files => Panel::Files(Self::spawn_files(dir, window, cx)),
+            PaneKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            PaneKind::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            PaneKind::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
         }
     }
 

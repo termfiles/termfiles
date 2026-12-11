@@ -49,7 +49,7 @@ use super::handlers::WorkspaceActions as _;
 use super::leaving_archives::HeldArchives;
 use super::name_taken::Settling;
 use super::notice::Notice;
-use super::panel::{Panel, PanelKind};
+use super::panel::{PaneKind, Panel};
 use super::picker::Picker;
 use super::prompts::Pick;
 use super::saving::Saving;
@@ -420,7 +420,7 @@ impl Render for Workspace {
                 }))
                 .on_action(cx.listener(
                     |workspace, _: &PickerOpenChosen, window, cx| {
-                        workspace.open_new(PanelKind::Chosen, None, window, cx);
+                        workspace.open_new(PaneKind::Chosen, None, window, cx);
                     },
                 ))
             })

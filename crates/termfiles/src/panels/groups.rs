@@ -13,7 +13,7 @@ use crate::actions::context;
 
 use super::docking::{DropLanding, active_panel_of, insert_panel};
 use super::empty::EmptyPanel;
-use super::panel::{Panel, PanelKind};
+use super::panel::{PaneKind, Panel};
 use super::workspace::Workspace;
 
 /// A tab group a layout named, or keeps when its tabs have all closed.
@@ -401,7 +401,7 @@ impl Workspace {
     pub(super) fn open_in_group(
         &mut self,
         name: &str,
-        kind: PanelKind,
+        kind: PaneKind,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

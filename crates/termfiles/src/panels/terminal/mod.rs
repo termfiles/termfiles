@@ -37,7 +37,7 @@ use crate::shells::{Start, typed_paths};
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member, ShellCd};
 use super::pane_menu::pane_items;
-use super::panel::WindowPanel;
+use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 
 mod mouse;
@@ -510,7 +510,7 @@ impl Render for TerminalPanel {
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll));
-                pane_items(menu, this, false, &workspace, window, cx)
+                pane_items(menu, this, PaneKind::Terminal, &workspace, window, cx)
             })
             .into_any_element()
     }

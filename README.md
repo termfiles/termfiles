@@ -1207,6 +1207,20 @@ them. What it feeds is one of two things:
 - **The entry under its cursor** (a file or a folder), which a preview
   shows. Only a file pane can feed it.
 
+What each kind of pane can feed, and take when another feeds it:
+
+| Pane | Feeds | Takes |
+|---|---|---|
+| File pane | `dir`, `cursor` | `dir` (follows it) |
+| Terminal | `dir` | `dir` (follows it) |
+| Preview | nothing | `dir`, `cursor` (shows it) |
+| File log, chosen pane | nothing | nothing |
+
+The right-click menu offers only what the pane can feed, the panes listed
+are only those that take it, and a layout feeding anything else is
+refused. A key bound to Feed on a pane that cannot feed that says so in a
+notice.
+
 Right-click the pane and choose **Feed ▸ Directory To…** or **Feed ▸
 Entry Under Cursor To…**: the panes that can take it are listed, each
 marked with how it is fed (✓ always, ◐ only when it is the one focused
