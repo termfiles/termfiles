@@ -20,13 +20,16 @@ pub(super) fn with_taken<'a>(
     pattern: Option<&str>,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let new_name = pattern.map_or_else(Default::default, |pattern| {
-        crate::new_names::NamePattern::parse(pattern).unwrap()
+        termfiles_protocol::new_names::NamePattern::parse(pattern).unwrap()
     });
     cx.update(|cx| {
-        cx.set_global(Settings {
-            name_taken: NameTakenSettings { then, new_name },
-            ..Default::default()
-        })
+        crate::settings::install(
+            cx,
+            Settings {
+                name_taken: NameTakenSettings { then, new_name },
+                ..Default::default()
+            },
+        )
     });
     let (workspace, _, cx) = workspace_from(cx, &scratch.layout());
     (workspace, cx)
@@ -255,7 +258,7 @@ fn rename_and_make_ask_too(cx: &mut TestAppContext) {
     };
     let cursor = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            let pane = files.read(cx).pane.read(cx);
+            let pane = files.read(cx).pane.read(cx).state();
             pane.cursor_entry().map(|entry| entry.name.clone())
         })
     };

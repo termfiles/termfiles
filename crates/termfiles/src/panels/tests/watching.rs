@@ -65,7 +65,7 @@ fn a_directory_moved_away_shows_it_is_gone(cx: &mut TestAppContext) {
     wait_until("showing its directory gone", cx, |cx| {
         cx.update(|_window, cx| {
             matches!(
-                files.read(cx).pane.read(cx).listing,
+                files.read(cx).pane.read(cx).state().listing,
                 termfiles_files::Listing::Error(_)
             )
         })

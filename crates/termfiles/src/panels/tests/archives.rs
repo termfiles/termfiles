@@ -115,7 +115,7 @@ fn enter_goes_into_an_archive_and_up_comes_out_onto_it(cx: &mut TestAppContext) 
     let at = mount_of_a(&setup, cx).expect("mounted");
     assert_eq!(cwd_of(&files, cx), at);
     assert_eq!(listed_names(&files, cx), ["sub", "inside.txt"]);
-    let header = cx.update(|_, cx| files.read(cx).pane.read(cx).display_path());
+    let header = cx.update(|_, cx| files.read(cx).pane.read(cx).state().display_path());
     assert_eq!(header, setup.dir.join("a.zip").display().to_string());
 
     cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::files::GoToParent), cx));
@@ -126,7 +126,7 @@ fn enter_goes_into_an_archive_and_up_comes_out_onto_it(cx: &mut TestAppContext) 
         "out, where it is"
     );
     let cursor = cx.update(|_, cx| {
-        let pane = files.read(cx).pane.read(cx);
+        let pane = files.read(cx).pane.read(cx).state();
         pane.cursor_entry().map(|entry| entry.name.clone())
     });
     assert_eq!(cursor.as_deref(), Some("a.zip"), "onto it");
@@ -146,7 +146,12 @@ fn a_plain_file_is_not_gone_into(cx: &mut TestAppContext) {
     let files = the_pane(&setup, cx);
     cx.update(|_, cx| {
         let pane = files.read(cx).pane.clone();
-        pane.update(cx, |pane, _| pane.put_cursor_on("notes"));
+        pane.update(cx, |pane, cx| {
+            pane.send(
+                termfiles_files::Command::PutCursorOn("notes".to_string()),
+                cx,
+            )
+        });
     });
     cx.update(|window, cx| {
         window.dispatch_action(Box::new(crate::actions::files::EnterDirectory), cx)
@@ -246,13 +251,16 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
 /// [`set_up`], with `[confirm] archive` on.
 fn set_up_asking<'a>(cx: &'a mut TestAppContext, test: &str) -> (Setup, &'a mut VisualTestContext) {
     cx.update(|cx| {
-        cx.set_global(crate::settings::Settings {
-            confirm: crate::settings::ConfirmSettings {
-                archive: true,
+        crate::settings::install(
+            cx,
+            crate::settings::Settings {
+                confirm: crate::settings::ConfirmSettings {
+                    archive: true,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        })
+        )
     });
     set_up(cx, test, None)
 }
@@ -363,13 +371,16 @@ fn up_from_the_top_in_a_terminal(
     cd_up_to_archive_dir: bool,
 ) -> (PathBuf, Option<PathBuf>) {
     cx.update(|cx| {
-        cx.set_global(crate::settings::Settings {
-            terminal: crate::settings::TerminalSettings {
-                cd_up_to_archive_dir,
+        crate::settings::install(
+            cx,
+            crate::settings::Settings {
+                terminal: crate::settings::TerminalSettings {
+                    cd_up_to_archive_dir,
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        })
+        )
     });
     // Read by hand, not by the terminal's loop: see `READ_BY_HAND`.
     super::super::terminal::READ_BY_HAND.set(true);
@@ -382,7 +393,9 @@ fn up_from_the_top_in_a_terminal(
     let typed = |text: &str, cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             terminal.update(cx, |terminal, cx| {
-                terminal.pane.update(cx, |pane, _| pane.type_text(text))
+                terminal.pane.update(cx, |pane, cx| {
+                    pane.send(termfiles_terminal::Command::TypeText(text.into()), cx)
+                })
             })
         })
     };
@@ -484,9 +497,9 @@ fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppCont
     // Handed to an opener that is not there: nothing is launched, and the
     // notice says it was handed over.
     cx.update(|_, cx| {
-        let mut settings = crate::settings::Settings::get(cx).clone();
+        let mut settings = crate::settings::get(cx).clone();
         settings.files.opener = "termfiles-no-such-opener".into();
-        cx.set_global(settings);
+        crate::settings::install(cx, settings);
     });
     std::fs::write(setup.dir.join("bundle"), b"PK\x03\x04").unwrap();
     std::fs::write(setup.dir.join("book.epub"), b"PK\x03\x04").unwrap();

@@ -20,10 +20,9 @@ use gpui::{
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use termfiles_files::DraggedFiles;
-use termfiles_preview::{PreviewPane, PreviewStyle, PreviewView, content};
+use termfiles_preview::{PreviewPane, PreviewStyle, PreviewView, new_preview};
 
 use crate::layout;
-use crate::settings::Settings;
 
 use super::chrome::docked_title_suffix;
 use super::panel::WindowPanel;
@@ -48,7 +47,7 @@ impl PreviewPanel {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
         // An archive is told as the file pane tells it, by its name or what
         // it starts with.
-        let pane = cx.new(|_| PreviewPane::new(crate::archives::holds_archive));
+        let pane = new_preview(crate::archives::holds_archive, cx);
         // The pane is drawn as part of this panel, not as a view of its own:
         // what it has read, which comes in after `show`, is drawn only once
         // this panel is, so the panel draws again on each change of the pane.
@@ -112,14 +111,14 @@ impl ComponentPanel for PreviewPanel {
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,
-            &Settings::get(cx).theme,
+            &crate::settings::get(cx).theme,
         ))
     }
 }
 
 impl Render for PreviewPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let style = PreviewStyle {
             text: theme.files_text,
             muted: theme.files_text_muted,
@@ -139,12 +138,12 @@ impl Render for PreviewPanel {
             .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(rgb(ring)))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rgb(ring)))
             .on_drop(cx.listener(|preview, files: &DraggedFiles, _window, cx| {
-                if let Some(path) = content::first(files.paths()) {
+                if let Some(path) = files.paths().into_iter().next() {
                     preview.show(path, cx);
                 }
             }))
             .on_drop(cx.listener(|preview, paths: &ExternalPaths, _window, cx| {
-                if let Some(path) = content::first(paths.paths().to_vec()) {
+                if let Some(path) = paths.paths().first().cloned() {
                     preview.show(path, cx);
                 }
             }))

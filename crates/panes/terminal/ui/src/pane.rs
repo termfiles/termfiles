@@ -1,0 +1,233 @@
+//! A terminal as the UI holds it: the screen its core fills, what it shows
+//! besides, where the caret was drawn, and the way to ask the core.
+
+use std::ops::Range;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
+use termfiles_terminal_protocol::{
+    Command, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State, Update,
+};
+
+/// Hands a command to the terminal's core, returning what it changed.
+pub type SendCommand = Rc<dyn Fn(Command) -> Update>;
+
+/// Raised when the child's output has been taken in: the screen may have
+/// changed, and so may where the shell is.
+pub struct OutputTaken;
+
+/// Raised once the child's output has ended, after the last of it is
+/// shown.
+pub struct Exited;
+
+pub struct TerminalPane {
+    /// What takes in the child's output once reading has started, kept
+    /// here so that it ends with the pane. First, as fields drop in order:
+    /// it ends before `send` drops the core, which ends the child, so the
+    /// reader thread wakes nothing at the end.
+    reading: Option<Task<()>>,
+    screen: SharedScreen,
+    state: State,
+    send: SendCommand,
+    /// Where the caret was drawn last frame, in window coordinates.
+    ///
+    /// Written by the painter (the only place that knows where the grid was laid
+    /// out and which cell the cursor is on) and read by
+    /// [`TerminalPane::ime_bounds`] when the platform asks where the caret is.
+    ///
+    /// Window coordinates because that is the frame `bounds_for_range` answers
+    /// in: the platform hands the rectangle to the input method as-is (Wayland's
+    /// `set_cursor_rectangle`), or offsets it by the window frame only (macOS).
+    ime_caret: Option<Bounds<Pixels>>,
+}
+
+impl EventEmitter<OutputTaken> for TerminalPane {}
+impl EventEmitter<Exited> for TerminalPane {}
+
+impl TerminalPane {
+    /// A terminal drawing `screen`, showing `state`, asking its core
+    /// through `send`.
+    pub fn new(screen: SharedScreen, state: State, send: SendCommand) -> Self {
+        Self {
+            reading: None,
+            screen,
+            state,
+            send,
+            ime_caret: None,
+        }
+    }
+
+    /// Keep `task`, which takes in the child's output, for as long as the
+    /// pane lives.
+    pub fn keep_reading(&mut self, task: Task<()>) {
+        self.reading = Some(task);
+    }
+
+    /// The screen the painter renders.
+    pub fn screen(&self) -> SharedScreen {
+        self.screen.clone()
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.state.running
+    }
+
+    pub fn title(&self) -> Option<&str> {
+        self.state.title.as_deref()
+    }
+
+    pub fn size(&self) -> Size {
+        self.state.size
+    }
+
+    /// Whether the child wants the mouse.
+    pub fn is_mouse_tracking(&self) -> bool {
+        self.state.mouse_tracking
+    }
+
+    /// Whether anything is selected.
+    pub fn has_selection(&self) -> bool {
+        self.state.has_selection
+    }
+
+    /// Have the core do `command`, and show what it changed.
+    pub fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        let update = (self.send)(command);
+        self.apply(update, cx);
+    }
+
+    /// The core's answer to `command`, which asks something and changes
+    /// nothing.
+    fn ask(&self, command: Command) -> Option<Reply> {
+        (self.send)(command).reply
+    }
+
+    /// Take in what the child has written so far, now, without waiting for
+    /// more: for a test, which does not start reading. Whether anything
+    /// came.
+    pub fn read_now(&mut self, cx: &mut Context<Self>) -> bool {
+        let update = (self.send)(Command::ReadNow);
+        let any = update.output;
+        self.apply(update, cx);
+        any
+    }
+
+    /// Show what the core changed: by a command, or by output taken in.
+    pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
+        let ended = self.state.running && !update.state.running;
+        self.state = update.state;
+        if update.output {
+            cx.emit(OutputTaken);
+        }
+        if ended {
+            cx.emit(Exited);
+        }
+        cx.notify();
+    }
+
+    /// Send a key to the child.
+    pub fn key(&mut self, keystroke: &gpui::Keystroke, action: KeyAction, cx: &mut Context<Self>) {
+        self.send(Command::Key(keystroke_from(keystroke), action), cx);
+    }
+
+    /// Send the release of a key sent before.
+    pub fn key_released(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        self.send(Command::KeyReleased(keystroke_from(keystroke)), cx);
+    }
+
+    /// The selected text, ready for the clipboard; `None` when nothing is
+    /// selected.
+    pub fn selected_text(&self) -> Option<String> {
+        match self.ask(Command::SelectedText) {
+            Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
+    /// The working directory of the program this pane started (the
+    /// shell), if it can be read. A program the shell is running in the
+    /// foreground does not change it.
+    pub fn cwd(&self) -> Option<PathBuf> {
+        match self.ask(Command::Cwd) {
+            Some(Reply::Path(path)) => path,
+            _ => None,
+        }
+    }
+
+    /// The program in the terminal's foreground now.
+    pub fn foreground_program(&self) -> Option<PathBuf> {
+        match self.ask(Command::ForegroundProgram) {
+            Some(Reply::Path(path)) => path,
+            _ => None,
+        }
+    }
+
+    /// Whether the program this pane started is reading keys itself: for a
+    /// shell, whether its line editor is waiting at the prompt.
+    pub fn at_prompt(&self) -> bool {
+        matches!(self.ask(Command::AtPrompt), Some(Reply::Yes(true)))
+    }
+
+    /// Tell the pane where the caret is, so the IME's candidate window can
+    /// follow it.
+    ///
+    /// The painter calls this every frame with the cursor quad it just drew, in
+    /// window coordinates: only it knows where the grid was laid out and which
+    /// cell the cursor is on. See [`TerminalPane::ime_bounds`] for how the
+    /// platform uses it.
+    pub fn set_ime_caret(&mut self, caret: Option<Bounds<Pixels>>) {
+        self.ime_caret = caret;
+    }
+
+    /// The caret the last frame was painted with, if any.
+    pub fn ime_caret(&self) -> Option<Bounds<Pixels>> {
+        self.ime_caret
+    }
+
+    /// Where the IME's candidate window belongs.
+    ///
+    /// The platform hands this rectangle to the input method as the caret
+    /// position. It is the quad the last frame drew the cursor with, so it is
+    /// handed back unchanged — a pane that returned its whole rectangle instead
+    /// put the candidate list in the corner no matter where the user was typing.
+    ///
+    /// `_element_bounds` is ignored: the painted quad is already exact, and it is
+    /// asked *during* an IME event, between paints, so there is nothing fresher
+    /// to derive it from.
+    pub fn ime_bounds(&self, _element_bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        self.ime_caret
+    }
+
+    /// The range the IME reports as the caret, for platforms that only ask for
+    /// a position when there is marked text.
+    ///
+    /// Wayland's `get_ime_area` skips `bounds_for_range` entirely when there is
+    /// no marked range, so a terminal that reports `None` for its own document
+    /// never gets a cursor rectangle at all. The range's *value* is never used —
+    /// the platform only passes it back to `bounds_for_range`, which answers
+    /// from the painted caret — so an empty range is enough; `None` only while no
+    /// caret has been drawn.
+    pub fn ime_caret_range(&self) -> Option<Range<usize>> {
+        self.ime_caret.as_ref().map(|_| 0..0)
+    }
+}
+
+/// The keys gpui says are held, as the core takes them.
+pub fn mods_from(modifiers: &gpui::Modifiers) -> Mods {
+    Mods {
+        shift: modifiers.shift,
+        control: modifiers.control,
+        alt: modifiers.alt,
+        platform: modifiers.platform,
+    }
+}
+
+/// A keystroke gpui reports, as the core takes it.
+pub fn keystroke_from(keystroke: &gpui::Keystroke) -> Keystroke {
+    Keystroke {
+        key: keystroke.key.clone(),
+        key_char: keystroke.key_char.clone(),
+        modifiers: mods_from(&keystroke.modifiers),
+    }
+}

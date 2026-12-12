@@ -227,9 +227,9 @@ fn a_file_that_cannot_be_opened_says_why(cx: &mut TestAppContext) {
     let dir = Scratch::new("open");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     cx.update(|_window, cx| {
-        let mut settings = crate::settings::Settings::get(cx).clone();
+        let mut settings = crate::settings::get(cx).clone();
         settings.files.opener = "termfiles-no-such-opener --flag".into();
-        cx.set_global(settings);
+        crate::settings::install(cx, settings);
     });
     double_click(format!("file-row {}", dir.path("a/note").display()), cx);
     let said = notice(&workspace, cx).expect("a notice");
@@ -403,7 +403,7 @@ fn cursor_in(
 ) -> Option<String> {
     let files = files_on(workspace, dir, cx);
     cx.update(|_window, cx| {
-        let pane = files.read(cx).pane.read(cx);
+        let pane = files.read(cx).pane.read(cx).state();
         pane.cursor_entry().map(|entry| entry.name.clone())
     })
 }
@@ -557,7 +557,8 @@ fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
         "#,
         b = dir.path("b").display()
     );
-    let mut layout = crate::layout::Layout::parse(&with_programs(&text)).expect("a layout");
+    let mut layout = crate::layout::Layout::parse(&with_programs(&text), crate::panels::is_icon)
+        .expect("a layout");
     let start = crate::app::Start {
         path: dir.path("a/note"),
         reveal: false,
@@ -612,7 +613,9 @@ fn the_name_field_keeps_the_extension_and_ends_by_escape_or_leaving(cx: &mut Tes
         focus_pane(&workspace, &dir.path("a"), cx);
         cx.update(|_, cx| {
             let pane = files.read(cx).pane.clone();
-            pane.update(cx, |pane, _| pane.put_cursor_on(name));
+            pane.update(cx, |pane, cx| {
+                pane.send(termfiles_files::Command::PutCursorOn(name.to_string()), cx)
+            });
         });
         cx.simulate_keystrokes("f2");
         cx.run_until_parked();

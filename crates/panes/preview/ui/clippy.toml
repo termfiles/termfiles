@@ -1,0 +1,25 @@
+# A UI draws and takes input; it changes no file, runs no program and
+# opens no socket. That is its core's work, asked for by a command (see
+# AGENTS.md, "How the crates are split"). Reading a file to draw it is
+# allowed.
+disallowed-methods = [
+  { path = "std::fs::write", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::remove_file", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::remove_dir", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::remove_dir_all", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::rename", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::copy", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::create_dir", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::create_dir_all", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::hard_link", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::set_permissions", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::File::create", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::OpenOptions::write", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::fs::OpenOptions::append", reason = "a UI changes no file: send a command to the core" },
+  { path = "std::os::unix::fs::symlink", reason = "a UI changes no file: send a command to the core" },
+]
+disallowed-types = [
+  { path = "std::process::Command", reason = "a UI runs no program: send a command to the core" },
+  { path = "std::os::unix::net::UnixStream", reason = "a UI opens no socket: send a command to the core" },
+  { path = "std::os::unix::net::UnixListener", reason = "a UI opens no socket: send a command to the core" },
+]

@@ -1,0 +1,9 @@
+[package]
+name = "termfiles-jobs"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-jobs-core = { path = "core" }
+gpui.workspace = true
+flume = "0.11"

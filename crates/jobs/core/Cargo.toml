@@ -1,0 +1,8 @@
+[package]
+name = "termfiles-jobs-core"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+# Handing a job from the core to whatever runs it.
+flume = "0.11"

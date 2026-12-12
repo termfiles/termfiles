@@ -11,8 +11,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
-use crate::settings::Settings;
-
 use super::super::modal;
 
 /// A taken name, as the modal shows it.
@@ -163,7 +161,7 @@ impl NameTakenDialog {
 
 impl Render for NameTakenDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let muted = |text: SharedString| modal::muted(text, theme);
         let clash = &self.clash;
         let title: SharedString = format!("{} is already in {}", clash.name, clash.folder).into();

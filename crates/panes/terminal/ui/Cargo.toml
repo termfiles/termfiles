@@ -1,0 +1,12 @@
+[package]
+name = "termfiles-terminal-ui"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-terminal-protocol = { path = "../protocol" }
+gpui.workspace = true
+# GPUI's RenderImage is built from an `image::Frame`, so the crate that
+# produced the pixel buffer has to be the same one GPUI reads it with.
+image = "0.25"
+log.workspace = true

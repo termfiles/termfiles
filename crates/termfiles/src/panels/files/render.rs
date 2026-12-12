@@ -20,7 +20,7 @@ fn files_style(theme: &Theme) -> FilesStyle {
 
 impl Render for FilesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Settings::get(cx).theme.clone();
+        let theme = crate::settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();
         // While a name is typed in a row, the listing's keys are out: a key
@@ -33,7 +33,8 @@ impl Render for FilesPanel {
         }
         // vim's keys are characters, which the search field takes while it
         // has focus.
-        if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !renaming {
+        if crate::settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !renaming
+        {
             keys.add(context::VIM);
         }
         let menu = Menu {
@@ -169,13 +170,14 @@ impl Menu {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let (pane, focus) = (&self.pane, &self.focus);
-        let view = pane.read(cx).view_options();
+        let view = pane.read(cx).state().view_options();
         let (columns, sort) = (view.columns, view.sort);
         let sort_focus = focus.clone();
         // Offered for a file that could be an archive, whatever its
         // extension says (a `.jar` is a zip): read as the menu opens.
         let archive_here = pane
             .read(cx)
+            .state()
             .cursor_entry()
             .filter(|entry| !entry.kind.is_dir())
             .is_some_and(|entry| crate::archives::holds_archive(&entry.path));

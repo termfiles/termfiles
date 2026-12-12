@@ -11,20 +11,18 @@ mod filter;
 mod renaming;
 mod render;
 
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render,
-    Subscription, Task, WeakEntity, Window, div,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
+use std::path::{Path, PathBuf};
 
 use termfiles_files::{
-    DirWatcher, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions,
-    home_dir, read_listing,
+    Command, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions, home_dir,
+    new_files,
 };
 
 use crate::actions::context;
@@ -36,7 +34,7 @@ use crate::actions::files::{
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::layout;
-use crate::settings::{Settings, Theme};
+use crate::settings::Theme;
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member};
@@ -61,9 +59,6 @@ pub struct FilesPanel {
     pub(super) layout_dir: layout::PaneDir,
     /// In a hidden group, and so not drawn.
     pub(super) hidden: bool,
-    /// The watch on the directory shown, once started; see
-    /// [`Self::start_watching`].
-    watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
     search: Option<SearchField>,
     /// The name being typed in a row, while one is (see [`renaming`]).
@@ -71,24 +66,10 @@ pub struct FilesPanel {
     /// Tells the previews it feeds of each move of the cursor the user
     /// makes (see [`CursorMoved`]).
     _cursor_moves: Subscription,
-}
-
-/// How long a file pane waits after a change in its directory before it
-/// reads it again, gathering the changes that come with it: a copy of many
-/// files is one read, not one per file.
-const SETTLE: Duration = Duration::from_millis(100);
-
-/// A file pane's watch on its directory.
-struct Watching {
-    /// What the watcher tells of a change, kept to give to the next
-    /// directory's watcher.
-    changes: flume::Sender<()>,
-    /// The watch on the directory shown: `None` where it cannot be
-    /// watched (inotify's limit reached, a filesystem without it), which
-    /// leaves the listing as it was read.
-    watcher: Option<DirWatcher>,
-    /// Rereads the listing after changes; ends with the pane.
-    _reread: Task<()>,
+    /// Drawing again as the listing changes: it is drawn as part of this
+    /// panel, and a listing read comes in after the command that asked for
+    /// it.
+    _redraws: Subscription,
 }
 
 impl EventEmitter<PanelEvent> for FilesPanel {}
@@ -98,8 +79,8 @@ pub struct FilesMoved(pub PathBuf);
 
 impl EventEmitter<FilesMoved> for FilesPanel {}
 
-/// Raised when the user moves a file pane's cursor to another entry (see
-/// `FilesPane::take_hand_move`), with its path: for the previews it feeds
+/// Raised when the user moves a file pane's cursor to another entry, with
+/// its path: for the previews it feeds
 /// the entry under its cursor (see [`super::feeds`]).
 pub struct CursorMoved(pub PathBuf);
 
@@ -113,18 +94,16 @@ impl Focusable for FilesPanel {
 
 impl FilesPanel {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
-        let pane = cx.new(|cx| {
-            // How a new pane shows its rows, as the settings say.
-            let mut pane = FilesPane::new(cwd);
-            pane.set_view_options(Settings::get(cx).files.view);
-            pane.set_empty_cursor(Settings::get(cx).files.empty_cursor);
-            pane
-        });
-        let cursor_moves = cx.observe(&pane, |_panel, pane, cx| {
-            if let Some(path) = pane.update(cx, |pane, _| pane.take_hand_move()) {
-                cx.emit(CursorMoved(path));
-            }
-        });
+        // How a new pane shows its rows, as the settings say.
+        let settings = &crate::settings::get(cx).files;
+        let pane = new_files(cwd, settings.view, settings.empty_cursor, cx);
+        let cursor_moves = cx.subscribe(
+            &pane,
+            |_panel, _pane, termfiles_files::CursorMoved(path), cx| {
+                cx.emit(CursorMoved(path.clone()));
+            },
+        );
+        let redraws = cx.observe(&pane, |_, _, cx| cx.notify());
         Self {
             pane,
             focus: cx.focus_handle(),
@@ -132,102 +111,46 @@ impl FilesPanel {
             workspace: WeakEntity::new_invalid(),
             layout_dir: layout::PaneDir::default(),
             hidden: false,
-            watching: None,
             search: None,
             renaming: None,
             _cursor_moves: cursor_moves,
+            _redraws: redraws,
         }
     }
 
-    /// Make `change` to the listing, one the user asked for, telling the
-    /// previews it feeds if it moved the cursor: it is noted by the
-    /// listing and told when the listing says it changed, as a click on a
-    /// row does too.
-    pub(super) fn by_hand(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut FilesPane)) {
-        self.pane.update(cx, |pane, cx| {
-            change(pane);
-            cx.notify();
-        });
+    /// Have the listing do `command`, and draw what it changed.
+    pub(super) fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.pane.update(cx, |pane, cx| pane.send(command, cx));
         cx.notify();
     }
 
     /// The directory now shown.
     pub(super) fn cwd(&self, cx: &App) -> PathBuf {
-        self.pane.read(cx).cwd.clone()
+        self.pane.read(cx).state().cwd.clone()
     }
 
     /// The path of the entry under the cursor, if there is one.
     pub(in crate::panels) fn cursor_path(&self, cx: &App) -> Option<PathBuf> {
         self.pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| entry.path.clone())
     }
 
-    /// Read the directory now shown, off the UI thread — a listing touches
-    /// the filesystem, and on a network mount that stalls.
+    /// Read the directory now shown again.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
-        let dir = self.cwd(cx);
-        cx.spawn(async move |this, cx| {
-            let listing = cx
-                .background_executor()
-                .spawn({
-                    let dir = dir.clone();
-                    async move { read_listing(&dir) }
-                })
-                .await;
-            let _ = this.update(cx, |panel, cx| {
-                let applied = panel
-                    .pane
-                    .update(cx, |files, _| files.set_listing(&dir, listing));
-                if applied {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.send(Command::Reload, cx);
     }
 
-    /// Watch the directory shown, and each one the pane moves to after,
-    /// rereading the listing when it changes on disk.
+    /// Follow the directory shown, and each one the pane moves to after,
+    /// as it changes on disk.
     ///
     /// Separate from [`Self::new`] for the same reason as a terminal's
     /// `start_pump`: the watcher is a thread of its own, whose wakeups a test
     /// scheduler refuses.
     pub(super) fn start_watching(&mut self, cx: &mut Context<Self>) {
-        let (changes, heard) = flume::unbounded::<()>();
-        let reread = cx.spawn(async move |this, cx| {
-            while heard.recv_async().await.is_ok() {
-                cx.background_executor().timer(SETTLE).await;
-                heard.drain();
-                if this.update(cx, |panel, cx| panel.reload(cx)).is_err() {
-                    break;
-                }
-            }
-        });
-        self.watching = Some(Watching {
-            changes,
-            watcher: None,
-            _reread: reread,
-        });
-        self.watch_cwd(cx);
-    }
-
-    /// Point the watch, if there is one, at the directory now shown.
-    fn watch_cwd(&mut self, cx: &App) {
-        let dir = self.cwd(cx);
-        let Some(watching) = self.watching.as_mut() else {
-            return;
-        };
-        // The old watch goes first, so a directory watched twice (moving
-        // back to it) never is.
-        watching.watcher = None;
-        let changes = watching.changes.clone();
-        watching.watcher = DirWatcher::new(&dir, move || {
-            let _ = changes.send(());
-        })
-        .inspect_err(|err| log::warn!("{err}; its listing will not follow changes"))
-        .ok();
+        self.send(Command::Watch, cx);
     }
 
     /// Show `path`: a folder, entered, or a file, in its folder with the
@@ -248,7 +171,7 @@ impl FilesPanel {
         };
         self.go_to(dir.to_path_buf(), window, cx);
         let name = name.to_string_lossy().into_owned();
-        self.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+        self.send(Command::PutCursorOn(name), cx);
     }
 
     /// Move to a directory and repopulate the list, and tell the panes linked
@@ -272,14 +195,9 @@ impl FilesPanel {
         }
         // In an archive's mount, the header shows the path through the archive.
         let shown = Self::shown(dir, cx);
-        self.pane.update(cx, |files, _| {
-            files.set_cwd(dir.to_path_buf());
-            files.set_shown_path(shown);
-        });
+        self.send(Command::GoTo(dir.to_path_buf()), cx);
+        self.send(Command::SetShownPath(shown), cx);
         self.forget_search();
-        self.watch_cwd(cx);
-        self.reload(cx);
-        cx.notify();
         true
     }
 
@@ -288,6 +206,7 @@ impl FilesPanel {
         let Some((path, kind)) = self
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| (entry.path.clone(), entry.kind))
         else {
@@ -326,13 +245,12 @@ impl FilesPanel {
 
     /// How this pane shows its rows: hidden names, order and columns.
     pub(super) fn view_options(&self, cx: &App) -> ViewOptions {
-        self.pane.read(cx).view_options()
+        self.pane.read(cx).state().view_options()
     }
 
     /// Show this pane's rows as `view` says.
     pub(super) fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
-        self.pane.update(cx, |pane, _| pane.set_view_options(view));
-        cx.notify();
+        self.send(Command::SetViewOptions(view), cx);
     }
 }
 
@@ -375,7 +293,7 @@ impl ComponentPanel for FilesPanel {
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,
-            &Settings::get(cx).theme,
+            &crate::settings::get(cx).theme,
         ))
     }
 }
@@ -402,7 +320,10 @@ impl WindowPanel for FilesPanel {
             // Through the archive, for a mount: the next start mounts it again.
             dir: self.layout_dir.moved_to(Self::shown(&self.cwd(cx), cx)),
             // What differs from `[files]`, which says the rest.
-            view: layout::FilesView::differing(self.view_options(cx), Settings::get(cx).files.view),
+            view: layout::FilesView::differing(
+                self.view_options(cx),
+                crate::settings::get(cx).files.view,
+            ),
         })
     }
 

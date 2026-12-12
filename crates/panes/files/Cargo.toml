@@ -1,0 +1,13 @@
+[package]
+name = "termfiles-files"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-files-protocol = { path = "protocol" }
+termfiles-files-core = { path = "core" }
+termfiles-files-ui = { path = "ui" }
+termfiles-jobs = { path = "../../jobs" }
+gpui.workspace = true
+# What a watch on the folder tells, from its thread to the UI.
+flume = "0.11"

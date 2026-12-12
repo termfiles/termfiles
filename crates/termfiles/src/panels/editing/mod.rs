@@ -32,8 +32,6 @@ use gpui::prelude::*;
 use gpui::{App, Axis, Bounds, Context, EntityId, Pixels, SharedString, div, px};
 use gpui_kit::component::dock::NodeId;
 
-use crate::settings::Settings;
-
 use super::docking::{active_panel_of, tab_groups};
 use super::workspace::Workspace;
 
@@ -183,7 +181,7 @@ impl Workspace {
         if !self.is_editing() {
             return None;
         }
-        let bar = selection_bar(&self.selection_edit(cx), &Settings::get(cx).theme);
+        let bar = selection_bar(&self.selection_edit(cx), &crate::settings::get(cx).theme);
         Some(
             div()
                 .absolute()

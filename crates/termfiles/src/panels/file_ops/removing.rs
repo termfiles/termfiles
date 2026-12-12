@@ -25,7 +25,7 @@ impl Workspace {
             let _ = self.show_notice(Err(why.into()), cx);
             return;
         }
-        if !Settings::get(cx).confirm.trash {
+        if !crate::settings::get(cx).confirm.trash {
             return self.run_trash(paths, cx);
         }
         let row = format!("Move {} to the trash", called(&paths));
@@ -56,7 +56,7 @@ impl Workspace {
         if paths.is_empty() {
             return;
         }
-        if !Settings::get(cx).confirm.delete {
+        if !crate::settings::get(cx).confirm.delete {
             return self.run_delete_permanently(paths, cx);
         }
         let row = format!(

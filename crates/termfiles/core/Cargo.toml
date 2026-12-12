@@ -1,0 +1,25 @@
+[package]
+name = "termfiles-core"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-protocol = { path = "../protocol" }
+termfiles-files-protocol = { path = "../../panes/files/protocol" }
+log.workspace = true
+serde = { version = "1", features = ["derive"] }
+# `termfiles msg`: one JSON line each way over a Unix socket.
+serde_json = "1"
+# Handing a message from the socket's thread to whoever answers it.
+flume = "0.11"
+toml = "0.8"
+# `termfiles file-manager serve`: org.freedesktop.FileManager1 on the session
+# bus, and the file:// URIs it is given (`file_manager`). Both are the
+# versions gpui already builds, for its portal calls.
+zbus = "5"
+url = "2"
+
+[dev-dependencies]
+# Each shell started through a real pty (`shells::real_shells`).
+termfiles-terminal-core = { path = "../../panes/terminal/core" }
+termfiles-terminal-protocol = { path = "../../panes/terminal/protocol" }

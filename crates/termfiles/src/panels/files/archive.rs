@@ -3,6 +3,8 @@
 //! already, and left by going up from the top of its mount, onto the
 //! archive.
 
+use gpui::Task;
+
 use crate::archives::{self, Archives, MountError};
 
 use super::*;
@@ -124,7 +126,7 @@ impl FilesPanel {
         };
         self.navigate_to(parent.to_path_buf(), cx);
         let name = name.to_string_lossy().into_owned();
-        self.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+        self.send(Command::PutCursorOn(name), cx);
         true
     }
 
@@ -159,7 +161,7 @@ fn start_mount(archive: &Path, cx: &mut App) -> archives::Mounting {
     let mut plan = archives.plan(archive);
     let mounter = archives.mounter();
     // What it holds, to tell on leaving whether it was changed.
-    let remember = Settings::get(cx).confirm.archive && !plan.read_only;
+    let remember = crate::settings::get(cx).confirm.archive && !plan.read_only;
     cx.background_executor()
         .spawn(async move {
             archives::mount(&*mounter, &plan)?;

@@ -2,37 +2,6 @@
 //! the pane whose context it names, and nowhere else.
 
 use super::*;
-use termfiles_files::{Entry, Kind};
-
-fn entry(name: &str) -> Entry {
-    Entry {
-        name: name.to_string(),
-        path: PathBuf::from("/").join(name),
-        kind: Kind::File,
-        len: 0,
-        ok: true,
-        modified: None,
-    }
-}
-
-/// A file pane, focused, listing `names` under `/`.
-fn files_showing<'a>(
-    cx: &'a mut TestAppContext,
-    names: &[&str],
-) -> (Entity<FilesPanel>, &'a mut VisualTestContext) {
-    init_kit(cx);
-    let entries: Vec<Entry> = names.iter().map(|name| entry(name)).collect();
-    let (panel, cx) = cx.add_window_view(|window, cx| {
-        let panel = FilesPanel::new(PathBuf::from("/"), cx);
-        panel.pane.update(cx, |files, _| {
-            files.set_listing(&PathBuf::from("/"), Ok(entries))
-        });
-        panel.focus.focus(window, cx);
-        panel
-    });
-    cx.run_until_parked();
-    (panel, cx)
-}
 
 fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<String> {
     cx.update(|_window, cx| {
@@ -40,6 +9,7 @@ fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Opti
             .read(cx)
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| entry.name.clone())
     })
@@ -48,7 +18,7 @@ fn selected_name(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Opti
 /// The file pane's keys are bindings now, in its own context.
 #[gpui::test]
 fn the_arrow_keys_move_the_file_selection(cx: &mut TestAppContext) {
-    let (panel, cx) = files_showing(cx, &["a", "b", "c"]);
+    let (panel, _dir, cx) = files_in(cx, "arrows", &["a", "b", "c"]);
     assert_eq!(selected_name(&panel, cx).as_deref(), Some("a"));
 
     cx.simulate_keystrokes("down down");
@@ -117,7 +87,7 @@ fn enter_in_the_search_bar_goes_into_the_directory(cx: &mut TestAppContext) {
 fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
     let mut settings = crate::settings::Settings::default();
     settings.files.vim_keys = true;
-    cx.update(|cx| cx.set_global(settings));
+    cx.update(|cx| crate::settings::install(cx, settings));
     let (panel, dir, cx) = files_in(cx, "vim", &["inner/", "alpha", "beta", "gamma"]);
     let cursor = |cx: &mut VisualTestContext| selected_name(&panel, cx);
 
@@ -138,7 +108,7 @@ fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
     // and steps down.
     cx.simulate_keystrokes("space space");
     let selected = cx.update(|_, cx| {
-        let pane = panel.read(cx).pane.read(cx);
+        let pane = panel.read(cx).pane.read(cx).state();
         pane.selected_entries()
             .iter()
             .map(|entry| entry.name.clone())
@@ -149,7 +119,7 @@ fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("/ a l");
     assert!(shown(&panel, cx).1);
-    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).state().filter().to_string());
     assert_eq!(typed, "al", "in the field, characters are text");
     // Enter leaves the field for the listing, the rows still narrowed,
     // and the listing's keys work on them.
@@ -167,7 +137,7 @@ fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
     assert!(!shown(&panel, cx).1);
     cx.simulate_keystrokes("f f");
     assert!(shown(&panel, cx).1, "f opens it too");
-    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).filter().to_string());
+    let typed = cx.update(|_, cx| panel.read(cx).pane.read(cx).state().filter().to_string());
     assert_eq!(typed, "f", "and the next f is text");
     cx.simulate_keystrokes("escape");
     assert!(!shown(&panel, cx).1);
@@ -178,9 +148,9 @@ fn vim_keys_move_about_the_listing_and_slash_searches(cx: &mut TestAppContext) {
     let script = dir.join("opener.sh");
     std::fs::write(&script, format!("touch '{}'\n", mark.display())).unwrap();
     cx.update(|_, cx| {
-        let mut settings = crate::settings::Settings::get(cx).clone();
+        let mut settings = crate::settings::get(cx).clone();
         settings.files.opener = format!("sh {}", script.display());
-        cx.set_global(settings);
+        crate::settings::install(cx, settings);
     });
     cx.simulate_keystrokes("g g j l");
     cx.run_until_parked();
@@ -239,7 +209,7 @@ fn ctrl_h_shows_and_hides_hidden_names(cx: &mut TestAppContext) {
 fn vim_keys_sort_and_show_hidden_names(cx: &mut TestAppContext) {
     let mut settings = crate::settings::Settings::default();
     settings.files.vim_keys = true;
-    cx.update(|cx| cx.set_global(settings));
+    cx.update(|cx| crate::settings::install(cx, settings));
     let (panel, _dir, cx) = files_in(cx, "vim-view", &["inner/", ".hidden", "alpha", "beta"]);
     assert_eq!(shown(&panel, cx).0, names(&["inner", "alpha", "beta"]));
 

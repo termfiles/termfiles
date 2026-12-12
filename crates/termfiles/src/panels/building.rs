@@ -9,7 +9,6 @@ use gpui::{App, Context, Entity, EntityId, Window, px};
 use gpui_kit::component::dock::{DockLayout, panel_handle};
 
 use crate::layout;
-use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::feeds::{Feeds, Reach};
@@ -138,7 +137,7 @@ impl Workspace {
                 let at = dir.start(&built.given);
                 let start = start_dir(&at);
                 let files = Self::spawn_files(start.clone(), window, cx);
-                let view = view.over(Settings::get(cx).files.view);
+                let view = view.over(crate::settings::get(cx).files.view);
                 files.update(cx, |files, cx| {
                     files.layout_dir = dir.clone();
                     files.set_view_options(view, cx);

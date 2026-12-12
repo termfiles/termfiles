@@ -95,12 +95,15 @@ const TWO: &str = r#"
 #[gpui::test]
 fn a_tab_dropped_on_the_bar_puts_its_group_in(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        cx.set_global(crate::settings::Settings {
-            bar: crate::settings::BarSettings {
-                default_icon: "bot".into(),
+        crate::settings::install(
+            cx,
+            crate::settings::Settings {
+                bar: crate::settings::BarSettings {
+                    default_icon: "bot".into(),
+                },
+                ..Default::default()
             },
-            ..Default::default()
-        })
+        )
     });
     let (workspace, _, cx) = workspace_from(cx, TWO);
     assert!(with_icons(&workspace, cx).is_empty());

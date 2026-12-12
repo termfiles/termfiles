@@ -261,9 +261,12 @@ fn text_dragged_over_is_selected_and_copied(cx: &mut TestAppContext) {
 fn a_preview_is_kept_in_a_saved_layout() {
     let layout = crate::layout::Layout::parse(
         "version = 1\n[root]\ntabs = [{ preview = { name = \"pv\" } }]",
+        crate::panels::is_icon,
     )
     .expect("a layout");
-    let text = crate::layout::replace_root(crate::layout::BUILTIN, &layout.root).unwrap();
+    let text =
+        crate::layout::replace_root(crate::layout::BUILTIN, &layout.root, crate::panels::is_icon)
+            .unwrap();
     assert!(text.contains("preview = {"), "{text}");
     for (refused, why) in [
         ("dir = \"/\"", "a preview pane is in no directory"),
@@ -273,9 +276,10 @@ fn a_preview_is_kept_in_a_saved_layout() {
             "a preview pane has no `dir` to feed",
         ),
     ] {
-        let err = crate::layout::Layout::parse(&format!(
-            "version = 1\n[root]\ntabs = [{{ preview = {{ {refused} }} }}]"
-        ))
+        let err = crate::layout::Layout::parse(
+            &format!("version = 1\n[root]\ntabs = [{{ preview = {{ {refused} }} }}]"),
+            crate::panels::is_icon,
+        )
         .expect_err("refused");
         assert!(err.contains(why), "{err}");
     }
@@ -297,7 +301,7 @@ fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
           { tabs = [{ preview = { path = "$args.1" } }] },
         ]
     "#;
-    let layout = crate::layout::Layout::parse(text).unwrap();
+    let layout = crate::layout::Layout::parse(text, crate::panels::is_icon).unwrap();
     let given = vec![dir.path("a/note"), dir.path("b/sub")];
     let (workspace, _, cx) = workspace_given(cx, layout, given);
     let previews: Vec<Entity<PreviewPanel>> = cx.update(|_, cx| {
@@ -322,7 +326,7 @@ fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
     let root = cx
         .update(|_, cx| workspace.read(cx).layout_root(cx))
         .expect("a root");
-    let saved = crate::layout::replace_root(text, &root).unwrap();
+    let saved = crate::layout::replace_root(text, &root, crate::panels::is_icon).unwrap();
     assert!(
         saved.contains(r#"path = "$args.0""#) && saved.contains(r#"path = "$args.1""#),
         "{saved}"

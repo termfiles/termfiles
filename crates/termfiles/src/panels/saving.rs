@@ -427,10 +427,14 @@ impl Workspace {
             let on_disk = std::fs::read_to_string(&path).ok();
             let text = on_disk
                 .as_deref()
-                .and_then(|base| layout::replace_root(base, &root).ok())
+                .and_then(|base| layout::replace_root(base, &root, crate::panels::is_icon).ok())
                 .map(Ok)
                 .unwrap_or_else(|| {
-                    layout::replace_root(started.unwrap_or(layout::BUILTIN), &root)
+                    layout::replace_root(
+                        started.unwrap_or(layout::BUILTIN),
+                        &root,
+                        crate::panels::is_icon,
+                    )
                 })?;
             layout::write(&path, &text)?;
             Ok::<_, String>(text)
@@ -478,7 +482,9 @@ mod tests {
               { tabs = [{ files = { dir = "/", name = "r" } }] },
             ]
         "#;
-        let mut root = layout::Layout::parse(text).expect("a layout").root;
+        let mut root = layout::Layout::parse(text, crate::panels::is_icon)
+            .expect("a layout")
+            .root;
         name_tabs(&mut root, |id| (id == "r").then(|| "1".to_string()));
         let list = |name: &str| vec![name.to_string()];
         assert_eq!(

@@ -11,8 +11,6 @@ use gpui::{
 };
 use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 
-use crate::settings::Settings;
-
 use super::chrome::floating_title_suffix;
 use super::docking::{DropLanding, insert_panel, remove_from_dock};
 use super::panel::Panel;
@@ -144,7 +142,7 @@ pub(super) fn floating_panel(
     let title = Panel::of(view.clone())
         .map(|panel| panel.floating_title(cx))
         .unwrap_or_default();
-    let theme = Settings::get(cx).theme.clone();
+    let theme = crate::settings::get(cx).theme.clone();
     div()
         .id(("floating-floating", id))
         .absolute()

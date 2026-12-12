@@ -109,7 +109,7 @@ pub fn open(
     paint_dock(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
-    cx.set_global(settings);
+    crate::settings::install(cx, settings);
 
     install_keymap_or_exit(&layout, &source, cx);
 
@@ -118,7 +118,7 @@ pub fn open(
     // keys that run actions are navigation — the arrows, Enter — between
     // which the pointer is still in use, so at most typing (a key that
     // produces text) hides it.
-    cx.set_cursor_hide_mode(if Settings::get(cx).mouse.hide_while_typing {
+    cx.set_cursor_hide_mode(if crate::settings::get(cx).mouse.hide_while_typing {
         CursorHideMode::OnTyping
     } else {
         CursorHideMode::Never

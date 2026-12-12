@@ -14,7 +14,7 @@ use gpui::{
     Stateful, div, px, rgb,
 };
 
-use crate::settings::{Settings, Theme};
+use crate::settings::Theme;
 
 /// `dialog`, `top` pixels down, over a backdrop whose click does `dismiss`
 /// to it.
@@ -50,7 +50,7 @@ pub(super) fn card<V: 'static>(
     cancel: fn(&mut V, &mut Context<V>),
     cx: &Context<V>,
 ) -> Stateful<Div> {
-    let theme = &Settings::get(cx).theme;
+    let theme = &crate::settings::get(cx).theme;
     div()
         .id(id)
         .w(px(width))

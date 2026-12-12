@@ -2,9 +2,30 @@
 resolver = "3"
 members = [
   "crates/termfiles",
-  "crates/termfiles-files",
-  "crates/termfiles-preview",
-  "crates/termfiles-terminal",
+  "crates/termfiles/protocol",
+  "crates/termfiles/core",
+  "crates/jobs",
+  "crates/jobs/core",
+  "crates/panes/chosen",
+  "crates/panes/chosen/protocol",
+  "crates/panes/chosen/core",
+  "crates/panes/chosen/ui",
+  "crates/panes/file-log",
+  "crates/panes/file-log/protocol",
+  "crates/panes/file-log/core",
+  "crates/panes/file-log/ui",
+  "crates/panes/files",
+  "crates/panes/files/protocol",
+  "crates/panes/files/core",
+  "crates/panes/files/ui",
+  "crates/panes/preview",
+  "crates/panes/preview/protocol",
+  "crates/panes/preview/core",
+  "crates/panes/preview/ui",
+  "crates/panes/terminal",
+  "crates/panes/terminal/protocol",
+  "crates/panes/terminal/core",
+  "crates/panes/terminal/ui",
 ]
 
 [workspace.package]

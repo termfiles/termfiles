@@ -7,15 +7,13 @@
 //! Workspace: Open File Log) shows them as they come; see
 //! [`super::log_pane`].
 //!
-//! The log is the process's (a gpui global), shared by its windows, and
-//! goes with it: nothing is written to disk. It keeps the latest
-//! [`KEPT`] entries.
+//! The log itself is `termfiles-file-log`'s, the process's (a gpui
+//! global), shared by its windows; what is here is how the app's
+//! operations are written in it.
 
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use gpui::{App, Context, Global, Window};
+use gpui::{App, Context, Window};
 
 use crate::palette::Palette;
 
@@ -26,140 +24,17 @@ use super::prompts::Pick;
 use super::undo::Undo;
 use super::workspace::Workspace;
 
-/// How many entries the log keeps; older ones go.
-pub(super) const KEPT: usize = 1000;
+pub(super) use termfiles_file_log::{Kind, Logged};
 
-/// What an operation is to be logged as: a line, and what it did item by
-/// item when that says more.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(super) struct Logged {
-    pub(super) what: String,
-    pub(super) details: Vec<String>,
-}
+/// The log, its entries undone by an [`Undo`].
+pub(super) type FileLog = termfiles_file_log::Log<Undo>;
 
-impl Logged {
-    pub(super) fn new(what: impl Into<String>) -> Self {
-        Self {
-            what: what.into(),
-            details: Vec::new(),
-        }
-    }
+/// One operation done, or tried, with what undoes it.
+pub(super) type Entry = termfiles_file_log::Record<Undo>;
 
-    pub(super) fn with_details(mut self, details: Vec<String>) -> Self {
-        self.details = details;
-        self
-    }
-}
-
-/// One operation done, or tried.
-#[derive(Clone, Debug)]
-pub(super) struct Entry {
-    /// Its number in the log, from the first: what a pane showing the log
-    /// keeps an entry it has opened by, as entries come and go.
-    pub(super) seq: u64,
-    pub(super) at: SystemTime,
-    pub(super) logged: Logged,
-    /// Why it failed, if it did (a part may have been done).
-    pub(super) failed: Option<String>,
-    /// What takes it back, for one that went through and can be undone
-    /// (see [`super::undo`]).
-    pub(super) undo: Option<Undo>,
-    /// Undone already; for an undo, redone.
-    pub(super) undone: bool,
-    /// Whether it is an operation, or the undo or redo of one.
-    pub(super) kind: Kind,
-}
-
-/// What an entry is: an operation, or taking one back.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Kind {
-    /// An operation done on files.
-    #[default]
-    Done,
-    /// The undo of the entry of this number; its `undo` redoes it.
-    Undid(u64),
-    /// The redo of the entry of this number, an undo; its `undo` undoes it
-    /// again, as an operation's does.
-    Redid(u64),
-}
-
-/// The log.
-#[derive(Default)]
-pub(super) struct FileLog {
-    /// Oldest first.
-    entries: VecDeque<Entry>,
-    /// The `seq` the next entry gets.
-    next: u64,
-}
-
-impl Global for FileLog {}
-
-impl FileLog {
-    /// Note `logged` as done, or as failed with `failed`. Whoever observes
-    /// the log (`cx.observe_global::<FileLog>`) hears of it.
-    pub(super) fn record(cx: &mut App, logged: Logged, failed: Option<String>) {
-        Self::record_undoable(cx, logged, failed, None);
-    }
-
-    /// [`Self::record`], with what undoes it.
-    pub(super) fn record_undoable(
-        cx: &mut App,
-        logged: Logged,
-        failed: Option<String>,
-        undo: Option<Undo>,
-    ) {
-        Self::record_as(cx, logged, failed, undo, Kind::Done);
-    }
-
-    /// [`Self::record_undoable`], as an entry of `kind`.
-    pub(super) fn record_as(
-        cx: &mut App,
-        logged: Logged,
-        failed: Option<String>,
-        undo: Option<Undo>,
-        kind: Kind,
-    ) {
-        let log = cx.default_global::<FileLog>();
-        let seq = log.next;
-        log.next += 1;
-        log.entries.push_back(Entry {
-            seq,
-            at: SystemTime::now(),
-            logged,
-            failed,
-            undo,
-            undone: false,
-            kind,
-        });
-        while log.entries.len() > KEPT {
-            log.entries.pop_front();
-        }
-    }
-
-    /// Mark the entry `seq` undone.
-    pub(super) fn mark_undone(cx: &mut App, seq: u64) {
-        let log = cx.default_global::<FileLog>();
-        if let Some(entry) = log.entries.iter_mut().find(|entry| entry.seq == seq) {
-            entry.undone = true;
-        }
-    }
-
-    /// The entries, newest first.
-    pub(super) fn newest_first(cx: &App) -> Vec<Entry> {
-        cx.try_global::<FileLog>()
-            .map(|log| log.entries.iter().rev().cloned().collect())
-            .unwrap_or_default()
-    }
-}
-
-/// An entry as a row of the palette, or of a file log pane: its time, a
-/// mark if it failed, and its line (with why, if it failed).
+/// An entry as a row of the palette, or of a file log pane.
 pub(super) fn row(entry: &Entry) -> String {
-    let time = termfiles_files::format_time_of_day(entry.at);
-    match &entry.failed {
-        None => format!("{time}  {}", entry.logged.what),
-        Some(why) => format!("{time}  ✗ {} — {why}", entry.logged.what),
-    }
+    termfiles_file_log::row(&entry.shown())
 }
 
 /// `path` for a person to read in the log: inside an archive as the path
@@ -276,27 +151,5 @@ impl Workspace {
             Some(Pick::FileLogDetails),
             cx,
         );
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[gpui::test]
-    fn the_log_keeps_the_latest_and_lists_them_newest_first(cx: &mut gpui::TestAppContext) {
-        cx.update(|cx| {
-            assert!(FileLog::newest_first(cx).is_empty());
-            for n in 0..KEPT + 5 {
-                FileLog::record(cx, Logged::new(format!("op {n}")), None);
-            }
-            FileLog::record(cx, Logged::new("broke"), Some("no room".into()));
-            let entries = FileLog::newest_first(cx);
-            assert_eq!(entries.len(), KEPT);
-            assert_eq!(entries[0].logged.what, "broke");
-            assert!(row(&entries[0]).ends_with("✗ broke — no room"));
-            assert_eq!(entries[1].logged.what, format!("op {}", KEPT + 4));
-            assert_eq!(entries[KEPT - 1].logged.what, "op 6", "the oldest went");
-        });
     }
 }

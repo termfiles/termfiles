@@ -44,7 +44,6 @@ use termfiles_files::{
 
 use crate::archives::Mount;
 use crate::palette::Palette;
-use crate::settings::Settings;
 
 use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
@@ -236,7 +235,7 @@ impl Workspace {
                         if let (Some(Panel::Files(files)), Some(name)) = (panel, made.file_name()) {
                             let name = name.to_string_lossy().into_owned();
                             files.update(cx, |files, cx| {
-                                files.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+                                files.send(termfiles_files::Command::PutCursorOn(name), cx);
                                 cx.notify();
                             });
                         }

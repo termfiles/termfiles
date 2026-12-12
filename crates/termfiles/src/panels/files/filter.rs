@@ -4,7 +4,7 @@
 //! Typing a character while the listing has focus opens the bar
 //! with that character in it; Ctrl+F (`files::Search`) opens it empty, or
 //! goes back to it. What is typed narrows the rows to the names matching it
-//! fuzzily, best first (`FilesPane::set_filter`), and edits as any field's
+//! fuzzily, best first (the core's `set_filter`), and edits as any field's
 //! text does. The bar stays open however much of it is deleted, until
 //! Escape (`files::CloseSearch`) or its × closes it, or the pane goes to
 //! another directory. From the field the arrows, Shift with them and Enter
@@ -32,6 +32,7 @@ use crate::shortcut;
 
 use super::super::chrome::field_frame;
 use super::FilesPanel;
+use termfiles_files::Command;
 
 /// The search bar's field, made the first time the bar opens and kept
 /// after.
@@ -73,7 +74,7 @@ impl FilesPanel {
             let changes = cx.subscribe(&input, |panel, input, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) && panel.searching() {
                     let text = input.read(cx).value();
-                    panel.by_hand(cx, |pane| pane.set_filter(&text));
+                    panel.send(Command::SetFilter(text.to_string()), cx);
                 }
             });
             SearchField {
@@ -108,11 +109,11 @@ impl FilesPanel {
         if let Some(field) = self.search.as_mut() {
             field.open = false;
         }
-        self.by_hand(cx, |pane| pane.set_filter(""));
+        self.send(Command::SetFilter(String::new()), cx);
     }
 
     /// The filter is cleared with the directory it narrowed (see
-    /// `FilesPane::set_cwd`): mark the bar closed. Without a window to move
+    /// `Command::GoTo`): mark the bar closed. Without a window to move
     /// focus, [`Self::search_bar`] does that when it next draws.
     pub(super) fn forget_search(&mut self) {
         if let Some(field) = self.search.as_mut() {
@@ -146,13 +147,13 @@ impl FilesPanel {
             window.defer(cx, move |window, cx| focus.focus(window, cx));
         }
         let field = self.search.as_ref().filter(|field| field.open)?;
-        let pane = self.pane.read(cx);
+        let pane = self.pane.read(cx).state();
         let count = SharedString::from(format!("{} / {}", pane.rows().len(), pane.entries().len()));
         let muted = rgb(theme.files_text_muted);
         let close = self.close_search_tip(window, cx);
         let mut keys = gpui::KeyContext::default();
         keys.add(context::FILES_SEARCH);
-        if crate::settings::Settings::get(cx).files.vim_keys {
+        if crate::settings::get(cx).files.vim_keys {
             keys.add(context::VIM);
         }
         Some(
@@ -209,7 +210,7 @@ impl FilesPanel {
         // In the field, the field takes it.
         // With vim's keys a character is a command, bound or not; the bar is
         // `/`.
-        if crate::settings::Settings::get(cx).files.vim_keys {
+        if crate::settings::get(cx).files.vim_keys {
             return;
         }
         if text.chars().any(char::is_control) || !self.focus.is_focused(window) {

@@ -20,7 +20,8 @@ impl TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.pane.update(cx, |terminal, _| terminal.select_all());
+        self.pane
+            .update(cx, |terminal, cx| terminal.send(Command::SelectAll, cx));
         if let Some(text) = self.pane.read(cx).selected_text() {
             cx.write_to_primary(ClipboardItem::new_string(text));
         }
@@ -50,7 +51,9 @@ impl TerminalPanel {
             .foreground_program()
             .map_or_else(|| self.shell.clone(), |p| p.display().to_string());
         let text = typed_paths(&program, paths);
-        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::Paste(text.to_string()), cx)
+        });
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -63,7 +66,9 @@ impl TerminalPanel {
         if text.is_empty() || !self.pane.read(cx).is_running() {
             return;
         }
-        self.pane.update(cx, |terminal, _| terminal.paste(&text));
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::Paste(text.to_string()), cx)
+        });
         cx.notify();
     }
 }

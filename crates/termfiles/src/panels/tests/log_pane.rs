@@ -59,10 +59,10 @@ fn a_log_pane_shows_what_is_done_as_it_is_done(cx: &mut TestAppContext) {
     // The copy lists its items once clicked, and not after another click.
     cx.simulate_click(second.center(), Modifiers::none());
     cx.run_until_parked();
-    assert!(cx.update(|_, cx| log.read(cx).is_open(1)));
+    assert!(cx.update(|_, cx| log.read(cx).is_open(1, cx)));
     cx.simulate_click(second.center(), Modifiers::none());
     cx.run_until_parked();
-    assert!(!cx.update(|_, cx| log.read(cx).is_open(1)));
+    assert!(!cx.update(|_, cx| log.read(cx).is_open(1, cx)));
 
     // Saved as it was written.
     let root = cx

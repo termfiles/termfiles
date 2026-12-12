@@ -158,7 +158,16 @@ fn with_multiple_files_added_in_one_folder_are_chosen_with_another(cx: &mut Test
     cx.dispatch_action(Add);
     cx.run_until_parked();
     assert!(chosen(&dir).is_empty(), "Add chooses nothing yet");
-    let added = cx.update(|_, cx| workspace.read(cx).picker.as_ref().unwrap().added.clone());
+    let added = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .picker
+            .as_ref()
+            .unwrap()
+            .added
+            .paths()
+            .to_vec()
+    });
     assert_eq!(added, [dir.path("a/note")]);
 
     focus_pane(&workspace, &dir.path("b"), cx);
@@ -221,14 +230,27 @@ fn the_chosen_pane_lists_what_was_added_to_remove_or_show(cx: &mut TestAppContex
     let remove = cx.debug_bounds("chosen-remove-0").expect("a Remove");
     cx.simulate_click(remove.center(), Modifiers::none());
     cx.run_until_parked();
-    let added = cx.update(|_, cx| workspace.read(cx).picker.as_ref().unwrap().added.clone());
+    let added = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .picker
+            .as_ref()
+            .unwrap()
+            .added
+            .paths()
+            .to_vec()
+    });
     assert_eq!(added, [dir.path("b/other")]);
     assert!(cx.debug_bounds("chosen-1").is_none(), "one left");
 
-    // A click on a row shows it in the file pane, the cursor on it.
+    // A click on a row shows it in the file pane, the cursor on it: from
+    // another row.
+    fs::write(dir.path("b/first"), "f").unwrap();
+    cx.update(|_, cx| b.update(cx, |files, cx| files.reload(cx)));
+    cx.run_until_parked();
     cx.update(|_, cx| {
         b.update(cx, |files, cx| {
-            files.pane.update(cx, |pane, _| pane.cursor = None)
+            files.send(termfiles_files::Command::PutCursorOn("first".into()), cx)
         })
     });
     let row = cx.debug_bounds("chosen-0").expect("the one left");
@@ -238,6 +260,7 @@ fn the_chosen_pane_lists_what_was_added_to_remove_or_show(cx: &mut TestAppContex
         b.read(cx)
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| entry.path.clone())
     });

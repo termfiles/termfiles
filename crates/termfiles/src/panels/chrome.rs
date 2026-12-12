@@ -24,7 +24,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _};
 use crate::actions::workspace::{
     ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab, ToggleImmutableGroup,
 };
-use crate::settings::{Settings, Theme};
+use crate::settings::Theme;
 
 use super::dock_shared::DockShared;
 use super::editing::{CONTROLS_PRIORITY, edit_controls};
@@ -82,7 +82,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
         // Off, the gap between the cards already tells the groups apart, so the
         // handle draws nothing: the same 1px band the dock's hairline fills,
         // still dragged by (base owns the hit area and the cursor).
-        if Settings::get(cx).theme.pane_divider {
+        if crate::settings::get(cx).theme.pane_divider {
             return self.inner.render_split_handle(handle, window, cx);
         }
         let band = div().flex_none();
@@ -131,7 +131,7 @@ struct ShiftGatedTabs {
 impl TabGroupRenderer for ShiftGatedTabs {
     fn frame(&self, group: &TabGroupContext, window: &mut Window, cx: &mut App) -> Stateful<Div> {
         let (shared, node) = (self.shared.clone(), group.node());
-        let theme = Settings::get(cx).theme.clone();
+        let theme = crate::settings::get(cx).theme.clone();
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
         // Along the bottom while the bar is shown, the bar's height too,
@@ -190,7 +190,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let (fill, radius) = (rgb(theme.pane_background), theme.pane_radius);
         // The card's lower half. A collapsed group has no content, and its
         // tab bar rounds the card alone (below).
@@ -206,7 +206,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let (fill, backdrop, radius) = (
             rgb(theme.title_background),
             theme.pane_gap,

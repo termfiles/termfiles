@@ -36,7 +36,7 @@ fn open_with<'a>(
             ..Default::default()
         };
         settings.files.vim_keys = vim;
-        cx.set_global(settings)
+        crate::settings::install(cx, settings)
     });
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     (workspace, cx)

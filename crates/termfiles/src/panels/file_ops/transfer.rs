@@ -29,7 +29,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let confirm = &Settings::get(cx).confirm;
+        let confirm = &crate::settings::get(cx).confirm;
         let ask = match how {
             Transfer::Copy => confirm.copy,
             Transfer::Move => confirm.moves,

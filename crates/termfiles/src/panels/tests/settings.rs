@@ -8,7 +8,7 @@ use std::borrow::Cow;
 /// Install `settings` the way startup does, before anything reads
 /// them: the keymap is built from them too.
 fn install(cx: &mut TestAppContext, settings: Settings) {
-    cx.update(|cx| cx.set_global(settings));
+    cx.update(|cx| crate::settings::install(cx, settings));
 }
 
 #[gpui::test]

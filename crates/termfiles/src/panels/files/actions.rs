@@ -11,11 +11,11 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.by_hand(cx, |files| files.move_cursor(-1));
+        self.send(Command::MoveCursor(-1), cx);
     }
 
     pub(super) fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.by_hand(cx, |files| files.move_cursor(1));
+        self.send(Command::MoveCursor(1), cx);
     }
 
     pub(super) fn extend_selection_up(
@@ -24,7 +24,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.by_hand(cx, |files| files.extend_cursor(-1));
+        self.send(Command::ExtendCursor(-1), cx);
     }
 
     pub(super) fn extend_selection_down(
@@ -33,12 +33,11 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.by_hand(cx, |files| files.extend_cursor(1));
+        self.send(Command::ExtendCursor(1), cx);
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        self.pane.update(cx, |files, _| files.select_all());
-        cx.notify();
+        self.send(Command::SelectAll, cx);
     }
 
     pub(super) fn clear_selection(
@@ -50,8 +49,7 @@ impl FilesPanel {
         if self.searching() {
             return self.close_search(window, cx);
         }
-        self.pane.update(cx, |files, _| files.clear_cursor());
-        cx.notify();
+        self.send(Command::ClearCursor, cx);
     }
 
     /// Go into the directory or archive under the cursor, as `l` does with
@@ -65,6 +63,7 @@ impl FilesPanel {
         let Some((path, kind)) = self
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| (entry.path.clone(), entry.kind))
         else {
@@ -80,24 +79,23 @@ impl FilesPanel {
     }
 
     pub(super) fn go_to_top(&mut self, _: &GoToTop, _: &mut Window, cx: &mut Context<Self>) {
-        self.by_hand(cx, |files| files.cursor_to_end(false));
+        self.send(Command::CursorToEnd(false), cx);
     }
 
     pub(super) fn go_to_bottom(&mut self, _: &GoToBottom, _: &mut Window, cx: &mut Context<Self>) {
-        self.by_hand(cx, |files| files.cursor_to_end(true));
+        self.send(Command::CursorToEnd(true), cx);
     }
 
     /// Move the cursor `pages` pages of rows (half ones allowed), as many
     /// rows as the list shows at once.
     pub(super) fn jump_pages(&mut self, pages: f32, cx: &mut Context<Self>) {
-        self.by_hand(cx, |files| {
-            let rows = (files.page_rows() as f32 * pages).round() as isize;
-            files.jump_cursor(if rows == 0 {
-                pages.signum() as isize
-            } else {
-                rows
-            });
-        });
+        let rows = (self.pane.read(cx).page_rows() as f32 * pages).round() as isize;
+        let rows = if rows == 0 {
+            pages.signum() as isize
+        } else {
+            rows
+        };
+        self.send(Command::JumpCursor(rows), cx);
     }
 
     pub(super) fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -127,7 +125,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.by_hand(cx, |files| files.toggle_and_step());
+        self.send(Command::ToggleAndStep, cx);
     }
 
     pub(super) fn open(&mut self, _: &Open, window: &mut Window, cx: &mut Context<Self>) {
@@ -205,6 +203,7 @@ impl FilesPanel {
     pub(super) fn target_paths(&self, cx: &App) -> Vec<PathBuf> {
         self.pane
             .read(cx)
+            .state()
             .targets()
             .into_iter()
             .map(|entry| entry.path.clone())
@@ -264,6 +263,7 @@ impl FilesPanel {
         let Some(path) = self
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| entry.path.clone())
         else {
@@ -286,6 +286,7 @@ impl FilesPanel {
         let Some((path, kind)) = self
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| (entry.path.clone(), entry.kind))
         else {
@@ -333,7 +334,7 @@ impl FilesPanel {
         }
         // Up from the top of an archive is out of it, onto it.
         if !self.leave_archive(cx)
-            && let Some(parent) = self.pane.read(cx).cwd.parent()
+            && let Some(parent) = self.pane.read(cx).state().cwd.parent()
         {
             self.navigate_to(parent.to_path_buf(), cx);
         }

@@ -10,40 +10,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// The name endings an archive is known by, compared without case.
-const ARCHIVE_ENDINGS: &[&str] = &[
-    ".tar",
-    ".tar.gz",
-    ".tgz",
-    ".tar.bz2",
-    ".tbz",
-    ".tbz2",
-    ".tar.xz",
-    ".txz",
-    ".tar.zst",
-    ".tzst",
-    ".tar.lz",
-    ".tar.lzma",
-    ".tlz",
-    ".zip",
-    ".7z",
-    ".rar",
-    ".iso",
-    ".cpio",
-    ".cab",
-];
-
-/// The endings of the formats libarchive reads but cannot write.
-const READ_ONLY_ENDINGS: &[&str] = &[".rar", ".iso", ".cab"];
-
-/// The ending of `path`'s name among `endings`, if it has one.
-fn ending_in(path: &Path, endings: &[&'static str]) -> Option<&'static str> {
-    let name = path.file_name()?.to_string_lossy().to_lowercase();
-    endings
-        .iter()
-        .copied()
-        .find(|ending| name.len() > ending.len() && name.ends_with(ending))
-}
+pub use termfiles_protocol::archive_names::archive_stem;
+use termfiles_protocol::archive_names::{ARCHIVE_ENDINGS, READ_ONLY_ENDINGS, ending_in};
 
 /// What an archive can be mounted as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -131,18 +99,4 @@ fn read_up_to(file: &mut impl Read, buf: &mut [u8]) -> usize {
         }
     }
     filled
-}
-
-/// `path`'s name without what says it is an archive: `photos.tar.gz` →
-/// `photos`, and for one told otherwise, without its extension
-/// (`book.epub` → `book`).
-pub fn archive_stem(path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match ending_in(path, ARCHIVE_ENDINGS) {
-        Some(ending) => name[..name.len() - ending.len()].to_string(),
-        None => path.file_stem().map_or_else(
-            || name.to_string(),
-            |stem| stem.to_string_lossy().into_owned(),
-        ),
-    }
 }

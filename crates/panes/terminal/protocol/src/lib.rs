@@ -1,0 +1,126 @@
+//! What a terminal's UI and core share (see AGENTS.md, "How the crates are
+//! split"): the screen the core fills and the UI draws, what the user does,
+//! and the commands and updates between them.
+
+mod input;
+mod screen;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
+pub use screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
+
+/// The screen as the core last filled it, which the UI reads as it paints.
+/// Shared rather than sent with each update: a full grid many times a
+/// second is more than is worth copying, and the painter reads it under the
+/// lock only for the moment it takes.
+pub type SharedScreen = Arc<Mutex<Screen>>;
+
+/// Kernel-level window size. The pixel fields are advisory; libghostty reads them
+/// back for image protocols and size-report queries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+    pub cell_width: u16,
+    pub cell_height: u16,
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        // TODO: derive the initial geometry from the measured cell metrics and
+        // the window size instead of opening at a fixed 80x24.
+        Self {
+            cols: 80,
+            rows: 24,
+            cell_width: 8,
+            cell_height: 16,
+        }
+    }
+}
+
+/// What a terminal's UI asks of its core.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    /// Send a key to the child.
+    Key(Keystroke, KeyAction),
+    /// Send the release of a key sent before.
+    KeyReleased(Keystroke),
+    /// Send text the user typed, such as an IME commit, as it is.
+    TypeText(String),
+    /// Paste text, bracketed when the child asked for that.
+    Paste(String),
+    /// Report the mouse to a child tracking it.
+    Mouse(MouseInput),
+    /// A button went down over the grid: start a selection.
+    SelectPress(PointerPos),
+    /// The pointer moved with the button held.
+    SelectDrag(PointerPos),
+    /// The button came up.
+    SelectRelease(PointerPos),
+    /// Select the scrollback and the screen.
+    SelectAll,
+    /// Scroll the viewport; negative moves back into history.
+    Scroll(isize),
+    /// Size the grid and the child's window.
+    Resize(Size),
+    /// The default text, background and cursor colors.
+    SetDefaultColors {
+        foreground: Rgb8,
+        background: Rgb8,
+        cursor: Rgb8,
+    },
+    /// From now on, take in what the child writes as it comes.
+    StartReading,
+    /// Take in what the child has written so far, now: for a test, which
+    /// does not start reading.
+    ReadNow,
+    /// Take in `bytes` as though the child had written them: for a test,
+    /// which shows output without a child to write it.
+    Feed(Vec<u8>),
+    /// Answer `Reply::Text` with the selected text.
+    SelectedText,
+    /// Answer `Reply::Path` with the working directory of the program
+    /// started (the shell).
+    Cwd,
+    /// Answer `Reply::Path` with the program in the terminal's foreground.
+    ForegroundProgram,
+    /// Answer `Reply::Yes` with whether the program started is reading the
+    /// keys itself (a shell at its prompt).
+    AtPrompt,
+}
+
+/// What a command asking something is answered with.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    Text(Option<String>),
+    Path(Option<PathBuf>),
+    Yes(bool),
+}
+
+/// What a terminal shows besides its screen.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State {
+    /// The title the child set, if any.
+    pub title: Option<String>,
+    /// Whether the child still runs: its output has not ended.
+    pub running: bool,
+    /// Whether the child wants the mouse.
+    pub mouse_tracking: bool,
+    /// Whether anything is selected.
+    pub has_selection: bool,
+    /// The grid's size, as last set.
+    pub size: Size,
+}
+
+/// What a command, or output taken in, changed.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Update {
+    pub state: State,
+    /// Whether the child's output was taken in: the screen may have
+    /// changed, and so may where the shell is.
+    pub output: bool,
+    /// The answer to a command asking something.
+    pub reply: Option<Reply>,
+}

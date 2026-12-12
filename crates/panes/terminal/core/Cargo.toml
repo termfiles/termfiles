@@ -1,0 +1,29 @@
+[package]
+name = "termfiles-terminal-core"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-terminal-protocol = { path = "../protocol" }
+# The emulator: Ghostty's VT engine. This crate supplies the process, the
+# placement, and the pixels; it does not reimplement any terminal semantics.
+# `png` (feature, off by default there) is enabled for the decoder libghostty
+# calls when a Kitty graphics `f=100` payload arrives.
+libghostty-vt = { version = "0.2.2", features = ["png"] }
+# PNG decoding for kitty graphics payloads. Same major version libghostty uses,
+# so there is one `png` in the graph.
+png = "0.18"
+# Child process and pseudo-terminal plumbing.
+portable-pty = "0.9"
+# Channel between the PTY reader thread and the UI thread. Chosen over std::mpsc
+# for the async receiver, which lets the pump await instead of poll.
+flume = "0.11"
+anyhow.workspace = true
+log.workspace = true
+# Pinned by the dependency graph, not by this crate: xattr 0.2.3 still
+# references `libc::ENOATTR`, which libc removed for Linux targets in 0.2.180.
+# Pin until xattr ships the fix.
+libc = "=0.2.177"
+# The pty's termios, as portable-pty hands it (`Pty::child_at_prompt`): the
+# version and feature portable-pty uses.
+nix = { version = "0.28", default-features = false, features = ["term"] }

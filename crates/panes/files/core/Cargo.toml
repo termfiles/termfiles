@@ -1,0 +1,19 @@
+[package]
+name = "termfiles-files-core"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-files-protocol = { path = "../protocol" }
+# Reading a folder off the UI thread.
+termfiles-jobs-core = { path = "../../../jobs/core" }
+anyhow.workspace = true
+log.workspace = true
+# Watching a listed directory for changes (inotify on Linux). The version
+# the rest of the graph already has.
+notify = "8.2"
+# Times in the local time zone, for the trash's records. The version the
+# rest of the graph already has.
+jiff = "0.2.38"
+# The user's id, for a trash at a file system's top (`ops`).
+rustix = { version = "1", features = ["process"] }

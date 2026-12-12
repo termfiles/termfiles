@@ -1,50 +1,84 @@
 //! A pane listing what has been added to be chosen, while termfiles is a
 //! file chooser of many (`termfiles pick --multiple`; see
 //! [`super::picker`]): each with Remove, and Clear for them all. A click on
-//! one shows it in the file pane last used.
+//! one shows it in the file pane last used. The pane itself is
+//! `termfiles-chosen`'s; this makes it a dock panel, asking the workspace's
+//! picker.
 //!
 //! `pick --multiple` opens one beside the file pane. It is in no directory
 //! and follows none, like the file log; a layout places one with
 //! `chosen = {}`, and Picker: Open Chosen Pane (`picker::OpenChosen`) opens
 //! one. Outside a pick of many it says there is nothing to choose.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, IntoElement, Render, SharedString,
-    Subscription, WeakEntity, Window, div, px, rgb,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+use termfiles_chosen::{ChosenPane, ChosenStyle, Command, State, new_chosen};
 
 use crate::actions::picker::Add as PickerAdd;
 use crate::layout;
-use crate::settings::Settings;
 use crate::shortcut;
 
 use super::chrome::docked_title_suffix;
-use super::panel::{WindowPanel, home_relative};
+use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
 pub struct ChosenPanel {
+    pub(super) pane: Entity<ChosenPane>,
     pub(super) focus: FocusHandle,
     /// In a hidden group, and so not drawn.
     hidden: bool,
     /// Whose picker it lists, and for its title bar to tell whether its
     /// group is immutable.
     pub(super) workspace: WeakEntity<Workspace>,
-    /// Redraws it when the workspace changes, as what was added does.
-    pub(super) _workspace: Option<Subscription>,
+    /// Shows the pane what was added as the workspace changes.
+    _workspace: Option<Subscription>,
+    /// Draws it again as the pane changes: it is drawn as part of this
+    /// panel.
+    _redraws: Subscription,
 }
 
 impl ChosenPanel {
-    pub(super) fn new(cx: &mut Context<Self>) -> Self {
-        Self {
+    /// A pane listing what `workspace`'s picker has added.
+    pub(super) fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
+        let weak = workspace.downgrade();
+        let send: termfiles_chosen::SendCommand = Rc::new(move |command, window, cx| {
+            let workspace = weak.clone();
+            // What the workspace does may read this pane.
+            window.defer(cx, move |window, cx| {
+                if let Some(workspace) = workspace.upgrade() {
+                    workspace.update(cx, |workspace, cx| match command {
+                        Command::Clear => workspace.clear_added(cx),
+                        Command::Remove(path) => workspace.remove_added(&path, cx),
+                        Command::Show(path) => workspace.show_added(&path, window, cx),
+                    });
+                }
+            });
+        });
+        let pane = new_chosen(send, cx);
+        let redraws = cx.observe(&pane, |_, _, cx| cx.notify());
+        let mut panel = Self {
+            pane,
             focus: cx.focus_handle(),
             hidden: false,
-            workspace: WeakEntity::new_invalid(),
+            workspace: workspace.downgrade(),
             _workspace: None,
-        }
+            _redraws: redraws,
+        };
+        panel._workspace = Some(cx.observe(&workspace, |panel, _, cx| panel.refresh(cx)));
+        // Not now: the workspace making this panel is being updated, and
+        // may not be read until it is done.
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |panel, cx| panel.refresh(cx));
+        });
+        panel
     }
 
     /// What was added, or `None` outside a pick of many.
@@ -53,20 +87,12 @@ impl ChosenPanel {
         workspace.read(cx).added_to_choose()
     }
 
-    /// Run `f` on the workspace, if it is still there, once this pane is
-    /// done being updated: what `f` does may read it.
-    fn on_workspace(
-        &self,
-        cx: &mut App,
-        f: impl FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
-        window: &mut Window,
-    ) {
-        let workspace = self.workspace.clone();
-        window.defer(cx, move |window, cx| {
-            if let Some(workspace) = workspace.upgrade() {
-                workspace.update(cx, |workspace, cx| f(workspace, window, cx));
-            }
-        });
+    /// Show the pane what was added now.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let state = State {
+            added: self.added(cx).map(Into::into),
+        };
+        self.pane.update(cx, |pane, cx| pane.show(state, cx));
     }
 }
 
@@ -108,176 +134,27 @@ impl ComponentPanel for ChosenPanel {
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,
-            &Settings::get(cx).theme,
+            &crate::settings::get(cx).theme,
         ))
     }
 }
 
 impl Render for ChosenPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
-        let (background, text, muted, hover) = (
-            theme.pane_background,
-            theme.files_text,
-            theme.files_text_muted,
-            theme.files_selection,
-        );
-        let said = |what: String| {
-            div()
-                .p(px(8.0))
-                .text_color(rgb(muted))
-                .child(what)
-                .into_any_element()
+        let theme = &crate::settings::get(cx).theme;
+        let style = ChosenStyle {
+            background: theme.pane_background,
+            text: theme.files_text,
+            muted: theme.files_text_muted,
+            hover: theme.files_selection,
         };
-        let body = match self.added(cx) {
-            None => said(
-                "Nothing is being chosen: this lists what `termfiles pick --multiple` adds".into(),
-            ),
-            Some(added) if added.is_empty() => {
-                let add = shortcut::named_with_keys("Add", &PickerAdd, window);
-                said(format!("Nothing added yet: {add} puts the selection here"))
-            }
-            Some(added) => div()
-                .flex()
-                .flex_col()
-                .child(self.header(added.len(), muted, hover, cx))
-                .children(
-                    added
-                        .iter()
-                        .enumerate()
-                        .map(|(ix, path)| self.row(ix, path, (muted, hover), cx)),
-                )
-                .into_any_element(),
-        };
+        let add = shortcut::named_with_keys("Add", &PickerAdd, window);
+        self.pane.update(cx, |pane, _| pane.set_look(style, add));
         div()
-            .id("chosen")
             .track_focus(&self.focus)
             .size_full()
-            .overflow_y_scroll()
-            .bg(rgb(background))
-            .text_color(rgb(text))
-            .text_sm()
-            .child(body)
+            .child(self.pane.clone())
     }
-}
-
-impl ChosenPanel {
-    /// How many were added, and Clear.
-    fn header(
-        &self,
-        count: usize,
-        muted: u32,
-        hover: u32,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let said = match count {
-            1 => "1 added".to_string(),
-            count => format!("{count} added"),
-        };
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .px(px(8.0))
-            .py(px(2.0))
-            .text_color(rgb(muted))
-            .child(div().flex_1().child(said))
-            .child(
-                control("chosen-clear", "Clear", muted, hover).on_click(cx.listener(
-                    |panel, _, window, cx| {
-                        panel.on_workspace(
-                            cx,
-                            |workspace, _, cx| workspace.clear_added(cx),
-                            window,
-                        );
-                    },
-                )),
-            )
-    }
-
-    /// One added: its name and folder, shown in the file pane by a click,
-    /// and its Remove.
-    fn row(
-        &self,
-        ix: usize,
-        path: &Path,
-        (muted, hover): (u32, u32),
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let name = path
-            .file_name()
-            .unwrap_or(path.as_os_str())
-            .to_string_lossy()
-            .into_owned();
-        let folder = path.parent().map(home_relative).unwrap_or_default();
-        let (shown, removed) = (path.to_path_buf(), path.to_path_buf());
-        div()
-            .id(SharedString::from(format!("chosen-{ix}")))
-            .debug_selector(move || format!("chosen-{ix}"))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(8.0))
-            .py(px(2.0))
-            .cursor_pointer()
-            .hover(move |style| style.bg(rgb(hover)))
-            .on_click(cx.listener(move |panel, _, window, cx| {
-                let path = shown.clone();
-                panel.on_workspace(
-                    cx,
-                    move |workspace, window, cx| workspace.show_added(&path, window, cx),
-                    window,
-                );
-            }))
-            .child(div().flex_none().child(name))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_xs()
-                    .text_color(rgb(muted))
-                    .child(folder),
-            )
-            .child(
-                control(
-                    SharedString::from(format!("chosen-remove-{ix}")),
-                    "Remove",
-                    muted,
-                    hover,
-                )
-                .debug_selector(move || format!("chosen-remove-{ix}"))
-                .on_click(cx.listener(move |panel, _, window, cx| {
-                    // Not the row's click, which shows it.
-                    cx.stop_propagation();
-                    let path = removed.clone();
-                    panel.on_workspace(
-                        cx,
-                        move |workspace, _, cx| workspace.remove_added(&path, cx),
-                        window,
-                    );
-                })),
-            )
-    }
-}
-
-/// A small text button, as the file log's Undo.
-fn control(
-    id: impl Into<gpui::ElementId>,
-    label: &'static str,
-    muted: u32,
-    hover: u32,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex_none()
-        .px(px(6.0))
-        .rounded(px(4.0))
-        .text_color(rgb(muted))
-        .cursor_pointer()
-        .hover(move |style| style.bg(rgb(hover)))
-        .child(label)
 }
 
 impl WindowPanel for ChosenPanel {

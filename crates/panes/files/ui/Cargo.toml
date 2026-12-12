@@ -1,0 +1,11 @@
+[package]
+name = "termfiles-files-ui"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-files-protocol = { path = "../protocol" }
+gpui.workspace = true
+# Times in the local time zone: a listing's modified column and the file
+# log. The version the rest of the graph already has.
+jiff = "0.2.38"

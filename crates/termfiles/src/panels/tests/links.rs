@@ -24,13 +24,16 @@ fn workspace(
     &mut VisualTestContext,
 ) {
     cx.update(|cx| {
-        cx.set_global(Settings {
-            terminal: TerminalSettings {
-                shell: Some(crate::test_programs::CAT.into()),
-                ..TerminalSettings::default()
+        crate::settings::install(
+            cx,
+            Settings {
+                terminal: TerminalSettings {
+                    shell: Some(crate::test_programs::CAT.into()),
+                    ..TerminalSettings::default()
+                },
+                ..Settings::default()
             },
-            ..Settings::default()
-        })
+        )
     });
     super::palette::workspace_with_text(cx, b"")
 }

@@ -16,7 +16,6 @@ use gpui::{
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 
 use crate::layout;
-use crate::settings::Settings;
 
 use super::chrome::empty_title_suffix;
 use super::panel::WindowPanel;
@@ -90,14 +89,14 @@ impl ComponentPanel for EmptyPanel {
         Some(empty_title_suffix(
             cx.entity_id(),
             locked,
-            &Settings::get(cx).theme,
+            &crate::settings::get(cx).theme,
         ))
     }
 }
 
 impl Render for EmptyPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         div()
             .track_focus(&self.focus)
             .size_full()

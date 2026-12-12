@@ -27,6 +27,7 @@ impl FilesPanel {
         let Some(path) = self
             .pane
             .read(cx)
+            .state()
             .cursor_entry()
             .map(|entry| entry.path.clone())
         else {
@@ -161,7 +162,7 @@ impl FilesPanel {
         // What the row is drawn on, for the ends of a name scrolled out of
         // the field to fade into: the row under the cursor, the one renamed,
         // in the selection's color while it is selected.
-        let pane = self.pane.read(cx);
+        let pane = self.pane.read(cx).state();
         let behind = if pane.cursor.is_some_and(|ix| pane.is_selected(ix)) {
             theme.files_selection
         } else {

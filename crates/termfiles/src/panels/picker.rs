@@ -30,7 +30,6 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use crate::actions::picker::{Add as PickerAdd, Choose as PickerChoose};
 use crate::archives::Archives;
 use crate::picking::{PickRequest, write_choice};
-use crate::settings::Settings;
 use crate::shortcut;
 
 use super::chrome::field_frame;
@@ -46,7 +45,7 @@ pub(super) struct Picker {
     /// The taken name a Save has been asked again for, to replace it.
     replace: Option<PathBuf>,
     /// What was added with `--multiple`, to be chosen with the rest.
-    pub(super) added: Vec<PathBuf>,
+    pub(super) added: termfiles_chosen::Added,
     _name_enter: Option<Subscription>,
 }
 
@@ -83,7 +82,7 @@ impl Workspace {
             request,
             name,
             replace: None,
-            added: Vec::new(),
+            added: termfiles_chosen::Added::default(),
             _name_enter: enter,
         });
         cx.notify();
@@ -211,8 +210,8 @@ impl Workspace {
             .map(|picker| picker.added.clone())
             .unwrap_or_default();
         match now {
-            Ok(now) => Ok(joined(added, now)),
-            Err(_) if !added.is_empty() => Ok(added),
+            Ok(now) => Ok(added.with(now)),
+            Err(_) if !added.is_empty() => Ok(added.paths().to_vec()),
             Err(why) => Err(why),
         }
     }
@@ -235,7 +234,7 @@ impl Workspace {
         match self.chosen_now(from, window, cx) {
             Ok(now) => {
                 if let Some(picker) = &mut self.picker {
-                    picker.added = joined(std::mem::take(&mut picker.added), now);
+                    picker.added.add(now);
                 }
                 cx.notify();
             }
@@ -248,13 +247,13 @@ impl Workspace {
     /// What was added, for the chosen pane: `None` outside a pick of many.
     pub(super) fn added_to_choose(&self) -> Option<Vec<PathBuf>> {
         let picker = self.picker.as_ref()?;
-        (picker.request.multiple && !picker.request.save).then(|| picker.added.clone())
+        (picker.request.multiple && !picker.request.save).then(|| picker.added.paths().to_vec())
     }
 
     /// Take `path` back from what was added (the chosen pane's Remove).
     pub(super) fn remove_added(&mut self, path: &Path, cx: &mut Context<Self>) {
         if let Some(picker) = &mut self.picker {
-            picker.added.retain(|added| added != path);
+            picker.added.remove(path);
         }
         cx.notify();
     }
@@ -272,7 +271,7 @@ impl Workspace {
         let (dir, name) = (dir.to_path_buf(), name.to_string_lossy().into_owned());
         pane.update(cx, |files, cx| {
             files.go_to(dir, window, cx);
-            files.pane.update(cx, |pane, _| pane.put_cursor_on(&name));
+            files.send(termfiles_files::Command::PutCursorOn(name), cx);
             cx.notify();
         });
         Panel::Files(pane).focus(cx).focus(window, cx);
@@ -301,7 +300,7 @@ impl Workspace {
             .picker
             .as_ref()
             .is_some_and(|picker| picker.request.multiple);
-        let listing = pane.read(cx).pane.read(cx);
+        let listing = pane.read(cx).pane.read(cx).state();
         let mut files: Vec<PathBuf> = listing
             .targets()
             .into_iter()
@@ -338,6 +337,7 @@ impl Workspace {
             let selected: Vec<PathBuf> = panel
                 .pane
                 .read(cx)
+                .state()
                 .selected_entries()
                 .into_iter()
                 .map(|entry| entry.path.clone())
@@ -430,7 +430,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let picker = self.picker.as_ref()?;
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let (border, background, text, muted) = (
             theme.pane_border,
             theme.title_background,
@@ -442,6 +442,7 @@ impl Workspace {
         let added = picker.added.len();
         let added_names = picker
             .added
+            .paths()
             .iter()
             .map(|path| {
                 path.file_name()
@@ -521,16 +522,6 @@ impl Workspace {
                 ),
         )
     }
-}
-
-/// `added`, then those of `now` not in it.
-fn joined(mut added: Vec<PathBuf>, now: Vec<PathBuf>) -> Vec<PathBuf> {
-    for path in now {
-        if !added.contains(&path) {
-            added.push(path);
-        }
-    }
-    added
 }
 
 /// What to do, for the bar to say while nothing is being named: the keys

@@ -31,7 +31,7 @@ use gpui_kit::component::dock::{
     Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
 };
 use std::path::{Path, PathBuf};
-use termfiles_terminal::metrics::CellMetrics;
+use termfiles_terminal::CellMetrics;
 
 mod support;
 use support::*;

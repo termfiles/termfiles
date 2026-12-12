@@ -4,9 +4,14 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-termfiles-files = { path = "../termfiles-files" }
-termfiles-preview = { path = "../termfiles-preview" }
-termfiles-terminal = { path = "../termfiles-terminal" }
+termfiles-files = { path = "../panes/files" }
+termfiles-preview = { path = "../panes/preview" }
+termfiles-terminal = { path = "../panes/terminal" }
+termfiles-file-log = { path = "../panes/file-log" }
+termfiles-chosen = { path = "../panes/chosen" }
+termfiles-protocol = { path = "protocol" }
+termfiles-core = { path = "core" }
+termfiles-terminal-core = { path = "../panes/terminal/core" }
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-kit.workspace = true

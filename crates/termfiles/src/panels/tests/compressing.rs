@@ -19,7 +19,9 @@ fn open_on(
     let files = files_on(workspace, dir, cx);
     cx.update(|_, cx| {
         let pane = files.read(cx).pane.clone();
-        pane.update(cx, |pane, _| pane.put_cursor_on(name));
+        pane.update(cx, |pane, cx| {
+            pane.send(termfiles_files::Command::PutCursorOn(name.to_string()), cx)
+        });
     });
     cx.update(|window, cx| window.dispatch_action(Box::new(Compress), cx));
     cx.run_until_parked();
@@ -56,7 +58,7 @@ fn the_modal_makes_an_archive_beside_the_files(cx: &mut TestAppContext) {
     assert!(made.is_file(), "made");
     let files = files_on(&workspace, &dir.path("a"), cx);
     let cursor = cx.update(|_, cx| {
-        let pane = files.read(cx).pane.read(cx);
+        let pane = files.read(cx).pane.read(cx).state();
         pane.cursor_entry().map(|entry| entry.name.clone())
     });
     assert_eq!(cursor.as_deref(), Some("note.zip"), "the cursor on it");
@@ -138,13 +140,18 @@ fn extract_here_brings_back_what_was_compressed(cx: &mut TestAppContext) {
 
     cx.update(|_, cx| {
         let pane = files.read(cx).pane.clone();
-        pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+        pane.update(cx, |pane, cx| {
+            pane.send(
+                termfiles_files::Command::PutCursorOn("note.zip".to_string()),
+                cx,
+            )
+        });
     });
     cx.update(|window, cx| window.dispatch_action(Box::new(crate::actions::files::Extract), cx));
     cx.run_until_parked();
     assert_eq!(std::fs::read_to_string(dir.path("a/note")).unwrap(), "hi");
     let cursor = cx.update(|_, cx| {
-        let pane = files.read(cx).pane.read(cx);
+        let pane = files.read(cx).pane.read(cx).state();
         pane.cursor_entry().map(|entry| entry.name.clone())
     });
     assert_eq!(cursor.as_deref(), Some("note"));
@@ -163,7 +170,12 @@ fn extracting_onto_a_taken_name_asks(cx: &mut TestAppContext) {
         let files = files_on(&workspace, &dir.path("a"), cx);
         cx.update(|_, cx| {
             let pane = files.read(cx).pane.clone();
-            pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+            pane.update(cx, |pane, cx| {
+                pane.send(
+                    termfiles_files::Command::PutCursorOn("note.zip".to_string()),
+                    cx,
+                )
+            });
         });
         cx.update(|window, cx| {
             window.dispatch_action(Box::new(crate::actions::files::Extract), cx)
@@ -224,7 +236,12 @@ fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
         let files = files_on(&workspace, &dir.path("a"), cx);
         cx.update(|_, cx| {
             let pane = files.read(cx).pane.clone();
-            pane.update(cx, |pane, _| pane.put_cursor_on("note.zip"));
+            pane.update(cx, |pane, cx| {
+                pane.send(
+                    termfiles_files::Command::PutCursorOn("note.zip".to_string()),
+                    cx,
+                )
+            });
         });
         cx.update(|window, cx| {
             window.dispatch_action(Box::new(crate::actions::files::Extract), cx)

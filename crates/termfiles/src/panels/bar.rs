@@ -30,7 +30,6 @@ use gpui_kit::component::{Icon, Sizable as _};
 
 use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGroup};
 use crate::palette::{Palette, RowIcon};
-use crate::settings::Settings;
 
 use super::groups::GroupInfo;
 use super::prompts::Pick;
@@ -41,7 +40,7 @@ use super::workspace::Workspace;
 pub(super) const BAR_HEIGHT: f32 = 30.0;
 
 /// Whether Lucide (as gpui-kit embeds it) has an icon of `name`.
-pub(super) fn is_icon(name: &str) -> bool {
+pub(crate) fn is_icon(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -49,18 +48,6 @@ pub(super) fn is_icon(name: &str) -> bool {
         && gpui_kit::assets::AllAssets
             .load(&icon_path(name))
             .is_ok_and(|found| found.is_some())
-}
-
-/// `name`, given as the key `at` of a config or layout file, checked to be
-/// one of Lucide's icons.
-pub(crate) fn check_icon(name: &str, at: &str) -> Result<(), String> {
-    if is_icon(name) {
-        return Ok(());
-    }
-    Err(format!(
-        "`{at}`: {name:?} is not one of Lucide's icons (lucide.dev/icons names them, as \
-         \"square-terminal\")"
-    ))
 }
 
 /// Where the icon `name` is among the assets.
@@ -157,7 +144,7 @@ impl Workspace {
             let _ = self.show_notice(Ok("Its group is in the bar already".into()), cx);
             return;
         }
-        let icon = Settings::get(cx).bar.default_icon.clone();
+        let icon = crate::settings::get(cx).bar.default_icon.clone();
         self.groups.set_icon(node, Some(icon.into()));
         cx.notify();
     }
@@ -279,7 +266,7 @@ impl Workspace {
             return None;
         }
         let (muted, over) = {
-            let theme = &Settings::get(cx).theme;
+            let theme = &crate::settings::get(cx).theme;
             (theme.files_text_muted, theme.files_selection)
         };
         let side = |end: End, cx: &mut Context<Self>| {

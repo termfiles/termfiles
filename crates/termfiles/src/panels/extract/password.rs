@@ -7,8 +7,6 @@ use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
-use crate::settings::Settings;
-
 use super::super::modal;
 
 /// What the modal ends with: the password typed, or `None` to give up.
@@ -104,7 +102,7 @@ impl PasswordDialog {
 
 impl Render for PasswordDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let title: SharedString = format!("{} has a password", self.name).into();
         modal::card(
             "password-dialog",

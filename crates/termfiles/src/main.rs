@@ -13,25 +13,19 @@ use settings::Settings;
 mod actions;
 mod app;
 mod app_icon;
-mod apps;
 mod archives;
 mod checking;
 mod cli;
-mod file_manager;
-mod icons;
-mod ipc;
 mod keymap;
 mod layout;
-mod new_names;
-mod opener;
 mod palette;
 mod panels;
-mod picking;
 #[cfg(test)]
 mod scratch;
 mod settings;
-mod shells;
 mod shortcut;
+
+use termfiles_core::{apps, file_manager, ipc, opener, picking, shells};
 #[cfg(test)]
 mod test_programs;
 
@@ -221,8 +215,8 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
     // said, rather than starting with some of it, or none (a file that is
     // not TOML at all applies nothing).
     let (settings, problems) = config
-        .or_else(Settings::path)
-        .map(|path| Settings::load(&path))
+        .or_else(termfiles_core::settings::path)
+        .map(|path| termfiles_core::settings::load(&path, crate::panels::is_icon))
         .unwrap_or_default();
     if !problems.is_empty() {
         for problem in &problems {
@@ -247,20 +241,26 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
             .map(|name| ("start", name)),
     };
     let (layout, source) = match (&picking, &layout, configured) {
-        (_, None, Some((key, name))) => {
-            layout::resolve(Some(name), layout::layouts_dir().as_deref()).unwrap_or_else(|err| {
-                fail(&format!("`layouts.default.{key}` in the config: {err}"))
-            })
-        }
+        (_, None, Some((key, name))) => layout::resolve(
+            Some(name),
+            layout::layouts_dir().as_deref(),
+            crate::panels::is_icon,
+        )
+        .unwrap_or_else(|err| fail(&format!("`layouts.default.{key}` in the config: {err}"))),
         (Some(request), None, None) => (
-            layout::Layout::parse(&request.layout_text()).unwrap_or_else(|err| fail(&err)),
+            layout::Layout::parse(&request.layout_text(), crate::panels::is_icon)
+                .unwrap_or_else(|err| fail(&err)),
             layout::Source {
                 path: None,
                 text: request.layout_text(),
             },
         ),
-        (_, layout, _) => layout::resolve(layout.as_deref(), layout::layouts_dir().as_deref())
-            .unwrap_or_else(|err| fail(&err)),
+        (_, layout, _) => layout::resolve(
+            layout.as_deref(),
+            layout::layouts_dir().as_deref(),
+            crate::panels::is_icon,
+        )
+        .unwrap_or_else(|err| fail(&err)),
     };
     // Layer shell is a Wayland protocol. gpui picks X11 without a Wayland
     // display, and its X11 backend opens an ordinary window for a layer
@@ -294,7 +294,7 @@ fn fail(err: &str) -> ! {
 /// <path>`); `None` for a layout with `args`, whose panes take its paths as
 /// they are built. Paths the layout cannot take end the run, saying why.
 fn start_of(layout: &layout::Layout, paths: &[PathBuf], reveal: bool) -> Option<app::Start> {
-    if let Err(err) = layout.check_args(paths) {
+    if let Err(err) = layout::check_args(layout, paths) {
         fail(&err);
     }
     if !layout.args.is_empty() {

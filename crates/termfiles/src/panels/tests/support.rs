@@ -34,7 +34,9 @@ pub(super) fn terminal_showing<'a>(
     });
     cx.update(|_window, cx| {
         panel.update(cx, |panel, cx| {
-            panel.pane.update(cx, |terminal, _| terminal.feed(text));
+            panel.pane.update(cx, |terminal, cx| {
+                terminal.send(termfiles_terminal::Command::Feed(text.to_vec()), cx)
+            });
             cx.notify();
         });
     });
@@ -73,8 +75,8 @@ pub(super) fn wait_for_screen(
     loop {
         let text = cx.update(|_window, cx| {
             panel.update(cx, |panel, cx| {
-                panel.pane.update(cx, |terminal, _| {
-                    terminal.pump();
+                panel.pane.update(cx, |terminal, cx| {
+                    terminal.read_now(cx);
                     let screen = terminal.screen();
                     let screen = screen.lock().expect("screen lock");
                     (0..screen.rows)
@@ -173,8 +175,8 @@ pub(super) fn workspace_from<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
-    let layout =
-        crate::layout::Layout::parse(&with_programs(text)).unwrap_or_else(|err| panic!("{err}"));
+    let layout = crate::layout::Layout::parse(&with_programs(text), crate::panels::is_icon)
+        .unwrap_or_else(|err| panic!("{err}"));
     workspace_of(cx, layout)
 }
 
@@ -194,9 +196,7 @@ pub(super) fn workspace_given(
     layout: crate::layout::Layout,
     given: Vec<PathBuf>,
 ) -> (Entity<Workspace>, (f32, f32), &mut VisualTestContext) {
-    layout
-        .check_args(&given)
-        .unwrap_or_else(|err| panic!("{err}"));
+    crate::layout::check_args(&layout, &given).unwrap_or_else(|err| panic!("{err}"));
     init_kit(cx);
     let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
     let (workspace, cx) = cx.add_window_view({
@@ -308,7 +308,7 @@ pub(super) fn cwd_of(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> 
 /// The names a file pane lists, in the order it shows them.
 pub(super) fn listed_names(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|_window, cx| {
-        let pane = files.read(cx).pane.read(cx);
+        let pane = files.read(cx).pane.read(cx).state();
         pane.rows()
             .iter()
             .map(|row| pane.entries()[row.entry].name.clone())
@@ -347,7 +347,7 @@ pub(super) fn files_in<'a>(
 pub(super) fn shown(panel: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> (Vec<String>, bool) {
     cx.update(|_window, cx| {
         let panel = panel.read(cx);
-        let pane = panel.pane.read(cx);
+        let pane = panel.pane.read(cx).state();
         let names = pane
             .rows()
             .iter()

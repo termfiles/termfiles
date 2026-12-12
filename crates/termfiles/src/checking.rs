@@ -13,7 +13,6 @@ use std::path::Path;
 
 use crate::keymap::{self, Binding, RegisteredActions};
 use crate::layout;
-use crate::settings::Settings;
 
 /// What is wrong with the config file at `path`, each with where it is.
 pub fn config(path: &Path) -> Vec<String> {
@@ -22,7 +21,7 @@ pub fn config(path: &Path) -> Vec<String> {
         return vec![format!("there is no config file at {}", path.display())];
     }
     // Its own problems say the file already.
-    let (settings, problems) = Settings::load(&path);
+    let (settings, problems) = termfiles_core::settings::load(&path, crate::panels::is_icon);
     let at = path.display();
     problems
         .into_iter()
@@ -36,16 +35,18 @@ pub fn layouts(layouts: &[String]) -> Vec<String> {
     let dir = layout::layouts_dir();
     layouts
         .iter()
-        .flat_map(|name| match layout::resolve(Some(name), dir.as_deref()) {
-            // The message names the file already.
-            Err(err) => vec![err],
-            Ok((layout, source)) => {
-                let at = source
-                    .path
-                    .map_or_else(|| name.clone(), |path| path.display().to_string());
-                keymap_problems(&layout.keymap)
-                    .map(|problem| format!("{at}: {problem}"))
-                    .collect()
+        .flat_map(|name| {
+            match layout::resolve(Some(name), dir.as_deref(), crate::panels::is_icon) {
+                // The message names the file already.
+                Err(err) => vec![err],
+                Ok((layout, source)) => {
+                    let at = source
+                        .path
+                        .map_or_else(|| name.clone(), |path| path.display().to_string());
+                    keymap_problems(&layout.keymap)
+                        .map(|problem| format!("{at}: {problem}"))
+                        .collect()
+                }
             }
         })
         .collect()

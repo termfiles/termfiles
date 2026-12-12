@@ -33,16 +33,26 @@ A bare path copies the whole directory into the store, the ignored `target/`
 
 ## Where things are
 
-- `crates/termfiles-terminal`: a terminal pane (pty, emulator, drawing).
-- `crates/termfiles-files`: a file pane (listing, selection, file
-  operations, trash).
-- `crates/termfiles-preview`: a preview pane (reading what a file holds,
+The app, and each kind of pane, is four crates (see "How the crates are
+split" below):
+
+- `crates/termfiles`: the app, the `termfiles` binary.
+  - `protocol/`, `core/`, `ui/`: `termfiles-protocol`, `termfiles-core`,
+    `termfiles-ui`.
+  - In the UI, `panels.rs` maps `panels/`, the window and everything in
+    it; `actions.rs`, `keymap.rs` hold actions, the palette's commands and
+    built-in keys.
+  - In the core, `settings/`, `layout/` read the config file and layout
+    files; `archives/` mounts archives as folders.
+- `crates/panes/terminal`: a terminal pane (pty, emulator, drawing).
+- `crates/panes/files`: a file pane (listing, selection, file operations,
+  trash).
+- `crates/panes/preview`: a preview pane (reading what a file holds,
   drawing it).
-- `crates/termfiles`: the app. None of the crates above knows of the dock.
-  - `panels.rs` maps `panels/`, the window and everything in it.
-  - `actions.rs`, `keymap.rs`: actions, the palette's commands, built-in keys.
-  - `settings/`, `layout/`: the config file and layout files.
-  - `archives/`: archives mounted as folders.
+- `crates/panes/file-log`, `crates/panes/chosen`: the file log and the
+  pane of files chosen for a file chooser.
+- None of the panes' crates knows of the app or the dock.
+- `crates/jobs`: a core's work off the UI thread, and running it.
 - `shell/`: the shell integration scripts, built into the binary, and the
   file chooser portal's wrapper.
 - `nix/`: the flake's `lib`, making checked config and layout files, and
@@ -50,7 +60,54 @@ A bare path copies the whole directory into the store, the ignored `target/`
 
 A **pane** is what is shown; a **panel** is a pane made dockable. The code
 keeps the two apart, while the UI and the README say "pane" for both. A new
-kind of panel starts at the top of `panels/panel.rs`.
+kind of panel starts at the top of `panels/panel.rs` in `termfiles-ui`.
+
+## How the crates are split
+
+The app and each kind of pane are four crates, each of one **kind**, told
+by its name:
+
+| Kind | Name | Holds | May use |
+|---|---|---|---|
+| protocol | `…-protocol` | The types the other three share: the **commands** a UI sends, the **state** it draws, the **events** it is told of. No I/O, no gpui. | other protocols |
+| core | `…-core` | The work: state, and every read and change of the file system, process and socket. No gpui. | protocols, other cores |
+| ui | `…-ui` | Drawing and input, with gpui. Reads files only to draw them (an image, an icon, a font). | protocols, other UIs |
+| joining | no suffix | Makes a core and a UI and connects them; the window's tests. | everything |
+
+A crate uses crates of its own kind and protocols, never a crate of
+another kind: a UI never calls a core, and a core never knows the UI.
+`crates/termfiles/tests/crate_kinds.rs` checks it; each UI's
+`clippy.toml` refuses the calls that change files or run programs.
+
+How a UI and a core talk:
+
+- A UI keeps a copy of the state it draws. A user's input, after gpui has
+  made it an action, becomes a **command** (`Command`, in the protocol),
+  which the UI hands to the core through a function the joining crate gave
+  it. What comes back is an **update**: the new state, and events for
+  others (the cursor moved, say). Handing a command is a plain call, done
+  before the handler returns, so nothing waits a frame.
+- gpui's actions stay in the UI, with their names: they are the users'
+  keymaps (see "Code"). The UI turns each into a command.
+- What a core does off the UI thread (reading a folder, copying) it
+  queues as a **job** (`termfiles-jobs-core`): a blocking function, which
+  the joining crate runs on gpui's executor (`termfiles-jobs`), handing
+  its result back to the core and the update to the UI. A core makes no
+  threads of its own: gpui's tests run its executor in an order they
+  decide, and fail on a thread that wakes the UI at a moment they do not.
+- A core gives each such request a number, and drops a result that comes
+  back for a request since replaced (a folder left before its listing
+  arrived).
+- A core keeps its decisions apart from its I/O: what a command changes is
+  worked out by code that reads and writes nothing, and tested without a
+  disk.
+- What is only seen belongs to the UI and never goes to the core: a scroll
+  position, a hover, a drag on its way, a name being typed. What is
+  decided (the cursor, the selection, the folder, the filter) belongs to
+  the core.
+- The app's UI makes panes through functions the app's joining crate
+  registers (`PaneMakers`), since it may not use the panes' joining
+  crates.
 
 ## Code
 

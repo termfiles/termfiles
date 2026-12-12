@@ -30,7 +30,6 @@ use crate::actions::picker::{
 use crate::actions::workspace::Step;
 use crate::layout;
 use crate::palette::Palette;
-use crate::settings::Settings;
 
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, feeds_by_name, link_by_name};
@@ -389,7 +388,7 @@ impl Render for Workspace {
         // The window's background: the one layer under everything. The docked
         // groups are islands on it, and the bar is drawn straight on it, so
         // none of them paints a margin of its own.
-        let backdrop = rgb(Settings::get(cx).theme.pane_gap);
+        let backdrop = rgb(crate::settings::get(cx).theme.pane_gap);
         div()
             .key_context(self.key_context(cx))
             .size_full()
@@ -449,7 +448,7 @@ impl Render for Workspace {
                     .min_h_0()
                     // The window's edge is as far from the cards as they are
                     // from each other (each keeps half of the spacing).
-                    .p(px(Settings::get(cx).theme.card_gap()))
+                    .p(px(crate::settings::get(cx).theme.card_gap()))
                     .child(self.dock.clone())
                     .children(
                         self.drag

@@ -1,0 +1,90 @@
+//! Directory listing.
+//!
+//! Reading a directory and stat-ing its entries is the one part of the UI that
+//! can block on a slow filesystem, so the read is deliberately isolated here:
+//! [`read_dir`] is a plain synchronous function that the caller runs off the
+//! main thread.
+
+use std::fs::{self, Metadata};
+use std::path::{Path, PathBuf};
+use termfiles_files_protocol::{Entry, Kind};
+
+/// List `dir`, sorted directories-first then case-insensitively by name.
+///
+/// Sorting here rather than in the view keeps the render path allocation-free on
+/// re-sort, and means the list order is one decision instead of several.
+pub fn read_dir(dir: &Path) -> anyhow::Result<Vec<Entry>> {
+    let mut entries = Vec::new();
+    for item in fs::read_dir(dir)? {
+        let item = match item {
+            Ok(item) => item,
+            // A directory being modified while we read it can produce errors for
+            // individual entries; skipping them beats failing the whole listing.
+            Err(err) => {
+                log::debug!("skipping unreadable entry in {}: {err}", dir.display());
+                continue;
+            }
+        };
+        entries.push(entry_for(item.path()));
+    }
+
+    entries.sort_by(|a, b| {
+        // Directories first, then files; each group alphabetical and case-folded
+        // so `README` and `readme` land next to each other. Written out rather
+        // than through a helper closure because the tuple holds a borrow of the
+        // name, which a closure cannot tie to its argument's lifetime.
+        (!a.kind.is_dir(), a.name.to_lowercase(), &a.name).cmp(&(
+            !b.kind.is_dir(),
+            b.name.to_lowercase(),
+            &b.name,
+        ))
+    });
+    Ok(entries)
+}
+
+fn entry_for(path: PathBuf) -> Entry {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+
+    // `symlink_metadata` first so a dangling symlink still shows up as a symlink
+    // instead of disappearing.
+    let link_meta = fs::symlink_metadata(&path).ok();
+    let is_symlink = link_meta.as_ref().is_some_and(Metadata::is_symlink);
+    let meta = if is_symlink {
+        fs::metadata(&path).ok()
+    } else {
+        link_meta
+    };
+
+    let kind = match &meta {
+        Some(meta) if meta.is_dir() => Kind::Directory,
+        Some(meta) if is_executable(meta) => Kind::Executable,
+        Some(_) if is_symlink => Kind::Symlink,
+        Some(_) => Kind::File,
+        None => Kind::File,
+    };
+
+    Entry {
+        path,
+        name,
+        kind,
+        len: meta.as_ref().map_or(0, Metadata::len),
+        ok: meta.is_some(),
+        modified: meta.as_ref().and_then(|meta| meta.modified().ok()),
+    }
+}
+
+#[cfg(unix)]
+fn is_executable(meta: &Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    meta.is_file() && meta.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn is_executable(_meta: &Metadata) -> bool {
+    false
+}
+
+pub use termfiles_files_protocol::{expand_user_path, home_dir};

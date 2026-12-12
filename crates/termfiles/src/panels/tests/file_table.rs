@@ -94,7 +94,7 @@ fn the_menu_sorts_the_pane(cx: &mut TestAppContext) {
 fn the_sort_menu_shows_whole_key_sequences(cx: &mut TestAppContext) {
     let mut settings = crate::settings::Settings::default();
     settings.files.vim_keys = true;
-    cx.update(|cx| cx.set_global(settings));
+    cx.update(|cx| crate::settings::install(cx, settings));
     let (_panel, _dir, cx) = files_in(cx, "menu-keys", &["a"]);
     let at = gpui::point(px(100.0), px(60.0));
     cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
@@ -342,11 +342,11 @@ fn every_file_icon_is_among_the_assets() {
 fn an_empty_cursor_is_put_on_by_a_click_and_taken_off_beside_the_rows(cx: &mut TestAppContext) {
     let mut settings = crate::settings::Settings::default();
     settings.files.empty_cursor = true;
-    cx.update(|cx| cx.set_global(settings));
+    cx.update(|cx| crate::settings::install(cx, settings));
     let (panel, dir, cx) = files_in(cx, "empty-cursor", &["a", "b"]);
     let cursor = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            let pane = panel.read(cx).pane.read(cx);
+            let pane = panel.read(cx).pane.read(cx).state();
             (
                 pane.cursor_entry().map(|entry| entry.name.clone()),
                 pane.selected_entries().len(),

@@ -14,8 +14,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
-use crate::settings::Settings;
-
 use super::super::modal;
 
 use super::{FORMATS, Level, Request, contents, offered_name};
@@ -218,7 +216,7 @@ impl CompressDialog {
 
 impl Render for CompressDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         let format = &FORMATS[self.format];
         let label = |text: &'static str| modal::label(text, theme);
         let muted = |text: SharedString| modal::muted(text, theme);

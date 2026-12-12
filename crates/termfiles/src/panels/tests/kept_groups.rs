@@ -17,13 +17,16 @@ fn workspace<'a>(
     text: &str,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
-        cx.set_global(crate::settings::Settings {
-            terminal: crate::settings::TerminalSettings {
-                shell: Some(crate::test_programs::CAT.into()),
+        crate::settings::install(
+            cx,
+            crate::settings::Settings {
+                terminal: crate::settings::TerminalSettings {
+                    shell: Some(crate::test_programs::CAT.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        })
+        )
     });
     let (workspace, _, cx) = workspace_from(cx, text);
     (workspace, cx)
@@ -222,6 +225,10 @@ fn a_save_keeps_a_kept_group(cx: &mut TestAppContext) {
     assert_eq!(group.name.as_deref(), Some("side"));
     assert!(group.keep);
     assert!(group.tabs.is_empty());
-    let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
-    assert_eq!(Layout::parse(&text).unwrap().root, root, "{text}");
+    let text = layout::replace_root(layout::BUILTIN, &root, crate::panels::is_icon).unwrap();
+    assert_eq!(
+        Layout::parse(&text, crate::panels::is_icon).unwrap().root,
+        root,
+        "{text}"
+    );
 }

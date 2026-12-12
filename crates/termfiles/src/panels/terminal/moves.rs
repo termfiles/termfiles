@@ -42,7 +42,7 @@ impl TerminalPanel {
             .and_then(|from| crate::archives::Archives::get(cx)?.meant_by(from, &cwd));
         if let Some(meant) = meant
             && self.shell_cd.takes_part
-            && Settings::get(cx).terminal.cd_up_to_archive_dir
+            && crate::settings::get(cx).terminal.cd_up_to_archive_dir
         {
             self.request_cd(&meant, cx);
             cx.emit(TerminalMoved(meant));
@@ -56,18 +56,8 @@ impl TerminalPanel {
     /// loop would, noticing a move. Whether anything came.
     #[cfg(test)]
     pub(in crate::panels) fn read_by_hand(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(output) = self.pane.read(cx).output() else {
-            return false;
-        };
-        let mut any = false;
-        while let Ok(chunk) = output.try_recv() {
-            self.pane.update(cx, |terminal, _| terminal.feed(&chunk));
-            any = true;
-        }
+        let any = self.pane.update(cx, |terminal, cx| terminal.read_now(cx));
         if any {
-            self.pane.update(cx, |terminal, _| {
-                terminal.pump();
-            });
             self.notice_move(cx);
             self.offer_cd(cx);
         }
@@ -110,8 +100,9 @@ impl TerminalPanel {
         self.shell_cd.mark_waiting();
         if !self.shell_cd.offered && self.pane.read(cx).at_prompt() {
             self.shell_cd.offered = true;
-            self.pane
-                .update(cx, |pane, _| pane.type_text(crate::shells::CD_KEY));
+            self.pane.update(cx, |pane, cx| {
+                pane.send(Command::TypeText(crate::shells::CD_KEY.into()), cx)
+            });
         }
     }
 

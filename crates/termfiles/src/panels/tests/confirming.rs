@@ -12,10 +12,13 @@ fn with_confirm<'a>(
     confirm: ConfirmSettings,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
-        cx.set_global(Settings {
-            confirm,
-            ..Default::default()
-        })
+        crate::settings::install(
+            cx,
+            Settings {
+                confirm,
+                ..Default::default()
+            },
+        )
     });
     let (workspace, _, cx) = workspace_from(cx, &scratch.layout());
     (workspace, cx)
@@ -70,7 +73,12 @@ fn each_change_asks_first_where_it_is_set_to(cx: &mut TestAppContext) {
     let in_b = files_on(&workspace, &dir.path("b"), cx);
     cx.update(|_, cx| {
         let pane = in_b.read(cx).pane.clone();
-        pane.update(cx, |pane, _| pane.put_cursor_on("note"));
+        pane.update(cx, |pane, cx| {
+            pane.send(
+                termfiles_files::Command::PutCursorOn("note".to_string()),
+                cx,
+            )
+        });
     });
     cx.simulate_keystrokes("ctrl-c");
     focus_pane(&workspace, &dir.path("a"), cx);

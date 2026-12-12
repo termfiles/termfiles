@@ -11,27 +11,25 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter,
-    ExternalPaths, FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent,
+    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
     Task, WeakEntity, Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 use termfiles_files::{DraggedFiles, home_dir};
-use termfiles_terminal::metrics::CellMetrics;
-use termfiles_terminal::pane::TerminalPane;
-use termfiles_terminal::view::TerminalElement;
 use termfiles_terminal::{
-    KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Rgb8, Size,
-    TerminalStyle,
+    CellMetrics, Command, Exited, KeyAction, MouseAction, MouseButton as TermMouseButton,
+    MouseInput, OutputTaken, PointerPos, Rgb8, Size, TerminalElement, TerminalPane, TerminalStyle,
+    mods_from, new_terminal,
 };
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::layout;
-use crate::settings::{Settings, TerminalSettings};
+use crate::settings::{TerminalSettings, Theme};
 use crate::shells::{Start, typed_paths};
 
 use super::chrome::docked_title_suffix;
@@ -48,19 +46,12 @@ mod text;
 
 use mouse::{MouseGrab, drag_listener};
 
-/// How much output one frame may consume from a busy shell.
-///
-/// Bounded because the painter, not the parser, is what costs: draining the
-/// whole channel before each paint lets a fast producer make the amount to draw
-/// grow with the backlog, so the screen falls further behind with every frame.
-const MAX_CHUNKS_PER_FRAME: usize = 64;
-
 /// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
 /// `$SHELL` says — nushell runs a script that lets its linked panes move it (see
 /// [`crate::shells`]). A terminal whose shell will not start falls back to
 /// `/bin/sh`.
 pub(super) fn default_shell(cx: &App) -> String {
-    Settings::get(cx)
+    crate::settings::get(cx)
         .terminal
         .shell
         .clone()
@@ -129,8 +120,8 @@ pub struct TerminalPanel {
     /// Where the grid was last laid out, captured during prepaint (whose hook
     /// gets the app context, not this view's — hence the shared cell).
     pub(super) area: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// Holds the read loop alive; dropped with the panel.
-    pump: Option<Task<()>>,
+    /// What the pane tells: output taken in, and its end.
+    pane_events: [Subscription; 2],
     /// The program this panel runs, for the tab label.
     shell: String,
     /// The shell a layout asked for, which saving the layout keeps; `None`
@@ -205,7 +196,7 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<Self, anyhow::Error> {
-        let settings = Settings::get(cx);
+        let settings = crate::settings::get(cx);
         let style = terminal_style(&settings.terminal);
         let theme = settings.theme.clone();
         let metrics = CellMetrics::measure_in(&style, cx);
@@ -219,20 +210,16 @@ impl TerminalPanel {
             .chain(&start.env)
             .map(|(name, value)| (*name, value.as_os_str()))
             .collect();
-        let mut pane = TerminalPane::with_env(program, &start.args, cwd, &env, pty_size)?;
-        pane.set_default_colors(
-            rgb8(theme.terminal_foreground),
-            rgb8(theme.terminal_background),
-            rgb8(theme.terminal_cursor),
-        );
+        let pane = new_terminal(program, &start.args, cwd, &env, pty_size, cx)?;
+        Self::set_colors(&pane, &theme, cx);
         Ok(Self {
-            pane: cx.new(|_| pane),
+            pane_events: Self::hear(&pane, window, cx),
+            pane,
             focus: cx.focus_handle(),
             style,
             metrics,
             pty_size,
             area: Rc::new(Cell::new(None)),
-            pump: None,
             shell: program.to_string(),
             layout_shell: None,
             start_dir: cwd.map(Path::to_path_buf),
@@ -265,20 +252,17 @@ impl TerminalPanel {
             .map(|(name, value)| (*name, value.as_os_str()))
             .collect();
         let cwd = self.last_cwd.clone().or_else(|| self.start_dir.clone());
-        let mut pane = TerminalPane::with_env(
+        let pane = new_terminal(
             &self.shell,
             &start.args,
             cwd.as_deref(),
             &env,
             self.pty_size,
+            cx,
         )?;
-        let theme = &Settings::get(cx).theme;
-        pane.set_default_colors(
-            rgb8(theme.terminal_foreground),
-            rgb8(theme.terminal_background),
-            rgb8(theme.terminal_cursor),
-        );
-        self.pane = cx.new(|_| pane);
+        Self::set_colors(&pane, &crate::settings::get(cx).theme.clone(), cx);
+        self.pane_events = Self::hear(&pane, window, cx);
+        self.pane = pane;
         self.shell_cd = ShellCd::new(cx.entity_id());
         self.start_pump(window, cx);
         cx.notify();
@@ -305,48 +289,49 @@ impl TerminalPanel {
             .unwrap_or_else(|| shell_label(&self.shell).to_string())
     }
 
+    /// Give the pane `theme`'s colors.
+    fn set_colors(pane: &Entity<TerminalPane>, theme: &Theme, cx: &mut App) {
+        let colors = Command::SetDefaultColors {
+            foreground: rgb8(theme.terminal_foreground),
+            background: rgb8(theme.terminal_background),
+            cursor: rgb8(theme.terminal_cursor),
+        };
+        pane.update(cx, |pane, cx| pane.send(colors, cx));
+    }
+
+    /// Hear what `pane` tells: output taken in, which may have moved the
+    /// shell, and the end of it, which closes the panel the way a shell
+    /// exits on `Ctrl-D`.
+    fn hear(
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        [
+            cx.subscribe(pane, |panel, _, _: &OutputTaken, cx| {
+                panel.notice_move(cx);
+                panel.offer_cd(cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(pane, window, |_, _, _: &Exited, window, cx| {
+                cx.notify();
+                window.refresh();
+                cx.emit(TerminalExited);
+            }),
+        ]
+    }
+
     /// Start reading the shell's output into the screen.
     ///
     /// Separate from [`Self::new`] because a background read loop started at
     /// construction is a side thread, which a test scheduler refuses.
-    ///
-    /// The loop ends when the child exits or the reader goes away. The child's
-    /// end is reported by `is_running`, not by the channel: the reader thread's
-    /// sender lives inside the `Pty`, so the channel stays connected after the
-    /// child exits.
-    pub fn start_pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start_pump(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(test)]
         if moves::READ_BY_HAND.get() {
             return;
         }
-        let Some(output) = self.pane.read(cx).output() else {
-            return;
-        };
-        self.pump = Some(cx.spawn_in(window, async move |this, cx| {
-            while let Ok(chunk) = output.recv_async().await {
-                let alive = this.update(cx, |panel, cx| {
-                    panel.pane.update(cx, |terminal, _| {
-                        terminal.feed(&chunk);
-                        terminal.pump_bounded(MAX_CHUNKS_PER_FRAME);
-                    });
-                    panel.notice_move(cx);
-                    panel.offer_cd(cx);
-                    cx.notify();
-                    panel.pane.read(cx).is_running()
-                });
-                if !matches!(alive, Ok(true)) {
-                    break;
-                }
-            }
-            // Draw what the child left, then close the panel, the way a shell
-            // exits on `Ctrl-D`.
-            let _ = this.update_in(cx, |panel, window, cx| {
-                panel.pane.update(cx, |terminal, _| terminal.pump());
-                cx.notify();
-                window.refresh();
-                cx.emit(TerminalExited);
-            });
-        }));
+        self.pane
+            .update(cx, |pane, cx| pane.send(Command::StartReading, cx));
     }
 
     /// Match the child's grid to the area the dock gave the panel.
@@ -360,7 +345,8 @@ impl TerminalPanel {
         let size = grid_for(&self.metrics, area);
         if size != self.pty_size {
             self.pty_size = size;
-            self.pane.update(cx, |terminal, _| terminal.resize(size));
+            self.pane
+                .update(cx, |terminal, cx| terminal.send(Command::Resize(size), cx));
         }
     }
 
@@ -371,16 +357,17 @@ impl TerminalPanel {
         if !self.pane.read(cx).is_running() {
             return;
         }
-        self.pane.update(cx, |terminal, _| {
-            terminal.key(&event.keystroke, key_action(event))
+        self.pane.update(cx, |terminal, cx| {
+            terminal.key(&event.keystroke, key_action(event), cx)
         });
         cx.stop_propagation();
     }
 
     /// A release is a keystroke of its own under the Kitty keyboard protocol.
     fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        self.pane
-            .update(cx, |terminal, _| terminal.key_released(&event.keystroke));
+        self.pane.update(cx, |terminal, cx| {
+            terminal.key_released(&event.keystroke, cx)
+        });
     }
 }
 
@@ -420,7 +407,7 @@ impl ComponentPanel for TerminalPanel {
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,
-            &Settings::get(cx).theme,
+            &crate::settings::get(cx).theme,
         ))
     }
 }

@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Context, Entity, Window};
 
-use crate::settings::{Settings, WhenTaken};
+use crate::settings::WhenTaken;
 
 use super::file_log::{FileLog, Logged};
 use super::panel::home_relative;
@@ -148,7 +148,7 @@ impl Workspace {
         if clashes.is_empty() {
             return then(self, Some(settled), window, cx);
         }
-        let taken = &Settings::get(cx).name_taken;
+        let taken = &crate::settings::get(cx).name_taken;
         match taken.then {
             WhenTaken::Refuse => {
                 let first = &wanted[clashes[0]];
@@ -241,7 +241,7 @@ impl Workspace {
         }
         settling.clashes.pop_front();
         if *for_rest {
-            let pattern = Settings::get(cx).name_taken.new_name.clone();
+            let pattern = crate::settings::get(cx).name_taken.new_name.clone();
             let mut asked = VecDeque::new();
             for ix in std::mem::take(&mut settling.clashes) {
                 let each = &settling.wanted[ix];
@@ -336,7 +336,7 @@ fn clash(
     cx: &gpui::App,
 ) -> Clash {
     let each = &wanted[ix];
-    let pattern = &Settings::get(cx).name_taken.new_name;
+    let pattern = &crate::settings::get(cx).name_taken.new_name;
     let offered = pattern.free(&each.to, each.is_dir, |path| {
         name_taken(each, path, settled)
     });

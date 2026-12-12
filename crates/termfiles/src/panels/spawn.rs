@@ -180,13 +180,9 @@ impl Workspace {
     /// Build a pane listing what a pick of many has added. Like a file
     /// log it is in no directory; it is redrawn as the workspace changes.
     pub(super) fn spawn_chosen(window: &mut Window, cx: &mut Context<Self>) -> Entity<ChosenPanel> {
-        let chosen = cx.new(ChosenPanel::new);
-        Self::watch_close(&chosen, window, cx);
         let workspace = cx.entity();
-        chosen.update(cx, |chosen, cx| {
-            chosen.workspace = workspace.downgrade();
-            chosen._workspace = Some(cx.observe(&workspace, |_, _, cx| cx.notify()));
-        });
+        let chosen = cx.new(|cx| ChosenPanel::new(workspace, cx));
+        Self::watch_close(&chosen, window, cx);
         let id = chosen.entity_id();
         let focus = chosen.read(cx).focus.clone();
         cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {

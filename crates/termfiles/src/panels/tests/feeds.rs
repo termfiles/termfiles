@@ -189,8 +189,14 @@ fn a_save_keeps_the_feeds(cx: &mut TestAppContext) {
     assert_eq!(tabs[1].feeds, [dir_to(&["t"], false)]);
     assert_eq!(tabs[2].feeds, [dir_to(&["a", "b"], true)]);
 
-    let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
-    assert_eq!(layout::Layout::parse(&text).unwrap().root, root, "{text}");
+    let text = layout::replace_root(layout::BUILTIN, &root, crate::panels::is_icon).unwrap();
+    assert_eq!(
+        layout::Layout::parse(&text, crate::panels::is_icon)
+            .unwrap()
+            .root,
+        root,
+        "{text}"
+    );
 }
 
 /// A terminal feeding its directory to one file pane, or to two at once,

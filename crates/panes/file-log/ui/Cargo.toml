@@ -1,0 +1,10 @@
+[package]
+name = "termfiles-file-log-ui"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-file-log-protocol = { path = "../protocol" }
+gpui.workspace = true
+# A time of day as a file pane writes it.
+termfiles-files-ui = { path = "../../files/ui" }

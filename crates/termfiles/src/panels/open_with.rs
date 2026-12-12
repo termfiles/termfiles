@@ -20,7 +20,6 @@ use gpui::{Context, EntityId, Window};
 use crate::apps::{Choices, DesktopApp, Sources, choices_for, default_for};
 use crate::opener::{OPENER, launch, open_with};
 use crate::palette::{Palette, RowIcon};
-use crate::settings::Settings;
 
 use super::panel::Panel;
 use super::prompts::Pick;
@@ -173,7 +172,7 @@ impl Workspace {
         if self.picker.is_some() {
             return self.picked_file(path, from, window, cx);
         }
-        let opener = Settings::get(cx).files.opener.clone();
+        let opener = crate::settings::get(cx).files.opener.clone();
         if opener != OPENER {
             // Another opener chooses the application, a terminal one too.
             return self.hand_to_opener(&opener, &path, cx);

@@ -65,10 +65,11 @@ impl TerminalPanel {
         let input = MouseInput {
             action,
             button,
-            modifiers,
+            modifiers: mods_from(&modifiers),
             pos,
         };
-        self.pane.update(cx, |terminal, _| terminal.mouse(input));
+        self.pane
+            .update(cx, |terminal, cx| terminal.send(Command::Mouse(input), cx));
     }
 
     /// The grid position under a window-space point.
@@ -120,8 +121,9 @@ impl TerminalPanel {
         match button {
             TermMouseButton::Left => {
                 self.grab = Some(MouseGrab::Selecting);
-                self.pane
-                    .update(cx, |terminal, _| terminal.select_press(pos));
+                self.pane.update(cx, |terminal, cx| {
+                    terminal.send(Command::SelectPress(pos), cx)
+                });
                 self.start_edge_scroll(cx);
                 cx.notify();
             }
@@ -132,7 +134,9 @@ impl TerminalPanel {
                     && !text.is_empty()
                     && self.pane.read(cx).is_running()
                 {
-                    self.pane.update(cx, |terminal, _| terminal.paste(&text));
+                    self.pane.update(cx, |terminal, cx| {
+                        terminal.send(Command::Paste(text.to_string()), cx)
+                    });
                     cx.notify();
                 }
             }
@@ -168,8 +172,9 @@ impl TerminalPanel {
         match self.grab {
             Some(MouseGrab::Selecting) => {
                 self.drag_at = Some(event.position);
-                self.pane
-                    .update(cx, |terminal, _| terminal.select_drag(pos));
+                self.pane.update(cx, |terminal, cx| {
+                    terminal.send(Command::SelectDrag(pos), cx)
+                });
                 cx.notify();
             }
             // Whether the mode reports a drag is the encoder's call.
@@ -225,9 +230,9 @@ impl TerminalPanel {
             return;
         }
         let limit = self.pty_size.rows.max(1) as isize;
-        self.pane.update(cx, |terminal, _| {
-            terminal.scroll(rows.clamp(-limit, limit));
-            terminal.select_drag(pos);
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::Scroll(rows.clamp(-limit, limit)), cx);
+            terminal.send(Command::SelectDrag(pos), cx);
         });
         cx.notify();
     }
@@ -250,8 +255,9 @@ impl TerminalPanel {
                 self.drag_at = None;
                 self.edge_scroll = None;
                 if let Some(pos) = pos {
-                    self.pane
-                        .update(cx, |terminal, _| terminal.select_release(pos));
+                    self.pane.update(cx, |terminal, cx| {
+                        terminal.send(Command::SelectRelease(pos), cx)
+                    });
                 }
                 if let Some(text) = self.pane.read(cx).selected_text() {
                     cx.write_to_primary(ClipboardItem::new_string(text));
@@ -299,8 +305,9 @@ impl TerminalPanel {
         }
         // Wheel-down moves toward the live end, which is the sign the pane's
         // own scroll expects.
-        self.pane
-            .update(cx, |terminal, _| terminal.scroll(-lines * 3));
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::Scroll(-lines * 3), cx)
+        });
         cx.notify();
     }
 }

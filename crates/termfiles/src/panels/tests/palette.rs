@@ -22,8 +22,9 @@ pub(super) fn workspace_with_text<'a>(
     &'a mut VisualTestContext,
 ) {
     init_kit(cx);
-    let layout = Layout::parse(&with_programs(
-        r#"
+    let layout = Layout::parse(
+        &with_programs(
+            r#"
         version = 1
         [root]
         split = "horizontal"
@@ -32,7 +33,9 @@ pub(super) fn workspace_with_text<'a>(
           { tabs = [{ terminal = { dir = "/", shell = "@cat@" } }] },
         ]
         "#,
-    ))
+        ),
+        crate::panels::is_icon,
+    )
     .unwrap();
     let (workspace, cx) =
         cx.add_window_view(move |window, cx| Workspace::new(&layout.root, &[], window, cx));
@@ -57,7 +60,9 @@ pub(super) fn workspace_with_text<'a>(
     });
     cx.update(|_window, cx| {
         terminal.update(cx, |terminal, cx| {
-            terminal.pane.update(cx, |pane, _| pane.feed(text));
+            terminal.pane.update(cx, |pane, cx| {
+                pane.send(termfiles_terminal::Command::Feed(text.to_vec()), cx)
+            });
             cx.notify();
         })
     });
@@ -234,7 +239,7 @@ fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
 
     assert_eq!(offered(&workspace, cx), None, "saving closes the palette");
     let text = std::fs::read_to_string(dir.join("mine.toml")).expect("the layout was saved");
-    let saved = Layout::parse(&text).unwrap();
+    let saved = Layout::parse(&text, crate::panels::is_icon).unwrap();
     assert_eq!(
         saved.app_id, "kept",
         "the rest of the layout it started from is kept"
@@ -315,7 +320,7 @@ fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
         text.starts_with("# mine\n"),
         "the file's own text is kept:\n{text}"
     );
-    let saved = Layout::parse(&text).unwrap();
+    let saved = Layout::parse(&text, crate::panels::is_icon).unwrap();
     let layout::Node::Split { children, .. } = saved.root else {
         panic!("a split:\n{text}");
     };

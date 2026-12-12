@@ -6693,9 +6693,14 @@ dependencies = [
  "resvg 0.46.0",
  "serde",
  "serde_json",
+ "termfiles-chosen",
+ "termfiles-core",
+ "termfiles-file-log",
  "termfiles-files",
  "termfiles-preview",
+ "termfiles-protocol",
  "termfiles-terminal",
+ "termfiles-terminal-core",
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "url",
@@ -6703,24 +6708,177 @@ dependencies = [
 ]
 
 [[package]]
+name = "termfiles-chosen"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "termfiles-chosen-core",
+ "termfiles-chosen-protocol",
+ "termfiles-chosen-ui",
+]
+
+[[package]]
+name = "termfiles-chosen-core"
+version = "0.1.0"
+dependencies = [
+ "termfiles-chosen-protocol",
+]
+
+[[package]]
+name = "termfiles-chosen-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "termfiles-chosen-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "termfiles-chosen-protocol",
+ "termfiles-files-ui",
+]
+
+[[package]]
+name = "termfiles-core"
+version = "0.1.0"
+dependencies = [
+ "flume 0.11.1",
+ "log",
+ "serde",
+ "serde_json",
+ "termfiles-files-protocol",
+ "termfiles-protocol",
+ "termfiles-terminal-core",
+ "termfiles-terminal-protocol",
+ "toml 0.8.23",
+ "url",
+ "zbus",
+]
+
+[[package]]
+name = "termfiles-file-log"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "termfiles-file-log-core",
+ "termfiles-file-log-protocol",
+ "termfiles-file-log-ui",
+]
+
+[[package]]
+name = "termfiles-file-log-core"
+version = "0.1.0"
+dependencies = [
+ "termfiles-file-log-protocol",
+]
+
+[[package]]
+name = "termfiles-file-log-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "termfiles-file-log-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "termfiles-file-log-protocol",
+ "termfiles-files-ui",
+]
+
+[[package]]
 name = "termfiles-files"
 version = "0.1.0"
 dependencies = [
- "anyhow",
+ "flume 0.11.1",
  "gpui-pre",
+ "termfiles-files-core",
+ "termfiles-files-protocol",
+ "termfiles-files-ui",
+ "termfiles-jobs",
+]
+
+[[package]]
+name = "termfiles-files-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "jiff",
  "log",
  "notify",
  "rustix",
+ "termfiles-files-protocol",
+ "termfiles-jobs-core",
+]
+
+[[package]]
+name = "termfiles-files-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "termfiles-files-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "jiff",
+ "termfiles-files-protocol",
+]
+
+[[package]]
+name = "termfiles-jobs"
+version = "0.1.0"
+dependencies = [
+ "flume 0.11.1",
+ "gpui-pre",
+ "termfiles-jobs-core",
+]
+
+[[package]]
+name = "termfiles-jobs-core"
+version = "0.1.0"
+dependencies = [
+ "flume 0.11.1",
 ]
 
 [[package]]
 name = "termfiles-preview"
 version = "0.1.0"
 dependencies = [
+ "gpui-pre",
+ "termfiles-jobs",
+ "termfiles-preview-core",
+ "termfiles-preview-protocol",
+ "termfiles-preview-ui",
+]
+
+[[package]]
+name = "termfiles-preview-core"
+version = "0.1.0"
+dependencies = [
+ "termfiles-jobs-core",
+ "termfiles-preview-protocol",
+]
+
+[[package]]
+name = "termfiles-preview-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "termfiles-preview-ui"
+version = "0.1.0"
+dependencies = [
  "gpui-kit",
  "gpui-pre",
- "termfiles-files",
+ "termfiles-files-ui",
+ "termfiles-preview-protocol",
+]
+
+[[package]]
+name = "termfiles-protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "termfiles-files-protocol",
+ "toml 0.8.23",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]
@@ -6730,13 +6888,38 @@ dependencies = [
  "anyhow",
  "flume 0.11.1",
  "gpui-pre",
- "image",
+ "termfiles-terminal-core",
+ "termfiles-terminal-protocol",
+ "termfiles-terminal-ui",
+]
+
+[[package]]
+name = "termfiles-terminal-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "flume 0.11.1",
  "libc",
  "libghostty-vt",
  "log",
  "nix",
  "png 0.18.1",
  "portable-pty",
+ "termfiles-terminal-protocol",
+]
+
+[[package]]
+name = "termfiles-terminal-protocol"
+version = "0.1.0"
+
+[[package]]
+name = "termfiles-terminal-ui"
+version = "0.1.0"
+dependencies = [
+ "gpui-pre",
+ "image",
+ "log",
+ "termfiles-terminal-protocol",
 ]
 
 [[package]]

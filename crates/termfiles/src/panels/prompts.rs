@@ -8,7 +8,6 @@ use gpui::prelude::*;
 use gpui::{App, Context, EntityId, IntoElement, MouseButton, MouseDownEvent, Window, div, px};
 
 use crate::palette::{Chosen, Palette};
-use crate::settings::Settings;
 
 use super::feeds::{Feed, Reach};
 use super::file_ops::{ConfirmFor, NameFor};
@@ -314,7 +313,7 @@ impl Workspace {
         let cancel = move |window: &mut Window, cx: &mut App| {
             let _ = this.update(cx, |workspace, cx| workspace.close_palette(window, cx));
         };
-        let palette = palette.render(&Settings::get(cx).theme, confirm, cancel, cx);
+        let palette = palette.render(&crate::settings::get(cx).theme, confirm, cancel, cx);
         Some(
             div()
                 .absolute()

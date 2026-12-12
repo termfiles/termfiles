@@ -1,0 +1,13 @@
+[package]
+name = "termfiles-file-log"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+termfiles-file-log-protocol = { path = "protocol" }
+termfiles-file-log-core = { path = "core" }
+termfiles-file-log-ui = { path = "ui" }
+gpui.workspace = true
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }

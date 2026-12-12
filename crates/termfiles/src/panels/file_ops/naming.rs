@@ -65,7 +65,7 @@ impl Workspace {
         match what {
             NameFor::Rename { panel, path } => {
                 let old = called(std::slice::from_ref(&path));
-                if Settings::get(cx).confirm.rename && old != name {
+                if crate::settings::get(cx).confirm.rename && old != name {
                     let row = format!("Rename {old} to {name}");
                     let what = ConfirmFor::Rename { panel, path, name };
                     return self.ask_confirm("Rename?", row, what, window, cx);

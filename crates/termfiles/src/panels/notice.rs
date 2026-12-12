@@ -5,8 +5,6 @@
 use gpui::prelude::*;
 use gpui::{App, Context, IntoElement, SharedString, Task, div, px, rgb};
 
-use crate::settings::Settings;
-
 use super::workspace::Workspace;
 
 /// A message on screen.
@@ -81,7 +79,7 @@ impl Workspace {
 
     pub(super) fn render_notice(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let notice = self.notice.as_ref()?;
-        let theme = &Settings::get(cx).theme;
+        let theme = &crate::settings::get(cx).theme;
         Some(
             div()
                 .absolute()

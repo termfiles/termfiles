@@ -22,13 +22,16 @@ fn workspace<'a>(
     text: &str,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     cx.update(|cx| {
-        cx.set_global(crate::settings::Settings {
-            terminal: crate::settings::TerminalSettings {
-                shell: Some(crate::test_programs::CAT.into()),
+        crate::settings::install(
+            cx,
+            crate::settings::Settings {
+                terminal: crate::settings::TerminalSettings {
+                    shell: Some(crate::test_programs::CAT.into()),
+                    ..Default::default()
+                },
                 ..Default::default()
             },
-            ..Default::default()
-        })
+        )
     });
     let (workspace, _, cx) = workspace_from(cx, text);
     (workspace, cx)
@@ -167,8 +170,12 @@ fn a_layout_starts_a_group_hidden_and_saves_it_so(cx: &mut TestAppContext) {
         panic!("a group");
     };
     assert!(group.hidden);
-    let text = layout::replace_root(layout::BUILTIN, &root).unwrap();
-    assert_eq!(Layout::parse(&text).unwrap().root, root, "{text}");
+    let text = layout::replace_root(layout::BUILTIN, &root, crate::panels::is_icon).unwrap();
+    assert_eq!(
+        Layout::parse(&text, crate::panels::is_icon).unwrap().root,
+        root,
+        "{text}"
+    );
 
     toggle(cx);
     assert_eq!(drawn(&workspace, cx).len(), 2);
