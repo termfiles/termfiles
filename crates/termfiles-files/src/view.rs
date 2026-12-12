@@ -273,12 +273,11 @@ impl ColumnWidths {
     }
 
     /// The width a row's content takes: the columns, the gaps between them,
-    /// the row's padding and its (unseen) border. `px_3` and `gap_3` are
-    /// 0.75 rem. A row and the line of column names are both at least this
+    /// and the row's padding. `px_3` and `gap_3` are 0.75 rem. A row and the line of column names are both at least this
     /// wide, so each is as wide as what scrolls and the two stay aligned.
     fn natural_width(&self, columns: Columns) -> Pixels {
         let space = self.rem * 0.75;
-        let mut width = self.name + space * 2.0 + px(2.0);
+        let mut width = self.name + space * 2.0;
         if columns.size {
             width += space + self.size;
         }
@@ -392,11 +391,8 @@ impl Rows {
             .when(picked.is_selected(ix), |this| {
                 this.child(selection_backdrop(style))
             })
-            .rounded(px(ROW_RADIUS))
-            .border_1()
-            .border_color(gpui::transparent_black())
             .when(outline_cursor && picked.cursor == Some(ix), |this| {
-                this.border_color(rgb(style.text_muted))
+                this.child(cursor_outline(style))
             });
         let field = match &self.name_field {
             Some((path, field)) if *path == entry.path => Some(field()),
@@ -537,6 +533,21 @@ fn selection_backdrop(style: FilesStyle) -> impl IntoElement {
         .bg(rgb(style.selection))
 }
 
+/// The cursor's outline, where the highlight alone would not show it: inset
+/// as [`selection_backdrop`] is, so it rings the row's color rather than
+/// standing out past it at the sides.
+fn cursor_outline(style: FilesStyle) -> impl IntoElement {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(ROW_INSET))
+        .right(px(ROW_INSET))
+        .rounded(px(ROW_RADIUS))
+        .border_1()
+        .border_color(rgb(style.text_muted))
+}
+
 /// What the tests find a part of a row by: `kind` and the entry's path.
 fn selector(kind: &'static str, path: &Path) -> impl Fn() -> String + use<> {
     let path = path.to_path_buf();
@@ -591,7 +602,7 @@ fn column_names(
         .border_b_1()
         .border_color(rgb(style.border))
         .child(
-            // As a row: its padding, gaps and (unseen) border.
+            // As a row: its padding and gaps.
             div()
                 .relative()
                 .left(scrolled)
@@ -602,8 +613,6 @@ fn column_names(
                 .gap_3()
                 .px_3()
                 .h(px(ROW_HEIGHT))
-                .border_1()
-                .border_color(gpui::transparent_black())
                 .text_xs()
                 .text_color(rgb(style.text_muted))
                 .child(name(SortKey::Name, "Name").flex_1().min_w(widths.name))
