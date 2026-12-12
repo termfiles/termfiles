@@ -54,7 +54,7 @@ impl Render for FilesPanel {
             .size_full()
             .min_w_0()
             .files_actions(cx)
-            .child(self.listing(search_bar, &theme, cx))
+            .child(self.listing(search_bar, &theme, window, cx))
             .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
     }
 }
@@ -66,13 +66,15 @@ impl FilesPanel {
         &self,
         search_bar: Option<impl IntoElement + 'static>,
         theme: &Theme,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> FilesPaneElement {
         FilesPaneElement::new(self.pane.clone(), files_style(theme))
             .when_some(search_bar, |element, bar| element.filter_field(bar))
-            .when_some(self.name_field(theme), |element, (path, field)| {
-                element.name_field(path, field)
-            })
+            .when_some(
+                self.name_field(theme, window, cx),
+                |element, (path, field)| element.name_field(path, field),
+            )
             .on_open({
                 let panel = cx.entity().downgrade();
                 move |entry, window, cx| {

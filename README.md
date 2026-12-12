@@ -1939,6 +1939,16 @@ the limit may be gone, and the workaround with it.
   libraries). A pane that shows web pages waits for one of these: wry or
   gpui-component embedding on Wayland, or a Rust engine (Servo, Blitz)
   drawing into a pane.
+- **The caret dims near an end of a long name being typed in a row.** A
+  name longer than its column fades out at the end that is scrolled out
+  of view, drawn as a gradient from clear to the row's color laid over the
+  `Input` (gpui-pre 0.3.9 cannot make text fade itself). The `Input` (its
+  state is gpui-base 0.7.3's) keeps the caret in view but no further in
+  than it must, so the caret is often under the gradient and dims with
+  the letters. Where the caret is drawn is public only through a hidden
+  function (`cursor_layout`, `#[doc(hidden)]`), so the gradient does not
+  step around it (`crates/termfiles/src/panels/files/renaming.rs`). A
+  public caret position, or a fade the `Input` drew itself, would fix it.
 
 **libarchive 3.8.9** (its `bsdtar`)
 
