@@ -632,6 +632,16 @@ fn the_name_field_keeps_the_extension_and_ends_by_escape_or_leaving(cx: &mut Tes
     assert!(dir.path("a/summary.txt").exists(), "left as it was");
     assert!(!dir.path("a/other.txt").exists());
 
+    // Backspace with nothing before the caret is passed on by the field;
+    // the listing's Backspace (the parent folder) does not take it.
+    start_on("summary.txt", cx);
+    cx.simulate_keystrokes("backspace backspace backspace");
+    cx.run_until_parked();
+    assert_eq!(cwd_of(&files, cx), dir.path("a"), "still in the folder");
+    assert!(cx.update(|_, cx| files.read(cx).is_renaming()));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
     start_on("summary.txt", cx);
     cx.simulate_input("final");
     focus_pane(&workspace, &dir.path("b"), cx);

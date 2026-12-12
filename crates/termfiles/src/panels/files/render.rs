@@ -23,13 +23,17 @@ impl Render for FilesPanel {
         let theme = Settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();
-        keys.add(context::FILES);
-        // vim's keys are characters, which the search field and the name field
-        // take while either has focus.
-        if Settings::get(cx).files.vim_keys
-            && !self.search_focused(window, cx)
-            && !self.rename_focused(window, cx)
-        {
+        // While a name is typed in a row, the listing's keys are out: a key
+        // the field leaves would act on the listing otherwise, as Backspace
+        // at the start of the name does (the field passes it on, there being
+        // nothing to delete), which would go to the parent folder.
+        let renaming = self.rename_focused(window, cx);
+        if !renaming {
+            keys.add(context::FILES);
+        }
+        // vim's keys are characters, which the search field takes while it
+        // has focus.
+        if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !renaming {
             keys.add(context::VIM);
         }
         let menu = Menu {
