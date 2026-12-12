@@ -80,6 +80,29 @@ fn it_shows_nothing_until_a_file_reaches_it(cx: &mut TestAppContext) {
     assert_eq!(shown(&preview, cx), (None, None), "b feeds it nothing");
 }
 
+/// What is read comes in after the path is shown, and the panel draws again
+/// for it by itself: it showed "Reading…" until something else (a move of
+/// the mouse) drew the window. The other tests draw the window themselves
+/// (`redraw`), which hid it.
+#[gpui::test]
+fn what_is_read_is_drawn_as_it_comes_in(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-drawn");
+    fs::write(dir.path("a/notes.txt"), "some notes").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    let preview = the_preview(&workspace, cx);
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _watching = cx.update(|_, cx| {
+        let drawn = drawn.clone();
+        cx.observe(&preview, move |_, _| drawn.set(drawn.get() + 1))
+    });
+    cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(dir.path("a/notes.txt"), cx)));
+    let asked = drawn.get();
+    let (_, content) = shown(&preview, cx);
+    cx.run_until_parked();
+    assert!(matches!(content, Some(Content::Text { .. })));
+    assert!(drawn.get() > asked, "the panel draws again once it is read");
+}
+
 #[gpui::test]
 fn it_follows_the_cursor_of_a_file_pane_that_sends_to_it(cx: &mut TestAppContext) {
     let dir = Scratch::new("preview-cursor");

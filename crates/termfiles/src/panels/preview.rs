@@ -16,7 +16,7 @@ use std::path::Path;
 use gpui::prelude::*;
 use gpui::{
     App, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, IntoElement, Render,
-    WeakEntity, Window, div, rgb,
+    Subscription, WeakEntity, Window, div, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use termfiles_files::DraggedFiles;
@@ -40,18 +40,28 @@ pub struct PreviewPanel {
     /// What its layout said it shows at the start (`path`), which a saved
     /// layout says again: a path written out, or `"$args.N"`.
     pub(super) start: Option<layout::StartPath>,
+    /// Drawing again as the pane changes.
+    _redraws: Subscription,
 }
 
 impl PreviewPanel {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        // An archive is told as the file pane tells it, by its name or what
+        // it starts with.
+        let pane = cx.new(|_| PreviewPane::new(crate::archives::holds_archive));
+        // The pane is drawn as part of this panel, not as a view of its own:
+        // what it has read, which comes in after `show`, is drawn only once
+        // this panel is, so the panel draws again on each change of the pane.
+        // Without it a file read showed "Reading…" until something else (a
+        // move of the mouse) drew the window again.
+        let redraws = cx.observe(&pane, |_, _, cx| cx.notify());
         Self {
             focus: cx.focus_handle(),
             hidden: false,
             workspace: WeakEntity::new_invalid(),
-            // An archive is told as the file pane tells it, by its name or
-            // what it starts with.
-            pane: cx.new(|_| PreviewPane::new(crate::archives::holds_archive)),
+            pane,
             start: None,
+            _redraws: redraws,
         }
     }
 
