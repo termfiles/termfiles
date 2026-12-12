@@ -435,8 +435,12 @@ pub mod files {
             Trash,
             /// Delete the selected entries permanently, once asked.
             DeletePermanently,
-            /// Give the entry under the cursor a new name.
+            /// Give the entry under the cursor a new name, typed in its row.
             Rename,
+            /// Set the name being typed in a row.
+            ConfirmRename,
+            /// Leave the name being typed in a row as it was.
+            CancelRename,
             /// Make a file, or a folder with a name ending in `/`.
             Create,
             /// Go to the home directory.
@@ -458,6 +462,8 @@ pub mod context {
     pub const PICKING: &str = "Picking";
     /// A file pane's search bar, inside `Files`.
     pub const FILES_SEARCH: &str = "FilesSearch";
+    /// The name being typed in a file pane's row, inside `Files`.
+    pub const FILES_RENAME: &str = "FilesRename";
     /// While vim's keys move about a file pane (`[files] vim-keys`): on its
     /// search bar's `FilesSearch`, and on its `Files` while the bar's field
     /// does not have focus, since the keys bound there are plain
@@ -625,6 +631,8 @@ pub const COMMANDS: &[Command] = &[
     command("files::Trash", "Files: Move to Trash"),
     command("files::DeletePermanently", "Files: Delete Permanently"),
     command("files::Rename", "Files: Rename"),
+    command("files::ConfirmRename", "Files: Confirm Rename"),
+    command("files::CancelRename", "Files: Cancel Rename"),
     command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),

@@ -8,6 +8,7 @@
 mod actions;
 mod archive;
 mod filter;
+mod renaming;
 mod render;
 
 use std::path::{Path, PathBuf};
@@ -65,6 +66,8 @@ pub struct FilesPanel {
     watching: Option<Watching>,
     /// The search bar's field, once the bar has been opened; see [`filter`].
     search: Option<SearchField>,
+    /// The name being typed in a row, while one is (see [`renaming`]).
+    renaming: Option<renaming::Renaming>,
     /// Tells the previews it feeds of each move of the cursor the user
     /// makes (see [`CursorMoved`]).
     _cursor_moves: Subscription,
@@ -130,6 +133,7 @@ impl FilesPanel {
             hidden: false,
             watching: None,
             search: None,
+            renaming: None,
             _cursor_moves: cursor_moves,
         }
     }

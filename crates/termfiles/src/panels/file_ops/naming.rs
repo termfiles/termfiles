@@ -3,37 +3,17 @@
 
 use super::*;
 
-/// What the palette is asking a name for.
+/// What a name is typed for.
 pub(in crate::panels) enum NameFor {
-    /// A new name for the file at `path`, in pane `pane`.
+    /// A new name for the file at `path`, in pane `pane`, typed in its row
+    /// (see `panels::files::renaming`).
     Rename { panel: EntityId, path: PathBuf },
-    /// A file or directory to make in `dir`, shown in pane `pane`.
+    /// A file or directory to make in `dir`, shown in pane `pane`, typed in
+    /// the palette.
     Create { panel: EntityId, dir: PathBuf },
 }
 
 impl Workspace {
-    /// Ask a new name for the file at `path`, shown in `pane`.
-    pub(in crate::panels) fn ask_rename(
-        &mut self,
-        panel: EntityId,
-        path: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        self.ask_name(
-            "New name",
-            "Rename to",
-            &name,
-            NameFor::Rename { panel, path },
-            window,
-            cx,
-        );
-    }
-
     /// Ask the name of a file to make in `dir` (a directory, ending in `/`),
     /// shown in `pane`.
     pub(in crate::panels) fn ask_create(

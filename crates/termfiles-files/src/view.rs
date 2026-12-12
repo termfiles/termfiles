@@ -6,7 +6,7 @@
 //! `Context`, so a painter needing a `Context` would have to stay in the
 //! application.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, ExternalPaths, FontWeight, HighlightStyle,
@@ -62,7 +62,13 @@ pub struct FilesPaneElement {
     on_open: Option<OpenHandler>,
     on_sort: Option<SortHandler>,
     filter_field: Option<AnyElement>,
+    name_field: Option<(PathBuf, NameField)>,
 }
+
+/// What draws the field a name is typed in: called for each time its row
+/// is drawn, which may be more than once a frame (the widest row is
+/// measured too).
+type NameField = std::rc::Rc<dyn Fn() -> AnyElement>;
 
 /// What a listing calls when a row is double-clicked, with its entry.
 type OpenHandler = std::rc::Rc<dyn Fn(&Entry, &mut Window, &mut App)>;
@@ -79,12 +85,21 @@ impl FilesPaneElement {
             on_open: None,
             on_sort: None,
             filter_field: None,
+            name_field: None,
         }
     }
 
     /// Draw `field` under the header, for typing the filter in.
     pub fn filter_field(mut self, field: impl IntoElement) -> Self {
         self.filter_field = Some(field.into_any_element());
+        self
+    }
+
+    /// Draw what `field` makes in place of the name of the entry at `path`,
+    /// for typing a new name in. A press in it stays in it: the row neither
+    /// picks nor drags.
+    pub fn name_field(mut self, path: PathBuf, field: impl Fn() -> AnyElement + 'static) -> Self {
+        self.name_field = Some((path, std::rc::Rc::new(field)));
         self
     }
 
@@ -132,6 +147,7 @@ impl RenderOnce for FilesPaneElement {
             widths,
             on_drop: self.on_drop.clone(),
             on_open: self.on_open.clone(),
+            name_field: self.name_field,
             style,
         };
         let list = file_list(rows, shown, entries, widest_row, &pane);
@@ -311,6 +327,8 @@ struct Rows {
     widths: ColumnWidths,
     on_drop: Option<DropHandler>,
     on_open: Option<OpenHandler>,
+    /// The field to draw in place of a name, and whose.
+    name_field: Option<(PathBuf, NameField)>,
     style: FilesStyle,
 }
 
@@ -368,8 +386,12 @@ impl Rows {
             .when(outline_cursor && picked.cursor == Some(ix), |this| {
                 this.border_color(rgb(style.text_muted))
             });
+        let field = match &self.name_field {
+            Some((path, field)) if *path == entry.path => Some(field()),
+            _ => None,
+        };
         self.take_pointer(row, ix, entry)
-            .child(self.name_cell(entry, marks))
+            .child(self.name_cell(entry, marks, field))
             .when(columns.size, |row| row.child(self.size_cell(entry)))
             .when(columns.modified, |row| row.child(self.time_cell(entry)))
     }
@@ -415,7 +437,14 @@ impl Rows {
     /// The name, with the characters at `marks` in bold: it takes what the
     /// columns leave, and makes room for them, a long one cut in the middle,
     /// keeping its extension. Its icon comes first, in the name's color.
-    fn name_cell(&self, entry: &Entry, marks: &[usize]) -> impl IntoElement + use<> {
+    /// With `field`, that is drawn in place of the name, keeping its presses
+    /// to itself.
+    fn name_cell(
+        &self,
+        entry: &Entry,
+        marks: &[usize],
+        field: Option<AnyElement>,
+    ) -> impl IntoElement + use<> {
         let color = self.style.name_color(entry.kind);
         div()
             .flex_1()
@@ -432,15 +461,24 @@ impl Rows {
                     .size(px(ICON_SIZE))
                     .text_color(rgb(color)),
             )
-            .child(
-                div()
+            .child(match field {
+                Some(field) => div()
+                    .id("name-field")
+                    .flex_1()
+                    .min_w_0()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(field)
+                    .into_any_element(),
+                None => div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis_middle()
-                    .child(marked_name(&entry.name, marks)),
-            )
+                    .child(marked_name(&entry.name, marks))
+                    .into_any_element(),
+            })
     }
 
     /// The size, right-aligned; a directory has a dash.

@@ -186,6 +186,10 @@ pub const DEFAULT: &[Binding] = &[
     // With vim's keys, Enter in the field goes back to the listing with the
     // rows found, for its keys (`O`, `Space`) to act on, rather than opening.
     bind("enter", "files::FocusList", "vim > Input"),
+    // In the name being typed in a row, Enter sets it and Escape leaves it
+    // as it was, ahead of the listing's Enter (open) and Escape.
+    bind("enter", "files::ConfirmRename", "FilesRename > Input"),
+    bind("escape", "files::CancelRename", "FilesRename > Input"),
 ];
 
 /// A row that could not be turned into a binding.

@@ -24,9 +24,12 @@ impl Render for FilesPanel {
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();
         keys.add(context::FILES);
-        // vim's keys are characters, which the search field takes while it
-        // has focus.
-        if Settings::get(cx).files.vim_keys && !self.search_focused(window, cx) {
+        // vim's keys are characters, which the search field and the name field
+        // take while either has focus.
+        if Settings::get(cx).files.vim_keys
+            && !self.search_focused(window, cx)
+            && !self.rename_focused(window, cx)
+        {
             keys.add(context::VIM);
         }
         let menu = Menu {
@@ -63,6 +66,9 @@ impl FilesPanel {
     ) -> FilesPaneElement {
         FilesPaneElement::new(self.pane.clone(), files_style(theme))
             .when_some(search_bar, |element, bar| element.filter_field(bar))
+            .when_some(self.name_field(theme), |element, (path, field)| {
+                element.name_field(path, field)
+            })
             .on_open({
                 let panel = cx.entity().downgrade();
                 move |entry, window, cx| {
@@ -130,6 +136,8 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::trash))
             .on_action(cx.listener(FilesPanel::delete_permanently))
             .on_action(cx.listener(FilesPanel::rename))
+            .on_action(cx.listener(FilesPanel::confirm_rename))
+            .on_action(cx.listener(FilesPanel::cancel_rename))
             .on_action(cx.listener(FilesPanel::create))
             .on_action(cx.listener(FilesPanel::go_to_parent))
             .on_action(cx.listener(FilesPanel::go_home))
@@ -179,7 +187,7 @@ impl Menu {
             .menu("Copy", Box::new(Copy))
             .menu("Cut", Box::new(Cut))
             .menu("Paste", Box::new(Paste))
-            .menu("Rename…", Box::new(Rename))
+            .menu("Rename", Box::new(Rename))
             .menu("New File or Folder…", Box::new(Create))
             .menu("Compress…", Box::new(Compress))
             .menu("Move to Trash", Box::new(Trash))

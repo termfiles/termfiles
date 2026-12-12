@@ -251,21 +251,6 @@ impl FilesPanel {
             .update(cx, |w, cx| w.ask_delete_permanently(paths, window, cx));
     }
 
-    pub(super) fn rename(&mut self, _: &Rename, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self
-            .pane
-            .read(cx)
-            .cursor_entry()
-            .map(|entry| entry.path.clone())
-        else {
-            return;
-        };
-        let me = cx.entity_id();
-        let _ = self
-            .workspace
-            .update(cx, |w, cx| w.ask_rename(me, path, window, cx));
-    }
-
     pub(super) fn create(&mut self, _: &Create, window: &mut Window, cx: &mut Context<Self>) {
         let (me, dir) = (cx.entity_id(), self.cwd(cx));
         let _ = self

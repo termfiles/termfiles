@@ -446,17 +446,28 @@ fn copy_and_cut_paste_into_another_pane(cx: &mut TestAppContext) {
     assert_eq!(notice(&workspace, cx).as_deref(), Some("nothing to paste"));
 }
 
-/// F2 asks a new name, starting from the old; Ctrl+N makes a file, or a
-/// folder for a name ending in `/`; the cursor goes to what was made.
+/// F2 puts the name in a field in its row, to type a new one in; Ctrl+N
+/// asks a name in the palette, making a file, or a folder for a name
+/// ending in `/`; the cursor goes to what was made.
 #[gpui::test]
-fn rename_and_create_ask_a_name_and_go_to_it(cx: &mut TestAppContext) {
+fn rename_in_the_row_and_create_go_to_what_they_make(cx: &mut TestAppContext) {
     let dir = Scratch::new("names");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    cx.update(|window, _| window.activate_window());
     focus_pane(&workspace, &dir.path("a"), cx);
 
     cx.simulate_keystrokes("f2");
-    let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
-    assert_eq!(titles, ["Rename to “note”"], "it starts from the old name");
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    assert!(
+        cx.debug_bounds("rename-field").is_some(),
+        "a field in the row"
+    );
+    assert!(
+        cx.update(|_, cx| workspace.read(cx).palette.is_none()),
+        "not the palette"
+    );
     cx.simulate_keystrokes("ctrl-a");
     cx.simulate_input("renamed.txt");
     cx.simulate_keystrokes("enter");
@@ -583,4 +594,47 @@ fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
         Some(dir.path("a")),
         "a terminal with no directory too"
     );
+}
+
+/// The name field starts with the name before its extension selected, so
+/// what is typed keeps the extension; Escape leaves the name as it was;
+/// focus leaving the field (to another pane) sets the name typed.
+#[gpui::test]
+fn the_name_field_keeps_the_extension_and_ends_by_escape_or_leaving(cx: &mut TestAppContext) {
+    let dir = Scratch::new("rename-field");
+    fs::write(dir.path("a/report.txt"), "").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    cx.update(|window, _| window.activate_window());
+    let files = files_on(&workspace, &dir.path("a"), cx);
+    let start_on = |name: &str, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| files.update(cx, |files, cx| files.reload(cx)));
+        cx.run_until_parked();
+        focus_pane(&workspace, &dir.path("a"), cx);
+        cx.update(|_, cx| {
+            let pane = files.read(cx).pane.clone();
+            pane.update(cx, |pane, _| pane.put_cursor_on(name));
+        });
+        cx.simulate_keystrokes("f2");
+        cx.run_until_parked();
+    };
+
+    start_on("report.txt", cx);
+    cx.simulate_input("summary");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(dir.path("a/summary.txt").exists(), "the extension kept");
+
+    start_on("summary.txt", cx);
+    cx.simulate_input("other");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert!(!cx.update(|_, cx| files.read(cx).is_renaming()));
+    assert!(dir.path("a/summary.txt").exists(), "left as it was");
+    assert!(!dir.path("a/other.txt").exists());
+
+    start_on("summary.txt", cx);
+    cx.simulate_input("final");
+    focus_pane(&workspace, &dir.path("b"), cx);
+    cx.run_until_parked();
+    assert!(dir.path("a/final.txt").exists(), "set as focus left");
 }
