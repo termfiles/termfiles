@@ -257,3 +257,51 @@ fn a_preview_is_kept_in_a_saved_layout() {
         assert!(err.contains(why), "{err}");
     }
 }
+
+/// A layout whose `args` take two paths, each shown by a preview of its
+/// own: `termfiles -l <layout> <path1> <path2>`. A save names them as the
+/// layout did, not as the paths given.
+#[gpui::test]
+fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-args");
+    let text = r#"
+        version = 1
+        args = ["path", "path"]
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ preview = { path = "$args.0" } }] },
+          { tabs = [{ preview = { path = "$args.1" } }] },
+        ]
+    "#;
+    let layout = crate::layout::Layout::parse(text).unwrap();
+    let given = vec![dir.path("a/note"), dir.path("b/sub")];
+    let (workspace, _, cx) = workspace_given(cx, layout, given);
+    let previews: Vec<Entity<PreviewPanel>> = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .all_panels(cx)
+            .into_iter()
+            .filter_map(|panel| match panel {
+                crate::panels::panel::Panel::Preview(preview) => Some(preview),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(previews.len(), 2);
+    let mut shown: Vec<Option<PathBuf>> = previews
+        .iter()
+        .map(|preview| shown(preview, cx).0)
+        .collect();
+    shown.sort();
+    assert_eq!(shown, [Some(dir.path("a/note")), Some(dir.path("b/sub"))]);
+
+    let root = cx
+        .update(|_, cx| workspace.read(cx).layout_root(cx))
+        .expect("a root");
+    let saved = crate::layout::replace_root(text, &root).unwrap();
+    assert!(
+        saved.contains(r#"path = "$args.0""#) && saved.contains(r#"path = "$args.1""#),
+        "{saved}"
+    );
+}

@@ -14,6 +14,8 @@ use super::*;
 struct RawLayout {
     version: u32,
     app_id: Option<String>,
+    #[serde(default)]
+    args: Vec<ArgKind>,
     window: Option<RawWindow>,
     root: RawNode,
     #[serde(default)]
@@ -137,6 +139,8 @@ struct RawTab {
 struct RawPane {
     dir: Option<String>,
     default_dir: Option<String>,
+    /// What a preview shows at the start.
+    path: Option<String>,
     shell: Option<String>,
     link: Option<String>,
     name: Option<String>,
@@ -208,6 +212,7 @@ impl Layout {
         }
         let root = node(raw.root, "root")?;
         check_tabs(&root)?;
+        check_args(&root, &raw.args)?;
         let keymap = raw
             .keymap
             .into_iter()
@@ -215,6 +220,7 @@ impl Layout {
             .map(|(ix, row)| binding(row, &format!("keymap[{ix}]")))
             .collect::<Result<_, _>>()?;
         Ok(Layout {
+            args: raw.args,
             app_id,
             width,
             height,
@@ -279,22 +285,11 @@ fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> R
 fn check_tabs(root: &Node) -> Result<(), String> {
     check_group_names(root, "root", &mut Vec::new())?;
     check_focus(root, "root", &mut false)?;
-    fn collect<'a>(node: &'a Node, at: &str, found: &mut Vec<(&'a Tab, String)>) {
-        match node {
-            Node::Tabs(group) => {
-                for (ix, tab) in group.tabs.iter().enumerate() {
-                    found.push((tab, format!("{at}.tabs[{ix}].{}", tab.kind())));
-                }
-            }
-            Node::Split { children, .. } => {
-                for (ix, (_, child)) in children.iter().enumerate() {
-                    collect(child, &format!("{at}.children[{ix}]"), found);
-                }
-            }
-        }
-    }
-    let mut tabs = Vec::new();
-    collect(root, "root", &mut tabs);
+    let mut tabs: Vec<(&Tab, String)> = Vec::new();
+    root.each_tab("root", &mut |tab, at| {
+        tabs.push((tab, at.to_string()));
+        Ok(())
+    })?;
     for (tab, at) in &tabs {
         if let Some(link) = &tab.link
             && tabs
@@ -582,6 +577,60 @@ fn tab_name(raw: Option<String>, at: &str) -> Result<Option<String>, String> {
 }
 
 /// What a pane of `kind` is called, for a kind in no directory.
+/// Which of the command line's paths `text`, the value at `at`, names, if it
+/// names one: `"$args.N"`, counting from 0. Anything else starting with
+/// `$args` is a mistake; any other text is a path written out.
+fn arg_of(text: &str, at: &str) -> Result<Option<usize>, String> {
+    let Some(rest) = text.strip_prefix("$args") else {
+        return Ok(None);
+    };
+    rest.strip_prefix('.')
+        .and_then(|number| number.parse::<usize>().ok())
+        .map(Some)
+        .ok_or_else(|| {
+            format!(
+                "`{at}` is {text:?}: one of the command line's paths is written \
+                 \"$args.N\", N counting from 0"
+            )
+        })
+}
+
+/// Every `"$args.N"` names one of `args`, and one that fits: a `dir` or a
+/// `default-dir` a folder (`"dir"`); a preview's `path` any.
+fn check_args(root: &Node, args: &[ArgKind]) -> Result<(), String> {
+    root.each_tab("root", &mut |tab, at| {
+        let (key, arg, wants_dir) = match &tab.pane {
+            Pane::Files {
+                dir: PaneDir::Arg(arg),
+                ..
+            }
+            | Pane::Terminal {
+                dir: PaneDir::Arg(arg),
+                ..
+            } => (if arg.fixed { "dir" } else { "default-dir" }, arg.arg, true),
+            Pane::Preview {
+                path: Some(StartPath::Arg(arg)),
+            } => ("path", *arg, false),
+            _ => return Ok(()),
+        };
+        let Some(kind) = args.get(arg) else {
+            return Err(format!(
+                "`{at}.{key}` is \"$args.{arg}\", but `args` names {} path{}",
+                args.len(),
+                if args.len() == 1 { "" } else { "s" }
+            ));
+        };
+        if wants_dir && *kind != ArgKind::Dir {
+            return Err(format!(
+                "`{at}.{key}` is \"$args.{arg}\", a {}, where a folder goes: \
+                 `args[{arg}]` would be \"dir\"",
+                kind.key()
+            ));
+        }
+        Ok(())
+    })
+}
+
 fn no_dir(kind: &str) -> Option<&'static str> {
     match kind {
         "log" => Some("a file log"),
@@ -648,16 +697,65 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         }
     }
     // `~` expanded. With neither, home unless termfiles starts on a folder.
+    // Either can be one of the command line's paths; `dir` that is one can
+    // have a `default-dir` beside it, for when it is not given.
+    let home = || home_dir().unwrap_or_else(|| "/".into());
+    let dir_arg = raw
+        .dir
+        .as_deref()
+        .map(|dir| arg_of(dir, &format!("{at}.dir")))
+        .transpose()?
+        .flatten();
+    let default_arg = raw
+        .default_dir
+        .as_deref()
+        .map(|dir| arg_of(dir, &format!("{at}.default-dir")))
+        .transpose()?
+        .flatten();
     let dir = match (raw.dir, raw.default_dir) {
+        (Some(_), Some(fallback)) if dir_arg.is_some() && default_arg.is_none() => {
+            PaneDir::Arg(ArgDir {
+                arg: dir_arg.unwrap_or_default(),
+                fixed: true,
+                fallback: Some(expand_user_path(&fallback)),
+            })
+        }
         (Some(_), Some(_)) => {
             return Err(format!(
                 "`{at}` has both `dir` and `default-dir`: `dir` it starts in always, \
-                 `default-dir` unless termfiles is started on a folder"
+                 `default-dir` unless termfiles is started on a folder (or, beside \
+                 `dir = \"$args.N\"`, when that path is not given)"
             ));
         }
-        (Some(dir), None) => PaneDir::Fixed(expand_user_path(&dir)),
-        (None, Some(dir)) => PaneDir::Default(expand_user_path(&dir)),
-        (None, None) => PaneDir::Default(home_dir().unwrap_or_else(|| "/".into())),
+        (Some(dir), None) => match dir_arg {
+            Some(arg) => PaneDir::Arg(ArgDir {
+                arg,
+                fixed: true,
+                fallback: None,
+            }),
+            None => PaneDir::Fixed(expand_user_path(&dir)),
+        },
+        (None, Some(dir)) => match default_arg {
+            Some(arg) => PaneDir::Arg(ArgDir {
+                arg,
+                fixed: false,
+                fallback: None,
+            }),
+            None => PaneDir::Default(expand_user_path(&dir)),
+        },
+        (None, None) => PaneDir::Default(home()),
+    };
+    let start_path = match raw.path {
+        Some(_) if kind != "preview" => {
+            return Err(format!(
+                "`{at}.path`: only a preview pane shows a path at the start"
+            ));
+        }
+        Some(path) => Some(match arg_of(&path, &format!("{at}.path"))? {
+            Some(arg) => StartPath::Arg(arg),
+            None => StartPath::Given(expand_user_path(&path)),
+        }),
+        None => None,
     };
     let view_key = [
         ("show-hidden", raw.show_hidden.is_some()),
@@ -689,7 +787,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         },
         "log" => Pane::FileLog,
         "chosen" => Pane::Chosen,
-        "preview" => Pane::Preview,
+        "preview" => Pane::Preview { path: start_path },
         _ => Pane::Terminal {
             dir,
             shell: raw.shell,

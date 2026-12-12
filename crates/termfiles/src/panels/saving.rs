@@ -166,7 +166,9 @@ fn drop_default_focus(root: &mut layout::Node) {
                 layout::Pane::Terminal { .. } => terminal,
                 layout::Pane::Files { .. } => !terminal,
                 // Focus never starts on a file log of itself.
-                layout::Pane::FileLog | layout::Pane::Chosen | layout::Pane::Preview => false,
+                layout::Pane::FileLog | layout::Pane::Chosen | layout::Pane::Preview { .. } => {
+                    false
+                }
             })
     };
     let default = found

@@ -174,7 +174,7 @@ fn a_layout_keeps_and_finds_a_place_in_an_archive(cx: &mut TestAppContext) {
         panic!("a file pane");
     };
     assert_eq!(
-        dir.path(),
+        dir.start(&[]),
         setup.dir.join("a.zip/sub"),
         "through the archive"
     );

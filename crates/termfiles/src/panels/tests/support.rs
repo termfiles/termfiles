@@ -184,6 +184,19 @@ pub(super) fn workspace_of(
     cx: &mut TestAppContext,
     layout: crate::layout::Layout,
 ) -> (Entity<Workspace>, (f32, f32), &mut VisualTestContext) {
+    workspace_given(cx, layout, Vec::new())
+}
+
+/// [`workspace_of`], with the command line having given `given`, which the
+/// layout's `"$args.N"` name.
+pub(super) fn workspace_given(
+    cx: &mut TestAppContext,
+    layout: crate::layout::Layout,
+    given: Vec<PathBuf>,
+) -> (Entity<Workspace>, (f32, f32), &mut VisualTestContext) {
+    layout
+        .check_args(&given)
+        .unwrap_or_else(|err| panic!("{err}"));
     init_kit(cx);
     let viewport = std::rc::Rc::new(std::cell::Cell::new((0.0, 0.0)));
     let (workspace, cx) = cx.add_window_view({
@@ -191,7 +204,7 @@ pub(super) fn workspace_of(
         move |window, cx| {
             let size = window.viewport_size();
             viewport.set((f32::from(size.width), f32::from(size.height)));
-            Workspace::new(&layout.root, window, cx)
+            Workspace::new(&layout.root, &given, window, cx)
         }
     });
     cx.run_until_parked();

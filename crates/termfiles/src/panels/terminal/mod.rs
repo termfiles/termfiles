@@ -138,9 +138,10 @@ pub struct TerminalPanel {
     pub(super) layout_shell: Option<String>,
     /// Where the shell started, for when its directory now cannot be read.
     pub(super) start_dir: Option<PathBuf>,
-    /// Started in its layout's `dir`, which a saved layout keeps as `dir`;
-    /// otherwise saved as `default-dir`.
-    pub(super) fixed_dir: bool,
+    /// How its layout gave where it starts (`dir`, `default-dir` or
+    /// `"$args.N"`), which a saved layout gives the same way; a pane no
+    /// layout started is saved with `default-dir`.
+    pub(super) layout_dir: layout::PaneDir,
     /// Who a button press on the grid went to, until it is released.
     ///
     /// Decided once, at the press, so a gesture cannot start as a report to
@@ -235,7 +236,7 @@ impl TerminalPanel {
             shell: program.to_string(),
             layout_shell: None,
             start_dir: cwd.map(Path::to_path_buf),
-            fixed_dir: false,
+            layout_dir: layout::PaneDir::default(),
             grab: None,
             drag_at: None,
             edge_scroll: None,
@@ -544,7 +545,9 @@ impl WindowPanel for TerminalPanel {
             .or_else(home_dir)?;
         Some(layout::Pane::Terminal {
             // Through the archive, for a mount, as a file pane saves it.
-            dir: layout::PaneDir::new(super::files::FilesPanel::shown(&dir, cx), self.fixed_dir),
+            dir: self
+                .layout_dir
+                .moved_to(super::files::FilesPanel::shown(&dir, cx)),
             shell: self.layout_shell.clone(),
         })
     }

@@ -116,7 +116,14 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
                         fields.push(format!("shell = {}", string_value(shell)));
                     }
                 }
-                Pane::FileLog | Pane::Chosen | Pane::Preview => {}
+                Pane::Preview { path: Some(start) } => fields.push(format!(
+                    "path = {}",
+                    match start {
+                        StartPath::Arg(arg) => arg_value(*arg),
+                        StartPath::Given(path) => dir_value(path),
+                    }
+                )),
+                Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } => {}
             }
             if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));
@@ -211,7 +218,22 @@ fn format_number(value: f32) -> String {
 /// `default-dir`.
 fn dir_field(dir: &PaneDir) -> String {
     let key = if dir.is_fixed() { "dir" } else { "default-dir" };
-    format!("{key} = {}", dir_value(dir.path()))
+    match dir {
+        // The command line's path, as written: a template still.
+        PaneDir::Arg(arg) => {
+            let mut field = format!("{key} = {}", arg_value(arg.arg));
+            if let Some(fallback) = &arg.fallback {
+                field.push_str(&format!(", default-dir = {}", dir_value(fallback)));
+            }
+            field
+        }
+        PaneDir::Fixed(path) | PaneDir::Default(path) => format!("{key} = {}", dir_value(path)),
+    }
+}
+
+/// The command line's path `arg`, as a layout names it: `"$args.N"`.
+fn arg_value(arg: usize) -> String {
+    string_value(&format!("$args.{arg}"))
 }
 
 /// A directory as a layout spells it: under the home directory with `~`, so

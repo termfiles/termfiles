@@ -7,6 +7,7 @@ use crate::picking::PickRequest;
 
 pub(crate) const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
+       termfiles [--layout <name>|<path>] [--config <path>] <path>...
        termfiles layout list
        termfiles layout check <name>|<path>...
        termfiles config check <path>
@@ -25,6 +26,8 @@ usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
                        `config` is `./layout`)
   -r, --reveal         start in the folder <path> is in, the cursor on it,
                        a folder too
+  <path>...            with a layout naming `args`, the paths it takes,
+                       each to the panes that name it (\"$args.N\")
   -h, --help           print this
 
   layout list          print the names of the layouts there are
@@ -68,9 +71,10 @@ pub(crate) enum Invocation {
         layout: Option<String>,
         /// A config file to read instead of the usual one.
         config: Option<PathBuf>,
-        /// A folder to start in, or a file to start beside.
-        path: Option<PathBuf>,
-        /// Whether `path` is shown in the folder it is in, a folder too.
+        /// The paths given, as written: one, a folder to start in or a file to
+        /// start beside, or as many as the layout's `args` names.
+        paths: Vec<PathBuf>,
+        /// Whether the one path is shown in the folder it is in, a folder too.
         reveal: bool,
     },
     /// `layout list`
@@ -236,7 +240,7 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
 
     let mut layout = None;
     let mut config = None;
-    let mut path = None;
+    let mut paths = Vec::new();
     let mut reveal = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(&arg);
@@ -251,22 +255,19 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
             "-l" | "--layout" => layout = Some(value("a layout name or path")?),
             "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
             "-r" | "--reveal" => reveal = true,
-            _ if !arg.starts_with('-') => {
-                if path.is_some() {
-                    return Err("termfiles takes one path to start at".into());
-                }
-                path = Some(PathBuf::from(arg));
-            }
+            _ if !arg.starts_with('-') => paths.push(PathBuf::from(arg)),
             _ => return Err(format!("unknown argument {arg:?}")),
         }
     }
-    if reveal && path.is_none() {
-        return Err("--reveal needs a path to show".into());
+    match (reveal, paths.len()) {
+        (true, 0) => return Err("--reveal needs a path to show".into()),
+        (true, 2..) => return Err("--reveal shows one path".into()),
+        _ => {}
     }
     Ok(Invocation::Run {
         layout,
         config,
-        path,
+        paths,
         reveal,
     })
 }
@@ -285,7 +286,7 @@ mod tests {
         Ok(Invocation::Run {
             layout: layout.map(str::to_owned),
             config: config.map(PathBuf::from),
-            path: None,
+            paths: Vec::new(),
             reveal: false,
         })
     }
@@ -394,8 +395,14 @@ mod tests {
         assert!(error(&["config", "check", "a", "b"]).contains("takes one"));
         assert!(error(&["config"]).contains("needs a subcommand"));
         assert!(error(&["layout", "list", "-l", "x"]).contains("takes no"));
-        assert!(
-            error(&["-l", "x", "layout", "list"]).contains("one path"),
+        assert_eq!(
+            parse(&["-l", "x", "layout", "list"]),
+            Ok(Invocation::Run {
+                layout: Some("x".into()),
+                config: None,
+                paths: vec![PathBuf::from("layout"), PathBuf::from("list")],
+                reveal: false,
+            }),
             "a subcommand after an option is two paths"
         );
     }
@@ -406,7 +413,7 @@ mod tests {
             Ok(Invocation::Run {
                 layout: layout.map(str::to_owned),
                 config: None,
-                path: Some(PathBuf::from(path)),
+                paths: vec![PathBuf::from(path)],
                 reveal: false,
             })
         };
@@ -425,7 +432,17 @@ mod tests {
             "a word that is no subcommand is a path"
         );
         assert_eq!(parse(&["./layout"]), at(None, "./layout"));
-        let error = parse(&["/tmp", "/var"]).expect_err("refused");
+        assert_eq!(
+            parse(&["-l", "two", "/tmp", "/var"]),
+            Ok(Invocation::Run {
+                layout: Some("two".into()),
+                config: None,
+                paths: vec![PathBuf::from("/tmp"), PathBuf::from("/var")],
+                reveal: false,
+            }),
+            "as many as a layout's `args` take; the layout checks how many"
+        );
+        let error = parse(&["-r", "/tmp", "/var"]).expect_err("refused");
         assert!(error.contains("one path"), "{error}");
     }
 

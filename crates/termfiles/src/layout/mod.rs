@@ -67,6 +67,10 @@ children = [
 /// A layout, checked and ready to build.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
+    /// What each of the command line's paths must be, in order: `args`.
+    /// Empty for a layout that takes one path to start every pane in (see
+    /// [`Node::start_in`]).
+    pub args: Vec<ArgKind>,
     /// The window's application id, which desktops group windows and pick
     /// icons by.
     pub app_id: String,
@@ -322,11 +326,58 @@ pub enum Pane {
     /// `panels::chosen_pane`): `chosen = {}`.
     Chosen,
     /// What a file or folder holds, once one is dropped on it or a pane
-    /// feeds it one (see `panels::preview`): `preview = {}`.
-    Preview,
+    /// feeds it one (see `panels::preview`): `preview = {}`, with `path`
+    /// what it shows at the start.
+    Preview {
+        path: Option<StartPath>,
+    },
 }
 
-/// Where a file pane or a terminal starts.
+/// What one of the paths the command line gives a layout must be: the
+/// layout's `args`, in order (`termfiles -l <layout> <path>...`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ArgKind {
+    /// A folder.
+    Dir,
+    /// A file, not a folder.
+    File,
+    /// Either.
+    Path,
+}
+
+impl ArgKind {
+    /// The word it is written as.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Dir => "dir",
+            Self::File => "file",
+            Self::Path => "path",
+        }
+    }
+}
+
+/// A path a layout gives a pane to start with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartPath {
+    /// Written out.
+    Given(PathBuf),
+    /// One of the command line's, `"$args.N"`, counting from 0.
+    Arg(usize),
+}
+
+impl StartPath {
+    /// The path itself, of the command line's `given` ones for one that
+    /// names one; `None` for one not given.
+    pub fn resolve(&self, given: &[PathBuf]) -> Option<PathBuf> {
+        match self {
+            Self::Given(path) => Some(path.clone()),
+            Self::Arg(arg) => given.get(*arg).cloned(),
+        }
+    }
+}
+
+/// Where a file pane or a terminal starts, as its layout says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PaneDir {
     /// `dir`: here, whatever termfiles is started on.
@@ -335,30 +386,154 @@ pub enum PaneDir {
     /// unless termfiles is started on a folder (`termfiles <path>`), which
     /// it starts in instead (see [`Node::start_in`]).
     Default(PathBuf),
+    /// `dir` or `default-dir` naming one of the command line's paths.
+    Arg(ArgDir),
+}
+
+/// `dir = "$args.N"` (`fixed`), or `default-dir = "$args.N"`: the command
+/// line's path `arg`, and where the pane starts when it is not given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArgDir {
+    pub arg: usize,
+    pub fixed: bool,
+    /// The `default-dir` written beside `dir = "$args.N"`, which the pane
+    /// starts in when that path is not given.
+    pub fallback: Option<PathBuf>,
 }
 
 impl PaneDir {
-    /// `path`, as `dir` when `fixed`, else as `default-dir`.
-    pub fn new(path: PathBuf, fixed: bool) -> Self {
-        if fixed {
-            Self::Fixed(path)
-        } else {
-            Self::Default(path)
+    /// Where the pane starts, the command line having given `given`: its
+    /// path, or for one naming a path not given, its `default-dir` beside,
+    /// or the home directory. [`Layout::check_args`] has refused a `dir`
+    /// naming one not given with no `default-dir` beside.
+    pub fn start(&self, given: &[PathBuf]) -> PathBuf {
+        match self {
+            Self::Fixed(path) | Self::Default(path) => path.clone(),
+            Self::Arg(arg) => given
+                .get(arg.arg)
+                .or(arg.fallback.as_ref())
+                .cloned()
+                .unwrap_or_else(|| home_dir().unwrap_or_else(|| "/".into())),
         }
     }
 
-    pub fn path(&self) -> &Path {
+    /// This, written for a pane now in `dir`: there, under the key it was
+    /// given with, or still the command line's path it named, as a template
+    /// does.
+    pub fn moved_to(&self, dir: PathBuf) -> Self {
         match self {
-            Self::Fixed(path) | Self::Default(path) => path,
+            Self::Fixed(_) => Self::Fixed(dir),
+            Self::Default(_) => Self::Default(dir),
+            Self::Arg(arg) => Self::Arg(arg.clone()),
         }
     }
 
     pub fn is_fixed(&self) -> bool {
-        matches!(self, Self::Fixed(_))
+        match self {
+            Self::Fixed(_) => true,
+            Self::Default(_) => false,
+            Self::Arg(arg) => arg.fixed,
+        }
+    }
+}
+
+impl Default for PaneDir {
+    /// A pane no layout started: saved with `default-dir`.
+    fn default() -> Self {
+        Self::Default(home_dir().unwrap_or_else(|| "/".into()))
+    }
+}
+
+impl Layout {
+    /// Check the command line's `paths` (absolute, each there) against the
+    /// layout's `args`: no more of them than it names, each of the kind its
+    /// entry names, and every `dir` naming one either given or with a
+    /// `default-dir` beside. The error says which path, or which pane, and
+    /// why. The layout itself is left as written: the panes take their paths
+    /// as they are built (see [`PaneDir::start`], [`StartPath::resolve`]).
+    ///
+    /// A layout with no `args` takes one path at most, which every pane
+    /// without a `dir` starts in (see [`Node::start_in`]).
+    pub fn check_args(&self, paths: &[PathBuf]) -> Result<(), String> {
+        if self.args.is_empty() {
+            if paths.len() > 1 {
+                return Err(format!(
+                    "this layout names no `args`, so it takes one path, not {}",
+                    paths.len()
+                ));
+            }
+            return Ok(());
+        }
+        if paths.len() > self.args.len() {
+            let kinds: Vec<&str> = self.args.iter().map(|kind| kind.key()).collect();
+            return Err(format!(
+                "this layout takes {} path{} ({}), not {}",
+                self.args.len(),
+                if self.args.len() == 1 { "" } else { "s" },
+                kinds.join(", "),
+                paths.len()
+            ));
+        }
+        for (ix, (path, kind)) in paths.iter().zip(&self.args).enumerate() {
+            let fits = match kind {
+                ArgKind::Dir => path.is_dir(),
+                ArgKind::File => path.exists() && !path.is_dir(),
+                ArgKind::Path => path.exists(),
+            };
+            if !fits {
+                let wanted = match kind {
+                    ArgKind::Dir => "a folder",
+                    ArgKind::File => "a file",
+                    ArgKind::Path => "a file or a folder",
+                };
+                return Err(format!(
+                    "`$args.{ix}` ({}) is not {wanted}, as this layout's `args[{ix}]` says",
+                    path.display()
+                ));
+            }
+        }
+        self.root.each_tab("root", &mut |tab, at| match &tab.pane {
+            Pane::Files {
+                dir: PaneDir::Arg(arg),
+                ..
+            }
+            | Pane::Terminal {
+                dir: PaneDir::Arg(arg),
+                ..
+            } if arg.fixed && arg.fallback.is_none() && arg.arg >= paths.len() => Err(format!(
+                "`{at}.dir` is \"$args.{}\", which was not given, and there is no \
+                 `default-dir` beside it to start in",
+                arg.arg
+            )),
+            _ => Ok(()),
+        })
     }
 }
 
 impl Node {
+    /// Run `visit` on every tab under this node, in reading order, with
+    /// where it is (`root.children[0].tabs[1].files`), `at` being this
+    /// node's place. The first error stops it, and is the result.
+    pub(super) fn each_tab<'a>(
+        &'a self,
+        at: &str,
+        visit: &mut impl FnMut(&'a Tab, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Split { children, .. } => {
+                for (ix, (_, child)) in children.iter().enumerate() {
+                    child.each_tab(&format!("{at}.children[{ix}]"), visit)?;
+                }
+            }
+            Self::Tabs(group) => {
+                for (ix, tab) in group.tabs.iter().enumerate() {
+                    visit(tab, &format!("{at}.tabs[{ix}].{}", tab.kind()))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Start every pane without a `dir` of its own in `folder`: those with
     /// a `default-dir`, and those with neither.
     pub fn start_in(&mut self, folder: &Path) {
@@ -466,7 +641,7 @@ impl Pane {
             Pane::Terminal { .. } => PaneKind::Terminal,
             Pane::FileLog => PaneKind::FileLog,
             Pane::Chosen => PaneKind::Chosen,
-            Pane::Preview => PaneKind::Preview,
+            Pane::Preview { .. } => PaneKind::Preview,
         }
     }
 }

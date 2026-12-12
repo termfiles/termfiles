@@ -30,6 +30,8 @@ pub(super) struct Built {
     /// together once every pane is built, since a pane can name one after it.
     pub(super) names: Vec<(String, EntityId)>,
     pub(super) attached: Vec<(EntityId, String)>,
+    /// The command line's paths, which a layout's `"$args.N"` names.
+    pub(super) given: Vec<PathBuf>,
     /// Each pane's `feeds`, the panes by name.
     pub(super) feeds: Vec<(EntityId, layout::FeedTo)>,
     /// The groups the layout named or keeps, each by a panel in it: the
@@ -127,20 +129,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Panel {
-        // `fixed_dir` is kept, for a saved layout to say `dir` again rather
-        // than `default-dir`.
+        // How the layout gave the directory is kept, for a saved layout to
+        // give it the same way: `dir`, `default-dir`, or `"$args.N"`.
         match pane {
             layout::Pane::Files { dir, view } => {
                 // A directory in an archive is opened once the archive is
                 // mounted, from where the archive is.
-                let start = start_dir(dir.path());
+                let at = dir.start(&built.given);
+                let start = start_dir(&at);
                 let files = Self::spawn_files(start.clone(), window, cx);
                 let view = view.over(Settings::get(cx).files.view);
                 files.update(cx, |files, cx| {
-                    files.fixed_dir = dir.is_fixed();
+                    files.layout_dir = dir.clone();
                     files.set_view_options(view, cx);
-                    if start != dir.path() {
-                        files.go_to(dir.path().to_path_buf(), window, cx);
+                    if start != at {
+                        files.go_to(at, window, cx);
                     }
                 });
                 built.files.get_or_insert_with(|| files.clone());
@@ -149,14 +152,24 @@ impl Workspace {
             layout::Pane::Terminal { dir, shell } => {
                 // In an archive, where the archive is: it is not mounted yet,
                 // and a shell cannot wait for it.
-                let start = start_dir(dir.path());
+                let start = start_dir(&dir.start(&built.given));
                 let terminal = Self::spawn_terminal(&start, shell.as_deref(), window, cx);
-                terminal.update(cx, |terminal, _| terminal.fixed_dir = dir.is_fixed());
+                terminal.update(cx, |terminal, _| terminal.layout_dir = dir.clone());
                 Panel::Terminal(terminal)
             }
             layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
             layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
-            layout::Pane::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
+            layout::Pane::Preview { path } => {
+                let preview = Self::spawn_preview(window, cx);
+                preview.update(cx, |preview, cx| {
+                    preview.start.clone_from(path);
+                    if let Some(shown) = path.as_ref().and_then(|start| start.resolve(&built.given))
+                    {
+                        preview.show(shown, cx);
+                    }
+                });
+                Panel::Preview(preview)
+            }
         }
     }
 

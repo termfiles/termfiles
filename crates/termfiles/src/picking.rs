@@ -150,7 +150,7 @@ mod tests {
         };
         assert!(matches!(
             &group.tabs[0].pane,
-            crate::layout::Pane::Files { dir, .. } if dir.path() == request.start_dir()
+            crate::layout::Pane::Files { dir, .. } if dir.start(&[]) == request.start_dir()
         ));
     }
 

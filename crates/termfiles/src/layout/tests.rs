@@ -1112,3 +1112,185 @@ fn each_kind_feeds_and_takes_as_its_table_says() {
     );
     assert_eq!(PaneKind::takers(Feed::Cursor), "a preview pane");
 }
+
+/// A layout naming its command line's paths: `args` says what each must
+/// be, and a `dir`, a `default-dir` or a preview's `path` names one by
+/// `"$args.N"`. A save writes the names back, not the paths given.
+#[test]
+fn args_name_the_command_lines_paths() {
+    use super::{ArgDir, ArgKind, StartPath};
+    let text = r#"
+        version = 1
+        args = ["dir", "file", "path"]
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { dir = "$args.0", default-dir = "/tmp" } }] },
+          { tabs = [{ files = { default-dir = "$args.0" } }] },
+          { tabs = [{ preview = { path = "$args.1" } }, { preview = { path = "$args.2" } }] },
+          { tabs = [{ preview = { path = "/etc/hostname" } }] },
+        ]
+    "#;
+    let layout = Layout::parse(text).unwrap();
+    assert_eq!(layout.args, [ArgKind::Dir, ArgKind::File, ArgKind::Path]);
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let first = |ix: usize| match &children[ix].1 {
+        Node::Tabs(group) => group.tabs[0].pane.clone(),
+        Node::Split { .. } => panic!("a group"),
+    };
+    assert_eq!(
+        first(0),
+        Pane::Terminal {
+            dir: PaneDir::Arg(ArgDir {
+                arg: 0,
+                fixed: true,
+                fallback: Some("/tmp".into()),
+            }),
+            shell: None,
+        },
+        "with where it starts when the path is not given"
+    );
+    assert_eq!(
+        first(3),
+        Pane::Preview {
+            path: Some(StartPath::Given("/etc/hostname".into()))
+        },
+        "a path written out"
+    );
+    let saved = super::replace_root(text, &layout.root).unwrap();
+    assert!(
+        saved.contains(r#"dir = "$args.0", default-dir = "/tmp""#)
+            && saved.contains(r#"path = "$args.2""#),
+        "{saved}"
+    );
+
+    let dir = crate::scratch::TempDir::new("layout-args");
+    std::fs::write(dir.join("note"), "").unwrap();
+    let given = [dir.to_path_buf(), dir.join("note")];
+    layout.check_args(&given).unwrap();
+    let panes: Vec<Pane> = children
+        .iter()
+        .flat_map(|(_, node)| match node {
+            Node::Tabs(group) => group.tabs.iter().map(|tab| tab.pane.clone()).collect(),
+            Node::Split { .. } => Vec::new(),
+        })
+        .collect();
+    let Pane::Terminal { dir: started, .. } = &panes[0] else {
+        panic!("a terminal");
+    };
+    assert_eq!(started.start(&given), *dir, "the path given");
+    assert_eq!(
+        started.start(&[]),
+        PathBuf::from("/tmp"),
+        "or the default-dir beside"
+    );
+    let Pane::Preview { path: Some(shown) } = &panes[2] else {
+        panic!("a preview");
+    };
+    assert_eq!(shown.resolve(&given), Some(dir.join("note")));
+    let Pane::Preview { path: Some(shown) } = &panes[3] else {
+        panic!("a preview");
+    };
+    assert_eq!(shown.resolve(&given), None, "the third path was not given");
+    assert_eq!(
+        Layout::parse(text).unwrap(),
+        layout,
+        "the layout itself is left as written"
+    );
+}
+
+/// What a layout's paths are checked for: each `"$args.N"` names one of
+/// `args`, a folder where a folder goes; the command line gives no more of
+/// them than `args` names, each of its kind; a `dir` naming one not given
+/// has a `default-dir` beside it.
+#[test]
+fn args_are_checked_in_the_layout_and_on_the_command_line() {
+    let layout =
+        |args: &str, pane: &str| format!("version = 1\n{args}\n[root]\ntabs = [{{ {pane} }}]");
+    let refused = |args: &str, pane: &str, why: &str| {
+        let err = Layout::parse(&layout(args, pane)).expect_err("refused");
+        assert!(err.contains(why), "{pane}: {err}");
+    };
+    refused(
+        "args = [\"dir\"]",
+        "files = { dir = \"$args.1\" }",
+        "`root.tabs[0].files.dir` is \"$args.1\", but `args` names 1 path",
+    );
+    refused(
+        "args = [\"file\"]",
+        "terminal = { default-dir = \"$args.0\" }",
+        "a file, where a folder goes",
+    );
+    refused(
+        "args = [\"dir\"]",
+        "files = { dir = \"$args\" }",
+        "is written \"$args.N\"",
+    );
+    refused(
+        "args = [\"dir\"]",
+        "files = { path = \"/\" }",
+        "only a preview pane shows a path",
+    );
+    refused(
+        "args = [\"dir\"]",
+        "files = { dir = \"$args.0\", default-dir = \"$args.0\" }",
+        "has both `dir` and `default-dir`",
+    );
+    refused("args = [\"folder\"]", "files = {}", "unknown variant");
+
+    let dir = crate::scratch::TempDir::new("layout-args-check");
+    std::fs::write(dir.join("note"), "").unwrap();
+    let take = |args: &str, pane: &str, paths: &[std::path::PathBuf]| {
+        Layout::parse(&layout(args, pane))
+            .unwrap()
+            .check_args(paths)
+    };
+    let (folder, note) = (dir.to_path_buf(), dir.join("note"));
+    assert!(
+        take(
+            "args = [\"dir\"]",
+            "files = { dir = \"$args.0\" }",
+            std::slice::from_ref(&folder)
+        )
+        .is_ok()
+    );
+    let err = take(
+        "args = [\"dir\"]",
+        "files = {}",
+        std::slice::from_ref(&note),
+    )
+    .unwrap_err();
+    assert!(err.contains("is not a folder"), "{err}");
+    let err = take(
+        "args = [\"file\"]",
+        "files = {}",
+        std::slice::from_ref(&folder),
+    )
+    .unwrap_err();
+    assert!(err.contains("is not a file"), "{err}");
+    let err = take(
+        "args = [\"path\"]",
+        "files = {}",
+        &[note.clone(), note.clone()],
+    )
+    .unwrap_err();
+    assert!(err.contains("takes 1 path (path), not 2"), "{err}");
+    let err = take("args = [\"dir\"]", "files = { dir = \"$args.0\" }", &[]).unwrap_err();
+    assert!(err.contains("no `default-dir` beside it"), "{err}");
+    assert!(
+        take(
+            "args = [\"dir\"]",
+            "files = { default-dir = \"$args.0\" }",
+            &[]
+        )
+        .is_ok(),
+        "a default-dir not given starts at home"
+    );
+    let err = take("", "files = {}", &[folder.clone(), folder.clone()]).unwrap_err();
+    assert!(
+        err.contains("names no `args`, so it takes one path"),
+        "{err}"
+    );
+}

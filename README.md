@@ -138,6 +138,12 @@ there. `--reveal` (`-r`) starts in the folder a folder is in too, the
 cursor on it. A folder named `layout`, `config` or `file-manager` is
 written `./layout`, as those words start subcommands.
 
+A layout can instead name what paths it takes, and which pane each goes
+to, with `args` (see [Layouts](#layouts)): `termfiles -l <layout> <path1>
+<path2>` then gives each path to the panes that name it, and none to the
+others. Such a layout takes as many paths as its `args` names, or fewer,
+and `--reveal` is not for it.
+
 The desktop entry passes a path the same way and lists `inode/directory`,
 so termfiles can open folders for the desktop: `xdg-mime default
 termfiles.desktop inode/directory`, or Home Manager's
@@ -815,8 +821,9 @@ children = [
   and `shown`, or a [file log](#working-on-files), `log = {}`, a
   [chosen pane](#choosing-files), `chosen = {}`, or a
   [preview](#previews), `preview = {}`, each of which takes `name`,
-  `attached-to` and `shown`. Every field is optional, and `shell`
-  defaults to the configured one.
+  `attached-to` and `shown`, a preview also `path`, what it shows at the
+  start. Every field is optional, and `shell` defaults to the configured
+  one.
 - Where a file pane or a terminal starts: `dir` there always, or
   `default-dir` there unless termfiles is started on a folder
   (`termfiles <path>`, see
@@ -824,6 +831,32 @@ children = [
   which it then starts in instead. With neither, it is as `default-dir`
   in the home directory. A saved layout keeps each under the key it was
   given with; one given neither is saved with `default-dir`.
+- `args` at the top of the file says what paths the command line gives
+  the layout, and what each must be: `"dir"` a folder, `"file"` a file,
+  `"path"` either. A `dir`, a `default-dir` or a preview's `path` then
+  names one as `"$args.N"`, counting from 0; a `dir` or `default-dir`
+  only one that is `"dir"`. With `args`, the paths go only to the panes
+  that name them, rather than starting every pane as one path does:
+
+  ```toml
+  version = 1
+  args = ["path", "path"]       # termfiles -l two <path1> <path2>
+
+  [root]
+  split = "horizontal"
+  children = [
+    { tabs = [{ preview = { path = "$args.0" } }] },
+    { tabs = [{ preview = { path = "$args.1" } }] },
+  ]
+  ```
+
+  More paths than `args` names, or one that is not what it says, stops
+  termfiles with an error. A path not given leaves what names it as if it
+  named none: a preview empty, a `default-dir` at home. A `dir` naming
+  one not given is an error, unless a `default-dir` beside it says where
+  to start then (`dir = "$args.0", default-dir = "~"`). A save writes
+  `"$args.N"` back, not the path given, so the layout stays one to give
+  paths to.
 - A file pane also takes `[files]`' keys for how it shows its rows:
   `files = { dir = "~", sort-by = "modified", sort-reverse = true,
   columns = ["modified"], show-hidden = true }`. Each one left out is as
@@ -851,25 +884,28 @@ children = [
   ] } }
   ```
 
-A layout is checked strictly: an unknown key, a node or tab that is two
-things at once, percentages adding up to more than 100%, a `shell` on a file
-pane, an empty `link`, `name` or name in a list, a `link` name on one pane
-alone, two panes with one `name`, an `attached-to` or `feeds` entry naming
-no other pane, a feed with both or neither of `dir` and `cursor`, or
-naming no pane, `cursor` fed by a terminal or to anything but a
-preview, `dir` fed to a file log or a chosen pane, `sends-to` or `send` (the
-keys `feeds` replaced, refused saying how to write them), `show-hidden`,
-`sort-by`, `sort-reverse` or `columns` on a terminal or a file log, both
-`dir` and `default-dir`, a `dir`, `default-dir`, `shell`, `link` or `feeds`
-on a file log, `tabs = []` in a group not kept, a
-`name`, `keep`, `hidden`, `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
+A layout is checked strictly: an unknown key, a node or tab that is
+two things at once, percentages adding up to more than 100%, an `args`
+entry that is not `"dir"`, `"file"` or `"path"`, a `"$args.N"` that `args`
+does not name or that is not a folder where a folder goes, a `path` on a
+pane that is not a preview, a `shell` on a file pane, an empty `link`,
+`name` or name in a list, a `link` name on one pane alone, two panes
+with one `name`, an `attached-to` or `feeds` entry naming no other pane,
+a feed with both or neither of `dir` and `cursor`, or naming no pane,
+`cursor` fed by a terminal or to anything but a preview, `dir` fed to
+a file log or a chosen pane, `sends-to` or `send` (the keys `feeds`
+replaced, refused saying how to write them), `show-hidden`, `sort-by`,
+`sort-reverse` or `columns` on a terminal or a file log, both `dir` and
+`default-dir` (but beside a `dir` naming a path), a `dir`,
+`default-dir`, `shell`, `link` or `feeds` on a file log, `tabs = []` in a group not kept, a `name`, `keep`, `hidden`,
+`hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
-`hidden` on a group with neither a `name` nor an `icon`,
-`hide-empty` on a group with no `name` or not kept, two groups with one
-`name`, two tabs `shown` in a group, `focus` on two groups, or on one hidden
-or with no tabs, a `[[keymap]]` row with a key it does not know or missing one, or an
-unknown version stops termfiles with an error that says where the mistake
-is. So does naming a layout that does not exist.
+`hidden` on a group with neither a `name` nor an `icon`, `hide-empty`
+on a group with no `name` or not kept, two groups with one `name`, two
+tabs `shown` in a group, `focus` on two groups, or on one hidden or with
+no tabs, a `[[keymap]]` row with a key it does not know or missing one,
+or an unknown version stops termfiles with an error that says where the
+mistake is. So does naming a layout that does not exist.
 
 A layout can have `[[keymap]]` rows of its own, written as the config
 file's are (see [Configuration](#configuration)). They are laid over the

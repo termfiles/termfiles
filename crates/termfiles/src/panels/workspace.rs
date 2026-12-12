@@ -10,7 +10,7 @@
 //! palette, and [`super::messages`] answers `termfiles msg`.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
 use gpui::{
@@ -117,9 +117,19 @@ pub struct Workspace {
 }
 
 impl Workspace {
-    /// A workspace arranged as `layout` says.
-    pub fn new(layout: &layout::Node, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let mut built = Built::default();
+    /// A workspace arranged as `layout` says, `given` being the command
+    /// line's paths its `"$args.N"` name ([`layout::Layout::check_args`]
+    /// has checked them).
+    pub fn new(
+        layout: &layout::Node,
+        given: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut built = Built {
+            given: given.to_vec(),
+            ..Built::default()
+        };
         let viewport = window.viewport_size();
         let extent = (f32::from(viewport.width), f32::from(viewport.height));
         let tree = Self::build(layout, extent, &mut built, window, cx);

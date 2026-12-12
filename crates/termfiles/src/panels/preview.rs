@@ -37,6 +37,9 @@ pub struct PreviewPanel {
     pub(super) workspace: WeakEntity<Workspace>,
     /// What it shows, read and drawn by the preview crate.
     pub(super) pane: Entity<PreviewPane>,
+    /// What its layout said it shows at the start (`path`), which a saved
+    /// layout says again: a path written out, or `"$args.N"`.
+    pub(super) start: Option<layout::StartPath>,
 }
 
 impl PreviewPanel {
@@ -48,6 +51,7 @@ impl PreviewPanel {
             // An archive is told as the file pane tells it, by its name or
             // what it starts with.
             pane: cx.new(|_| PreviewPane::new(crate::archives::holds_archive)),
+            start: None,
         }
     }
 
@@ -156,7 +160,9 @@ impl WindowPanel for PreviewPanel {
     }
 
     fn layout_pane(&self, _cx: &App) -> Option<layout::Pane> {
-        Some(layout::Pane::Preview)
+        Some(layout::Pane::Preview {
+            path: self.start.clone(),
+        })
     }
 }
 

@@ -35,7 +35,7 @@ pub(super) fn workspace_with_text<'a>(
     ))
     .unwrap();
     let (workspace, cx) =
-        cx.add_window_view(move |window, cx| Workspace::new(&layout.root, window, cx));
+        cx.add_window_view(move |window, cx| Workspace::new(&layout.root, &[], window, cx));
     cx.run_until_parked();
     let (files, terminal) = cx.update(|_window, cx| {
         let dock = workspace.read(cx).dock.read(cx);

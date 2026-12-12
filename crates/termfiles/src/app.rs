@@ -90,13 +90,15 @@ impl Start {
 /// the config file, already checked). `source` is where the layout came
 /// from, which saving it writes back to. With `picking`, the window is a
 /// file chooser (`termfiles pick`). With `start`, a file pane shows that
-/// folder, or that file in its folder (`termfiles <path>`).
+/// folder, or that file in its folder (`termfiles <path>`). `given` is the
+/// command line's paths the layout's `"$args.N"` name, checked already.
 pub fn open(
     mut layout: Layout,
     source: Source,
     settings: Settings,
     picking: Option<PickRequest>,
     start: Option<Start>,
+    given: Vec<PathBuf>,
     cx: &mut App,
 ) {
     // gpui-kit draws through its own theme. Without this the dock comes up in
@@ -149,7 +151,8 @@ pub fn open(
     };
     let opened = cx.open_window(options, move |window, cx| {
         cx.new(|cx| {
-            Workspace::new(&layout.root, window, cx).with_saving(source, layout::layouts_dir())
+            Workspace::new(&layout.root, &given, window, cx)
+                .with_saving(source, layout::layouts_dir())
         })
     });
     let window = match opened {

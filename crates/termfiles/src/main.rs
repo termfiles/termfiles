@@ -66,6 +66,13 @@ fn main() {
         return;
     };
     let (settings, layout, source) = settings_and_layout(&opening);
+    let start = start_of(&layout, &opening.paths, opening.reveal);
+    // What the layout's `"$args.N"` name: the paths, for one that has `args`.
+    let given = if layout.args.is_empty() {
+        Vec::new()
+    } else {
+        opening.paths.clone()
+    };
 
     // `gpui_platform::application()` (the `gpui-pre-platform` crate) is what
     // builds the Linux platform and picks Wayland/X11; gpui-pre's `Application`
@@ -82,13 +89,13 @@ fn main() {
     gpui_platform::application()
         .with_assets(gpui_kit::assets::AllAssets::new(""))
         .run(move |cx| {
-            let start = opening.start;
             app::open(
                 layout,
                 source,
                 settings,
                 picking_run(opening.picking),
                 start,
+                given,
                 cx,
             )
         });
@@ -106,8 +113,11 @@ struct Opening {
     config: Option<PathBuf>,
     /// What `pick` chooses; `None` for a plain start.
     picking: Option<PickRequest>,
-    /// The folder to start in, or the file to start beside, as given.
-    start: Option<app::Start>,
+    /// The paths given, absolute: a folder to start in or a file to start
+    /// beside, or what the layout's `args` take.
+    paths: Vec<PathBuf>,
+    /// Whether the one path is shown in the folder it is in.
+    reveal: bool,
 }
 
 /// Do what `invocation` asks, if it is a subcommand that does its work and
@@ -138,17 +148,15 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
         Invocation::Run {
             layout,
             config,
-            path,
+            paths,
             reveal,
         } => {
             return Some(Opening {
                 layout,
                 config,
                 picking: None,
-                start: path.map(|path| app::Start {
-                    path: start_path(&path),
-                    reveal,
-                }),
+                paths: paths.iter().map(|path| start_path(path)).collect(),
+                reveal,
             });
         }
         Invocation::ServeFileManager => {
@@ -165,7 +173,8 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
                 layout,
                 config,
                 picking: Some(request),
-                start: None,
+                paths: Vec::new(),
+                reveal: false,
             });
         }
     }
@@ -279,4 +288,23 @@ static PICKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 fn fail(err: &str) -> ! {
     eprintln!("termfiles: {err}");
     std::process::exit(1);
+}
+
+/// Where a layout with no `args` starts, from its one path (`termfiles
+/// <path>`); `None` for a layout with `args`, whose panes take its paths as
+/// they are built. Paths the layout cannot take end the run, saying why.
+fn start_of(layout: &layout::Layout, paths: &[PathBuf], reveal: bool) -> Option<app::Start> {
+    if let Err(err) = layout.check_args(paths) {
+        fail(&err);
+    }
+    if !layout.args.is_empty() {
+        if reveal {
+            fail("--reveal shows the one path of a layout with no `args`");
+        }
+        return None;
+    }
+    paths.first().map(|path| app::Start {
+        path: path.clone(),
+        reveal,
+    })
 }
