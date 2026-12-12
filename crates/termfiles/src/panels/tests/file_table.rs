@@ -334,3 +334,40 @@ fn every_file_icon_is_among_the_assets() {
         "{path} is missing"
     );
 }
+
+/// With `[files] empty-cursor`, a pane starts with its cursor on no entry;
+/// a click on a row puts it there, and a click below the rows or Escape
+/// takes it off again.
+#[gpui::test]
+fn an_empty_cursor_is_put_on_by_a_click_and_taken_off_beside_the_rows(cx: &mut TestAppContext) {
+    let mut settings = crate::settings::Settings::default();
+    settings.files.empty_cursor = true;
+    cx.update(|cx| cx.set_global(settings));
+    let (panel, dir, cx) = files_in(cx, "empty-cursor", &["a", "b"]);
+    let cursor = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let pane = panel.read(cx).pane.read(cx);
+            (
+                pane.cursor_entry().map(|entry| entry.name.clone()),
+                pane.selected_entries().len(),
+            )
+        })
+    };
+    assert_eq!(cursor(cx), (None, 0), "on nothing at the start");
+    let row: &'static str = format!("file-row {}", dir.join("b").display()).leak();
+    let at = cx.debug_bounds(row).expect("b's row").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cursor(cx), (Some("b".to_string()), 1));
+    // Well below the two rows, in the list's empty space.
+    let below = gpui::point(at.x, at.y + px(200.0));
+    cx.simulate_click(below, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cursor(cx), (None, 0), "a click on no row");
+    cx.simulate_keystrokes("down");
+    cx.run_until_parked();
+    assert_eq!(cursor(cx), (Some("a".to_string()), 1), "down from nothing");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    assert_eq!(cursor(cx), (None, 0), "Escape");
+}

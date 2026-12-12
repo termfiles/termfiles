@@ -274,3 +274,17 @@ fn layouts_name_the_layout_for_each_way_of_starting() {
         "{problems:?}"
     );
 }
+
+#[test]
+fn an_empty_cursor_is_read_and_refused_with_vim_keys() {
+    let (settings, problems) = Settings::parse("[files]\nempty-cursor = true\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(settings.files.empty_cursor);
+    let (settings, problems) = Settings::parse("[files]\nempty-cursor = true\nvim-keys = true\n");
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains("`files.empty-cursor`") && problems[0].contains("`files.vim-keys`"),
+        "{problems:?}"
+    );
+    assert!(!settings.files.empty_cursor);
+}

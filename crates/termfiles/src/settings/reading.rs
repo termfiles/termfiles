@@ -60,12 +60,24 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
 
 /// `[files]`.
 fn files_settings(files: &mut Reader) -> FilesSettings {
+    let vim_keys = files.value("vim-keys").unwrap_or(false);
+    let empty_cursor = files.value("empty-cursor").unwrap_or(false);
+    // vim's keys act on the entry under the cursor (`y`, `d`, `r`), which
+    // an empty cursor would leave them without.
+    if vim_keys && empty_cursor {
+        files.problems.push(
+            "`files.empty-cursor` cannot be on with `files.vim-keys`: vim's keys need a \
+             cursor that is always on an entry"
+                .to_string(),
+        );
+    }
     FilesSettings {
         opener: files
             .value("opener")
             .filter(|opener: &String| !opener.trim().is_empty())
             .unwrap_or_else(|| FilesSettings::default().opener),
-        vim_keys: files.value("vim-keys").unwrap_or(false),
+        vim_keys,
+        empty_cursor: empty_cursor && !vim_keys,
         view: ViewOptions {
             show_hidden: files.value("show-hidden").unwrap_or(false),
             sort: Sort {

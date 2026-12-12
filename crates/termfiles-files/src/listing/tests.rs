@@ -438,3 +438,97 @@ fn only_a_move_by_hand_to_another_entry_is_told() {
         "put there, or kept by a reload"
     );
 }
+
+/// A pane whose cursor may be on no entry, listing `names`.
+fn pane_with_empty_cursor(names: &[&str]) -> FilesPane {
+    let mut pane = FilesPane::new(PathBuf::from("/tmp"));
+    pane.set_empty_cursor(true);
+    pane.set_listing(
+        Path::new("/tmp"),
+        Ok(names.iter().map(|name| entry(name)).collect()),
+    );
+    pane
+}
+
+#[test]
+fn an_empty_cursor_starts_on_nothing_and_a_key_puts_it_on_an_end() {
+    let mut pane = pane_with_empty_cursor(&["a", "b", "c"]);
+    assert_eq!(cursor(&pane), None);
+    assert!(selected(&pane).is_empty());
+    pane.move_cursor(1);
+    assert_eq!(
+        cursor(&pane),
+        Some("a"),
+        "down from nothing is the first row"
+    );
+    pane.clear_cursor();
+    pane.move_cursor(-1);
+    assert_eq!(cursor(&pane), Some("c"), "up from nothing is the last row");
+    pane.clear_cursor();
+    pane.jump_cursor(2);
+    assert_eq!(
+        cursor(&pane),
+        Some("b"),
+        "a page down counts from before the first"
+    );
+}
+
+#[test]
+fn an_empty_cursor_is_taken_off_by_escape_or_a_press_beside_the_rows() {
+    let mut pane = pane_with_empty_cursor(&["a", "b", "c"]);
+    click(&mut pane, 1, Modifiers::default());
+    pane.press_beside_rows();
+    assert_eq!(
+        cursor(&pane),
+        Some("b"),
+        "a press a row took is not beside them"
+    );
+    pane.press_beside_rows();
+    assert_eq!((cursor(&pane), selected(&pane)), (None, vec![]));
+    pane.move_cursor(1);
+    pane.select_all();
+    pane.clear_cursor();
+    assert_eq!((cursor(&pane), selected(&pane)), (None, vec![]));
+}
+
+#[test]
+fn a_cursor_that_must_be_on_a_row_stays_on_one() {
+    let mut pane = pane(&["a", "b", "c"]);
+    pane.press_beside_rows();
+    assert_eq!(cursor(&pane), Some("a"));
+    pane.select_all();
+    pane.clear_cursor();
+    assert_eq!((cursor(&pane), selected(&pane)), (Some("a"), vec!["a"]));
+}
+
+#[test]
+fn an_empty_cursor_stays_empty_through_a_reload_and_the_filter() {
+    let mut pane = pane_with_empty_cursor(&["a", "b", "c"]);
+    pane.set_listing(Path::new("/tmp"), Ok(vec![entry("a"), entry("b")]));
+    assert_eq!(cursor(&pane), None);
+    pane.set_filter("b");
+    assert_eq!(
+        cursor(&pane),
+        Some("b"),
+        "the search puts it on the best match"
+    );
+    pane.clear_cursor();
+    pane.set_filter("");
+    assert_eq!(cursor(&pane), None);
+}
+
+#[test]
+fn an_empty_cursor_still_lands_on_the_folder_come_up_from() {
+    let mut pane = FilesPane::new(PathBuf::from("/tmp/a/b"));
+    pane.set_empty_cursor(true);
+    pane.set_cwd(PathBuf::from("/tmp/a"));
+    pane.set_listing(Path::new("/tmp/a"), Ok(vec![entry("b"), entry("c")]));
+    assert_eq!(cursor(&pane), Some("b"));
+    pane.set_cwd(PathBuf::from("/tmp/elsewhere"));
+    pane.set_listing(Path::new("/tmp/elsewhere"), Ok(vec![entry("x")]));
+    assert_eq!(
+        cursor(&pane),
+        None,
+        "a folder not come up to starts on nothing"
+    );
+}

@@ -50,7 +50,7 @@ impl FilesPanel {
         if self.searching() {
             return self.close_search(window, cx);
         }
-        self.pane.update(cx, |files, _| files.select_cursor_only());
+        self.pane.update(cx, |files, _| files.clear_cursor());
         cx.notify();
     }
 

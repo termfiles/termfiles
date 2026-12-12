@@ -128,6 +128,11 @@ pub struct FilesSettings {
     /// `l`, `gg`, `G` and the rest (see `crate::keymap`). Characters typed
     /// then are commands, so the search bar is `/`, not any character.
     pub vim_keys: bool,
+    /// Let a file pane's cursor be on no entry (`empty-cursor`): it starts
+    /// on none, in a directory just shown, until a click or a key puts it
+    /// on one, and a click on no row or Escape takes it off again. Not with
+    /// `vim_keys`, which a config file is refused for.
+    pub empty_cursor: bool,
     /// How a new file pane shows its rows: whether names starting with `.`
     /// are among them (`show-hidden`), their order (`sort-by`,
     /// `sort-reverse`) and the columns beside the name (`columns`, a list of
@@ -140,6 +145,7 @@ impl Default for FilesSettings {
         Self {
             opener: crate::opener::OPENER.into(),
             vim_keys: false,
+            empty_cursor: false,
             view: ViewOptions::default(),
         }
     }

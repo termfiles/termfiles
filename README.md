@@ -216,6 +216,15 @@ click picks a row; Ctrl+click adds a row to the selection or takes it out,
 Shift+click and Shift with the arrows select every row from the last one
 picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
 alone. The cursor is outlined when the selection is more than its row.
+
+With `empty-cursor = true` under `[files]`, the cursor can be on no row.
+A directory shown starts with it on none, nothing selected, until a click
+or a key puts it on one: Down then goes to the first row, Up to the last.
+Going up still puts it on the directory come out of. A click below the
+rows, or Escape, takes it off again, the selection with it (a preview fed
+the cursor keeps showing what it last did). It cannot be on
+with `vim-keys`, whose keys act on the row under the cursor: a config file
+with both is refused.
 Right click puts the cursor on the row and opens a menu with Open With…,
 Open Linked Terminal, Open Linked File Pane, Split, Feed ▸ (Directory To…,
 Entry Under Cursor To…) and Attach To….
@@ -520,6 +529,9 @@ opener = "xdg-open"                        # given a file's path, opens it; "ope
                                            # on macOS; may carry arguments, as
                                            # "handlr open"
 vim-keys = false                           # move about a file pane by vim's keys
+empty-cursor = false                       # the cursor starts on no row, and a click
+                                           # below the rows or Escape takes it off;
+                                           # not with vim-keys
 show-hidden = false                        # show names starting with `.`
 sort-by = "name"                           # or "size" or "modified"
 sort-reverse = false                       # the other way round

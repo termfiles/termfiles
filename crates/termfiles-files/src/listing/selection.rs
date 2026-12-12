@@ -99,7 +99,13 @@ impl FilesPane {
             if len == 0 {
                 return;
             }
-            let current = pane.place_of_cursor().unwrap_or(0) as isize;
+            // From no row, down is the first row and up the last: as if the
+            // cursor were just past the end it moves away from.
+            let current = match pane.place_of_cursor() {
+                Some(place) => place as isize,
+                None if delta < 0 => len as isize,
+                None => -1,
+            };
             // Wrapping keeps `j` at the bottom jumping to the top, which is what
             // arrow-key navigation in a short listing wants.
             let next = (current + delta).rem_euclid(len as isize) as usize;
@@ -118,7 +124,7 @@ impl FilesPane {
                 return;
             }
             let Some(current) = pane.place_of_cursor() else {
-                return pane.move_cursor(0);
+                return pane.move_cursor(delta.signum());
             };
             let next = (current as isize + delta).clamp(0, len as isize - 1) as usize;
             pane.reach(pane.rows[next].entry);
@@ -134,7 +140,11 @@ impl FilesPane {
             if len == 0 {
                 return;
             }
-            let current = pane.place_of_cursor().unwrap_or(0) as isize;
+            let current = match pane.place_of_cursor() {
+                Some(place) => place as isize,
+                None if delta < 0 => len as isize,
+                None => -1,
+            };
             let next = (current + delta).clamp(0, len as isize - 1) as usize;
             pane.pick(pane.rows[next].entry);
             pane.scroll_to_cursor();
@@ -179,6 +189,30 @@ impl FilesPane {
         self.selection = self.rows.iter().map(|row| row.entry).collect();
     }
 
+    /// Take the cursor off every entry, nothing selected, where it may be
+    /// on none (see [`Self::set_empty_cursor`]); elsewhere select its row
+    /// alone again. What Escape does.
+    pub fn clear_cursor(&mut self) {
+        if !self.empty_cursor {
+            return self.select_cursor_only();
+        }
+        self.by_hand(|pane| {
+            pane.cursor = None;
+            pane.anchor = None;
+            pane.pressed = None;
+            pane.selection.clear();
+        });
+    }
+
+    /// The left button pressed in the list: on no row unless a row took
+    /// the press first (see [`Self::press`]), which takes the cursor off
+    /// as [`Self::clear_cursor`] does where it may be on none.
+    pub fn press_beside_rows(&mut self) {
+        if !std::mem::take(&mut self.row_pressed) && self.empty_cursor {
+            self.clear_cursor();
+        }
+    }
+
     /// Select the cursor's row alone again.
     pub fn select_cursor_only(&mut self) {
         if let Some(ix) = self.cursor {
@@ -207,6 +241,7 @@ impl FilesPane {
     /// its own a press picks it alone. On a row already selected, Ctrl and a
     /// plain press wait for the release: see [`Self::release`].
     pub fn press(&mut self, ix: usize, modifiers: Modifiers) {
+        self.row_pressed = true;
         self.by_hand(|pane| {
             pane.pressed = None;
             if pane.place(ix).is_none() {

@@ -298,6 +298,17 @@ fn file_list(
     widest_row: Option<usize>,
     pane: &FilesPane,
 ) -> impl IntoElement + use<> {
+    // A press reaches a row first, then the list under it: one no row took
+    // was on the space beside or below the rows.
+    let beside_rows = {
+        let pane = rows.pane.clone();
+        move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
+            pane.update(cx, |pane, cx| {
+                pane.press_beside_rows();
+                cx.notify();
+            });
+        }
+    };
     uniform_list(
         "file-list",
         shown.len(),
@@ -314,6 +325,7 @@ fn file_list(
     .with_width_from_item(widest_row)
     // gpui-pre's `track_scroll` borrows the handle rather than taking it.
     .track_scroll(&pane.scroll)
+    .on_mouse_down(MouseButton::Left, beside_rows)
     .h_full()
 }
 

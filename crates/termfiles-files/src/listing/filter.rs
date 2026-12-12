@@ -28,6 +28,8 @@ impl FilesPane {
             let shown = |ix: &usize| pane.rows.iter().any(|row| row.entry == *ix);
             let cursor = match cursor.filter(shown) {
                 Some(ix) if pane.filter.is_empty() => Some(ix),
+                // Back to every row from a cursor on none: still on none.
+                None if pane.filter.is_empty() && pane.empty_cursor => None,
                 _ => pane.rows.first().map(|row| row.entry),
             };
             match cursor {

@@ -70,8 +70,18 @@ pub struct FilesPane {
     view: ViewOptions,
     /// The rows shown, in the order shown.
     rows: Vec<Row>,
-    /// The entry the arrow keys move and Enter opens; always one shown.
+    /// The entry the arrow keys move and Enter opens, always one shown;
+    /// `None` before a listing has rows, or, with an empty cursor allowed
+    /// (see [`Self::set_empty_cursor`]), until the user puts it on one.
     pub cursor: Option<usize>,
+    /// Whether the cursor may be on no entry (`[files] empty-cursor`): a
+    /// listing shown starts with it on none rather than on the top row,
+    /// and [`Self::clear_cursor`] takes it off. See [`Self::set_empty_cursor`].
+    empty_cursor: bool,
+    /// Whether a row took the last press: the list, under the rows, takes
+    /// it after them and so learns the press was on no row. See
+    /// [`Self::press_beside_rows`].
+    row_pressed: bool,
     /// Whether the user has moved the cursor to another entry since
     /// [`Self::take_hand_move`] last asked; see [`Self::by_hand`].
     moved_by_hand: bool,
@@ -115,6 +125,8 @@ impl FilesPane {
             rows: Vec::new(),
             cursor: None,
             moved_by_hand: false,
+            empty_cursor: false,
+            row_pressed: false,
             selection: BTreeSet::new(),
             anchor: None,
             pressed: None,
@@ -145,6 +157,14 @@ impl FilesPane {
             };
         });
         true
+    }
+
+    /// Let the cursor be on no entry (`[files] empty-cursor`), or not: a
+    /// listing shown then starts with it on none rather than on the top
+    /// row, and [`Self::clear_cursor`] takes it off. Set before the first
+    /// listing arrives.
+    pub fn set_empty_cursor(&mut self, empty: bool) {
+        self.empty_cursor = empty;
     }
 
     /// How the pane shows its listing: hidden names, order and columns.
@@ -193,10 +213,12 @@ impl FilesPane {
                 .find(|&ix| entries[ix].name == name)
         };
         // A cursor whose row went stays at its place, on the row that took
-        // it (or the last one); a first listing puts it at the top.
+        // it (or the last one); a first listing puts it at the top, or, where
+        // the cursor may be empty, on nothing.
+        let on_nothing = cursor.is_none() && self.empty_cursor;
         let new_cursor = cursor.and_then(|name| find(&name)).or_else(|| {
             let last = rows.len().checked_sub(1)?;
-            Some(rows[old_place.unwrap_or(0).min(last)].entry)
+            (!on_nothing).then(|| rows[old_place.unwrap_or(0).min(last)].entry)
         });
         let new_anchor = anchor.and_then(|name| find(&name)).or(new_cursor);
         let new_selection = selection.iter().filter_map(|name| find(name)).collect();

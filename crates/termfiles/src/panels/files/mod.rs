@@ -117,6 +117,7 @@ impl FilesPanel {
             // How a new pane shows its rows, as the settings say.
             let mut pane = FilesPane::new(cwd);
             pane.set_view_options(Settings::get(cx).files.view);
+            pane.set_empty_cursor(Settings::get(cx).files.empty_cursor);
             pane
         });
         let cursor_moves = cx.observe(&pane, |_panel, pane, cx| {
