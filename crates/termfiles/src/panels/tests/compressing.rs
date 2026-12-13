@@ -113,7 +113,7 @@ fn smart_contents_and_what_the_modal_refuses(cx: &mut TestAppContext) {
         })
     });
     cx.run_until_parked();
-    let listed = std::process::Command::new(super::super::compress::bsdtar())
+    let listed = std::process::Command::new(termfiles_core::bsdtar::BSDTAR)
         .args(["-t", "-f"])
         .arg(dir.path("b/sub.tar"))
         .output()

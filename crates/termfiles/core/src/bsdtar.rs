@@ -1,5 +1,5 @@
-//! Running libarchive's `bsdtar`, which makes archives ([`super::compress`])
-//! and extracts them ([`super::extract`]), on a pty of its own.
+//! Running libarchive's `bsdtar`, which makes archives ([`crate::compress`])
+//! and extracts them ([`crate::extract`]), on a pty of its own.
 //!
 //! bsdtar asks an encrypted archive's password on its controlling terminal
 //! ("Enter passphrase:"), or takes one on its command line (`--passphrase`),
@@ -18,7 +18,7 @@ use std::path::Path;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
 
 /// bsdtar, at the path the flake built in, or else on `PATH`.
-pub(super) const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
+pub const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
     Some(path) => path,
     None => "bsdtar",
 };
@@ -26,22 +26,11 @@ pub(super) const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
 /// What bsdtar prints to ask a password.
 const PROMPT: &str = "Enter passphrase:";
 
-/// Why bsdtar did not do what it was asked.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Failed {
-    /// A password is needed, and none was given.
-    NeedsPassword,
-    /// The password given is not the archive's.
-    WrongPassword,
-    /// There is no bsdtar to run.
-    Missing,
-    /// Anything else: what bsdtar said of it.
-    Other(String),
-}
+pub use termfiles_protocol::extract::Failed;
 
 /// Run bsdtar with `args` in `cwd`, typing `password` when it asks one.
 /// Blocks until it is done.
-pub(super) fn run(args: &[OsString], cwd: &Path, password: Option<&str>) -> Result<(), Failed> {
+pub fn run(args: &[OsString], cwd: &Path, password: Option<&str>) -> Result<(), Failed> {
     let pair = native_pty_system()
         .openpty(PtySize {
             rows: 24,

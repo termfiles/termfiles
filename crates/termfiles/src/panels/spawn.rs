@@ -6,7 +6,10 @@ use std::path::{Path, PathBuf};
 
 use gpui::{AppContext, Context, Entity, FocusHandle, Window};
 
-use crate::shells::Start;
+use termfiles_protocol::shells::Start;
+use termfiles_protocol::work::Command;
+
+use crate::work::Core;
 
 use super::chosen_pane::ChosenPanel;
 use super::files::FilesPanel;
@@ -47,8 +50,8 @@ impl Workspace {
         let layout_shell = shell.map(str::to_owned);
         let shell = layout_shell.clone().unwrap_or_else(|| default_shell(cx));
         // A shell termfiles has a script for is started so that it runs it;
-        // see `crate::shells`.
-        let start = crate::shells::start_for(&shell);
+        // see `termfiles_core::shells`.
+        let start = Core::get(cx).ask(|answer| Command::ShellStart(shell.clone(), answer));
         let panel = cx.new(|cx| {
             let mut panel = TerminalPanel::new(&shell, &start, Some(cwd), window, cx)
                 .unwrap_or_else(|err| {

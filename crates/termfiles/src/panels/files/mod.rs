@@ -6,7 +6,7 @@
 //! and [`filter`] is its search bar.
 
 mod actions;
-mod archive;
+pub(super) mod archive;
 mod filter;
 mod renaming;
 mod render;
@@ -22,7 +22,6 @@ use std::path::{Path, PathBuf};
 
 use termfiles_files::{
     Command, FilesPane, FilesPaneElement, FilesStyle, Kind, Sort, SortKey, ViewOptions, home_dir,
-    new_files,
 };
 
 use crate::actions::context;
@@ -96,7 +95,8 @@ impl FilesPanel {
     pub fn new(cwd: PathBuf, cx: &mut Context<Self>) -> Self {
         // How a new pane shows its rows, as the settings say.
         let settings = &crate::settings::get(cx).files;
-        let pane = new_files(cwd, settings.view, settings.empty_cursor, cx);
+        let make = crate::pane_makers::PaneMakers::get(cx).files;
+        let pane = make(cwd, settings.view, settings.empty_cursor, cx);
         let cursor_moves = cx.subscribe(
             &pane,
             |_panel, _pane, termfiles_files::CursorMoved(path), cx| {
@@ -237,7 +237,9 @@ impl FilesPanel {
             .workspace
             .upgrade()
             .is_some_and(|workspace| workspace.read(cx).picks_files());
-        if crate::archives::is_archive(&path) && !picking {
+        let is_archive = crate::work::Core::get(cx)
+            .ask(|answer| termfiles_protocol::work::Command::IsArchive(path.clone(), answer));
+        if is_archive && !picking {
             return self.enter_archive(path, PathBuf::new(), window, cx);
         }
         self.open_as_file(path, window, cx);

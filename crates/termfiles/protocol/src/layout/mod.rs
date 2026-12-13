@@ -35,7 +35,7 @@
 //! surprise — and any mistake is an error naming where it is.
 //!
 //! This module is the layout itself, as the rest of termfiles builds from it;
-//! [`read`] turns the TOML into one and checks it, and [`serialize`]
+//! `read` turns the TOML into one and checks it, and `serialize`
 //! writes what is on screen back into one. Finding, listing and writing
 //! layout files, and checking the command line's paths against a layout,
 //! is the core's.

@@ -5,24 +5,27 @@
 //! → `photos/`). A name taken there is dealt with as `[name-taken]` says
 //! (see [`super::name_taken`]).
 //!
-//! The archive is extracted by libarchive's `bsdtar` into a hidden folder
-//! of its own beside it first, and what is in that folder decides what
+//! The app's core extracts the archive (see `termfiles_core::extract`), by
+//! libarchive's `bsdtar`, into a hidden folder of its own beside it first, and what is in that folder decides what
 //! name it wants; once that is settled, a rename puts it there. A failure
 //! halfway, or a cancel, leaves nothing but the archive. Off the UI
 //! thread, saying so while it works; several archives one after another.
 //!
 //! One with a password asks it in a modal ([`password`]), and again while
 //! the one given is wrong; bsdtar is given it at its own prompt, on a pty
-//! ([`super::bsdtar`]), so it is in no command line. Cancelling stops
+//! (`termfiles_core::bsdtar`), so it is in no command line. Cancelling stops
 //! there.
 
 mod password;
 
 use std::collections::VecDeque;
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use gpui::{AppContext as _, Context, Entity, EntityId, Window};
+use termfiles_protocol::extract::{Failed, Unpacked};
+use termfiles_protocol::work::Command;
+
+use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
 use super::file_ops::Done;
@@ -30,7 +33,6 @@ use super::name_taken::{Outcome, Wanted, make_room};
 use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
-use super::bsdtar::Failed;
 use password::Answered;
 pub(super) use password::PasswordDialog;
 
@@ -53,9 +55,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let core = crate::work::Core::get(cx);
         let archives: VecDeque<PathBuf> = paths
             .into_iter()
-            .filter(|path| path.is_file() && crate::archives::holds_archive(path))
+            .filter(|path| {
+                path.is_file()
+                    && core.ask(|answer| {
+                        termfiles_protocol::work::Command::HoldsArchive(path.clone(), answer)
+                    })
+            })
             .collect();
         if archives.is_empty() {
             let _ = self.show_notice(Err("there is no archive here to extract".into()), cx);
@@ -99,8 +107,14 @@ impl Workspace {
         let extracting = {
             let archive = archive.clone();
             let password = password.clone();
-            cx.background_executor()
-                .spawn(async move { unpack(&archive, password.as_deref()) })
+            let core = Core::get(cx);
+            cx.background_executor().spawn(async move {
+                core.ask(|answer| Command::Unpack {
+                    archive,
+                    password,
+                    answer,
+                })
+            })
         };
         cx.spawn_in(window, async move |this, cx| {
             let unpacked = extracting.await;
@@ -210,11 +224,10 @@ impl Workspace {
             let Some(Some(settled)) = settled else {
                 // Left out, cancelled or refused: nothing stays. A cancel
                 // or a refusal is of the rest too.
-                let work = unpacked.work.clone();
+                let core = Core::get(cx);
+                let unpacked = unpacked.clone();
                 cx.background_executor()
-                    .spawn(async move {
-                        let _ = std::fs::remove_dir_all(work);
-                    })
+                    .spawn(async move { core.tell(Command::ThrowAway(unpacked)) })
                     .detach();
                 if settled.is_some() {
                     workspace.extract_next(panel, rest, window, cx);
@@ -236,11 +249,17 @@ impl Workspace {
                 what.push_str(", the one there to the trash");
             }
             let logged = super::file_log::Logged::new(what);
-            workspace.run_file_op(logged, changed, Some(panel), cx, move || {
-                let placed = make_room([&settled])
-                    .and_then(|room| unpacked.place(&settled.to).map(|placed| (placed, room)));
+            workspace.run_file_op(logged, changed, Some(panel), cx, move |core| {
+                let placed = make_room(core, [&settled]).and_then(|room| {
+                    let placed = core.ask(|answer| Command::Place {
+                        unpacked: unpacked.clone(),
+                        to: settled.to.clone(),
+                        answer,
+                    });
+                    placed.map(|placed| (placed, room))
+                });
                 if placed.is_err() {
-                    let _ = std::fs::remove_dir_all(&unpacked.work);
+                    core.tell(Command::ThrowAway(unpacked));
                 }
                 // Undone, what was taken out goes, and what was put in the
                 // trash to make room comes back.
@@ -256,109 +275,3 @@ impl Workspace {
         self.settle_names(vec![wanted], "extracted", window, cx, Box::new(then));
     }
 }
-
-/// An archive extracted into its hidden folder, waiting to be put in
-/// place.
-struct Unpacked {
-    archive: PathBuf,
-    /// The hidden folder it was extracted into.
-    work: PathBuf,
-    /// The one thing at its top, if that is all: it goes as it is.
-    single: Option<OsString>,
-    /// Where it wants to go: that one thing's name, or the archive's.
-    wants: PathBuf,
-    is_dir: bool,
-}
-
-impl Unpacked {
-    /// Put it at `to`. Blocks.
-    fn place(&self, to: &Path) -> Result<PathBuf, String> {
-        let from = match &self.single {
-            Some(one) => self.work.join(one),
-            None => self.work.clone(),
-        };
-        std::fs::rename(&from, to)
-            .map_err(|err| format!("{} → {}: {err}", from.display(), to.display()))?;
-        if self.single.is_some() {
-            let _ = std::fs::remove_dir(&self.work);
-        }
-        Ok(to.to_path_buf())
-    }
-}
-
-/// Extract `archive` into a hidden folder beside it, with `password` if
-/// it has one, and see where it wants to go (see the module). Blocks. A
-/// failure leaves nothing.
-fn unpack(archive: &Path, password: Option<&str>) -> Result<Unpacked, Failed> {
-    let dir = archive
-        .parent()
-        .ok_or_else(|| Failed::Other(format!("{} is in no folder", archive.display())))?;
-    let name = archive.file_name().unwrap_or_default().to_string_lossy();
-    let work = free_name(dir, &format!(".{name}.extracting"));
-    std::fs::create_dir(&work)
-        .map_err(|err| Failed::Other(format!("{}: {err}", work.display())))?;
-    let unpacked = extract_into(archive, &work, password).and_then(|()| {
-        let top: Vec<OsString> = std::fs::read_dir(&work)
-            .map_err(|err| Failed::Other(format!("{}: {err}", work.display())))?
-            .flatten()
-            .map(|entry| entry.file_name())
-            .collect();
-        Ok(match <[OsString; 1]>::try_from(top) {
-            Ok([one]) => Unpacked {
-                archive: archive.to_path_buf(),
-                is_dir: work.join(&one).is_dir(),
-                wants: dir.join(&one),
-                single: Some(one),
-                work: work.clone(),
-            },
-            Err(_) => Unpacked {
-                archive: archive.to_path_buf(),
-                wants: dir.join(crate::archives::archive_stem(archive)),
-                is_dir: true,
-                single: None,
-                work: work.clone(),
-            },
-        })
-    });
-    if unpacked.is_err() {
-        let _ = std::fs::remove_dir_all(&work);
-    }
-    unpacked
-}
-
-/// Extract `archive` into the empty folder `into`, with `password` if it
-/// has one. bsdtar keeps what it takes out inside `into`: it drops a
-/// leading `/` and refuses `..`. Blocks.
-fn extract_into(archive: &Path, into: &Path, password: Option<&str>) -> Result<(), Failed> {
-    let args: Vec<OsString> = vec![
-        "-x".into(),
-        "-f".into(),
-        archive.into(),
-        "-C".into(),
-        into.into(),
-        // Not the owners the archive records, which only root could set.
-        "--no-same-owner".into(),
-    ];
-    let name = archive.file_name().unwrap_or_default().to_string_lossy();
-    super::bsdtar::run(&args, into, password).map_err(|failed| match failed {
-        Failed::Other(why) => Failed::Other(format!("cannot extract {name}: {why}")),
-        password => password,
-    })
-}
-
-/// The hidden work folder's `name` in `dir`, or if that is taken (another
-/// extraction of the same under way), `name (2)`, and so on.
-fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let taken = |path: &Path| path.symlink_metadata().is_ok();
-    let first = dir.join(name);
-    if !taken(&first) {
-        return first;
-    }
-    (2..)
-        .map(|n| dir.join(format!("{name} ({n})")))
-        .find(|path| !taken(path))
-        .unwrap_or(first)
-}
-
-#[cfg(test)]
-mod tests;

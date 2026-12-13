@@ -1,18 +1,18 @@
 //! Extracting archives, by the real bsdtar: one thing at the top put
 //! straight beside the archive, several in a folder named after it, and
-//! nothing left half done. What a taken name does is the pane tests'
+//! nothing left half done. What a taken name does is the window tests'
 //! (`panels::tests::compressing`).
 
 use std::process::Command;
 
-use super::super::bsdtar::BSDTAR;
 use super::*;
+use crate::bsdtar::BSDTAR;
 
 /// Extract `archive` and put it where it wants to go, as an extraction
 /// with no name taken does.
 fn extract_here(archive: &Path) -> Result<PathBuf, Failed> {
     let unpacked = unpack(archive, None)?;
-    unpacked.place(&unpacked.wants).map_err(Failed::Other)
+    place(&unpacked, &unpacked.wants).map_err(Failed::Other)
 }
 
 /// A fresh folder, with an archive `name` made of the paths `inside` (as
@@ -96,12 +96,12 @@ fn a_taken_name_is_not_written_over() {
     std::fs::write(dir.join("notes/a.txt"), "mine").unwrap();
     let unpacked = unpack(&archive, None).unwrap();
     assert_eq!(unpacked.wants, dir.join("notes"), "it still wants its name");
-    assert!(unpacked.place(&unpacked.wants).is_err());
+    assert!(place(&unpacked, &unpacked.wants).is_err());
     assert_eq!(
         std::fs::read_to_string(dir.join("notes/a.txt")).unwrap(),
         "mine"
     );
-    let made = unpacked.place(&dir.join("other")).unwrap();
+    let made = place(&unpacked, &dir.join("other")).unwrap();
     assert_eq!(left(&made), ["a.txt", "b.txt"]);
 }
 
@@ -155,7 +155,7 @@ fn a_zip_with_a_password_takes_its_own() {
     );
 
     let unpacked = unpack(&archive, Some("open sesame")).unwrap();
-    let made = unpacked.place(&unpacked.wants).unwrap();
+    let made = place(&unpacked, &unpacked.wants).unwrap();
     assert_eq!(made, dir.join("a.txt"));
     assert_eq!(std::fs::read_to_string(made).unwrap(), "secret");
 }

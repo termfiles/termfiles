@@ -10,15 +10,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-/// What a transfer does with the files.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Transfer {
-    /// Take them out of where they are. Across filesystems they are copied,
-    /// then the originals removed.
-    Move,
-    /// Leave them where they are, and put a copy in the directory.
-    Copy,
-}
+pub use termfiles_files_protocol::{Transfer, destinations};
 
 /// Move or copy each of `paths` into the directory `into`, keeping its
 /// name. Checked first and then done: a refusal touches nothing, while an
@@ -26,27 +18,6 @@ pub enum Transfer {
 /// with what was done before it kept.
 pub fn transfer(paths: &[PathBuf], into: &Path, how: Transfer) -> Result<(), String> {
     transfer_each(&destinations(paths, into, how)?, how)
-}
-
-/// Where each of `paths` lands, moved or copied into `into` with its name:
-/// a pair of where it is and where it goes. One dropped back on itself, or
-/// moved to where it is already, is left out, as there is nothing to do.
-pub fn destinations(
-    paths: &[PathBuf],
-    into: &Path,
-    how: Transfer,
-) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-    let mut pairs = Vec::new();
-    for path in paths {
-        let Some(name) = path.file_name() else {
-            return Err(format!("{} has no name to keep", path.display()));
-        };
-        if path == into || (how == Transfer::Move && path.parent() == Some(into)) {
-            continue;
-        }
-        pairs.push((path.clone(), into.join(name)));
-    }
-    Ok(pairs)
 }
 
 /// Move or copy each pair's first to its second, as [`transfer`] does,

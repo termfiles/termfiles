@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::actions::workspace::NewFileLog;
-use crate::panels::file_log::{FileLog, Logged};
+use crate::panels::file_log::{FileLog, Kind, Logged};
 use crate::panels::log_pane::FileLogPanel;
 use crate::panels::panel::Panel;
 
@@ -99,7 +99,7 @@ fn an_entrys_undo_undoes_it(cx: &mut TestAppContext) {
     let (_workspace, _, cx) = workspace_from(cx, WITH_LOG);
     cx.update(|_, cx| {
         let undo = Undo::default().then(UndoStep::Trash(vec![made.clone()]));
-        FileLog::record_undoable(cx, Logged::new("Made made"), None, Some(undo));
+        FileLog::record_as(cx, Logged::new("Made made"), None, Some(undo), Kind::Done);
     });
     cx.run_until_parked();
     let button = cx.debug_bounds("log-undo-0").expect("its Undo drawn");

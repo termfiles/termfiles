@@ -25,13 +25,10 @@
 //! one left instead of adding to it. Without a runtime directory nothing is
 //! written and the shell starts as usual: a link could not reach it anyway.
 
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// The key that makes a shell running its script ask for a waiting directory:
-/// F17 (`CSI 34 ~`), which each script binds. Nothing types it by accident.
-pub const CD_KEY: &str = "\x1b[34~";
+pub use termfiles_protocol::shells::{CD_KEY, Start};
 
 /// A shell termfiles has a script for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,14 +37,6 @@ enum Shell {
     Bash,
     Zsh,
     Fish,
-}
-
-/// How to start a program: its arguments, and the environment variables it
-/// needs beyond what it inherits.
-#[derive(Clone, Debug, Default)]
-pub struct Start {
-    pub args: Vec<String>,
-    pub env: Vec<(&'static str, OsString)>,
 }
 
 /// Where the user's own config is, for the shells whose config termfiles
@@ -176,7 +165,7 @@ pub fn start_for(program: &str) -> Start {
 }
 
 /// `paths` as typed on `program`'s command line for files dropped on its
-/// terminal: each quoted as that shell needs (see [`quote_path`]) and
+/// terminal: each quoted as that shell needs (see `quote_path`) and
 /// followed by a space, ready for the next word.
 pub fn typed_paths(program: &str, paths: &[PathBuf]) -> String {
     paths

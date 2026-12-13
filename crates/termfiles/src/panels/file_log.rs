@@ -7,15 +7,18 @@
 //! Workspace: Open File Log) shows them as they come; see
 //! [`super::log_pane`].
 //!
-//! The log itself is `termfiles-file-log`'s, the process's (a gpui
-//! global), shared by its windows; what is here is how the app's
-//! operations are written in it.
+//! The log itself is the app's core's, the process's, shared by its
+//! windows (see `termfiles_core::work`); what is here is how the app's
+//! operations are written in it, and how a file log pane hears that it
+//! changed.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, Window};
+use gpui::{App, Context, Global, Window};
+use termfiles_protocol::work::Command;
 
 use crate::palette::Palette;
+use crate::work::Core;
 
 use super::files::FilesPanel;
 use super::name_taken::Settled;
@@ -24,17 +27,65 @@ use super::prompts::Pick;
 use super::undo::Undo;
 use super::workspace::Workspace;
 
-pub(super) use termfiles_file_log::{Kind, Logged};
-
-/// The log, its entries undone by an [`Undo`].
-pub(super) type FileLog = termfiles_file_log::Log<Undo>;
+pub(super) use termfiles_file_log_protocol::{Kind, Logged, State};
 
 /// One operation done, or tried, with what undoes it.
-pub(super) type Entry = termfiles_file_log::Record<Undo>;
+pub(super) type Entry = termfiles_file_log_protocol::Record<Undo>;
 
 /// An entry as a row of the palette, or of a file log pane.
 pub(super) fn row(entry: &Entry) -> String {
-    termfiles_file_log::row(&entry.shown())
+    termfiles_file_log_ui::row(&entry.shown())
+}
+
+/// Set each time the log changes, for a file log pane to observe
+/// (`cx.observe_global::<LogChanged>`) and read it again.
+#[derive(Default)]
+pub(super) struct LogChanged;
+
+impl Global for LogChanged {}
+
+/// The process's file log, kept by the app's core, its entries undone by
+/// an [`Undo`].
+pub(super) struct FileLog;
+
+impl FileLog {
+    /// Note `logged` as done, or as failed with `failed`.
+    pub(super) fn record(cx: &mut App, logged: Logged, failed: Option<String>) {
+        Self::record_as(cx, logged, failed, None, Kind::Done);
+    }
+
+    /// [`Self::record`], with what undoes it, as an entry of `kind`.
+    pub(super) fn record_as(
+        cx: &mut App,
+        logged: Logged,
+        failed: Option<String>,
+        undo: Option<Undo>,
+        kind: Kind,
+    ) {
+        Core::get(cx).tell(Command::Record {
+            logged,
+            failed,
+            undo,
+            kind,
+        });
+        cx.set_global(LogChanged);
+    }
+
+    /// Mark the entry `seq` undone.
+    pub(super) fn mark_undone(cx: &mut App, seq: u64) {
+        Core::get(cx).tell(Command::MarkUndone(seq));
+        cx.set_global(LogChanged);
+    }
+
+    /// The entries, newest first.
+    pub(super) fn newest_first(cx: &App) -> Vec<Entry> {
+        Core::get(cx).ask(Command::LogEntries)
+    }
+
+    /// The log as a pane draws it.
+    pub(super) fn state(cx: &App) -> State {
+        Core::get(cx).ask(Command::LogState)
+    }
 }
 
 /// `path` for a person to read in the log: inside an archive as the path

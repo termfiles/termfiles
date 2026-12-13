@@ -1,7 +1,7 @@
 //! A preview's core: which path it shows, and reading what that path holds
 //! off the UI thread (see AGENTS.md, "How the crates are split").
 //!
-//! What a command changes is decided by [`Preview::ask`], which reads
+//! What a command changes is decided by `Preview::ask`, which reads
 //! nothing; the read itself is [`read::load`], a job run off the UI thread
 //! (see `termfiles-jobs-core`), whose result is handed to [`Preview::finish`].
 

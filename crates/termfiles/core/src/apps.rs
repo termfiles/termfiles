@@ -18,42 +18,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use termfiles_protocol::apps::unescape;
+pub use termfiles_protocol::apps::{Choices, DesktopApp};
+
 use crate::icons::IconFinder;
-
-/// An application a file can be opened with.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DesktopApp {
-    /// The entry's desktop file id: `org.gnome.Loupe.desktop`.
-    pub id: String,
-    /// Its name, in the user's language where the entry has it.
-    pub name: String,
-    /// Its command, with field codes (`%f`) to fill in.
-    exec: String,
-    /// The types it says it opens.
-    types: Vec<String>,
-    /// Shown in menus (not `NoDisplay`): offered whether or not it is the
-    /// default.
-    listed: bool,
-    /// It runs in a terminal (`Terminal=true`), which termfiles gives it.
-    pub terminal: bool,
-    /// The icon its entry names (`Icon=`).
-    icon_name: Option<String>,
-    /// The file of that icon, once looked up ([`Choices::find_icons`]).
-    pub icon: Option<PathBuf>,
-}
-
-/// The applications to offer for one file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Choices {
-    /// The file's type, if it could be told.
-    pub file_type: Option<String>,
-    /// The applications for its type, the default first.
-    pub for_type: Vec<DesktopApp>,
-    /// Whether the first of `for_type` is the desktop's default.
-    pub has_default: bool,
-    /// Every other application that opens a file, by name.
-    pub others: Vec<DesktopApp>,
-}
 
 /// Where the applications and the type relations are read from.
 pub struct Sources {
@@ -104,7 +72,7 @@ pub fn choices_for(path: &Path, sources: &Sources) -> Choices {
         default.as_deref(),
         &type_parents(sources),
     );
-    choices.find_icons(&IconFinder::from_env(&sources.data_dirs));
+    find_icons(&mut choices, &IconFinder::from_env(&sources.data_dirs));
     choices
 }
 
@@ -116,12 +84,10 @@ pub fn default_for(path: &Path, sources: &Sources) -> Option<DesktopApp> {
     applications(sources).into_iter().find(|app| app.id == id)
 }
 
-impl Choices {
-    /// Look up the icon of every application offered.
-    pub fn find_icons(&mut self, finder: &IconFinder) {
-        for app in self.for_type.iter_mut().chain(&mut self.others) {
-            app.icon = app.icon_name.as_deref().and_then(|name| finder.find(name));
-        }
+/// Look up the icon of every application `choices` offers.
+fn find_icons(choices: &mut Choices, finder: &IconFinder) {
+    for app in choices.for_type.iter_mut().chain(&mut choices.others) {
+        app.icon = app.icon_name.as_deref().and_then(|name| finder.find(name));
     }
 }
 
@@ -342,121 +308,6 @@ fn localized<'a>(keys: &HashMap<&str, &'a str>, key: &str, locale: &str) -> Opti
         .filter(|tag| !tag.is_empty())
         .find_map(|tag| keys.get(format!("{key}[{tag}]").as_str()).copied())
         .or_else(|| keys.get(key).copied())
-}
-
-/// A string value with its escapes (`\s`, `\n`, `\t`, `\\`) undone.
-fn unescape(value: &str) -> String {
-    let mut out = String::new();
-    let mut chars = value.chars();
-    while let Some(c) = chars.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match chars.next() {
-            Some('s') => out.push(' '),
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some(other) => out.push(other),
-            None => out.push('\\'),
-        }
-    }
-    out
-}
-
-impl DesktopApp {
-    /// This application, run in a terminal.
-    pub fn in_terminal(mut self) -> Self {
-        self.terminal = true;
-        self
-    }
-
-    /// An application as an entry would give it.
-    pub fn new(id: &str, name: &str, exec: &str, types: &[&str]) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            exec: exec.into(),
-            types: types.iter().map(|kind| kind.to_string()).collect(),
-            listed: true,
-            terminal: false,
-            icon_name: None,
-            icon: None,
-        }
-    }
-
-    /// The command that opens `path` with this application, as program and
-    /// arguments: the entry's `Exec`, split as the spec quotes it, with
-    /// `%f`, `%F`, `%u` and `%U` the path and the other field codes dropped.
-    pub fn command_for(&self, path: &Path) -> Result<Vec<String>, String> {
-        let path = path.to_string_lossy();
-        let mut argv = Vec::new();
-        for word in split_exec(&unescape(&self.exec))? {
-            match word.as_str() {
-                "%f" | "%F" | "%u" | "%U" => argv.push(path.to_string()),
-                "%i" | "%c" | "%k" | "%d" | "%D" | "%n" | "%N" | "%v" | "%m" => {}
-                _ => {
-                    let mut out = String::new();
-                    let mut chars = word.chars();
-                    while let Some(c) = chars.next() {
-                        if c != '%' {
-                            out.push(c);
-                            continue;
-                        }
-                        match chars.next() {
-                            Some('%') => out.push('%'),
-                            Some('f' | 'F' | 'u' | 'U') => out.push_str(&path),
-                            Some('c') => out.push_str(&self.name),
-                            _ => {}
-                        }
-                    }
-                    argv.push(out);
-                }
-            }
-        }
-        if argv.is_empty() {
-            return Err(format!("{} has no command", self.name));
-        }
-        Ok(argv)
-    }
-}
-
-/// `exec` split into words: on spaces, with double quotes holding a word
-/// together and a backslash in them taking the next character as it is.
-fn split_exec(exec: &str) -> Result<Vec<String>, String> {
-    let mut words = Vec::new();
-    let mut word = String::new();
-    let mut in_word = false;
-    let mut chars = exec.chars();
-    while let Some(c) = chars.next() {
-        match c {
-            '"' => {
-                in_word = true;
-                loop {
-                    match chars.next() {
-                        Some('"') => break,
-                        Some('\\') => word.extend(chars.next()),
-                        Some(c) => word.push(c),
-                        None => return Err(format!("an unclosed quote in `{exec}`")),
-                    }
-                }
-            }
-            ' ' | '\t' => {
-                if in_word {
-                    words.push(std::mem::take(&mut word));
-                    in_word = false;
-                }
-            }
-            c => {
-                word.push(c);
-                in_word = true;
-            }
-        }
-    }
-    if in_word {
-        words.push(word);
-    }
-    Ok(words)
 }
 
 #[cfg(test)]

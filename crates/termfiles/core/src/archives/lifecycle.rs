@@ -8,8 +8,9 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 
 use super::backup_of;
-use super::mounter::{MountError, Mounter};
-use super::mounts::Mount;
+use termfiles_protocol::archives::{Mount, MountError};
+
+use super::mounter::Mounter;
 
 /// Mount `mount`, making its directory first. Blocks.
 pub fn mount(mounter: &dyn Mounter, mount: &Mount) -> Result<(), MountError> {

@@ -149,7 +149,7 @@ impl Files {
     }
 
     /// Take the cursor off every entry, nothing selected, where it may be
-    /// on none (see [`Self::set_empty_cursor`]); elsewhere select its row
+    /// on none (`empty_cursor`, as [`Files::new`] was given it); elsewhere select its row
     /// alone again. What Escape does.
     pub(super) fn clear_cursor(&mut self) {
         if !self.empty_cursor {

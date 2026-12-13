@@ -11,76 +11,52 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What `termfiles pick` was asked to choose.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct PickRequest {
-    /// More than one may be chosen.
-    pub multiple: bool,
-    /// Folders are chosen, not files.
-    pub directory: bool,
-    /// A place to save to: a folder and a name, which need not exist.
-    pub save: bool,
-    /// Where the choice is written; standard output when `None`.
-    pub output: Option<PathBuf>,
-    /// Where to start: a folder, or a file (its folder, and to save, the name
-    /// offered).
-    pub path: Option<PathBuf>,
+pub use termfiles_protocol::picking::PickRequest;
+
+/// The folder the file pane starts in: the request's path if it is one,
+/// its folder if it is a file or a name to save, or else the working
+/// directory.
+pub fn start_dir(request: &PickRequest) -> PathBuf {
+    let here = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
+    let Some(path) = &request.path else {
+        return here();
+    };
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+    if path.is_dir() {
+        return path;
+    }
+    path.parent()
+        .filter(|dir| dir.is_dir())
+        .map_or_else(here, Path::to_path_buf)
 }
 
-impl PickRequest {
-    /// The folder the file pane starts in: `path` if it is one, its folder
-    /// if it is a file or a name to save, or else the working directory.
-    pub fn start_dir(&self) -> PathBuf {
-        let here = || std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
-        let Some(path) = &self.path else {
-            return here();
-        };
-        let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
-        if path.is_dir() {
-            return path;
-        }
-        path.parent()
-            .filter(|dir| dir.is_dir())
-            .map_or_else(here, Path::to_path_buf)
-    }
+/// The name offered to save as: the request's path's, when it is not a
+/// folder.
+pub fn offered_name(request: &PickRequest) -> String {
+    request
+        .path
+        .as_ref()
+        .filter(|path| !path.is_dir())
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
 
-    /// The name offered to save as: `path`'s, when it is not a folder.
-    pub fn offered_name(&self) -> String {
-        self.path
-            .as_ref()
-            .filter(|path| !path.is_dir())
-            .and_then(|path| path.file_name())
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    }
-
-    /// What the bar says is being chosen.
-    pub fn prompt(&self) -> &'static str {
-        match (self.save, self.directory, self.multiple) {
-            (true, _, _) => "Save as",
-            (false, true, true) => "Choose folders",
-            (false, true, false) => "Choose a folder",
-            (false, false, true) => "Choose files",
-            (false, false, false) => "Choose a file",
-        }
-    }
-
-    /// The layout `pick` opens with when none is named: one file pane in
-    /// [`Self::start_dir`], under an app id of its own, for a compositor to
-    /// float it by. A pick of many has a chosen pane to its right, listing
-    /// what was added.
-    pub fn layout_text(&self) -> String {
-        let dir = toml::Value::String(self.start_dir().to_string_lossy().into_owned());
-        let files = format!("tabs = [{{ files = {{ dir = {dir} }} }}]");
-        let root = if self.multiple && !self.save {
-            format!(
-                "split = \"horizontal\"\nchildren = [\n  {{ {files} }},\n  {{ size = \"30%\", tabs = [{{ chosen = {{}} }}] }},\n]"
-            )
-        } else {
-            files
-        };
-        format!("version = 1\napp-id = \"termfiles-picker\"\n\n[root]\n{root}\n")
-    }
+/// The layout `pick` opens with when none is named: one file pane in
+/// [`start_dir`], under an app id of its own, for a compositor to float it
+/// by. A pick of many has a chosen pane to its right, listing what was
+/// added.
+pub fn layout_text(request: &PickRequest) -> String {
+    let dir = toml::Value::String(start_dir(request).to_string_lossy().into_owned());
+    let files = format!("tabs = [{{ files = {{ dir = {dir} }} }}]");
+    let root = if request.multiple && !request.save {
+        format!(
+            "split = \"horizontal\"\nchildren = [\n  {{ {files} }},\n  {{ size = \"30%\", tabs = [{{ chosen = {{}} }}] }},\n]"
+        )
+    } else {
+        files
+    };
+    format!("version = 1\napp-id = \"termfiles-picker\"\n\n[root]\n{root}\n")
 }
 
 /// Whether something was chosen, for the exit status once the window has
@@ -125,15 +101,15 @@ mod tests {
             path,
             ..PickRequest::default()
         };
-        assert_eq!(at(Some(dir.join("."))).start_dir(), dir.join("."));
-        assert_eq!(at(Some(dir.join("note"))).start_dir(), dir.join(""));
+        assert_eq!(start_dir(&at(Some(dir.join(".")))), dir.join("."));
+        assert_eq!(start_dir(&at(Some(dir.join("note")))), dir.join(""));
         let save = PickRequest {
             save: true,
             ..at(Some(dir.join("new name.txt")))
         };
-        assert_eq!(save.start_dir(), dir.join(""), "a name not made yet");
-        assert_eq!(save.offered_name(), "new name.txt");
-        assert_eq!(at(Some(dir.join("."))).offered_name(), "");
+        assert_eq!(start_dir(&save), dir.join(""), "a name not made yet");
+        assert_eq!(offered_name(&save), "new name.txt");
+        assert_eq!(offered_name(&at(Some(dir.join(".")))), "");
     }
 
     #[test]
@@ -144,7 +120,7 @@ mod tests {
             ..PickRequest::default()
         };
         let layout =
-            termfiles_protocol::layout::Layout::parse(&request.layout_text(), crate::test_icons)
+            termfiles_protocol::layout::Layout::parse(&layout_text(&request), crate::test_icons)
                 .unwrap();
         assert_eq!(layout.app_id, "termfiles-picker");
         let termfiles_protocol::layout::Node::Tabs(group) = layout.root else {
@@ -152,7 +128,7 @@ mod tests {
         };
         assert!(matches!(
             &group.tabs[0].pane,
-            termfiles_protocol::layout::Pane::Files { dir, .. } if dir.start(&[]) == request.start_dir()
+            termfiles_protocol::layout::Pane::Files { dir, .. } if dir.start(&[]) == start_dir(&request)
         ));
     }
 
@@ -163,7 +139,7 @@ mod tests {
             ..PickRequest::default()
         };
         let layout =
-            termfiles_protocol::layout::Layout::parse(&request.layout_text(), crate::test_icons)
+            termfiles_protocol::layout::Layout::parse(&layout_text(&request), crate::test_icons)
                 .unwrap();
         let termfiles_protocol::layout::Node::Split { children, .. } = layout.root else {
             panic!("a split");

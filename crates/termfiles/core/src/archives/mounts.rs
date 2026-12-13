@@ -1,91 +1,31 @@
-//! What is mounted, and being mounted: a gpui global the panes ask where an
-//! archive is mounted, and what a path in a mount stands for.
+//! What is mounted: where an archive is mounted, and what a path in a mount
+//! stands for. Which are being mounted is the UI's, which waits on them.
 
-use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use futures::future::Shared;
-use gpui::{App, Global, Task};
+use termfiles_protocol::archives::Mount;
 
-use super::mounter::{ArchiveMount, MountError, Mounter};
+use super::mounter::{ArchiveMount, Mounter};
 use super::{Kind, backup_of, kind_of};
-
-/// One archive mounted.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mount {
-    /// The archive's file. For one inside another archive, that is in the
-    /// other's mount; [`Archives::shown`] gives the path the UI shows.
-    pub archive: PathBuf,
-    /// Where it is mounted.
-    pub at: PathBuf,
-    /// Mounted read-only (see the module).
-    pub read_only: bool,
-    /// A `<name>.orig` was there before the mount, so is not this mount's to
-    /// remove.
-    pub(super) had_backup: bool,
-    /// What was in it when it was mounted (see [`super::fingerprint`]), to tell
-    /// on leaving whether anything changed: kept only when that is to be
-    /// asked about (`[confirm] archive`), and never for a read-only mount.
-    pub contents: Option<u64>,
-}
 
 /// The archives mounted, and where new ones go.
 pub struct Archives {
     /// This process's directory of mounts.
     root: PathBuf,
     mounts: Vec<Mount>,
-    /// The archives being mounted, each with its mount to come and how many
-    /// panes wait on it: one mount, however many go in while it is made.
-    mounting: HashMap<PathBuf, (Mounting, usize)>,
     mounter: Arc<dyn Mounter>,
 }
-
-/// An archive being mounted, off the UI thread: the mount, or why not.
-pub type Mounting = Shared<Task<Result<Mount, MountError>>>;
-
-impl Global for Archives {}
 
 impl Archives {
     pub fn new(root: PathBuf, mounter: Arc<dyn Mounter>) -> Self {
         Self {
             root,
             mounts: Vec::new(),
-            mounting: HashMap::new(),
             mounter,
         }
-    }
-
-    /// Wait on `archive`'s mount too, if it is being made.
-    pub fn join_mounting(&mut self, archive: &Path) -> Option<Mounting> {
-        let (mounting, waiting) = self.mounting.get_mut(archive)?;
-        *waiting += 1;
-        Some(mounting.clone())
-    }
-
-    /// `archive` is being mounted by `mounting`, waited on by one.
-    pub fn start_mounting(&mut self, archive: PathBuf, mounting: Mounting) {
-        self.mounting.insert(archive, (mounting, 1));
-    }
-
-    /// One waiting on `archive`'s mount is done with it, `mounted` being
-    /// what came of it: added once it is there. Whether it was the last to
-    /// wait, after whom the mount is left to the panes in it.
-    pub fn done_waiting(&mut self, archive: &Path, mounted: &Result<Mount, MountError>) -> bool {
-        if let Ok(mount) = mounted {
-            self.add(mount.clone());
-        }
-        let Some((_, waiting)) = self.mounting.get_mut(archive) else {
-            return true;
-        };
-        *waiting -= 1;
-        let last = *waiting == 0;
-        if last {
-            self.mounting.remove(archive);
-        }
-        last
     }
 
     /// Where every process's mounts go: `$XDG_RUNTIME_DIR/termfiles/archives`.
@@ -98,11 +38,6 @@ impl Archives {
     pub fn for_this_process() -> Option<Self> {
         let root = Self::base()?.join(std::process::id().to_string());
         Some(Self::new(root, Arc::new(ArchiveMount::default())))
-    }
-
-    /// The archives, if termfiles is set up to mount them.
-    pub fn get(cx: &App) -> Option<&Self> {
-        cx.try_global::<Self>()
     }
 
     pub fn mounter(&self) -> Arc<dyn Mounter> {
@@ -179,9 +114,9 @@ impl Archives {
     }
 
     /// The mounts nothing is in: no directory of `dirs` (where the panes
-    /// are), no other mount's archive, and no archive being mounted; nor
-    /// one panes still wait on to go into.
-    pub fn unused(&self, dirs: &[PathBuf]) -> Vec<Mount> {
+    /// are), no other mount's archive, and no archive of `mounting` (being
+    /// mounted); nor one panes still wait on to go into.
+    pub fn unused(&self, dirs: &[PathBuf], mounting: &[PathBuf]) -> Vec<Mount> {
         self.mounts
             .iter()
             .filter(|mount| {
@@ -190,9 +125,8 @@ impl Archives {
                         .mounts
                         .iter()
                         .any(|other| other.archive.starts_with(&mount.at))
-                    || self
-                        .mounting
-                        .keys()
+                    || mounting
+                        .iter()
                         .any(|archive| *archive == mount.archive || archive.starts_with(&mount.at));
                 !in_use
             })

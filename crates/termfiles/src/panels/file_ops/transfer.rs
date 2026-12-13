@@ -115,13 +115,17 @@ impl Workspace {
                 Transfer::Copy => "Copied",
             };
             let logged = transferred(verb, &work, cx);
-            workspace.run_file_op(logged, changed, None, cx, move || {
-                let room = make_room(work.iter().map(|(_, settled)| settled))?;
+            workspace.run_file_op(logged, changed, None, cx, move |core| {
+                let room = make_room(core, work.iter().map(|(_, settled)| settled))?;
                 let pairs: Vec<(PathBuf, PathBuf)> = work
                     .into_iter()
                     .map(|(from, settled)| (from, settled.to))
                     .collect();
-                transfer_each(&pairs, how)?;
+                core.ask(|answer| Command::Transfer {
+                    pairs: pairs.clone(),
+                    how,
+                    answer,
+                })?;
                 // A copy's copies go; a move moves back. Then what was put
                 // in the trash to make room comes back.
                 let undo = match how {

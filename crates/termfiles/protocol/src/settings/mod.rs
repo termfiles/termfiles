@@ -51,7 +51,7 @@
 //! then refuses to start with any problem at all (see `main`), so the
 //! defaults kept are only ever seen by a test.
 //!
-//! The types are here; [`reading`] parses the file's text into them. The
+//! The types are here; `reading` parses the file's text into them. The
 //! core reads the file, and the UI keeps the settings in a gpui global,
 //! read where they are used, so a later reload only has to replace the
 //! global and repaint.
@@ -114,7 +114,7 @@ impl Default for TerminalSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilesSettings {
     /// The program a file is opened with, given its path: the desktop's
-    /// application for the file, by default (see [`crate::opener`]). Split
+    /// application for the file, by default (see `termfiles_core::opener`). Split
     /// on spaces, so it can carry arguments (`handlr open`).
     pub opener: String,
     /// Move about a file pane with vim's keys, as yazi does: `j`, `k`, `h`,

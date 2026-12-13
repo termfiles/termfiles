@@ -25,6 +25,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gpui::{App, Entity, EntityId, WeakEntity};
+use termfiles_protocol::work::Command;
+
+use crate::work::Core;
 
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
@@ -211,7 +214,7 @@ pub(super) fn join(with: Member, joining: Member, cx: &mut App) {
 
 /// A terminal's side of asking its shell to change directory.
 ///
-/// The protocol, which the scripts in `shell/` implement (see [`crate::shells`]):
+/// The protocol, which the scripts in `shell/` implement (see `termfiles_core::shells`):
 ///
 /// - The shell is started with `TERMFILES_BIN` (this termfiles' executable),
 ///   `TERMFILES_TO` (its pid, for `msg --to`), `TERMFILES_TERMINAL` (the
@@ -228,7 +231,7 @@ pub(super) fn join(with: Member, joining: Member, cx: &mut App) {
 ///   so a move that comes while a program runs is taken as the shell comes
 ///   back to its prompt, and no prompt starts a process when nothing waits.
 /// - If its line editor is reading keys, termfiles also sends
-///   [`crate::shells::CD_KEY`], which the shell binds to asking, so it need
+///   [`termfiles_protocol::shells::CD_KEY`], which the shell binds to asking, so it need
 ///   not wait for a prompt. A key in the middle of a line leaves what is
 ///   typed alone. This is looked at as the move comes and after each chunk
 ///   of output, which catches a prompt drawn just after its hook ran.
@@ -247,19 +250,22 @@ pub(super) struct ShellCd {
     /// Where the shell last went when asked, until the terminal sees it
     /// there: that move followed the link, so it is not passed on.
     pub(super) taken: Option<PathBuf>,
+    /// The app's core, which makes the file and takes it away.
+    core: Core,
 }
 
 impl ShellCd {
     /// For the terminal `terminal`.
-    pub(super) fn new(terminal: EntityId) -> Self {
+    pub(super) fn new(terminal: EntityId, cx: &App) -> Self {
+        let core = Core::get(cx);
         Self {
             takes_part: false,
             pending: None,
             offered: false,
-            marker: crate::ipc::socket_dir()
-                .map(|dir| dir.join(format!("{}-{}.cd", std::process::id(), terminal.as_u64()))),
+            marker: core.ask(|answer| Command::CdMarker(terminal.as_u64(), answer)),
             marked: false,
             taken: None,
+            core,
         }
     }
 
@@ -284,7 +290,9 @@ impl ShellCd {
         if let Some(marker) = &self.marker
             && !self.marked
         {
-            self.marked = std::fs::write(marker, "").is_ok();
+            self.marked = self
+                .core
+                .ask(|answer| Command::Mark(marker.clone(), answer));
         }
     }
 
@@ -301,7 +309,7 @@ impl ShellCd {
         if let Some(marker) = &self.marker
             && std::mem::take(&mut self.marked)
         {
-            let _ = std::fs::remove_file(marker);
+            self.core.tell(Command::Unmark(marker.clone()));
         }
     }
 }

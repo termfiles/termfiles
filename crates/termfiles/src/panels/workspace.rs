@@ -117,7 +117,7 @@ pub struct Workspace {
 
 impl Workspace {
     /// A workspace arranged as `layout` says, `given` being the command
-    /// line's paths its `"$args.N"` name ([`layout::Layout::check_args`]
+    /// line's paths its `"$args.N"` name ([`layout::check_args`]
     /// has checked them).
     pub fn new(
         layout: &layout::Node,

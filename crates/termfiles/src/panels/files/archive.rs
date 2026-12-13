@@ -1,11 +1,16 @@
 //! A file pane going into an archive and out of it, as into and out of a
-//! directory (see [`crate::archives`]): mounted first, unless it is
+//! directory (the core's `archives`): mounted first, unless it is
 //! already, and left by going up from the top of its mount, onto the
 //! archive.
 
-use gpui::Task;
+use std::collections::HashMap;
 
-use crate::archives::{self, Archives, MountError};
+use futures::future::Shared;
+use gpui::{Global, Task};
+use termfiles_protocol::archives::{Mount, MountError};
+use termfiles_protocol::work;
+
+use crate::work::Core;
 
 use super::*;
 
@@ -19,7 +24,8 @@ impl FilesPanel {
         cx: &mut Context<Self>,
     ) {
         if !dir.is_dir()
-            && let Some((archive, rest)) = archives::through_archive(&dir)
+            && let Some((archive, rest)) =
+                Core::get(cx).ask(|answer| work::Command::ThroughArchive(dir.clone(), answer))
         {
             return self.enter_archive(archive, rest, window, cx);
         }
@@ -39,10 +45,11 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(archives) = Archives::get(cx) else {
+        let core = Core::get(cx);
+        if !core.ask(work::Command::ArchivesSetUp) {
             return self.open_as_file(archive, window, cx);
-        };
-        if let Some(mount) = archives.mount_of(&archive) {
+        }
+        if let Some(mount) = core.ask(|answer| work::Command::MountOf(archive.clone(), answer)) {
             let inside = mount.at.join(&rest);
             return self.go_to(inside, window, cx);
         }
@@ -52,15 +59,13 @@ impl FilesPanel {
             .to_string_lossy()
             .into_owned();
         let opening = format!("Opening {name}…");
-        let joined =
-            cx.update_global::<Archives, _>(|archives, _| archives.join_mounting(&archive));
+        let joined = cx.default_global::<Mountings>().join(&archive);
         // The mount reports the error, and why it failed.
         let first = joined.is_none();
         let mounting = joined.unwrap_or_else(|| {
             let mounting = start_mount(&archive, cx);
-            cx.update_global::<Archives, _>(|archives, _| {
-                archives.start_mounting(archive.clone(), mounting.clone());
-            });
+            cx.default_global::<Mountings>()
+                .start(archive.clone(), mounting.clone());
             // Once the workspace is free: a layout's pane comes here while
             // the workspace is being built.
             let workspace = self.workspace.clone();
@@ -76,11 +81,7 @@ impl FilesPanel {
             let mounted = mounting.await;
             // Done with whatever comes of the pane, which may have closed.
             let last = cx
-                .update(|_, cx| {
-                    cx.update_global::<Archives, _>(|archives, _| {
-                        archives.done_waiting(&archive, &mounted)
-                    })
-                })
+                .update(|_, cx| cx.default_global::<Mountings>().done_waiting(&archive))
                 .unwrap_or(true);
             if first {
                 let _ = workspace.update(cx, |workspace, cx| workspace.end_waiting(&opening, cx));
@@ -117,7 +118,7 @@ impl FilesPanel {
     /// archive is in, the cursor on it. Whether the pane was there.
     pub(super) fn leave_archive(&mut self, cx: &mut Context<Self>) -> bool {
         let cwd = self.cwd(cx);
-        let Some(mount) = Archives::get(cx).and_then(|archives| archives.mount_at(&cwd)) else {
+        let Some(mount) = Core::get(cx).ask(|answer| work::Command::MountAt(cwd, answer)) else {
             return false;
         };
         let archive = mount.archive.clone();
@@ -146,29 +147,71 @@ impl FilesPanel {
 
     /// `path` as the UI shows it: through the archive a mount is of.
     pub(in crate::panels) fn shown(path: &Path, cx: &App) -> PathBuf {
-        Archives::get(cx).map_or_else(|| path.to_path_buf(), |archives| archives.shown(path))
+        Core::get(cx).ask(|answer| work::Command::Shown(path.to_path_buf(), answer))
     }
 }
 
 /// Start mounting `archive`, off the UI thread, for any number of panes to
 /// wait on. A mount that cannot be made says why; one with archives not set
 /// up (no runtime directory) is not called for.
-fn start_mount(archive: &Path, cx: &mut App) -> archives::Mounting {
+fn start_mount(archive: &Path, cx: &mut App) -> Mounting {
     use futures::FutureExt as _;
-    let Some(archives) = Archives::get(cx) else {
-        return Task::ready(Err(MountError::NotInstalled)).shared();
-    };
-    let mut plan = archives.plan(archive);
-    let mounter = archives.mounter();
+    let core = Core::get(cx);
+    let archive = archive.to_path_buf();
     // What it holds, to tell on leaving whether it was changed.
-    let remember = crate::settings::get(cx).confirm.archive && !plan.read_only;
+    let remember = crate::settings::get(cx).confirm.archive;
     cx.background_executor()
         .spawn(async move {
-            archives::mount(&*mounter, &plan)?;
-            if remember {
-                plan.contents = Some(archives::fingerprint(&plan.at));
-            }
-            Ok(plan)
+            core.ask(|answer| work::Command::Mount {
+                archive,
+                remember,
+                answer,
+            })
         })
         .shared()
+}
+
+/// An archive being mounted, off the UI thread: the mount, or why not.
+type Mounting = Shared<Task<Result<Mount, MountError>>>;
+
+/// The archives being mounted, each with its mount to come and how many
+/// panes wait on it: one mount, however many go in while it is made.
+#[derive(Default)]
+pub(in crate::panels) struct Mountings(HashMap<PathBuf, (Mounting, usize)>);
+
+impl Global for Mountings {}
+
+impl Mountings {
+    /// Wait on `archive`'s mount too, if it is being made.
+    fn join(&mut self, archive: &Path) -> Option<Mounting> {
+        let (mounting, waiting) = self.0.get_mut(archive)?;
+        *waiting += 1;
+        Some(mounting.clone())
+    }
+
+    /// `archive` is being mounted by `mounting`, waited on by one.
+    fn start(&mut self, archive: PathBuf, mounting: Mounting) {
+        self.0.insert(archive, (mounting, 1));
+    }
+
+    /// One waiting on `archive`'s mount is done with it. Whether it was the
+    /// last to wait, after whom the mount is left to the panes in it.
+    fn done_waiting(&mut self, archive: &Path) -> bool {
+        let Some((_, waiting)) = self.0.get_mut(archive) else {
+            return true;
+        };
+        *waiting -= 1;
+        let last = *waiting == 0;
+        if last {
+            self.0.remove(archive);
+        }
+        last
+    }
+
+    /// The archives being mounted.
+    pub(in crate::panels) fn archives(cx: &App) -> Vec<PathBuf> {
+        cx.try_global::<Self>()
+            .map(|mountings| mountings.0.keys().cloned().collect())
+            .unwrap_or_default()
+    }
 }

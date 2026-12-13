@@ -2,7 +2,7 @@
 //! file chooser of many (`termfiles pick --multiple`; see
 //! [`super::picker`]): each with Remove, and Clear for them all. A click on
 //! one shows it in the file pane last used. The pane itself is
-//! `termfiles-chosen`'s; this makes it a dock panel, asking the workspace's
+//! `termfiles-chosen-ui`'s; this makes it a dock panel, asking the workspace's
 //! picker.
 //!
 //! `pick --multiple` opens one beside the file pane. It is in no directory
@@ -19,7 +19,8 @@ use gpui::{
     WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
-use termfiles_chosen::{ChosenPane, ChosenStyle, Command, State, new_chosen};
+use termfiles_chosen_protocol::{Command, State};
+use termfiles_chosen_ui::{ChosenPane, ChosenStyle, SendCommand};
 
 use crate::actions::picker::Add as PickerAdd;
 use crate::layout;
@@ -48,7 +49,7 @@ impl ChosenPanel {
     /// A pane listing what `workspace`'s picker has added.
     pub(super) fn new(workspace: Entity<Workspace>, cx: &mut Context<Self>) -> Self {
         let weak = workspace.downgrade();
-        let send: termfiles_chosen::SendCommand = Rc::new(move |command, window, cx| {
+        let send: SendCommand = Rc::new(move |command, window, cx| {
             let workspace = weak.clone();
             // What the workspace does may read this pane.
             window.defer(cx, move |window, cx| {
@@ -61,7 +62,7 @@ impl ChosenPanel {
                 }
             });
         });
-        let pane = new_chosen(send, cx);
+        let pane = cx.new(|_| ChosenPane::new(send));
         let redraws = cx.observe(&pane, |_, _, cx| cx.notify());
         let mut panel = Self {
             pane,
@@ -84,7 +85,7 @@ impl ChosenPanel {
     /// What was added, or `None` outside a pick of many.
     pub(super) fn added(&self, cx: &App) -> Option<Vec<PathBuf>> {
         let workspace = self.workspace.upgrade()?;
-        workspace.read(cx).added_to_choose()
+        workspace.read(cx).added_to_choose(cx)
     }
 
     /// Show the pane what was added now.

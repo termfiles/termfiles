@@ -8,7 +8,7 @@
 //! Each call starts `termfiles <folder>`, or `termfiles --reveal <item>`, a
 //! window of its own, as starting termfiles by hand would; the service only
 //! hands the paths on. D-Bus starts it when it is called and nothing has the
-//! name, from a service file (see the README), and it ends once [`IDLE`]
+//! name, from a service file (see the README), and it ends once `IDLE`
 //! has passed with no call, so nothing is left running between them. It
 //! has to be a process on the bus at all because D-Bus hands the call to
 //! whatever has the name, and only starts a program, with no arguments, to
@@ -29,7 +29,7 @@ const OBJECT: &str = "/org/freedesktop/FileManager1";
 /// How long the service waits for another call before it ends.
 const IDLE: Duration = Duration::from_secs(10);
 
-/// Answer as the file manager until [`IDLE`] goes by with no call. An error
+/// Answer as the file manager until `IDLE` goes by with no call. An error
 /// when the session bus cannot be reached, or another file manager has the
 /// name already.
 pub fn serve() -> Result<(), String> {

@@ -37,9 +37,13 @@ impl TerminalPanel {
         }
         // Up from the top of an archive: on to where the archive is, which
         // is where the panes it moves are told it went.
-        let meant = from
-            .as_deref()
-            .and_then(|from| crate::archives::Archives::get(cx)?.meant_by(from, &cwd));
+        let meant = from.as_deref().and_then(|from| {
+            crate::work::Core::get(cx).ask(|answer| termfiles_protocol::work::Command::MeantBy {
+                from: from.to_path_buf(),
+                to: cwd.clone(),
+                answer,
+            })
+        });
         if let Some(meant) = meant
             && self.shell_cd.takes_part
             && crate::settings::get(cx).terminal.cd_up_to_archive_dir
@@ -101,7 +105,10 @@ impl TerminalPanel {
         if !self.shell_cd.offered && self.pane.read(cx).at_prompt() {
             self.shell_cd.offered = true;
             self.pane.update(cx, |pane, cx| {
-                pane.send(Command::TypeText(crate::shells::CD_KEY.into()), cx)
+                pane.send(
+                    Command::TypeText(termfiles_protocol::shells::CD_KEY.into()),
+                    cx,
+                )
             });
         }
     }

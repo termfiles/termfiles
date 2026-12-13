@@ -1,19 +1,21 @@
 //! Letting an archive go once no pane is in it any more (see
-//! [`crate::archives`]): unmounting it, which writes back what was changed
+//! [`termfiles_core::archives`]): unmounting it, which writes back what was changed
 //! in it.
 //!
 //! With `[confirm] archive`, one whose contents changed while it was
 //! mounted is asked about first: written back, its changes discarded, or
 //! kept open to decide later, which asks again the next time it is left.
-//! Whether anything changed is told by [`archives::fingerprint`], taken when
-//! it was mounted and again now, off the UI thread.
+//! Whether anything changed is told by the contents' fingerprint, taken by the
+//! core when it was mounted and again now, off the UI thread.
 
 use std::path::PathBuf;
 
-use gpui::{BorrowAppContext as _, Context, Window};
+use gpui::{Context, Window};
+use termfiles_protocol::archives::Mount;
+use termfiles_protocol::work::Command;
 
-use crate::archives::{self, Archives, Mount};
 use crate::palette::Palette;
+use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
 use super::file_ops::ConfirmFor;
@@ -67,7 +69,12 @@ impl Workspace {
             .iter()
             .filter_map(|panel| panel.dir(cx))
             .collect();
-        Archives::get(cx).map_or_else(Vec::new, |archives| archives.unused(&dirs))
+        let mounting = super::files::archive::Mountings::archives(cx);
+        Core::get(cx).ask(|answer| Command::UnusedMounts {
+            dirs,
+            mounting,
+            answer,
+        })
     }
 
     /// Whether `mount` changed from `before`: asked about if it did, unmounted
@@ -81,9 +88,10 @@ impl Workspace {
     ) {
         self.held_archives.deciding.push(mount.at.clone());
         let at = mount.at.clone();
+        let core = Core::get(cx);
         let now = cx
             .background_executor()
-            .spawn(async move { archives::fingerprint(&at) });
+            .spawn(async move { core.ask(|answer| Command::Fingerprint(at, answer)) });
         cx.spawn_in(window, async move |this, cx| {
             let now = now.await;
             let _ = this.update_in(cx, |workspace, window, cx| {
@@ -156,20 +164,19 @@ impl Workspace {
     /// it or, with `discard`, putting the archive from before back. One
     /// that will not go is kept, and says why.
     fn close_mount(&mut self, mount: Mount, discard: bool, cx: &mut Context<Self>) {
-        let Some(archives) = Archives::get(cx) else {
-            return;
-        };
-        let mounter = archives.mounter();
-        cx.update_global::<Archives, _>(|archives, _| archives.remove(&mount.at));
+        let core = Core::get(cx);
+        // Forgotten now, so that nothing goes into it while it is unmounted;
+        // the core keeps it again if it will not go.
+        core.tell(Command::ForgetMount(mount.at.clone()));
         let shown = super::file_log::shown(&mount.archive, cx);
         // Unmounted: whether it changed the archive file (a write back, or
         // the one from before put back), and what went wrong on the way.
         let unmounting = cx.background_executor().spawn(async move {
-            let done = if discard {
-                archives::discard_changes(&*mounter, &mount).map(|why| (true, why))
-            } else {
-                archives::unmount(&*mounter, &mount, false).map(|written| (written, None))
-            };
+            let done = core.ask(|answer| Command::Unmount {
+                mount: mount.clone(),
+                discard,
+                answer,
+            });
             (mount, done)
         });
         cx.spawn(async move |this, cx| {
@@ -197,12 +204,7 @@ impl Workspace {
                 Ok((_, None)) => return,
                 // Unmounted, but not as asked.
                 Ok((_, Some(why))) => format!("{name}: {why}"),
-                Err(err) => {
-                    cx.update(|cx| {
-                        cx.update_global::<Archives, _>(|archives, _| archives.add(mount));
-                    });
-                    format!("cannot close {name}: {err}")
-                }
+                Err(err) => format!("cannot close {name}: {err}"),
             };
             let _ = this.update(cx, |workspace, cx| {
                 let _ = workspace.show_notice(Err(why), cx);

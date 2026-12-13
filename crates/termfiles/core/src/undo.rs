@@ -1,0 +1,160 @@
+//! Taking a file operation back (see `termfiles_protocol::undo`): its steps
+//! checked before any is taken, each against what the ones before it
+//! leave, so that a file no longer where the operation left it, or a place
+//! taken since, refuses the undo with nothing done; then taken, noting
+//! what takes them back in turn (what redoes an undo).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use termfiles_files_core as files;
+use termfiles_protocol::undo::{Undo, UndoStep};
+
+/// Whether every step of `undo` can be taken, each after the ones before
+/// it, or why not. Reads the disk.
+pub fn check(undo: &Undo) -> Result<(), String> {
+    let mut state = Planned::default();
+    for step in &undo.0 {
+        match step {
+            UndoStep::Trash(paths) => {
+                for path in paths {
+                    state.present(path)?;
+                    state.leave(path);
+                }
+            }
+            UndoStep::MoveBack(pairs) => {
+                for (now, back) in pairs {
+                    state.present(now)?;
+                    state.leave(now);
+                    state.free(back)?;
+                    state.arrive(back);
+                }
+            }
+            UndoStep::Restore(trashed) => {
+                for item in trashed {
+                    if item.stored.symlink_metadata().is_err() {
+                        return Err(format!("{} is no longer in the trash", item.from.display()));
+                    }
+                    state.free(&item.from)?;
+                    state.arrive(&item.from);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Take the steps of `undo`, once [`check`] has said they can be, and
+/// hand back the steps that take them back in turn. Blocks.
+pub fn run(undo: &Undo) -> Result<Undo, String> {
+    check(undo)?;
+    let mut back = Vec::with_capacity(undo.0.len());
+    for step in &undo.0 {
+        match step {
+            UndoStep::Trash(paths) => back.push(UndoStep::Restore(files::trash(paths)?)),
+            UndoStep::MoveBack(pairs) => {
+                for (now, back) in pairs {
+                    std::fs::rename(now, back)
+                        .map_err(|err| format!("cannot move {} back: {err}", now.display()))?;
+                }
+                let pairs = pairs.iter().map(|(now, was)| (was.clone(), now.clone()));
+                back.push(UndoStep::MoveBack(pairs.collect()));
+            }
+            UndoStep::Restore(trashed) => {
+                files::restore(trashed)?;
+                let paths = trashed.iter().map(|item| item.from.clone()).collect();
+                back.push(UndoStep::Trash(paths));
+            }
+        }
+    }
+    // Taken back last step first.
+    back.reverse();
+    Ok(Undo(back))
+}
+
+/// What the steps checked so far leave: paths they took away, and paths
+/// they filled.
+#[derive(Default)]
+struct Planned {
+    gone: HashSet<PathBuf>,
+    filled: HashSet<PathBuf>,
+}
+
+impl Planned {
+    fn exists(&self, path: &Path) -> bool {
+        self.filled.contains(path) || (!self.gone.contains(path) && path.symlink_metadata().is_ok())
+    }
+
+    fn present(&self, path: &Path) -> Result<(), String> {
+        if self.exists(path) {
+            Ok(())
+        } else {
+            Err(format!("{} is no longer there", path.display()))
+        }
+    }
+
+    fn free(&self, path: &Path) -> Result<(), String> {
+        if self.exists(path) {
+            Err(format!("{} is taken", path.display()))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn leave(&mut self, path: &Path) {
+        self.filled.remove(path);
+        self.gone.insert(path.to_path_buf());
+    }
+
+    fn arrive(&mut self, path: &Path) {
+        self.gone.remove(path);
+        self.filled.insert(path.to_path_buf());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scratch::TempDir;
+    use std::fs;
+
+    #[test]
+    fn a_move_back_is_checked_against_the_steps_before_it() {
+        let dir = TempDir::new("undo-check");
+        fs::write(dir.join("moved"), "mine").unwrap();
+        fs::write(dir.join("there"), "other").unwrap();
+        let back = Undo::default().then(UndoStep::MoveBack(vec![(
+            dir.join("moved"),
+            dir.join("there"),
+        )]));
+        assert!(check(&back).unwrap_err().contains("is taken"));
+
+        // Taken by what the first step moves away: the second can go there.
+        let undo = Undo::default()
+            .then(UndoStep::MoveBack(vec![(
+                dir.join("there"),
+                dir.join("away"),
+            )]))
+            .then(UndoStep::MoveBack(vec![(
+                dir.join("moved"),
+                dir.join("there"),
+            )]));
+        run(&undo).unwrap();
+        assert_eq!(fs::read_to_string(dir.join("there")).unwrap(), "mine");
+        assert_eq!(fs::read_to_string(dir.join("away")).unwrap(), "other");
+
+        // Run again, where it moves back to is taken, by what it moved.
+        assert!(check(&undo).unwrap_err().contains("is taken"));
+        fs::remove_file(dir.join("away")).unwrap();
+        fs::remove_file(dir.join("there")).unwrap();
+        assert!(check(&undo).unwrap_err().contains("is no longer there"));
+    }
+
+    #[test]
+    fn steps_with_nothing_to_do_are_left_out() {
+        let undo = Undo::default()
+            .then(UndoStep::Trash(Vec::new()))
+            .then(UndoStep::Restore(Vec::new()));
+        assert_eq!(undo.some(), None);
+    }
+}

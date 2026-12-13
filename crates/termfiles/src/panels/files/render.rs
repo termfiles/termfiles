@@ -180,7 +180,11 @@ impl Menu {
             .state()
             .cursor_entry()
             .filter(|entry| !entry.kind.is_dir())
-            .is_some_and(|entry| crate::archives::holds_archive(&entry.path));
+            .is_some_and(|entry| {
+                crate::work::Core::get(cx).ask(|answer| {
+                    termfiles_protocol::work::Command::HoldsArchive(entry.path.clone(), answer)
+                })
+            });
         let menu = menu
             .action_context(focus.clone())
             .menu("Open With…", Box::new(OpenWith));

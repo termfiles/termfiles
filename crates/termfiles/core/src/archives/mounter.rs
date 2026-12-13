@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 
+use termfiles_protocol::archives::MountError;
+
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 
@@ -18,24 +20,6 @@ const ARCHIVEMOUNT: &str = match option_env!("TERMFILES_ARCHIVEMOUNT") {
     Some(path) => path,
     None => "archivemount",
 };
-
-/// Why an archive could not be mounted.
-#[derive(Clone, Debug, PartialEq)]
-pub enum MountError {
-    /// There is no archivemount to mount it with.
-    NotInstalled,
-    /// archivemount ran and said why not.
-    Failed(String),
-}
-
-impl std::fmt::Display for MountError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::NotInstalled => write!(f, "archivemount is not installed"),
-            Self::Failed(why) => write!(f, "{why}"),
-        }
-    }
-}
 
 /// What mounts an archive and unmounts it. Both block until done.
 pub trait Mounter: Send + Sync {

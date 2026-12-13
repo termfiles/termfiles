@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use super::file_drops::{Scratch, focus_pane, notice};
 use super::*;
 use crate::actions::picker::{Add, Choose, OpenChosen};
-use crate::picking::PickRequest;
+use termfiles_protocol::picking::PickRequest;
 
 /// The window on `dir`'s `a` and `b`, choosing as `request` says, into
 /// `dir`'s `out`.
@@ -163,10 +163,8 @@ fn with_multiple_files_added_in_one_folder_are_chosen_with_another(cx: &mut Test
             .read(cx)
             .picker
             .as_ref()
+            .map(|_| crate::panels::picker::added(cx))
             .unwrap()
-            .added
-            .paths()
-            .to_vec()
     });
     assert_eq!(added, [dir.path("a/note")]);
 
@@ -235,10 +233,8 @@ fn the_chosen_pane_lists_what_was_added_to_remove_or_show(cx: &mut TestAppContex
             .read(cx)
             .picker
             .as_ref()
+            .map(|_| crate::panels::picker::added(cx))
             .unwrap()
-            .added
-            .paths()
-            .to_vec()
     });
     assert_eq!(added, [dir.path("b/other")]);
     assert!(cx.debug_bounds("chosen-1").is_none(), "one left");

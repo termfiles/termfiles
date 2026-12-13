@@ -5,11 +5,19 @@
 //!
 //! Nothing here reads a file: the core finds the text and hands it in.
 
+pub mod apps;
 pub mod archive_names;
+pub mod archives;
+pub mod compress;
+pub mod extract;
 pub mod keymap;
 pub mod layout;
 pub mod new_names;
+pub mod picking;
 pub mod settings;
+pub mod shells;
+pub mod undo;
+pub mod work;
 
 /// The program that opens a file with the desktop's application for it.
 pub const OPENER: &str = if cfg!(target_os = "macos") {

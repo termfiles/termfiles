@@ -9,42 +9,10 @@
 use std::collections::VecDeque;
 use std::time::SystemTime;
 
-pub use termfiles_file_log_protocol::{Entry, Kind, Logged, State};
+pub use termfiles_file_log_protocol::{Entry, Kind, Logged, Record, State};
 
 /// How many entries the log keeps; older ones go.
 pub const KEPT: usize = 1000;
-
-/// One operation done, or tried, with what undoes it.
-#[derive(Clone, Debug)]
-pub struct Record<U> {
-    /// Its number in the log, from the first.
-    pub seq: u64,
-    pub at: SystemTime,
-    pub logged: Logged,
-    /// Why it failed, if it did (a part may have been done).
-    pub failed: Option<String>,
-    /// What takes it back, for one that went through and can be undone.
-    pub undo: Option<U>,
-    /// Undone already; for an undo, redone.
-    pub undone: bool,
-    /// Whether it is an operation, or the undo or redo of one.
-    pub kind: Kind,
-}
-
-impl<U> Record<U> {
-    /// The entry as a pane shows it.
-    pub fn shown(&self) -> Entry {
-        Entry {
-            seq: self.seq,
-            at: self.at,
-            logged: self.logged.clone(),
-            failed: self.failed.clone(),
-            undoable: self.undo.is_some(),
-            undone: self.undone,
-            kind: self.kind,
-        }
-    }
-}
 
 /// The log.
 #[derive(Debug)]

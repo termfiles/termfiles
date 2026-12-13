@@ -7,7 +7,7 @@
 //! pane's rows or from outside the window (`termfiles_files::DraggedFiles`).
 //! A drop on a terminal types their paths instead
 //! (`TerminalPanel::type_paths`). The work is the file pane crate's
-//! (`termfiles_files::{transfer, trash, delete_permanently, rename, create}`),
+//! (asked of the app's core: see [`crate::work`]),
 //! done off the UI thread; what can fail says why in a notice, and the
 //! panes on a directory changed are read again.
 //!
@@ -38,12 +38,12 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
-use termfiles_files::{
-    FileDrop, Transfer, create, delete_permanently, destinations, rename, transfer_each, trash,
-};
+use termfiles_files::{FileDrop, Transfer, destinations};
+use termfiles_protocol::work::Command;
 
-use crate::archives::Mount;
 use crate::palette::Palette;
+use crate::work::Core;
+use termfiles_protocol::archives::Mount;
 
 use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
@@ -184,14 +184,15 @@ impl Workspace {
     /// on `changed` again, and put the cursor of pane `cursor_in` on what
     /// it made or renamed, if it says. It goes in the file log
     /// ([`super::file_log`]) as `logged`, done or failed, with what undoes
-    /// it if it says (see [`super::undo`]).
+    /// it if it says (see [`super::undo`]). `op` asks the core
+    /// for the work, through the [`Core`] it is handed.
     pub(in crate::panels) fn run_file_op(
         &mut self,
         logged: Logged,
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
-        op: impl FnOnce() -> Result<Done, String> + Send + 'static,
+        op: impl FnOnce(&Core) -> Result<Done, String> + Send + 'static,
     ) {
         self.run_file_op_saying(None, logged, changed, cursor_in, cx, op);
     }
@@ -205,12 +206,13 @@ impl Workspace {
         changed: Vec<PathBuf>,
         cursor_in: Option<EntityId>,
         cx: &mut Context<Self>,
-        op: impl FnOnce() -> Result<Done, String> + Send + 'static,
+        op: impl FnOnce(&Core) -> Result<Done, String> + Send + 'static,
     ) {
         if let Some(waiting) = &waiting {
             self.show_waiting(waiting.clone(), cx);
         }
-        let done = cx.background_executor().spawn(async move { op() });
+        let core = Core::get(cx);
+        let done = cx.background_executor().spawn(async move { op(&core) });
         cx.spawn(async move |this, cx| {
             let done = done.await;
             let _ = this.update(cx, |workspace, cx| {

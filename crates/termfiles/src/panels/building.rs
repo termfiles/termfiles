@@ -135,7 +135,7 @@ impl Workspace {
                 // A directory in an archive is opened once the archive is
                 // mounted, from where the archive is.
                 let at = dir.start(&built.given);
-                let start = start_dir(&at);
+                let start = start_dir(&at, cx);
                 let files = Self::spawn_files(start.clone(), window, cx);
                 let view = view.over(crate::settings::get(cx).files.view);
                 files.update(cx, |files, cx| {
@@ -151,7 +151,7 @@ impl Workspace {
             layout::Pane::Terminal { dir, shell } => {
                 // In an archive, where the archive is: it is not mounted yet,
                 // and a shell cannot wait for it.
-                let start = start_dir(&dir.start(&built.given));
+                let start = start_dir(&dir.start(&built.given), cx);
                 let terminal = Self::spawn_terminal(&start, shell.as_deref(), window, cx);
                 terminal.update(cx, |terminal, _| terminal.layout_dir = dir.clone());
                 Panel::Terminal(terminal)
@@ -289,11 +289,15 @@ pub(super) fn link_by_name(mut named: Vec<(String, Member)>, cx: &mut App) {
 }
 
 /// Where a pane a layout puts at `dir` starts: there, or for a directory in
-/// an archive (saved from its mount; see [`crate::archives`]), the nearest
-/// directory above it, where the archive is.
-fn start_dir(dir: &Path) -> PathBuf {
-    if dir.is_dir() || crate::archives::through_archive(dir).is_none() {
+/// an archive (saved from its mount), the nearest directory above it, where
+/// the archive is.
+fn start_dir(dir: &Path, cx: &App) -> PathBuf {
+    let core = crate::work::Core::get(cx);
+    let through =
+        |answer| termfiles_protocol::work::Command::ThroughArchive(dir.to_path_buf(), answer);
+    if dir.is_dir() || core.ask(through).is_none() {
         return dir.to_path_buf();
     }
-    crate::archives::nearest_dir(dir).unwrap_or_else(|| dir.to_path_buf())
+    core.ask(|answer| termfiles_protocol::work::Command::NearestDir(dir.to_path_buf(), answer))
+        .unwrap_or_else(|| dir.to_path_buf())
 }

@@ -50,7 +50,13 @@ impl TerminalPanel {
         let program = pane
             .foreground_program()
             .map_or_else(|| self.shell.clone(), |p| p.display().to_string());
-        let text = typed_paths(&program, paths);
+        let text = crate::work::Core::get(cx).ask(|answer| {
+            termfiles_protocol::work::Command::TypedPaths {
+                program,
+                paths: paths.to_vec(),
+                answer,
+            }
+        });
         self.pane.update(cx, |terminal, cx| {
             terminal.send(Command::Paste(text.to_string()), cx)
         });
@@ -58,7 +64,7 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// Paste the clipboard's text into the child; see [`TerminalPane::paste`].
+    /// Paste the clipboard's text into the child; as [`termfiles_terminal::Command::Paste`].
     pub(super) fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;

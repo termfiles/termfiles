@@ -7,8 +7,11 @@ use gpui_kit::component::dock::{
     DockArea, DockPlacement, PaneNode, PaneRef, PanelId, PanelInfo, PanelState,
 };
 
+use termfiles_protocol::work::Command;
+
 use crate::layout;
 use crate::palette::Palette;
+use crate::work::Core;
 
 use super::attach::Attachments;
 use super::feeds::{Feeds, Reach};
@@ -378,7 +381,12 @@ impl Workspace {
             .saving
             .layouts_dir
             .as_deref()
-            .and_then(|dir| layout::list(dir).ok())
+            .and_then(|dir| {
+                let dir = dir.to_path_buf();
+                Core::get(cx)
+                    .ask(|answer| Command::ListLayouts(dir, answer))
+                    .ok()
+            })
             .unwrap_or_default();
         let this = cx.entity().downgrade();
         let redraw = move |cx: &mut App| {
@@ -401,7 +409,13 @@ impl Workspace {
             .layouts_dir
             .as_deref()
             .ok_or_else(|| "nowhere to save: no config directory".to_string())
-            .and_then(|dir| layout::path_for_name(dir, name));
+            .and_then(|dir| {
+                Core::get(cx).ask(|answer| Command::LayoutPath {
+                    dir: dir.to_path_buf(),
+                    name: name.to_string(),
+                    answer,
+                })
+            });
         match path {
             Ok(path) => self.save_to(path, cx),
             Err(err) => self.show_notice(Err(err), cx),
@@ -424,7 +438,8 @@ impl Workspace {
                 .source
                 .as_ref()
                 .map(|source| source.text.as_str());
-            let on_disk = std::fs::read_to_string(&path).ok();
+            let core = Core::get(cx);
+            let on_disk = core.ask(|answer| Command::ReadText(path.clone(), answer));
             let text = on_disk
                 .as_deref()
                 .and_then(|base| layout::replace_root(base, &root, crate::panels::is_icon).ok())
@@ -436,7 +451,11 @@ impl Workspace {
                         crate::panels::is_icon,
                     )
                 })?;
-            layout::write(&path, &text)?;
+            core.ask(|answer| Command::WriteLayout {
+                path: path.clone(),
+                text: text.clone(),
+                answer,
+            })?;
             Ok::<_, String>(text)
         })();
         match result {

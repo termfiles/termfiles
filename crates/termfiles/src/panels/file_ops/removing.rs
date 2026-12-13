@@ -15,10 +15,10 @@ impl Workspace {
         }
         // The trash for a file on another file system is at that file
         // system's top, which for one in an archive is inside the archive.
-        let in_archive = crate::archives::Archives::get(cx).is_some_and(|archives| {
-            paths
-                .iter()
-                .any(|path| archives.mount_holding(path).is_some())
+        let core = crate::work::Core::get(cx);
+        let in_archive = paths.iter().any(|path| {
+            core.ask(|answer| termfiles_protocol::work::Command::MountHolding(path.clone(), answer))
+                .is_some()
         });
         if in_archive {
             let why = "a file in an archive has no trash to go to: delete it permanently instead";
@@ -40,8 +40,8 @@ impl Workspace {
             |many| format!("Moved {many} to the trash"),
             cx,
         );
-        self.run_file_op(logged, changed, None, cx, move || {
-            let trashed = trash(&paths)?;
+        self.run_file_op(logged, changed, None, cx, move |core| {
+            let trashed = core.ask(|answer| Command::Trash(paths, answer))?;
             Ok(Done::default().with_undo(Undo::default().then(UndoStep::Restore(trashed))))
         });
     }
@@ -75,8 +75,9 @@ impl Workspace {
             |many| format!("Deleted {many} permanently"),
             cx,
         );
-        self.run_file_op(logged, changed, None, cx, move || {
-            delete_permanently(&paths).map(|()| Done::default())
+        self.run_file_op(logged, changed, None, cx, move |core| {
+            core.ask(|answer| Command::DeletePermanently(paths, answer))
+                .map(|()| Done::default())
         });
     }
 }

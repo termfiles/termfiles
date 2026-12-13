@@ -15,16 +15,7 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-/// Where a file went in the trash, to put it back from (see [`restore`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Trashed {
-    /// Where it was.
-    pub from: PathBuf,
-    /// Where it is now, in a trash's `files`.
-    pub stored: PathBuf,
-    /// Its `.trashinfo`, which goes when it is put back.
-    pub info: PathBuf,
-}
+pub use termfiles_files_protocol::{Trashed, is_makeable, is_name};
 
 /// Move each of `paths` to the trash, saying where each went. Each goes on
 /// its own: one that cannot stops there, with those before it trashed.
@@ -124,18 +115,6 @@ pub fn create(dir: &Path, name: &str) -> Result<PathBuf, String> {
     made.map_err(|err| format!("cannot make {name}: {err}"))?;
     let first = name.split('/').next().unwrap_or(name);
     Ok(dir.join(first))
-}
-
-/// Whether `name` is a name for something in a directory: not empty, no
-/// `/`, not `.` or `..`.
-pub fn is_name(name: &str) -> bool {
-    !(name.is_empty() || name == "." || name == ".." || name.contains('/'))
-}
-
-/// Whether [`create`] can make `path` (its `/` at the end taken off) in a
-/// directory: not empty, inside it, and not going up out of it.
-pub fn is_makeable(path: &str) -> bool {
-    !path.is_empty() && !path.starts_with('/') && !path.split('/').any(|part| part == "..")
 }
 
 /// `name`, if it [`is_name`].

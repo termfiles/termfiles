@@ -87,14 +87,18 @@ fn a_mount_is_unused_once_nothing_is_in_it_and_nested_ones_go_first() {
 
     let in_inner = vec![inner.at.join("sub")];
     assert!(
-        archives.unused(&in_inner).is_empty(),
+        archives.unused(&in_inner, &[]).is_empty(),
         "the outer holds the inner"
     );
     assert_eq!(
-        archives.unused(std::slice::from_ref(&outer.at)),
+        archives.unused(std::slice::from_ref(&outer.at), &[]),
         vec![inner.clone()]
     );
-    assert_eq!(archives.unused(&[]), vec![inner.clone()], "inner first");
+    assert_eq!(
+        archives.unused(&[], &[]),
+        vec![inner.clone()],
+        "inner first"
+    );
     assert_eq!(archives.take_all(), vec![inner, outer]);
 }
 

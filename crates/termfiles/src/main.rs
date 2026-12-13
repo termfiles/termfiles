@@ -13,19 +13,20 @@ use settings::Settings;
 mod actions;
 mod app;
 mod app_icon;
-mod archives;
 mod checking;
 mod cli;
 mod keymap;
 mod layout;
 mod palette;
+mod pane_makers;
 mod panels;
 #[cfg(test)]
 mod scratch;
 mod settings;
 mod shortcut;
+mod work;
 
-use termfiles_core::{apps, file_manager, ipc, opener, picking, shells};
+use termfiles_core::{file_manager, ipc, picking};
 #[cfg(test)]
 mod test_programs;
 
@@ -248,11 +249,11 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
         )
         .unwrap_or_else(|err| fail(&format!("`layouts.default.{key}` in the config: {err}"))),
         (Some(request), None, None) => (
-            layout::Layout::parse(&request.layout_text(), crate::panels::is_icon)
+            layout::Layout::parse(&picking::layout_text(request), crate::panels::is_icon)
                 .unwrap_or_else(|err| fail(&err)),
             layout::Source {
                 path: None,
-                text: request.layout_text(),
+                text: picking::layout_text(request),
             },
         ),
         (_, layout, _) => layout::resolve(

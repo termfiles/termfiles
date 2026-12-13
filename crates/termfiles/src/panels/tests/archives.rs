@@ -4,7 +4,11 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::archives::{Archives, MountError, Mounter};
+use termfiles_core::archives::{Archives, MountError, Mounter};
+use termfiles_protocol::archives::Mount;
+use termfiles_protocol::work::Command;
+
+use crate::work::Core;
 
 /// Mounts by filling the mount's directory with what every archive here
 /// holds: `inside.txt` and `sub/deep.txt`. Counts the mounts, and notes each
@@ -62,7 +66,7 @@ fn set_up_with<'a>(
     std::fs::write(dir.join("notes"), "").unwrap();
     let mounts = Arc::new(FakeMounts::default());
     let root = dir.join("mounts");
-    cx.update(|cx| cx.set_global(Archives::new(root, mounts.clone())));
+    cx.update(|cx| install_core(Some(Archives::new(root, mounts.clone())), cx));
     let start = start.map_or_else(|| dir.to_path_buf(), |inside| dir.join(inside));
     let layout = format!(
         "version = 1\n[root]\ntabs = [{{ files = {{ dir = \"{}\" }} }}{more}]",
@@ -86,11 +90,12 @@ fn the_pane(setup: &Setup, cx: &mut VisualTestContext) -> Entity<FilesPanel> {
 
 fn mount_of_a(setup: &Setup, cx: &mut VisualTestContext) -> Option<PathBuf> {
     let archive = setup.dir.join("a.zip");
-    cx.update(|_, cx| {
-        Archives::get(cx)?
-            .mount_of(&archive)
-            .map(|mount| mount.at.clone())
-    })
+    cx.update(|_, cx| mount_of(archive, cx).map(|mount| mount.at))
+}
+
+/// The mount of `archive`, if it is mounted.
+fn mount_of(archive: PathBuf, cx: &App) -> Option<Mount> {
+    Core::get(cx).ask(|answer| Command::MountOf(archive, answer))
 }
 
 /// Open the file at `path` in the pane, as Enter does.
@@ -227,12 +232,12 @@ fn a_terminal_arriving_where_it_was_asked_lets_an_archive_go(cx: &mut TestAppCon
     // and has just been asked out.
     let archive = setup.dir.join("a.zip");
     let at = cx.update(|_, cx| {
-        let archives = Archives::get(cx).expect("set up");
-        let plan = archives.plan(&archive);
-        crate::archives::mount(&*archives.mounter(), &plan).unwrap();
-        let at = plan.at.clone();
-        cx.global_mut::<Archives>().add(plan);
-        at
+        let mount = Core::get(cx).ask(|answer| Command::Mount {
+            archive,
+            remember: false,
+            answer,
+        });
+        mount.expect("mounted").at
     });
     let terminal = terminals(&setup.workspace, cx).remove(0);
     assert!(mount_of_a(&setup, cx).is_some());
@@ -506,9 +511,7 @@ fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppCont
     let files = the_pane(&setup, cx);
     let mounted_for = |name: &str, cx: &mut VisualTestContext| {
         let archive = setup.dir.join(name);
-        cx.update(|_, cx| {
-            Archives::get(cx).and_then(|archives| archives.mount_of(&archive).cloned())
-        })
+        cx.update(|_, cx| mount_of(archive, cx))
     };
 
     open(&files, setup.dir.join("book.epub"), cx);
@@ -554,9 +557,7 @@ fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppC
     cx.run_until_parked();
     let mounted_for = |name: &str, cx: &mut VisualTestContext| {
         let archive = setup.dir.join(name);
-        cx.update(|_, cx| {
-            Archives::get(cx).and_then(|archives| archives.mount_of(&archive).cloned())
-        })
+        cx.update(|_, cx| mount_of(archive, cx))
     };
 
     second_menu_item_on(&setup, "notes", cx);

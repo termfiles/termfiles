@@ -244,7 +244,7 @@ fn a_file_that_cannot_be_opened_says_why(cx: &mut TestAppContext) {
 /// start says why.
 #[gpui::test]
 fn open_with_runs_the_application_chosen(cx: &mut TestAppContext) {
-    use crate::apps::{Choices, DesktopApp};
+    use termfiles_protocol::apps::{Choices, DesktopApp};
     let dir = Scratch::new("with");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     let copied = dir.path("b/copied");
@@ -309,7 +309,7 @@ fn pane_on(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext
 /// its own, in the file's directory, which takes focus.
 #[gpui::test]
 fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
-    use crate::apps::{Choices, DesktopApp};
+    use termfiles_protocol::apps::{Choices, DesktopApp};
     let dir = Scratch::new("in-terminal");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     // Prints nothing, so the terminal's reader never wakes the test.

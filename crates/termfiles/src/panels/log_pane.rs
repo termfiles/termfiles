@@ -1,8 +1,8 @@
 //! A pane showing the file log (see [`super::file_log`]): what this
 //! termfiles has done to files, newest first, kept up to date as more is
-//! done. The pane itself is `termfiles-file-log`'s; this makes it a dock
-//! panel, and takes its Undo and Redo to the workspace (see
-//! [`super::undo`]).
+//! done. The pane itself is `termfiles-file-log-ui`'s; this makes it a dock
+//! panel, shows it the log again as it changes, and takes its Undo and Redo
+//! to the workspace (see [`super::undo`]).
 //!
 //! It is in no directory and follows none, so it takes no part in links or
 //! feeds; it can be named, attached and closed with others, and floated,
@@ -15,13 +15,13 @@ use gpui::{
     WeakEntity, Window, div,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
-use termfiles_file_log::{FileLogPane, FileLogStyle, UndoAsked, new_file_log};
+use termfiles_file_log_ui::{FileLogPane, FileLogStyle, UndoAsked};
 
 use crate::layout;
 
 use super::chrome::docked_title_suffix;
+use super::file_log::{FileLog, LogChanged};
 use super::panel::WindowPanel;
-use super::undo::Undo;
 use super::workspace::Workspace;
 
 pub struct FileLogPanel {
@@ -37,11 +37,18 @@ pub struct FileLogPanel {
     /// Draws it again as the pane changes: it is drawn as part of this
     /// panel.
     _redraws: Subscription,
+    /// Shows the pane the log again as it changes.
+    _log: Subscription,
 }
 
 impl FileLogPanel {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
-        let pane = new_file_log::<Undo>(cx);
+        let state = FileLog::state(cx);
+        let pane = cx.new(|_| FileLogPane::new(state));
+        let log = cx.observe_global::<LogChanged>(|panel, cx| {
+            let state = FileLog::state(cx);
+            panel.pane.update(cx, |pane, cx| pane.show(state, cx));
+        });
         let undos = cx.subscribe(&pane, |panel, _, UndoAsked(seq), cx| {
             let (workspace, seq) = (panel.workspace.clone(), *seq);
             // The workspace may read this panel while it undoes.
@@ -59,6 +66,7 @@ impl FileLogPanel {
             workspace: WeakEntity::new_invalid(),
             _undos: undos,
             _redraws: redraws,
+            _log: log,
         }
     }
 

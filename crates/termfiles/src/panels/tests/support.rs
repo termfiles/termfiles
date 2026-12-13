@@ -6,13 +6,24 @@ use super::*;
 
 /// Set the app up the way it starts: gpui-kit's globals (its chrome reads
 /// them while it lays itself out, and the draw panics without them) and
-/// the built-in keymap, so a simulated keystroke resolves as a real one.
+/// the built-in keymap, so a simulated keystroke resolves as a real one;
+/// and the app's core, with no archives unless a test installed one.
 pub(super) fn init_kit(cx: &mut TestAppContext) {
     cx.update(|cx| {
+        if !cx.has_global::<crate::work::Core>() {
+            install_core(None, cx);
+        }
+        crate::app::register_pane_makers(cx);
         gpui_kit::init(cx);
         gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
         crate::keymap::install(&[], cx).expect("no layout rows to fail");
     });
+}
+
+/// Install the app's core, mounting archives as `archives` says.
+pub(super) fn install_core(archives: Option<termfiles_core::archives::Archives>, cx: &mut App) {
+    let core = termfiles_core::Core::new(archives);
+    crate::work::Core::new(std::sync::Arc::new(move |command| core.handle(command))).install(cx);
 }
 
 /// A terminal panel in its own window, showing `text`.
@@ -26,7 +37,7 @@ pub(super) fn terminal_showing<'a>(
 ) -> (Entity<TerminalPanel>, &'a mut VisualTestContext) {
     init_kit(cx);
     let (panel, cx) = cx.add_window_view(|window, cx| {
-        let start = crate::shells::Start {
+        let start = termfiles_protocol::shells::Start {
             args: vec!["-c".into(), "cat".into()],
             env: Vec::new(),
         };

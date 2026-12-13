@@ -102,8 +102,9 @@ fn name_taken(wanted: &Wanted, to: &Path, settled: &[Option<Settled>]) -> bool {
 /// where each went, for an undo to put it back. Blocks; for the work to do
 /// first.
 pub(super) fn make_room<'a>(
+    core: &crate::work::Core,
     settled: impl IntoIterator<Item = &'a Settled>,
-) -> Result<Vec<termfiles_files::Trashed>, String> {
+) -> Result<Vec<termfiles_files_protocol::Trashed>, String> {
     let room: Vec<PathBuf> = settled
         .into_iter()
         .filter(|settled| settled.replace)
@@ -112,7 +113,7 @@ pub(super) fn make_room<'a>(
     if room.is_empty() {
         return Ok(Vec::new());
     }
-    termfiles_files::trash(&room)
+    core.ask(|answer| termfiles_protocol::work::Command::Trash(room, answer))
 }
 
 impl Workspace {
@@ -322,8 +323,9 @@ fn can_replace(wanted: &Wanted, settled: &[Option<Settled>], cx: &gpui::App) -> 
         .sources
         .iter()
         .any(|source| source == to || to.starts_with(source));
-    let in_archive = crate::archives::Archives::get(cx)
-        .is_some_and(|archives| archives.mount_holding(to).is_some());
+    let in_archive = crate::work::Core::get(cx)
+        .ask(|answer| termfiles_protocol::work::Command::MountHolding(to.to_path_buf(), answer))
+        .is_some();
     to.symlink_metadata().is_ok() && !ours && !read && wanted.also.is_none() && !in_archive
 }
 

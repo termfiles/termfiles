@@ -20,17 +20,19 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::ContextMenuExt as _;
 
 use termfiles_files::{DraggedFiles, home_dir};
+use termfiles_protocol::shells::Start;
+use termfiles_protocol::work;
 use termfiles_terminal::{
     CellMetrics, Command, Exited, KeyAction, MouseAction, MouseButton as TermMouseButton,
     MouseInput, OutputTaken, PointerPos, Rgb8, Size, TerminalElement, TerminalPane, TerminalStyle,
-    mods_from, new_terminal,
+    mods_from,
 };
 
 use crate::actions::context;
 use crate::actions::terminal::{Copy, Paste, SelectAll};
 use crate::layout;
 use crate::settings::{TerminalSettings, Theme};
-use crate::shells::{Start, typed_paths};
+use crate::work::Core;
 
 use super::chrome::docked_title_suffix;
 use super::link::{Link, Member, ShellCd};
@@ -48,7 +50,7 @@ use mouse::{MouseGrab, drag_listener};
 
 /// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
 /// `$SHELL` says — nushell runs a script that lets its linked panes move it (see
-/// [`crate::shells`]). A terminal whose shell will not start falls back to
+/// `termfiles_core::shells`). A terminal whose shell will not start falls back to
 /// `/bin/sh`.
 pub(super) fn default_shell(cx: &App) -> String {
     crate::settings::get(cx)
@@ -176,7 +178,7 @@ impl EventEmitter<TerminalMoved> for TerminalPanel {}
 
 /// Raised when a terminal's shell has got to a directory another pane asked
 /// it to: not a move of its own to pass on, but where it is is still
-/// news (for an archive it has left; see [`crate::archives`]).
+/// news (for an archive it has left; see [`termfiles_core::archives`]).
 pub struct TerminalArrived;
 
 impl EventEmitter<TerminalArrived> for TerminalPanel {}
@@ -203,14 +205,15 @@ impl TerminalPanel {
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
-        let shell_cd = ShellCd::new(cx.entity_id());
+        let shell_cd = ShellCd::new(cx.entity_id(), cx);
         let link_env = shell_cd.env(cx.entity_id());
         let env: Vec<_> = link_env
             .iter()
             .chain(&start.env)
             .map(|(name, value)| (*name, value.as_os_str()))
             .collect();
-        let pane = new_terminal(program, &start.args, cwd, &env, pty_size, cx)?;
+        let make = crate::pane_makers::PaneMakers::get(cx).terminal;
+        let pane = make(program, &start.args, cwd, &env, pty_size, cx)?;
         Self::set_colors(&pane, &theme, cx);
         Ok(Self {
             pane_events: Self::hear(&pane, window, cx),
@@ -244,7 +247,8 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<(), anyhow::Error> {
-        let start = crate::shells::start_for(&self.shell);
+        let start =
+            Core::get(cx).ask(|answer| work::Command::ShellStart(self.shell.clone(), answer));
         let link_env = self.shell_cd.env(cx.entity_id());
         let env: Vec<_> = link_env
             .iter()
@@ -252,7 +256,8 @@ impl TerminalPanel {
             .map(|(name, value)| (*name, value.as_os_str()))
             .collect();
         let cwd = self.last_cwd.clone().or_else(|| self.start_dir.clone());
-        let pane = new_terminal(
+        let make = crate::pane_makers::PaneMakers::get(cx).terminal;
+        let pane = make(
             &self.shell,
             &start.args,
             cwd.as_deref(),
@@ -263,7 +268,7 @@ impl TerminalPanel {
         Self::set_colors(&pane, &crate::settings::get(cx).theme.clone(), cx);
         self.pane_events = Self::hear(&pane, window, cx);
         self.pane = pane;
-        self.shell_cd = ShellCd::new(cx.entity_id());
+        self.shell_cd = ShellCd::new(cx.entity_id(), cx);
         self.start_pump(window, cx);
         cx.notify();
         Ok(())

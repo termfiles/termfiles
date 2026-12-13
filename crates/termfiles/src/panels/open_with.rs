@@ -1,6 +1,6 @@
 //! Opening a file: with the application the desktop has for it, or with one
 //! chosen in the palette (Open With…), from those the desktop has (see
-//! [`crate::apps`]).
+//! `termfiles_core::apps`).
 //!
 //! An application that runs in a terminal runs in a terminal pane of
 //! termfiles' own, whichever way it is come to: handed to `xdg-open`, it
@@ -9,7 +9,7 @@
 //!
 //! In Open With…, the applications for the file's type come first, the
 //! desktop's default marked and leading, then every other application that opens a file. The
-//! applications are drawn with their icons (see [`crate::icons`]). The
+//! applications are drawn with their icons (see `termfiles_core::icons`). The
 //! list is found off the UI thread (it reads every `.desktop` entry, looks up
 //! their icons, and asks `xdg-mime`), so the palette opens once it is ready.
 
@@ -17,9 +17,12 @@ use std::path::{Path, PathBuf};
 
 use gpui::{Context, EntityId, Window};
 
-use crate::apps::{Choices, DesktopApp, Sources, choices_for, default_for};
-use crate::opener::{OPENER, launch, open_with};
+use termfiles_protocol::OPENER;
+use termfiles_protocol::apps::{Choices, DesktopApp};
+use termfiles_protocol::work::{Answer, Command};
+
 use crate::palette::{Palette, RowIcon};
+use crate::work::Core;
 
 use super::panel::Panel;
 use super::prompts::Pick;
@@ -45,8 +48,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let found = cx.background_executor().spawn({
-            let path = path.clone();
-            async move { choices_for(&path, &Sources::from_env()) }
+            let (core, path) = (Core::get(cx), path.clone());
+            async move { core.ask(|answer| Command::AppsFor(path, answer)) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let choices = found.await;
@@ -147,7 +150,7 @@ impl Workspace {
                     focus.focus(window, cx);
                 })
             }
-            Ok(argv) => launch(&argv, &name),
+            Ok(argv) => Core::get(cx).ask(|answer| Command::Launch { argv, name, answer }),
             Err(err) => Err(err),
         };
         if let Err(err) = started {
@@ -178,8 +181,8 @@ impl Workspace {
             return self.hand_to_opener(&opener, &path, cx);
         }
         let found = cx.background_executor().spawn({
-            let path = path.clone();
-            async move { default_for(&path, &Sources::from_env()) }
+            let (core, path) = (Core::get(cx), path.clone());
+            async move { core.ask(|answer| Command::DefaultApp(path, answer)) }
         });
         cx.spawn_in(window, async move |this, cx| {
             let default = found.await;
@@ -197,9 +200,12 @@ impl Workspace {
     /// open it shows as a notice: at once if it would not start, or when it
     /// ends saying so.
     fn hand_to_opener(&mut self, command: &str, path: &Path, cx: &mut Context<Self>) {
-        let (tell, heard) = flume::bounded(1);
-        let started = open_with(command, path, move |outcome| {
-            let _ = tell.send(outcome);
+        let (done, heard) = Answer::new();
+        let started = Core::get(cx).ask(|answer| Command::Open {
+            command: command.to_string(),
+            path: path.to_path_buf(),
+            done,
+            answer,
         });
         match started {
             Err(err) => {

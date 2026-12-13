@@ -16,7 +16,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use super::super::modal;
 
-use super::{FORMATS, Level, Request, contents, offered_name};
+use termfiles_protocol::compress::{FORMATS, Level, Making};
+use termfiles_protocol::work::Command;
+
+use super::{Request, offered_name};
 
 /// What the modal ends with.
 pub(in crate::panels) enum DialogEvent {
@@ -162,8 +165,13 @@ impl CompressDialog {
         if name.is_empty() || name.contains('/') {
             return Err("the name is one name, with no / in it".into());
         }
-        let (base, names) =
-            contents(&self.paths, self.smart).ok_or("there is nothing to put in")?;
+        let (base, names) = crate::work::Core::get(cx)
+            .ask(|answer| Command::CompressContents {
+                paths: self.paths.clone(),
+                smart: self.smart,
+                answer,
+            })
+            .ok_or("there is nothing to put in")?;
         if names.is_empty() {
             return Err("the folder is empty: there is nothing to put in".into());
         }
@@ -188,13 +196,15 @@ impl CompressDialog {
         };
         Ok(Request {
             panel: self.panel,
-            base,
-            names,
             into,
-            file: format!("{name}{}", format.ending),
-            level: self.level,
-            password: (format.takes_password && !password.is_empty()).then_some(password),
-            part_size,
+            making: Making {
+                base,
+                names,
+                file: format!("{name}{}", format.ending),
+                level: self.level,
+                password: (format.takes_password && !password.is_empty()).then_some(password),
+                part_size,
+            },
         })
     }
 

@@ -52,7 +52,6 @@
 //!   feeding their directory or the entry under their cursor one way,
 //!   [`attach`] closing with others; [`targets`] which pane or group an
 //!   action acts on;
-//! - [`bsdtar`] running bsdtar, which makes and extracts archives;
 //! - [`file_ops`] working on files (copying, dropping, trashing, renaming,
 //!   making them), [`compress`] making an archive of them, [`extract`]
 //!   extracting one beside it, and [`open_with`] choosing the
@@ -71,7 +70,7 @@
 //! internals freely (`pub(super)`), each importing from the part an item lives
 //! in.
 //!
-//! [`TerminalPane`]: termfiles_terminal::pane::TerminalPane
+//! [`TerminalPane`]: termfiles_terminal::TerminalPane
 //! [`FilesPane`]: termfiles_files::FilesPane
 //! [`TerminalPanel`]: terminal::TerminalPanel
 //! [`FilesPanel`]: files::FilesPanel
@@ -80,7 +79,6 @@
 mod attach;
 mod bar;
 mod bar_room;
-mod bsdtar;
 mod building;
 mod chosen_pane;
 mod chrome;

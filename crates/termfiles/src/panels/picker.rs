@@ -22,20 +22,29 @@
 use std::path::{Path, PathBuf};
 
 use gpui::prelude::*;
-use gpui::{Action, Context, Entity, EntityId, IntoElement, Subscription, Window, div, px, rgb};
+use gpui::{
+    Action, App, Context, Entity, EntityId, IntoElement, Subscription, Window, div, px, rgb,
+};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 
 use crate::actions::picker::{Add as PickerAdd, Choose as PickerChoose};
-use crate::archives::Archives;
-use crate::picking::{PickRequest, write_choice};
+use termfiles_protocol::picking::PickRequest;
+use termfiles_protocol::work::Command;
+
 use crate::shortcut;
+use crate::work::Core;
 
 use super::chrome::field_frame;
 use super::files::FilesPanel;
 use super::panel::Panel;
 use super::workspace::Workspace;
+
+/// What a pick of many has added to be chosen, in the order it was added.
+pub(super) fn added(cx: &App) -> Vec<PathBuf> {
+    Core::get(cx).ask(|answer| Command::ChosenWith(Vec::new(), answer))
+}
 
 /// What is being chosen, while termfiles is a file chooser.
 pub(super) struct Picker {
@@ -45,7 +54,6 @@ pub(super) struct Picker {
     /// The taken name a Save has been asked again for, to replace it.
     replace: Option<PathBuf>,
     /// What was added with `--multiple`, to be chosen with the rest.
-    pub(super) added: termfiles_chosen::Added,
     _name_enter: Option<Subscription>,
 }
 
@@ -66,7 +74,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (name, enter) = if request.save {
-            let offered = request.offered_name();
+            let offered =
+                Core::get(cx).ask(|answer| Command::NameToSave(request.path.clone(), answer));
             let name = cx.new(|cx| InputState::new(window, cx).default_value(offered));
             let enter = cx.subscribe_in(&name, window, |workspace, _, event, window, cx| {
                 if let InputEvent::PressEnter { .. } = event {
@@ -82,7 +91,6 @@ impl Workspace {
             request,
             name,
             replace: None,
-            added: termfiles_chosen::Added::default(),
             _name_enter: enter,
         });
         cx.notify();
@@ -151,7 +159,7 @@ impl Workspace {
             // hands this over: it is read once that is done.
             cx.defer_in(window, move |workspace, window, cx| {
                 let chosen = workspace.chosen_files(Some(from), window, cx);
-                let chosen = workspace.with_added(chosen);
+                let chosen = Self::with_added(chosen, cx);
                 workspace.finish(chosen, cx);
             });
             return;
@@ -178,7 +186,7 @@ impl Workspace {
             }
         } else {
             let now = self.chosen_now(from, window, cx);
-            self.with_added(now)
+            Self::with_added(now, cx)
         };
         self.finish(chosen, cx);
     }
@@ -203,16 +211,17 @@ impl Workspace {
 
     /// `now` after what was added, each path once; what was added alone
     /// when the pane has nothing to choose.
-    fn with_added(&self, now: Result<Vec<PathBuf>, String>) -> Result<Vec<PathBuf>, String> {
-        let added = self
-            .picker
-            .as_ref()
-            .map(|picker| picker.added.clone())
-            .unwrap_or_default();
+    fn with_added(now: Result<Vec<PathBuf>, String>, cx: &App) -> Result<Vec<PathBuf>, String> {
         match now {
-            Ok(now) => Ok(added.with(now)),
-            Err(_) if !added.is_empty() => Ok(added.paths().to_vec()),
-            Err(why) => Err(why),
+            Ok(now) => Ok(Core::get(cx).ask(|answer| Command::ChosenWith(now, answer))),
+            Err(why) => {
+                let added = added(cx);
+                if added.is_empty() {
+                    Err(why)
+                } else {
+                    Ok(added)
+                }
+            }
         }
     }
 
@@ -233,9 +242,7 @@ impl Workspace {
         }
         match self.chosen_now(from, window, cx) {
             Ok(now) => {
-                if let Some(picker) = &mut self.picker {
-                    picker.added.add(now);
-                }
+                Core::get(cx).tell(Command::AddChosen(now));
                 cx.notify();
             }
             Err(why) => {
@@ -245,16 +252,14 @@ impl Workspace {
     }
 
     /// What was added, for the chosen pane: `None` outside a pick of many.
-    pub(super) fn added_to_choose(&self) -> Option<Vec<PathBuf>> {
+    pub(super) fn added_to_choose(&self, cx: &App) -> Option<Vec<PathBuf>> {
         let picker = self.picker.as_ref()?;
-        (picker.request.multiple && !picker.request.save).then(|| picker.added.paths().to_vec())
+        (picker.request.multiple && !picker.request.save).then(|| added(cx))
     }
 
     /// Take `path` back from what was added (the chosen pane's Remove).
     pub(super) fn remove_added(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(picker) = &mut self.picker {
-            picker.added.remove(path);
-        }
+        Core::get(cx).tell(Command::RemoveChosen(path.to_path_buf()));
         cx.notify();
     }
 
@@ -279,9 +284,7 @@ impl Workspace {
 
     /// Clear (`picker::ClearAdded`, the bar's Clear): take back all added.
     pub(super) fn clear_added(&mut self, cx: &mut Context<Self>) {
-        if let Some(picker) = &mut self.picker {
-            picker.added.clear();
-        }
+        Core::get(cx).tell(Command::ClearChosen);
         cx.notify();
     }
 
@@ -395,11 +398,12 @@ impl Workspace {
         let Some(picker) = &self.picker else {
             return;
         };
+        let core = Core::get(cx);
         let in_archive = chosen.as_ref().ok().and_then(|paths| {
-            let archives = Archives::get(cx)?;
-            paths
-                .iter()
-                .find(|path| archives.mount_holding(path).is_some())
+            paths.iter().find(|path| {
+                core.ask(|answer| Command::MountHolding(path.to_path_buf(), answer))
+                    .is_some()
+            })
         });
         if in_archive.is_some() {
             let why = "a file inside an archive cannot be chosen: the archive is closed once termfiles is";
@@ -407,8 +411,11 @@ impl Workspace {
             return;
         }
         let written = chosen.and_then(|paths| {
-            write_choice(picker.request.output.as_deref(), &paths)
-                .map_err(|err| format!("cannot write what was chosen: {err}"))
+            core.ask(|answer| Command::WriteChoice {
+                output: picker.request.output.clone(),
+                paths,
+                answer,
+            })
         });
         match written {
             Ok(()) => cx.quit(),
@@ -439,10 +446,9 @@ impl Workspace {
         );
         let save = picker.request.save;
         let multiple = picker.request.multiple && !save;
-        let added = picker.added.len();
-        let added_names = picker
-            .added
-            .paths()
+        let added_paths = added(cx);
+        let added = added_paths.len();
+        let added_names = added_paths
             .iter()
             .map(|path| {
                 path.file_name()

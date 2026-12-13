@@ -13,6 +13,7 @@
 //! doing nothing).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use gpui::layer_shell::{
     Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
@@ -22,8 +23,9 @@ use gpui::{
     TitlebarOptions, WindowBounds, WindowHandle, WindowKind, WindowOptions, px, size,
 };
 
+use termfiles_core::archives::Archives;
+
 use crate::actions::workspace::{NewFiles, NewTerminal};
-use crate::archives::{self, Archives};
 use crate::ipc;
 use crate::keymap;
 use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
@@ -137,7 +139,8 @@ pub fn open(
     // from that window going away, not from the platform's own count.
     cx.set_quit_mode(QuitMode::LastWindowClosed);
 
-    set_up_archives(cx);
+    install_core(cx);
+    register_pane_makers(cx);
 
     // Every pane without a `dir` of its own starts where it was asked to.
     if let Some(start) = &start {
@@ -351,38 +354,41 @@ fn layer_shell_options(shell: &LayerShell, app_id: &str) -> LayerShellOptions {
     }
 }
 
-/// Let file panes go into archives (see [`crate::archives`]): mounts go
-/// under the runtime directory, ones a termfiles that has exited left there are
+/// Make each kind of pane with its core, as the UI asks (see
+/// [`crate::pane_makers`]).
+pub(crate) fn register_pane_makers(cx: &mut App) {
+    crate::pane_makers::PaneMakers {
+        files: termfiles_files::new_files,
+        terminal: termfiles_terminal::new_terminal,
+        // An archive is told as the file pane tells it, by its name or what
+        // it starts with.
+        preview: |cx| termfiles_preview::new_preview(termfiles_core::archives::holds_archive, cx),
+    }
+    .register(cx);
+}
+
+/// Install the app's core (see [`crate::work`]), which lets file panes go
+/// into archives (see [`termfiles_core::archives`]): mounts go under the
+/// runtime directory, ones a termfiles that has exited left there are
 /// unmounted (in the background), and this one's are unmounted at quit,
 /// which writes back what was changed in them.
-fn set_up_archives(cx: &mut App) {
-    let Some(mounts) = Archives::for_this_process() else {
+fn install_core(cx: &mut App) {
+    let archives = Archives::for_this_process();
+    if archives.is_none() {
         log::warn!("XDG_RUNTIME_DIR is not set, so archives open as files");
-        return;
-    };
-    if let Some(base) = Archives::base() {
-        let mounter = mounts.mounter();
-        cx.background_executor()
-            .spawn(async move { archives::clean_up_after_others(&base, &*mounter) })
-            .detach();
     }
-    cx.set_global(mounts);
-    cx.on_app_quit(|cx| {
-        if let Some(mounts) = cx.try_global::<Archives>() {
-            let mounter = mounts.mounter();
-            let all = cx.global_mut::<Archives>().take_all();
-            for mount in all {
-                // Still in use (for example, a shell in it): detached, to be
-                // unmounted and written back once that has exited too.
-                if let Err(err) = archives::unmount(&*mounter, &mount, false) {
-                    log::warn!("{}: {err}; detaching it", mount.archive.display());
-                    let _ = archives::unmount(&*mounter, &mount, true);
-                }
-            }
-        }
+    let core = Arc::new(termfiles_core::Core::new(archives));
+    let cleaning = core.clone();
+    cx.background_executor()
+        .spawn(async move { cleaning.clean_up_after_others() })
+        .detach();
+    let quitting = core.clone();
+    cx.on_app_quit(move |_| {
+        quitting.unmount_all();
         async {}
     })
     .detach();
+    crate::work::Core::new(Arc::new(move |command| core.handle(command))).install(cx);
 }
 
 #[cfg(test)]

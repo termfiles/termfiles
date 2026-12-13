@@ -96,8 +96,9 @@ impl Workspace {
         let Some(to) = to.filter(|_| a_name) else {
             // Nothing to settle: the rename says what is wrong.
             let logged = Logged::new(format!("Renamed {} to {name}", shown(&path, cx)));
-            return self.run_file_op(logged, changed, Some(panel), cx, move || {
-                rename(&path, &name).map(|to| Done::made(Some(to)))
+            return self.run_file_op(logged, changed, Some(panel), cx, move |core| {
+                core.ask(|answer| Command::Rename { path, name, answer })
+                    .map(|to| Done::made(Some(to)))
             });
         };
         let wanted = Wanted {
@@ -119,10 +120,15 @@ impl Workspace {
             if settled.replace {
                 what.push_str(", the one there to the trash");
             }
-            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
-                let room = make_room([&settled])?;
-                let name = settled.to.file_name().unwrap_or_default().to_string_lossy();
-                let to = rename(&path, &name)?;
+            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move |core| {
+                let room = make_room(core, [&settled])?;
+                let name = settled.to.file_name().unwrap_or_default();
+                let name = name.to_string_lossy().into_owned();
+                let to = core.ask(|answer| Command::Rename {
+                    path: path.clone(),
+                    name,
+                    answer,
+                })?;
                 let undo = Undo::default()
                     .then(UndoStep::MoveBack(vec![(to.clone(), path)]))
                     .then(UndoStep::Restore(room));
@@ -132,7 +138,7 @@ impl Workspace {
         self.settle_names(vec![wanted], "renamed", window, cx, Box::new(then));
     }
 
-    /// Make `name` in `dir` (see [`create`]), or what `[name-taken]` gives
+    /// Make `name` in `dir` (see `termfiles_files_core::create`), or what `[name-taken]` gives
     /// for a taken one: the last name in it, numbered.
     fn run_create(
         &mut self,
@@ -148,8 +154,9 @@ impl Workspace {
         if !termfiles_files::is_makeable(path) {
             // `create` says what is wrong.
             let logged = Logged::new(format!("Made {name} in {}", shown(&dir, cx)));
-            return self.run_file_op(logged, changed, Some(panel), cx, move || {
-                create(&dir, &name).map(|made| Done::made(Some(made)))
+            return self.run_file_op(logged, changed, Some(panel), cx, move |core| {
+                core.ask(|answer| Command::Create { dir, name, answer })
+                    .map(|made| Done::made(Some(made)))
             });
         }
         let wanted = Wanted::new(dir.join(path), as_dir);
@@ -175,9 +182,9 @@ impl Workspace {
             if settled.replace {
                 what.push_str(", the one there to the trash");
             }
-            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move || {
-                let room = make_room([&settled])?;
-                let made = create(&dir, &name)?;
+            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move |core| {
+                let room = make_room(core, [&settled])?;
+                let made = core.ask(|answer| Command::Create { dir, name, answer })?;
                 // What the name names goes; folders made on the way to it
                 // stay.
                 let undo = Undo::default()

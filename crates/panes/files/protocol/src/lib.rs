@@ -4,6 +4,7 @@
 
 mod entry;
 mod home;
+mod ops;
 mod state;
 mod view_options;
 
@@ -11,6 +12,7 @@ use std::path::PathBuf;
 
 pub use entry::{Entry, Kind};
 pub use home::{expand_user_path, home_dir};
+pub use ops::{Transfer, Trashed, destinations, is_makeable, is_name};
 pub use state::{Listing, Row, State};
 pub use view_options::{Columns, Sort, SortKey, ViewOptions};
 

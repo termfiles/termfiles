@@ -20,7 +20,7 @@ use gpui::{
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use termfiles_files::DraggedFiles;
-use termfiles_preview::{PreviewPane, PreviewStyle, PreviewView, new_preview};
+use termfiles_preview::{PreviewPane, PreviewStyle, PreviewView};
 
 use crate::layout;
 
@@ -45,9 +45,7 @@ pub struct PreviewPanel {
 
 impl PreviewPanel {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
-        // An archive is told as the file pane tells it, by its name or what
-        // it starts with.
-        let pane = new_preview(crate::archives::holds_archive, cx);
+        let pane = (crate::pane_makers::PaneMakers::get(cx).preview)(cx);
         // The pane is drawn as part of this panel, not as a view of its own:
         // what it has read, which comes in after `show`, is drawn only once
         // this panel is, so the panel draws again on each change of the pane.

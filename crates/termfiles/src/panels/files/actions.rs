@@ -71,7 +71,9 @@ impl FilesPanel {
         };
         if kind.is_dir() {
             self.navigate_to(path, cx);
-        } else if crate::archives::is_archive(&path) {
+        } else if crate::work::Core::get(cx)
+            .ask(|answer| termfiles_protocol::work::Command::IsArchive(path.clone(), answer))
+        {
             // An archive is a folder to go into.
             self.enter_archive(path, PathBuf::new(), window, cx);
         }

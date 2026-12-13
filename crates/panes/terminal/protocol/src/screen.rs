@@ -105,8 +105,8 @@ impl Cell {
 /// A decoded image, ready to be uploaded as a texture.
 ///
 /// Kitty graphics is the only image protocol in play: libghostty parses the
-/// escape sequences and reports the pixels. See [`crate::vt`] for the hand-off and
-/// [`crate::view`] for the upload.
+/// escape sequences and reports the pixels. See the terminal core's `vt` for the hand-off and
+/// its UI's `view` for the upload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub id: u32,

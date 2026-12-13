@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 termfiles-files-protocol = { path = "../../panes/files/protocol" }
+termfiles-file-log-protocol = { path = "../../panes/file-log/protocol" }
 # The config file and the layouts. The config file is read into a
 # `toml::Table` and read item by item; a layout, which is checked
 # strictly, is read straight into its own types with serde's derive.
@@ -13,3 +14,6 @@ toml = "0.8"
 # comments, `app-id`, `[window]` — as the user wrote it.
 toml_edit = "0.22"
 serde = { version = "1", features = ["derive"] }
+# An answer from the core: waited for on a thread, or awaited in a task
+# (`work::Answer`).
+flume = "0.11"
