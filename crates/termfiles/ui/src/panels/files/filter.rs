@@ -157,36 +157,32 @@ impl FilesPanel {
             keys.add(context::VIM);
         }
         Some(
-            div()
-                .key_context(keys)
-                .px_2()
-                .py(px(6.0))
-                .border_b_1()
-                .border_color(rgb(theme.files_border))
-                .child(
-                    field_frame(theme, focused)
-                        .gap_1p5()
-                        .pl_2()
-                        .pr(px(2.0))
-                        .child(Icon::new(IconName::Search).xsmall().text_color(muted))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(Input::new(&field.input).appearance(false).small()),
-                        )
-                        .child(div().flex_none().text_xs().text_color(muted).child(count))
-                        .child(
-                            Button::new("close-search")
-                                .icon(IconName::Close)
-                                .xsmall()
-                                .ghost()
-                                .tooltip(close)
-                                .on_click(cx.listener(|panel, _, window, cx| {
-                                    panel.close_search(window, cx);
-                                })),
-                        ),
-                ),
+            div().key_context(keys).child(
+                field_frame(theme, focused)
+                    // The icon over the rows' icons, as large, and what
+                    // is typed over their names.
+                    .gap(px(6.0))
+                    .pl(px(5.0))
+                    .pr(px(2.0))
+                    .child(Icon::new(IconName::Search).size(px(14.0)).text_color(muted))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&field.input).appearance(false).small().px_0()),
+                    )
+                    .child(div().flex_none().text_xs().text_color(muted).child(count))
+                    .child(
+                        Button::new("close-search")
+                            .icon(IconName::Close)
+                            .xsmall()
+                            .ghost()
+                            .tooltip(close)
+                            .on_click(cx.listener(|panel, _, window, cx| {
+                                panel.close_search(window, cx);
+                            })),
+                    ),
+            ),
         )
     }
 

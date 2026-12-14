@@ -19,7 +19,7 @@ use gpui::{
 
 use crate::icon::{FILES_ICON, icon_path};
 use crate::style::FilesStyle;
-use crate::view::{ICON_GAP, ICON_SIZE};
+use crate::view::{ICON_GAP, ICON_SIZE, RADIUS};
 use termfiles_files_protocol::Entry;
 
 /// Files dragged from a file pane.
@@ -133,7 +133,8 @@ impl Render for DragPreview {
             .flex_none()
             .whitespace_nowrap()
             .p(PADDING)
-            .rounded(px(4.0))
+            .rounded(px(RADIUS))
+            .shadow_md()
             .border_1()
             .border_color(rgb(self.style.border))
             .bg(rgb(self.style.selection))

@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, AppContext, Div, Entity, ExternalPaths, FontWeight, HighlightStyle,
-    IntoElement, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, RenderOnce,
-    SharedString, Stateful, StyledText, UniformListScrollHandle, Window, div, prelude::*, px, rgb,
-    svg, uniform_list,
+    IntoElement, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, Point,
+    RenderOnce, SharedString, Stateful, StyledText, UniformListScrollHandle, Window, div,
+    prelude::*, px, rgb, svg, uniform_list,
 };
 
 use std::sync::Arc;
@@ -25,15 +25,20 @@ use crate::pane::FilesPane;
 use crate::style::FilesStyle;
 use crate::text as fs;
 
-/// Row height, shared so the list and any click mapping cannot disagree.
-pub(crate) const ROW_HEIGHT: f32 = 24.0;
+/// Row height, shared so the list and any click mapping cannot disagree. The
+/// header and the line of column names are as tall.
+pub(crate) const ROW_HEIGHT: f32 = 28.0;
 
-/// The room left at each side of a row, so its selection color stops short of
-/// the pane's edges. The column names take it too, to stay over their columns.
-const ROW_INSET: f32 = 6.0;
+/// The room left at each side of what is drawn raised (the header, the field
+/// under it, a row's surface), so it stops short of the pane's edges, and
+/// between one of them and the next.
+const INSET: f32 = 6.0;
 
-/// The corners of a row's selection.
-const ROW_RADIUS: f32 = 6.0;
+/// The room above the first row and below the last, within what scrolls.
+pub(crate) const LIST_PADDING: f32 = 4.0;
+
+/// The corners of what is drawn raised, the same for each.
+pub(crate) const RADIUS: f32 = 8.0;
 
 /// The side of the icon before each name ([`icon_path`]).
 pub(crate) const ICON_SIZE: f32 = 14.0;
@@ -159,6 +164,9 @@ impl RenderOnce for FilesPaneElement {
         };
         let list = file_list(rows, shown, entries, widest_row, &scroll);
 
+        let filter_field = self
+            .filter_field
+            .map(|field| div().flex_none().px(px(INSET)).pb(px(INSET)).child(field));
         let listing = div()
             .id("files")
             .group(DROP_GROUP)
@@ -166,8 +174,8 @@ impl RenderOnce for FilesPaneElement {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(path_header(&pane, self.on_drop.is_some(), style))
-            .children(self.filter_field)
+            .child(path_header(&pane, &scroll, self.on_drop.is_some(), style))
+            .children(filter_field)
             .child(column_names)
             .map(|listing| {
                 if nothing_matched {
@@ -203,42 +211,127 @@ fn error_listing(message: &str, style: FilesStyle) -> AnyElement {
         .into_any_element()
 }
 
-/// The header: the directory listed, and how its rows are shown. It names
-/// the directory a drop on the listing goes into, so it is what lights up
-/// for one, when the listing `takes_drops`.
-fn path_header(pane: &State, takes_drops: bool, style: FilesStyle) -> impl IntoElement + use<> {
-    let selection = style.selection;
+/// The header: the directory listed, and how its rows are shown, raised as
+/// a row's surface is, its icon over the rows' icons. It names the directory
+/// a drop on the listing goes into, so it is what lights up for one, when
+/// the listing `takes_drops`, but not where the drop would go into a
+/// directory's row instead.
+fn path_header(
+    pane: &State,
+    scroll: &UniformListScrollHandle,
+    takes_drops: bool,
+    style: FilesStyle,
+) -> impl IntoElement + use<> {
+    let (state, scroll) = (pane.clone(), scroll.clone());
     let cwd = pane.cwd.clone();
-    div()
+    let header = div()
         .flex()
         .items_center()
-        .px_3()
-        .h(px(32.0))
-        .border_b_1()
+        // With the inset and the border, a row's own padding.
+        .px(px(5.0))
+        .h(px(ROW_HEIGHT))
+        .rounded(px(RADIUS))
+        .border_1()
         .border_color(rgb(style.border))
+        .bg(style.wash())
         .text_color(rgb(style.text_muted))
         .debug_selector(move || format!("files-header {}", cwd.display()))
         .when(takes_drops, |header| {
             header
-                .group_drag_over::<DraggedFiles>(DROP_GROUP, move |s| s.bg(rgb(selection)))
-                .group_drag_over::<ExternalPaths>(DROP_GROUP, move |s| s.bg(rgb(selection)))
+                // gpui-pre 0.3.9 gives an element with only the styles below
+                // no hitbox, and without one applies neither: a group of its
+                // own gets it one.
+                .group("files-header")
+                .can_drop(move |_, window, _| {
+                    !directory_row_at(&state, &scroll, window.mouse_position())
+                })
+                .group_drag_over::<DraggedFiles>(DROP_GROUP, |s| drop_target(s, style))
+                .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| drop_target(s, style))
         })
         .gap_3()
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(SharedString::from(pane.display_path())),
-        )
+        .child(path_shown(&pane.display_path(), style))
         .child(
             div()
                 .flex_none()
                 .text_xs()
                 .debug_selector(|| "files-view-state".to_string())
                 .child(SharedString::from(view_state(pane))),
+        );
+    div().flex_none().px(px(INSET)).pb(px(INSET)).child(header)
+}
+
+/// `path` with its icon, the directory itself standing out from the way to
+/// it, which is what is cut, from its start, where there is no room.
+fn path_shown(path: &str, style: FilesStyle) -> impl IntoElement + use<> {
+    let (way, name) = match path.rfind('/') {
+        Some(slash) if slash + 1 < path.len() => path.split_at(slash + 1),
+        _ => ("", path),
+    };
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .whitespace_nowrap()
+        .overflow_hidden()
+        .child(
+            svg()
+                .path("icons/folder.svg")
+                .flex_none()
+                .size(px(ICON_SIZE))
+                .mr(px(ICON_GAP))
+                .text_color(rgb(style.text_muted)),
         )
+        .when(!way.is_empty(), |line| {
+            line.child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis_start()
+                    // Cut, it is a little short of its room: kept against
+                    // the name.
+                    .text_right()
+                    .child(SharedString::from(way.to_owned())),
+            )
+        })
+        .child(
+            div()
+                .flex_none()
+                .max_w_full()
+                .overflow_hidden()
+                .text_ellipsis_middle()
+                .text_color(rgb(style.text))
+                .child(SharedString::from(name.to_owned())),
+        )
+}
+
+/// Whether `at`, in the window, is on a directory's row, by where the list
+/// was last drawn.
+fn directory_row_at(pane: &State, scroll: &UniformListScrollHandle, at: Point<Pixels>) -> bool {
+    let handle = &scroll.0.borrow().base_handle;
+    let bounds = handle.bounds();
+    if !bounds.contains(&at) {
+        return false;
+    }
+    let down = f32::from(at.y - bounds.top() - handle.offset().y) - LIST_PADDING;
+    let Listing::Entries(entries) = &pane.listing else {
+        return false;
+    };
+    down >= 0.0
+        && pane
+            .rows()
+            .get((down / ROW_HEIGHT) as usize)
+            .and_then(|row| entries.get(row.entry))
+            .is_some_and(|entry| entry.kind.is_dir())
+}
+
+/// How what a drop goes into is drawn while files are dragged over it.
+fn drop_target(element: gpui::StyleRefinement, style: FilesStyle) -> gpui::StyleRefinement {
+    element
+        .bg(rgb(style.selection))
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(rgb(style.directory))
 }
 
 /// How wide each column is drawn, the name's at its narrowest.
@@ -268,12 +361,14 @@ impl ColumnWidths {
             .enumerate()
             .filter_map(|(place, row)| Some((place, entries.get(row.entry)?.name.as_str())))
             .max_by_key(|(_, name)| name.chars().count());
+        let names = window.text_style().font_size.to_pixels(window.rem_size());
+        let details = details_size(window.rem_size());
         let widths = Self {
             // The icon before every name, and the gap after it, are the name's.
-            name: longest.map_or(px(0.0), |(_, name)| text_width(window, name))
+            name: longest.map_or(px(0.0), |(_, name)| text_width(window, name, names))
                 + px(ICON_SIZE + ICON_GAP),
-            size: text_width(window, "000.0 M"),
-            time: text_width(window, "0000-00-00 00:00"),
+            size: text_width(window, "000.0 M", details),
+            time: text_width(window, "0000-00-00 00:00", details),
             rem: window.rem_size(),
         };
         (widths, longest.map(|(place, _)| place))
@@ -319,7 +414,16 @@ fn file_list(
             range
                 .filter_map(|place| {
                     let row = shown.get(place)?;
-                    Some(rows.row(row.entry, entries.get(row.entry)?, &row.marks))
+                    let selected = |place: Option<usize>| {
+                        place
+                            .and_then(|place| shown.get(place))
+                            .is_some_and(|row| rows.picked.is_selected(row.entry))
+                    };
+                    let beside = Beside {
+                        above: selected(place.checked_sub(1)),
+                        below: selected(place.checked_add(1)),
+                    };
+                    Some(rows.row(row.entry, entries.get(row.entry)?, &row.marks, beside))
                 })
                 .collect::<Vec<_>>()
         },
@@ -329,7 +433,17 @@ fn file_list(
     // gpui-pre's `track_scroll` borrows the handle rather than taking it.
     .track_scroll(scroll)
     .on_mouse_down(MouseButton::Left, beside_rows)
-    .h_full()
+    .flex_1()
+    .min_h_0()
+    .py(px(LIST_PADDING))
+}
+
+/// Whether the rows above and below one are selected: where they are, its
+/// own selection runs on into theirs.
+#[derive(Clone, Copy)]
+struct Beside {
+    above: bool,
+    below: bool,
 }
 
 /// What every row of a frame is drawn with.
@@ -352,7 +466,13 @@ impl Rows {
     /// name in bold: it picks on a press or a click (and opens on a double
     /// one), drags the files picked, and for a directory, takes a drop into
     /// it.
-    fn row(&self, ix: usize, entry: &Entry, marks: &[usize]) -> impl IntoElement + use<> {
+    fn row(
+        &self,
+        ix: usize,
+        entry: &Entry,
+        marks: &[usize],
+        beside: Beside,
+    ) -> impl IntoElement + use<> {
         let style = self.style;
         let picked = &self.picked;
         let columns = picked.view_options().columns;
@@ -369,15 +489,23 @@ impl Rows {
             )
             .external_drag_payload(|files: &DraggedFiles, _window, _cx| Some(files.external()));
         // A directory row takes a drop into itself.
-        let row = match &self.on_drop {
+        let (row, takes_drops) = match &self.on_drop {
             Some(handler) if entry.kind.is_dir() => {
-                let selection = style.selection;
-                let highlight = move |style: gpui::StyleRefinement| style.bg(rgb(selection));
-                take_drops(row, entry.path.clone(), handler)
-                    .drag_over::<DraggedFiles>(move |s, _, _, _| highlight(s))
-                    .drag_over::<ExternalPaths>(move |s, _, _, _| highlight(s))
+                (take_drops(row, entry.path.clone(), handler), true)
             }
-            _ => row,
+            _ => (row, false),
+        };
+        let field = match &self.name_field {
+            Some((path, field)) if *path == entry.path => Some(field()),
+            _ => None,
+        };
+        let surface = RowSurface {
+            group: SharedString::from(format!("file-row-{ix}")),
+            selected: picked.is_selected(ix).then_some(beside),
+            // The ends of a name being typed fade into the color behind it
+            // (see `renaming.rs`), which is to stay the one it knows.
+            hover: field.is_none(),
+            takes_drops,
         };
         // The whole width, so the name takes what the columns leave and they
         // sit at the same x in every row; at least as wide as its content, so
@@ -392,16 +520,11 @@ impl Rows {
             .px_3()
             .h(px(ROW_HEIGHT))
             .relative()
-            .when(picked.is_selected(ix), |this| {
-                this.child(selection_backdrop(style))
-            })
+            .group(surface.group.clone())
+            .child(surface.draw(style))
             .when(outline_cursor && picked.cursor == Some(ix), |this| {
                 this.child(cursor_outline(style))
             });
-        let field = match &self.name_field {
-            Some((path, field)) if *path == entry.path => Some(field()),
-            _ => None,
-        };
         self.take_pointer(row, ix, entry)
             .child(self.name_cell(entry, marks, field))
             .when(columns.size, |row| row.child(self.size_cell(entry)))
@@ -500,6 +623,7 @@ impl Rows {
             .whitespace_nowrap()
             .flex()
             .justify_end()
+            .text_sm()
             .text_color(rgb(self.style.text_muted))
             .child(SharedString::from(size))
     }
@@ -511,38 +635,71 @@ impl Rows {
             .flex_none()
             .w(self.widths.time)
             .whitespace_nowrap()
+            .text_sm()
             .text_color(rgb(self.style.text_muted))
             .child(SharedString::from(fs::format_time(entry.modified)))
     }
 }
 
-/// A selected row's color, inset from its sides, under its text: the row
-/// keeps the whole width (the columns line up on it), the color stops short
-/// of the pane's edges.
-fn selection_backdrop(style: FilesStyle) -> impl IntoElement {
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(ROW_INSET))
-        .right(px(ROW_INSET))
-        .rounded(px(ROW_RADIUS))
-        .bg(rgb(style.selection))
+/// What is drawn under a row's text: its color while it is selected, under
+/// the pointer, or a directory a drop would go into. It is inset from the
+/// row's sides: the row keeps the whole width (the columns line up on it),
+/// the color stops short of the pane's edges.
+struct RowSurface {
+    /// The group its row is, which it follows the pointer by.
+    group: SharedString,
+    /// Selected, and whether the rows beside it are.
+    selected: Option<Beside>,
+    /// Whether it shows the pointer over it.
+    hover: bool,
+    takes_drops: bool,
 }
 
-/// The cursor's outline, where the highlight alone would not show it: inset
-/// as [`selection_backdrop`] is, so it rings the row's color rather than
-/// standing out past it at the sides.
+impl RowSurface {
+    fn draw(self, style: FilesStyle) -> impl IntoElement {
+        let surface = inset_in_row();
+        let surface = match self.selected {
+            // Rows selected one after another are one block, rounded and
+            // edged around them all.
+            Some(Beside { above, below }) => surface
+                .bg(rgb(style.selection))
+                .border_color(rgb(style.border))
+                .border_x_1()
+                .when(!above, |s| s.border_t_1().rounded_t(px(RADIUS)))
+                .when(!below, |s| s.border_b_1().rounded_b(px(RADIUS))),
+            None => surface.rounded(px(RADIUS)).when(self.hover, |s| {
+                s.group_hover(self.group.clone(), |s| s.bg(style.wash()))
+            }),
+        };
+        surface.when(self.takes_drops, |s| {
+            s.group(DROP_SURFACE_GROUP)
+                .group_drag_over::<DraggedFiles>(self.group.clone(), |s| drop_target(s, style))
+                .group_drag_over::<ExternalPaths>(self.group, |s| drop_target(s, style))
+        })
+    }
+}
+
+/// The group a directory row's surface is: named by nothing, and there only
+/// for the hitbox it brings (see [`path_header`]).
+const DROP_SURFACE_GROUP: &str = "file-row-surface";
+
+/// The cursor's outline, where the highlight alone would not show it: the
+/// row's surface ringed, rather than standing out past it at the sides.
 fn cursor_outline(style: FilesStyle) -> impl IntoElement {
+    inset_in_row()
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(rgb(style.text_muted))
+}
+
+/// What covers a row but for the inset at its sides.
+fn inset_in_row() -> Div {
     div()
         .absolute()
         .top_0()
         .bottom_0()
-        .left(px(ROW_INSET))
-        .right(px(ROW_INSET))
-        .rounded(px(ROW_RADIUS))
-        .border_1()
-        .border_color(rgb(style.text_muted))
+        .left(px(INSET))
+        .right(px(INSET))
 }
 
 /// What the tests find a part of a row by: `kind` and the entry's path.
@@ -551,7 +708,8 @@ fn selector(kind: &'static str, path: &Path) -> impl Fn() -> String + use<> {
     move || format!("{kind} {}", path.display())
 }
 
-/// The line naming the columns over the rows: laid out as a row is, so each
+/// The line naming the columns over the rows, parted from them by a line as
+/// wide as their surfaces, which they scroll away under: laid out as a row is, so each
 /// name sits over its column, and moved as far sideways as the list is
 /// scrolled. The key sorted by is marked with the way it goes, and a click
 /// on a name is handed to `on_sort`.
@@ -589,16 +747,23 @@ fn column_names(
             .when(sorted, |cell| cell.text_color(rgb(style.text)))
             .child(SharedString::from(format!("{title}{arrow}")))
             .when_some(on_sort, |cell, on_sort| {
-                cell.cursor_pointer()
-                    .hover(move |cell| cell.text_color(rgb(style.text)))
+                cell.hover(move |cell| cell.text_color(rgb(style.text)))
                     .on_click(move |_, window, cx| on_sort(key, window, cx))
             })
     };
     div()
         .flex_none()
+        .relative()
         .overflow_hidden()
-        .border_b_1()
-        .border_color(rgb(style.border))
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .left(px(INSET))
+                .right(px(INSET))
+                .h(px(1.0))
+                .bg(rgb(style.border)),
+        )
         .child(
             // As a row: its padding and gaps.
             div()
@@ -663,11 +828,16 @@ fn view_state(pane: &State) -> String {
     }
 }
 
-/// How wide `text` is drawn in the window's text style now, with a pixel
-/// to spare against rounding.
-fn text_width(window: &Window, text: &str) -> Pixels {
+/// The size a row's size and time are drawn in, smaller than its name:
+/// `text_sm`'s.
+fn details_size(rem: Pixels) -> Pixels {
+    rem * 0.875
+}
+
+/// How wide `text` is drawn at `font_size` in the window's text style now,
+/// with a pixel to spare against rounding.
+fn text_width(window: &Window, text: &str, font_size: Pixels) -> Pixels {
     let style = window.text_style();
-    let font_size = style.font_size.to_pixels(window.rem_size());
     let line = window.text_system().shape_line(
         SharedString::from(text.to_owned()),
         font_size,

@@ -257,7 +257,7 @@ fn a_listing_narrower_than_its_longest_name_scrolls_sideways(cx: &mut TestAppCon
     );
 
     cx.simulate_event(gpui::ScrollWheelEvent {
-        position: gpui::point(px(100.0), px(60.0)),
+        position: gpui::point(px(100.0), px(80.0)),
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(-500.0), px(0.0))),
         ..Default::default()
     });

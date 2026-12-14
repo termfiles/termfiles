@@ -399,7 +399,7 @@ impl Default for Theme {
             files_directory: 0x7cb0ff,
             files_executable: 0x7ee0a1,
             files_selection: 0x1f1f1f,
-            files_border: 0x1c1c1c,
+            files_border: 0x3a3a3a,
             files_text: 0xe8e8e8,
             files_text_muted: 0x808080,
             files_error: 0xff6b7a,

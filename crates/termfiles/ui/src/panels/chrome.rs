@@ -279,7 +279,7 @@ pub fn field_frame(theme: &Theme, focused: bool) -> Div {
         .h(px(28.0))
         .flex()
         .items_center()
-        .rounded(px(6.0))
+        .rounded(px(8.0))
         .bg(rgba(theme.files_text << 8 | 0x0f))
         .border_1()
         .border_color(rgb(ring))

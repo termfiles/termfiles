@@ -7,7 +7,7 @@ use std::rc::Rc;
 use gpui::{Context, EventEmitter, ScrollStrategy, UniformListScrollHandle};
 use termfiles_files_protocol::{Command, State, Update};
 
-use crate::view::ROW_HEIGHT;
+use crate::view::{LIST_PADDING, ROW_HEIGHT};
 
 /// Hands a command to the pane's core, returning what it changed.
 pub type SendCommand = Rc<dyn Fn(Command) -> Update>;
@@ -65,7 +65,7 @@ impl FilesPane {
     /// has been. What a page up or down moves by.
     pub fn page_rows(&self) -> usize {
         let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-        let rows = (height / ROW_HEIGHT).floor() as usize;
+        let rows = ((height - 2.0 * LIST_PADDING) / ROW_HEIGHT).floor() as usize;
         if rows == 0 { 10 } else { rows }
     }
 }

@@ -215,7 +215,10 @@ on `b`; down to `/a/b` again, on `c`). Home goes to the home directory. A
 click picks a row; Ctrl+click adds a row to the selection or takes it out,
 Shift+click and Shift with the arrows select every row from the last one
 picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
-alone. The cursor is outlined when the selection is more than its row.
+alone. The cursor is outlined when the selection is more than its row, and
+rows selected one after another are drawn as one block. The header over the
+rows names the directory, the way to it cut from its start where there is no
+room.
 
 With `empty-cursor = true` under `[files]`, the cursor can be on no row.
 A directory shown starts with it on none, nothing selected, until a click
@@ -472,7 +475,8 @@ file's icon and name, or for more files than one a stack of files and how
 many. It goes:
 
 - **Onto a file pane**, it is moved into the directory row under the
-  pointer, or else into the directory the pane lists (its header lights up).
+  pointer, or else into the directory the pane lists (whichever it is, that
+  row or the header, is outlined).
   Hold Ctrl at the drop to copy it instead. A directory is moved or copied
   with everything in it, and a move to another filesystem is a copy and then
   a removal. A name taken there is dealt with as `[name-taken]` says (see
@@ -585,7 +589,7 @@ cursor = "#7cb0ff"
 directory = "#7cb0ff"
 executable = "#7ee0a1"
 selection = "#1f1f1f"
-border = "#1c1c1c"
+border = "#3a3a3a"                         # the faint line around the header and a selection
 text = "#e8e8e8"
 text-muted = "#808080"
 error = "#ff6b7a"
@@ -2012,6 +2016,12 @@ the limit may be gone, and the workaround with it.
   (`wl_data_device.start_drag` given `None`, in `start_external_drag`).
   Showing one would mean patching that crate to draw an icon surface; a
   gpui that took an icon for the drag would let termfiles hand it one.
+- **A style for a drag over an element's group alone does nothing.**
+  `group_drag_over` is applied only where the element has a hitbox of its
+  own, and is not among what gives it one (`should_insert_hitbox`). A file
+  pane's header and its directory rows' surfaces, outlined while a drop
+  would go into them, are each made a group to get one
+  (`crates/panes/files/ui/src/view.rs`).
 - **The test scheduler rejects wake-ups from other threads.** A real shell's
   output arrives on the pty's reader thread, so the workspace tests run a
   silent `cat` instead. Real shells are covered without gpui's scheduler:
