@@ -178,6 +178,16 @@ Update it in the same change as the behaviour it describes.
 
 - Commit only when asked, and never push unasked.
 - History is linear, on `main`.
-- The subject is a plain imperative sentence saying what changes for the
-  user or the code ("Undo and redo the last file operation by a key"), with
-  no prefix. The body says what was so before, what is so now, and why.
+- The subject is `kind(place): change`, so that the log alone shows what
+  changed and where: `feat(files): go to a folder by its name in the address
+  bar`. The change is plain and imperative, in lower case, with no full stop,
+  and names the part of the place it is in (the address bar).
+  - Kinds: `feat` (something new or different for the user), `fix`, `style`
+    (looks alone), `refactor` (the same behaviour), `perf`, `test`, `docs`,
+    `build` (Nix, dependencies).
+  - Places: a pane (`files`, `terminal`, `preview`, `file-log`, `chosen`);
+    `window` (the dock, the bar, edit mode), `palette`, `layout`, `config`,
+    `keymap`, `archives`, `cli`, `desktop` (D-Bus, the file chooser);
+    `crates`, `nix`, `deps`. Leave it out, with its parentheses, when there
+    is no one place.
+- The body says what was so before, what is so now, and why.
