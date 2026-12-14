@@ -53,6 +53,40 @@ fn a_terminal_starts_with_the_theme_the_font_and_the_cursor(cx: &mut TestAppCont
     assert_eq!(font, "Configured Mono");
 }
 
+/// The grid is what is left inside the padding: its first cell starts there,
+/// its rows and columns are those that fit, and a press on the padding is on
+/// the nearest cell.
+#[gpui::test]
+fn the_padding_is_kept_clear_around_the_grid(cx: &mut TestAppContext) {
+    let [top, right, bottom, left] = [40.0, 30.0, 20.0, 10.0];
+    install(
+        cx,
+        Settings {
+            terminal: TerminalSettings {
+                padding: [top, right, bottom, left],
+                ..TerminalSettings::default()
+            },
+            ..Settings::default()
+        },
+    );
+    let (panel, cx) = terminal_showing(cx, b"hello");
+    let window = cx.update(|window, _cx| window.viewport_size());
+    let (area, fits, size) = cx.update(|_window, cx| {
+        let panel = panel.read(cx);
+        let area = panel.area.get().expect("the grid was laid out");
+        let fits = panel.metrics.grid_size(area.size);
+        (area, fits, panel.pane.read(cx).size())
+    });
+    assert_eq!(area.origin, gpui::point(px(left), px(top)));
+    assert_eq!(area.right(), window.width - px(right));
+    assert_eq!(area.bottom(), window.height - px(bottom));
+    assert_eq!((size.cols, size.rows), fits);
+
+    let corner = gpui::point(px(1.0), px(1.0));
+    let at = cx.update(|_window, cx| panel.read(cx).pointer_at(corner));
+    assert_eq!(at.map(|at| (at.col, at.row)), Some((0, 0)));
+}
+
 #[gpui::test]
 fn the_configured_shell_wins_over_shell(cx: &mut TestAppContext) {
     install(

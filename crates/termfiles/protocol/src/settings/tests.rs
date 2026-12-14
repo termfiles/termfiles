@@ -22,6 +22,7 @@ fn every_section_is_read() {
         [terminal]
         shell = "/bin/fish"
         cd-up-to-archive-dir = true
+        padding = [4, 8.5, 0, 8]
 
         [terminal.font]
         family = "JetBrains Mono"
@@ -81,6 +82,7 @@ fn every_section_is_read() {
     assert_eq!(settings.terminal.font.line_height, 1.2);
     assert_eq!(settings.terminal.cursor.shape, CursorShape::Bar);
     assert_eq!(settings.terminal.cursor.blink, 500);
+    assert_eq!(settings.terminal.padding, [4.0, 8.5, 0.0, 8.0]);
     assert!(settings.terminal.cd_up_to_archive_dir);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
@@ -124,6 +126,22 @@ fn every_section_is_read() {
     assert_eq!(settings.theme.button_hover_text, 0x222222);
     assert_eq!(settings.keymap.len(), 1);
     assert_eq!(settings.keymap[0].action, "terminal::SelectAll");
+}
+
+/// The four sides alike are one number, and anything but that or four
+/// lengths is a mistake.
+#[test]
+fn a_padding_is_one_length_or_four() {
+    let (settings, problems) = parse("terminal.padding = 8");
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(settings.terminal.padding, [8.0; 4]);
+
+    for wrong in ["-1", "nan", "\"8\"", "[8, 8]", "[1, 2, 3, -4]", "[]"] {
+        let (settings, problems) = parse(&format!("terminal.padding = {wrong}"));
+        assert_eq!(settings.terminal.padding, [0.0; 4], "{wrong}");
+        assert_eq!(problems.len(), 1, "{wrong}");
+        assert!(problems[0].contains("terminal.padding"), "{problems:?}");
+    }
 }
 
 /// One mistake costs one item: the rest of the file still applies.

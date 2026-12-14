@@ -605,6 +605,8 @@ window is up), and says each mistake; it exits 1 if there are any.
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
                                            # the archive is in; default: false
+padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
+                                           # or one number for them all; default: 0
 
 [terminal.font]
 family = "JetBrains Mono"                  # default: "Maple Mono NF CN"

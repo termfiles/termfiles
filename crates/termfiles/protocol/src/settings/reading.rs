@@ -60,6 +60,7 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
                 .map_or_else(CursorShape::default, CursorShape::from),
             blink: cursor.value("blink").unwrap_or_default(),
         }),
+        padding: terminal.sides("padding").unwrap_or_default(),
         cd_up_to_archive_dir: terminal.value("cd-up-to-archive-dir").unwrap_or_default(),
     }
 }
@@ -359,6 +360,36 @@ impl<'a, 'p> Reader<'a, 'p> {
             ));
             None
         }
+    }
+
+    /// Lengths in pixels for the four sides, top, right, bottom and left
+    /// (`padding = [4, 8, 4, 8]`), or one for them all (`padding = 8`).
+    fn sides(&mut self, key: &'static str) -> Option<[f32; 4]> {
+        let value = self.raw(key)?;
+        let length = |value: &Value| {
+            let number = match value {
+                Value::Float(number) => *number as f32,
+                Value::Integer(number) => *number as f32,
+                _ => return None,
+            };
+            (number >= 0.0 && number.is_finite()).then_some(number)
+        };
+        let sides = match value {
+            Value::Array(sides) => sides
+                .iter()
+                .map(length)
+                .collect::<Option<Vec<_>>>()
+                .and_then(|sides| sides.try_into().ok()),
+            value => length(value).map(|all| [all; 4]),
+        };
+        if sides.is_none() {
+            let path = self.path(key);
+            self.problems.push(format!(
+                "`{path}`: expected a number, zero or more, or four of them \
+                 ([top, right, bottom, left]), got {value}"
+            ));
+        }
+        sides
     }
 
     /// A layout's name, or a path to one.

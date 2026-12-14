@@ -191,12 +191,14 @@ impl TerminalPanel {
         }
     }
 
-    /// How many rows the pointer is past the grid's top (negative) or bottom
-    /// (positive) edge, counting a part row as one; zero within it.
+    /// How many rows the pointer is past the pane's top (negative) or bottom
+    /// (positive) edge, counting a part row as one; zero within it, the
+    /// padding around the grid included.
     fn rows_outside(&self, position: gpui::Point<Pixels>) -> isize {
         let Some(area) = self.area.get() else {
             return 0;
         };
+        let area = area.extend(self.padding);
         let line = f32::from(self.metrics.line_height).max(1.0);
         let above = f32::from(area.top() - position.y);
         let below = f32::from(position.y - area.bottom());

@@ -99,6 +99,9 @@ pub struct TerminalSettings {
     pub shell: Option<String>,
     pub font: FontSettings,
     pub cursor: CursorSettings,
+    /// Pixels of the terminal's background around its text: top, right,
+    /// bottom, left. One number, written alone, is all four.
+    pub padding: [f32; 4],
     /// Set, `cd ..` at the top of an archive goes on to where the archive
     /// is; unset, it stays in the directory the mounts are in, where it
     /// lands (see [`crate::archives`]).

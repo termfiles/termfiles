@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    App, Bounds, ClipboardItem, Context, DispatchPhase, Edges, Entity, EventEmitter, FocusHandle,
     Focusable, Hsla, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
     Task, WeakEntity, Window, canvas, div, px, rgb,
@@ -135,6 +135,8 @@ pub struct TerminalPanel {
     pub focus: FocusHandle,
     pub style: TerminalStyle,
     pub metrics: CellMetrics,
+    /// The space around the grid, in the terminal's background.
+    padding: Edges<Pixels>,
     /// The grid the emulator last agreed to, so a resize that does not move a
     /// whole cell does not ask the child to redraw.
     pty_size: Size,
@@ -222,6 +224,7 @@ impl TerminalPanel {
         let settings = crate::settings::get(cx);
         let style = terminal_style(settings);
         let metrics = CellMetrics::measure_in(&style, cx);
+        let [top, right, bottom, left] = settings.terminal.padding.map(px);
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
@@ -241,6 +244,12 @@ impl TerminalPanel {
             focus: cx.focus_handle(),
             style,
             metrics,
+            padding: Edges {
+                top,
+                right,
+                bottom,
+                left,
+            },
             pty_size,
             area: Rc::new(Cell::new(None)),
             shell: program.to_string(),
@@ -523,6 +532,10 @@ impl Render for TerminalPanel {
                 div()
                     .flex_1()
                     .min_h_0()
+                    .pt(self.padding.top)
+                    .pr(self.padding.right)
+                    .pb(self.padding.bottom)
+                    .pl(self.padding.left)
                     .overflow_hidden()
                     .on_children_prepainted({
                         let area = self.area.clone();
