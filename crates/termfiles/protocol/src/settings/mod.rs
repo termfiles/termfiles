@@ -6,19 +6,25 @@
 //! ```toml
 //! [terminal]
 //! shell = "/run/current-system/sw/bin/fish"
-//! font-family = "JetBrains Mono"
-//! font-size = 14
-//! cursor-shape = "bar"
-//! cursor-blink = 500
 //! cd-up-to-archive-dir = true
+//!
+//! [terminal.font]
+//! family = "JetBrains Mono"
+//! size = 14
+//!
+//! [terminal.cursor]
+//! shape = "bar"
+//! blink = 500
 //!
 //! [files]
 //! opener = "handlr open"
 //! vim-keys = true
 //! view = "grid"
 //! show-hidden = true
-//! sort-by = "modified"
 //! columns = ["size"]
+//!
+//! [files.sort]
+//! by = "modified"
 //!
 //! [mouse]
 //! hide-while-typing = true
@@ -36,8 +42,10 @@
 //!
 //! [layouts.default]
 //! start = "work"
-//! pick = "~/layouts/picker.toml"
-//! pick-save = "saving"
+//!
+//! [layouts.default.pick]
+//! any = "~/layouts/picker.toml"
+//! save = "saving"
 //!
 //! [theme]
 //! background = "#101318"
@@ -85,45 +93,52 @@ pub struct Settings {
 }
 
 /// `[terminal]`
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TerminalSettings {
     /// The program a new terminal runs. `None` is nushell (`nu`), not `$SHELL`.
     pub shell: Option<String>,
-    pub font_family: String,
-    /// In pixels.
-    pub font_size: f32,
-    /// A multiple of the font's own line height.
-    pub line_height: f32,
-    /// What the cursor looks like until a program asks for another shape
-    /// (`"block"`, `"bar"` or `"underline"`).
-    pub cursor_shape: CursorShape,
-    /// How long, in milliseconds, the cursor of the pane with focus is
-    /// shown and then hidden, by turns, until a program asks for one that
-    /// does not blink. 0 is no blinking at all.
-    pub cursor_blink: u32,
+    pub font: FontSettings,
+    pub cursor: CursorSettings,
     /// Set, `cd ..` at the top of an archive goes on to where the archive
     /// is; unset, it stays in the directory the mounts are in, where it
     /// lands (see [`crate::archives`]).
     pub cd_up_to_archive_dir: bool,
 }
 
-impl Default for TerminalSettings {
+/// `[terminal.font]`
+#[derive(Clone, Debug, PartialEq)]
+pub struct FontSettings {
+    pub family: String,
+    /// In pixels.
+    pub size: f32,
+    /// A multiple of the font's own line height.
+    pub line_height: f32,
+}
+
+impl Default for FontSettings {
     fn default() -> Self {
         Self {
-            shell: None,
             // A Nerd Font with CJK coverage; gpui's fallback stack covers the
             // rest.
-            font_family: "Maple Mono NF CN".into(),
-            font_size: 13.0,
+            family: "Maple Mono NF CN".into(),
+            size: 13.0,
             line_height: 1.4,
-            cursor_shape: CursorShape::Block,
-            cursor_blink: 0,
-            cd_up_to_archive_dir: false,
         }
     }
 }
 
-/// `cursor-shape`, in `[terminal]`, as written: `"block"`, `"bar"` or
+/// `[terminal.cursor]`: the cursor until a program asks for another.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct CursorSettings {
+    /// `"block"`, `"bar"` or `"underline"`.
+    pub shape: CursorShape,
+    /// How long, in milliseconds, the cursor of the pane with focus is
+    /// shown and then hidden, by turns. 0 is no blinking at all, though a
+    /// program asks for it.
+    pub blink: u32,
+}
+
+/// `shape`, in `[terminal.cursor]`, as written: `"block"`, `"bar"` or
 /// `"underline"`.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -162,8 +177,8 @@ pub struct FilesSettings {
     pub empty_cursor: bool,
     /// How a new file pane shows its rows: as a list or a grid (`view`; a
     /// grid not with `vim_keys`, see [`Self::allows_grid`]), whether names
-    /// starting with `.` are among them (`show-hidden`), their order (`sort-by`,
-    /// `sort-reverse`) and the columns beside the name (`columns`, a list of
+    /// starting with `.` are among them (`show-hidden`), their order (`by` and
+    /// `reverse` in `[files.sort]`) and the columns beside the name (`columns`, a list of
     /// `"size"` and `"modified"`). A layout's file pane may say otherwise.
     pub view: ViewOptions,
 }
@@ -217,7 +232,7 @@ impl From<ViewName> for Arrangement {
     }
 }
 
-/// `sort-by`, in `[files]` or a layout's file pane, as written: `"name"`,
+/// `by`, in `[files.sort]` or the `sort` of a layout's file pane, as written: `"name"`,
 /// `"size"` or `"modified"`.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -373,37 +388,44 @@ pub struct LayoutSettings {
 pub struct DefaultLayouts {
     /// `start`: `termfiles` on its own.
     pub start: Option<String>,
-    /// `pick`: every `termfiles pick` the keys below leave out.
-    pub pick: Option<String>,
-    /// `pick-multiple`: `pick --multiple`, files.
-    pub pick_multiple: Option<String>,
-    /// `pick-directory`: `pick --directory`, a folder.
-    pub pick_directory: Option<String>,
-    /// `pick-multiple-directory`: `pick --multiple --directory`.
-    pub pick_multiple_directory: Option<String>,
-    /// `pick-save`: `pick --save`.
-    pub pick_save: Option<String>,
+    /// `[layouts.default.pick]`
+    pub pick: PickLayouts,
 }
 
-impl DefaultLayouts {
+/// `[layouts.default.pick]`: the layout each kind of `termfiles pick` opens.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PickLayouts {
+    /// `any`: every kind the keys below leave out.
+    pub any: Option<String>,
+    /// `multiple`: `pick --multiple`, files.
+    pub multiple: Option<String>,
+    /// `directory`: `pick --directory`, a folder.
+    pub directory: Option<String>,
+    /// `multiple-directory`: `pick --multiple --directory`.
+    pub multiple_directory: Option<String>,
+    /// `save`: `pick --save`.
+    pub save: Option<String>,
+}
+
+impl PickLayouts {
     /// The layout for a pick, and the key that named it: the one for its
-    /// kind, else `pick`; `None` with neither set.
-    pub fn for_pick(
+    /// kind, else `any`; `None` with neither set.
+    pub fn for_kind(
         &self,
         multiple: bool,
         directory: bool,
         save: bool,
     ) -> Option<(&'static str, &str)> {
         let (key, kind) = match (save, multiple, directory) {
-            (true, _, _) => ("pick-save", &self.pick_save),
-            (false, true, true) => ("pick-multiple-directory", &self.pick_multiple_directory),
-            (false, false, true) => ("pick-directory", &self.pick_directory),
-            (false, true, false) => ("pick-multiple", &self.pick_multiple),
-            (false, false, false) => ("pick", &self.pick),
+            (true, _, _) => ("save", &self.save),
+            (false, true, true) => ("multiple-directory", &self.multiple_directory),
+            (false, false, true) => ("directory", &self.directory),
+            (false, true, false) => ("multiple", &self.multiple),
+            (false, false, false) => ("any", &self.any),
         };
-        match (kind, &self.pick) {
+        match (kind, &self.any) {
             (Some(name), _) => Some((key, name)),
-            (None, Some(name)) => Some(("pick", name)),
+            (None, Some(name)) => Some(("any", name)),
             (None, None) => None,
         }
     }

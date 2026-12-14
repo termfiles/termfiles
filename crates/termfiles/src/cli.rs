@@ -57,8 +57,8 @@ usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
                          -o, --output     the file to write the paths to
 
 With no --layout, the config's [layouts.default] names the layout (start, and for
-pick, pick-save, pick-directory, pick-multiple, pick-multiple-directory,
-any left out being pick's). Else default.toml is used if there is one,
+pick, [layouts.default.pick]'s save, directory, multiple and
+multiple-directory, any left out being its any). Else default.toml is used if there is one,
 and a file pane beside a terminal otherwise; pick opens a file pane of
 its own.";
 

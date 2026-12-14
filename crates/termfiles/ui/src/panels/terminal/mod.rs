@@ -84,10 +84,10 @@ fn terminal_style(
     }: &Settings,
 ) -> TerminalStyle {
     TerminalStyle {
-        font_family: settings.font_family.clone().into(),
-        font_size: px(settings.font_size),
-        line_height_factor: settings.line_height,
-        cursor_blink: Duration::from_millis(settings.cursor_blink.into()),
+        font_family: settings.font.family.clone().into(),
+        font_size: px(settings.font.size),
+        line_height_factor: settings.font.line_height,
+        cursor_blink: Duration::from_millis(settings.cursor.blink.into()),
         selection: Hsla::from(rgb(theme.terminal_selection))
             .opacity(theme.terminal_selection_opacity),
         selection_radius: px(theme.terminal_selection_radius),
@@ -320,8 +320,8 @@ impl TerminalPanel {
     fn set_defaults(pane: &Entity<TerminalPane>, cx: &mut App) {
         let settings = crate::settings::get(cx);
         let cursor = Command::SetDefaultCursor {
-            shape: settings.terminal.cursor_shape,
-            blinking: settings.terminal.cursor_blink > 0,
+            shape: settings.terminal.cursor.shape,
+            blinking: settings.terminal.cursor.blink > 0,
         };
         let theme = &settings.theme;
         let colors = Command::SetDefaultColors {

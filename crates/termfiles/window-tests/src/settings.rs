@@ -4,7 +4,7 @@ use super::*;
 use std::borrow::Cow;
 use termfiles_terminal_protocol::CursorShape;
 use termfiles_ui::keymap::Binding;
-use termfiles_ui::settings::{Settings, TerminalSettings};
+use termfiles_ui::settings::{CursorSettings, FontSettings, Settings, TerminalSettings};
 
 /// Install `settings` the way startup does, before anything reads
 /// them: the keymap is built from them too.
@@ -18,9 +18,14 @@ fn a_terminal_starts_with_the_theme_the_font_and_the_cursor(cx: &mut TestAppCont
         cx,
         Settings {
             terminal: TerminalSettings {
-                font_family: "Configured Mono".into(),
-                cursor_shape: CursorShape::Bar,
-                cursor_blink: 500,
+                font: FontSettings {
+                    family: "Configured Mono".into(),
+                    ..FontSettings::default()
+                },
+                cursor: CursorSettings {
+                    shape: CursorShape::Bar,
+                    blink: 500,
+                },
                 ..TerminalSettings::default()
             },
             theme: Theme {
@@ -100,7 +105,10 @@ fn the_cursor_blinks_in_the_focused_terminal_alone(cx: &mut TestAppContext) {
         cx,
         Settings {
             terminal: TerminalSettings {
-                cursor_blink: 500,
+                cursor: CursorSettings {
+                    blink: 500,
+                    ..CursorSettings::default()
+                },
                 ..TerminalSettings::default()
             },
             ..Settings::default()

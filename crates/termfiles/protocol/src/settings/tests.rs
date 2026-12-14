@@ -21,21 +21,27 @@ fn every_section_is_read() {
         r##"
         [terminal]
         shell = "/bin/fish"
-        font-family = "JetBrains Mono"
-        font-size = 14
-        line-height = 1.2
-        cursor-shape = "bar"
-        cursor-blink = 500
         cd-up-to-archive-dir = true
+
+        [terminal.font]
+        family = "JetBrains Mono"
+        size = 14
+        line-height = 1.2
+
+        [terminal.cursor]
+        shape = "bar"
+        blink = 500
 
         [files]
         opener = "handlr open"
         vim-keys = true
         view = "list"
         show-hidden = true
-        sort-by = "size"
-        sort-reverse = true
         columns = ["modified"]
+
+        [files.sort]
+        by = "size"
+        reverse = true
 
         [mouse]
         hide-while-typing = false
@@ -58,6 +64,10 @@ fn every_section_is_read() {
         [theme.files]
         directory = "#ABCDEF"
 
+        [theme.button.hover]
+        background = "#111111"
+        text = "#222222"
+
         [[keymap]]
         keys = "ctrl-shift-x"
         action = "terminal::SelectAll"
@@ -66,11 +76,11 @@ fn every_section_is_read() {
     );
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(settings.terminal.shell.as_deref(), Some("/bin/fish"));
-    assert_eq!(settings.terminal.font_family, "JetBrains Mono");
-    assert_eq!(settings.terminal.font_size, 14.0);
-    assert_eq!(settings.terminal.line_height, 1.2);
-    assert_eq!(settings.terminal.cursor_shape, CursorShape::Bar);
-    assert_eq!(settings.terminal.cursor_blink, 500);
+    assert_eq!(settings.terminal.font.family, "JetBrains Mono");
+    assert_eq!(settings.terminal.font.size, 14.0);
+    assert_eq!(settings.terminal.font.line_height, 1.2);
+    assert_eq!(settings.terminal.cursor.shape, CursorShape::Bar);
+    assert_eq!(settings.terminal.cursor.blink, 500);
     assert!(settings.terminal.cd_up_to_archive_dir);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
@@ -110,6 +120,8 @@ fn every_section_is_read() {
         Theme::default().terminal_foreground,
         "a color left out keeps its default"
     );
+    assert_eq!(settings.theme.button_hover_background, 0x111111);
+    assert_eq!(settings.theme.button_hover_text, 0x222222);
     assert_eq!(settings.keymap.len(), 1);
     assert_eq!(settings.keymap[0].action, "terminal::SelectAll");
 }
@@ -120,11 +132,11 @@ fn a_mistake_costs_only_its_own_item() {
     let (settings, problems) = parse(
         r##"
         [terminal]
-        font-size = "big"
-        font-famly = "typo"
-        font-family = "Iosevka"
-        cursor-shape = "beam"
-        cursor-blink = true
+        font.size = "big"
+        font.famly = "typo"
+        font.family = "Iosevka"
+        cursor.shape = "beam"
+        cursor.blink = true
 
         [theme]
         foreground = "#ffffff"
@@ -148,9 +160,9 @@ fn a_mistake_costs_only_its_own_item() {
         default-icon = "no-such-icon"
         "##,
     );
-    assert_eq!(settings.terminal.font_family, "Iosevka");
+    assert_eq!(settings.terminal.font.family, "Iosevka");
     assert_eq!(
-        settings.terminal.font_size, 13.0,
+        settings.terminal.font.size, 13.0,
         "the bad value kept its default"
     );
     assert_eq!(
@@ -161,14 +173,14 @@ fn a_mistake_costs_only_its_own_item() {
     assert!(settings.keymap.is_empty(), "the incomplete row is dropped");
 
     let mentions = |needle: &str| problems.iter().any(|problem| problem.contains(needle));
-    assert!(mentions("terminal.font-size"), "{problems:#?}");
-    assert!(mentions("terminal.font-famly"), "{problems:#?}");
+    assert!(mentions("terminal.font.size"), "{problems:#?}");
+    assert!(mentions("terminal.font.famly"), "{problems:#?}");
     assert!(
-        mentions("terminal.cursor-shape") && mentions("underline"),
+        mentions("terminal.cursor.shape") && mentions("underline"),
         "{problems:#?}"
     );
     assert_eq!(
-        settings.terminal.cursor_shape,
+        settings.terminal.cursor.shape,
         CursorShape::Block,
         "the default kept"
     );
@@ -177,8 +189,8 @@ fn a_mistake_costs_only_its_own_item() {
         mentions("theme.foreground"),
         "a key no theme has: {problems:#?}"
     );
-    assert!(mentions("terminal.cursor-blink"), "{problems:#?}");
-    assert_eq!(settings.terminal.cursor_blink, 0, "the default kept");
+    assert!(mentions("terminal.cursor.blink"), "{problems:#?}");
+    assert_eq!(settings.terminal.cursor.blink, 0, "the default kept");
     assert!(mentions("keymap row 1"), "{problems:#?}");
     assert!(mentions("colours"), "{problems:#?}");
     assert!(mentions("name-taken.do"), "{problems:#?}");
@@ -194,7 +206,7 @@ fn a_mistake_costs_only_its_own_item() {
 /// A file that is not TOML at all applies nothing, and reports it.
 #[test]
 fn a_file_that_is_not_toml_is_the_defaults() {
-    let (settings, problems) = parse("[terminal\nfont-size = 14");
+    let (settings, problems) = parse("[terminal.font\nsize = 14");
     assert_eq!(settings, Settings::default());
     assert_eq!(problems.len(), 1);
 }
@@ -239,9 +251,11 @@ fn layouts_name_the_layout_for_each_way_of_starting() {
         r#"
         [layouts.default]
         start = "work"
-        pick = "picker"
-        pick-save = "~/saving.toml"
-        pick-multiple-directory = "folders"
+
+        [layouts.default.pick]
+        any = "picker"
+        save = "~/saving.toml"
+        multiple-directory = "folders"
         "#,
     );
     assert!(problems.is_empty(), "{problems:?}");
@@ -249,40 +263,41 @@ fn layouts_name_the_layout_for_each_way_of_starting() {
     assert_eq!(layouts.start.as_deref(), Some("work"));
     // (multiple, directory, save)
     assert_eq!(
-        layouts.for_pick(false, false, true),
-        Some(("pick-save", "~/saving.toml"))
+        layouts.pick.for_kind(false, false, true),
+        Some(("save", "~/saving.toml"))
     );
     assert_eq!(
-        layouts.for_pick(true, true, false),
-        Some(("pick-multiple-directory", "folders"))
+        layouts.pick.for_kind(true, true, false),
+        Some(("multiple-directory", "folders"))
     );
     assert_eq!(
-        layouts.for_pick(true, false, false),
-        Some(("pick", "picker")),
-        "one left out is pick's"
+        layouts.pick.for_kind(true, false, false),
+        Some(("any", "picker")),
+        "one left out is any's"
     );
     assert_eq!(
-        layouts.for_pick(false, true, false),
-        Some(("pick", "picker"))
+        layouts.pick.for_kind(false, true, false),
+        Some(("any", "picker"))
     );
     assert_eq!(
-        layouts.for_pick(false, false, false),
-        Some(("pick", "picker"))
+        layouts.pick.for_kind(false, false, false),
+        Some(("any", "picker"))
     );
     assert_eq!(
         Settings::default()
             .layouts
             .default
-            .for_pick(false, false, false),
+            .pick
+            .for_kind(false, false, false),
         None
     );
 
-    let (settings, problems) = parse("[layouts.default]\npick-directory = \" \"\nstarts = \"x\"\n");
-    assert_eq!(settings.layouts.default.pick_directory, None);
+    let (settings, problems) = parse("[layouts.default]\npick.directory = \" \"\nstarts = \"x\"\n");
+    assert_eq!(settings.layouts.default.pick.directory, None);
     assert!(
         problems
             .iter()
-            .any(|p| p.contains("`layouts.default.pick-directory` is empty")),
+            .any(|p| p.contains("`layouts.default.pick.directory` is empty")),
         "{problems:?}"
     );
     assert!(

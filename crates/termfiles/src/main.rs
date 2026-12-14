@@ -207,20 +207,20 @@ fn settings_and_layout(opening: &Opening) -> (Settings, Layout, Source) {
         fail("the config file has to be fixed before termfiles starts");
     }
     // `pick` opens on a file pane of its own, unless a layout is named
-    // (`--layout`, or the config's `[layouts.default]` for its kind).
+    // (`--layout`, or the config's `[layouts.default.pick]` for its kind).
     let configured = match &picking {
-        Some(request) => {
-            settings
-                .layouts
-                .default
-                .for_pick(request.multiple, request.directory, request.save)
-        }
+        Some(request) => settings
+            .layouts
+            .default
+            .pick
+            .for_kind(request.multiple, request.directory, request.save)
+            .map(|(key, name)| (format!("pick.{key}"), name)),
         None => settings
             .layouts
             .default
             .start
             .as_deref()
-            .map(|name| ("start", name)),
+            .map(|name| ("start".to_string(), name)),
     };
     let (layout, source) = match (&picking, &layout, configured) {
         (_, None, Some((key, name))) => termfiles_core::layout::resolve(

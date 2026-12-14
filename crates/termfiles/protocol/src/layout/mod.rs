@@ -25,8 +25,8 @@
 //! they follow, `{ cursor = [..] }` the entry under its cursor, which
 //! previews show, either with `only = "last-focused"` to feed only the one
 //! of them focused last. A file pane may say how it shows its rows, with the keys
-//! `[files]` has for a new pane (`view`, `show-hidden`, `sort-by`,
-//! `sort-reverse`, `columns`); those it leaves out are as `[files]` says.
+//! `[files]` has for a new pane (`view`, `show-hidden`, `sort`,
+//! `columns`); those it leaves out are as `[files]` says.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's

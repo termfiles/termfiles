@@ -494,8 +494,8 @@ fn mistakes_are_refused_with_where_they_are() {
             "path",
         ),
         (
-            "version = 1\n[root]\ntabs = [{ terminal = { sort-by = \"size\" } }]",
-            "root.tabs[0].terminal.sort-by",
+            "version = 1\n[root]\ntabs = [{ terminal = { sort = { by = \"size\" } } }]",
+            "root.tabs[0].terminal.sort",
         ),
         (
             "version = 1\n[root]\ntabs = [{ files = { columns = [\"owner\"] } }]",
@@ -694,7 +694,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         r#"
         version = 1
         [root]
-        tabs = [{ files = { dir = "/", sort-by = "size", columns = ["modified"] } }]
+        tabs = [{ files = { dir = "/", sort = { by = "size" }, columns = ["modified"] } }]
         "#,
     );
     let want = FilesView {
@@ -737,7 +737,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
     let text = replace_root(BUILTIN, &every, crate::test_icons).unwrap();
     assert_eq!(parse(&text).root, every, "saved as:\n{text}");
     assert!(
-        text.contains(r#"view = "grid", show-hidden = true, sort-by = "size", sort-reverse = true, columns = []"#),
+        text.contains(r#"view = "grid", show-hidden = true, sort = { by = "size", reverse = true }, columns = []"#),
         "saved as:\n{text}"
     );
     let plain = replace_root(
@@ -747,7 +747,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
     )
     .unwrap();
     assert!(
-        !plain.contains("sort-by"),
+        !plain.contains("sort"),
         "nothing said, nothing written:\n{plain}"
     );
 }

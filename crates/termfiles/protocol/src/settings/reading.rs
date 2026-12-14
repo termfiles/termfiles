@@ -44,25 +44,23 @@ impl Settings {
 
 /// `[terminal]`.
 fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
-    let defaults = TerminalSettings::default();
     TerminalSettings {
         shell: terminal.value("shell"),
-        font_family: terminal
-            .value("font-family")
-            .unwrap_or(defaults.font_family),
-        font_size: terminal.positive("font-size").unwrap_or(defaults.font_size),
-        line_height: terminal
-            .positive("line-height")
-            .unwrap_or(defaults.line_height),
-        cursor_shape: terminal
-            .value::<CursorShapeName>("cursor-shape")
-            .map_or(defaults.cursor_shape, CursorShape::from),
-        cursor_blink: terminal
-            .value("cursor-blink")
-            .unwrap_or(defaults.cursor_blink),
-        cd_up_to_archive_dir: terminal
-            .value("cd-up-to-archive-dir")
-            .unwrap_or(defaults.cd_up_to_archive_dir),
+        font: terminal.read_section("font", |font| {
+            let defaults = FontSettings::default();
+            FontSettings {
+                family: font.value("family").unwrap_or(defaults.family),
+                size: font.positive("size").unwrap_or(defaults.size),
+                line_height: font.positive("line-height").unwrap_or(defaults.line_height),
+            }
+        }),
+        cursor: terminal.read_section("cursor", |cursor| CursorSettings {
+            shape: cursor
+                .value::<CursorShapeName>("shape")
+                .map_or_else(CursorShape::default, CursorShape::from),
+            blink: cursor.value("blink").unwrap_or_default(),
+        }),
+        cd_up_to_archive_dir: terminal.value("cd-up-to-archive-dir").unwrap_or_default(),
     }
 }
 
@@ -99,12 +97,12 @@ fn files_settings(files: &mut Reader) -> FilesSettings {
         view: ViewOptions {
             arrangement,
             show_hidden: files.value("show-hidden").unwrap_or(false),
-            sort: Sort {
-                key: files
-                    .value::<SortBy>("sort-by")
+            sort: files.read_section("sort", |sort| Sort {
+                key: sort
+                    .value::<SortBy>("by")
                     .map_or(SortKey::Name, SortKey::from),
-                reverse: files.value("sort-reverse").unwrap_or(false),
-            },
+                reverse: sort.value("reverse").unwrap_or(false),
+            }),
             columns: files
                 .value::<Vec<Column>>("columns")
                 .map_or_else(Columns::default, |named| columns_of(&named)),
@@ -242,14 +240,16 @@ fn theme(theme: &mut Reader) -> Theme {
         );
     });
     theme.read_section("button", |button| {
-        colors(
-            button,
-            [
-                ("text", &mut t.button_text),
-                ("hover-background", &mut t.button_hover_background),
-                ("hover-text", &mut t.button_hover_text),
-            ],
-        );
+        colors(button, [("text", &mut t.button_text)]);
+        button.read_section("hover", |hover| {
+            colors(
+                hover,
+                [
+                    ("background", &mut t.button_hover_background),
+                    ("text", &mut t.button_hover_text),
+                ],
+            );
+        });
     });
     t
 }
@@ -265,25 +265,15 @@ fn colors<const N: usize>(table: &mut Reader, slots: [(&'static str, &mut u32); 
 
 /// `[layouts.default]`: the layout each way of starting opens.
 fn default_layouts(default: &mut Reader) -> DefaultLayouts {
-    let mut layout = |key: &'static str| {
-        default.value::<String>(key).filter(|name| {
-            let given = !name.trim().is_empty();
-            if !given {
-                let path = default.path(key);
-                default.problems.push(format!(
-                    "`{path}` is empty: it is a layout's name, or a path to a layout file"
-                ));
-            }
-            given
-        })
-    };
     DefaultLayouts {
-        start: layout("start"),
-        pick: layout("pick"),
-        pick_multiple: layout("pick-multiple"),
-        pick_directory: layout("pick-directory"),
-        pick_multiple_directory: layout("pick-multiple-directory"),
-        pick_save: layout("pick-save"),
+        start: default.layout("start"),
+        pick: default.read_section("pick", |pick| PickLayouts {
+            any: pick.layout("any"),
+            multiple: pick.layout("multiple"),
+            directory: pick.layout("directory"),
+            multiple_directory: pick.layout("multiple-directory"),
+            save: pick.layout("save"),
+        }),
     }
 }
 
@@ -308,7 +298,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         }
     }
 
-    /// `key` for messages: `font-size`, or `terminal.font-size` in a section.
+    /// `key` for messages: `size`, or `terminal.font.size` in a section.
     fn path(&self, key: &str) -> String {
         match &self.name {
             Some(section) => format!("{section}.{key}"),
@@ -333,7 +323,7 @@ impl<'a, 'p> Reader<'a, 'p> {
         }
     }
 
-    /// A number above zero; an integer is taken as one too (`font-size = 14`).
+    /// A number above zero; an integer is taken as one too (`size = 14`).
     fn positive(&mut self, key: &'static str) -> Option<f32> {
         let value = self.raw(key)?;
         let number = match value {
@@ -369,6 +359,19 @@ impl<'a, 'p> Reader<'a, 'p> {
             ));
             None
         }
+    }
+
+    /// A layout's name, or a path to one.
+    fn layout(&mut self, key: &'static str) -> Option<String> {
+        let name = self.value::<String>(key)?;
+        if name.trim().is_empty() {
+            let path = self.path(key);
+            self.problems.push(format!(
+                "`{path}` is empty: it is a layout's name, or a path to a layout file"
+            ));
+            return None;
+        }
+        Some(name)
     }
 
     /// How opaque something is, 1 hiding what is under it. Not 0, which

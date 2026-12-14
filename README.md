@@ -297,7 +297,7 @@ turns the order round; the name sorted by is marked with the way it goes
 to show: Show Size and Show Modified in its right-click menu (or Files:
 Show or Hide the Size Column, and the Modified Column, in the palette)
 take one out or bring it back, the name taking the room. A new pane
-starts as `[files]` says (`view`, `show-hidden`, `sort-by`, `sort-reverse`,
+starts as `[files]` says (`view`, `show-hidden`, `sort`,
 `columns`); one opened by Split shows its rows as the pane split does
 (a list or a grid, hidden names, order and columns), and one from a layout
 as the layout says (see [Layouts](#layouts)).
@@ -603,15 +603,19 @@ window is up), and says each mistake; it exits 1 if there are any.
 ```toml
 [terminal]
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
-font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
-font-size = 14                             # pixels; default: 13
-line-height = 1.4                          # times the font's own; default: 1.4
-cursor-shape = "bar"                       # a line at the left; or "underline", or
-                                           # "block"; default: "block"
-cursor-blink = 500                         # ms the cursor is shown, then hidden, in the
-                                           # pane with focus; default: 0, no blinking
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
                                            # the archive is in; default: false
+
+[terminal.font]
+family = "JetBrains Mono"                  # default: "Maple Mono NF CN"
+size = 14                                  # pixels; default: 13
+line-height = 1.4                          # times the font's own; default: 1.4
+
+[terminal.cursor]
+shape = "bar"                              # a line at the left; or "underline", or
+                                           # "block"; default: "block"
+blink = 500                                # ms the cursor is shown, then hidden, in the
+                                           # pane with focus; default: 0, no blinking
 
 [files]
 opener = "xdg-open"                        # given a file's path, or the address of
@@ -625,9 +629,11 @@ empty-cursor = false                       # the cursor starts on no row, and a 
 view = "list"                              # or "grid": tiles, an icon over each name;
                                            # a grid not with vim-keys
 show-hidden = false                        # show names starting with `.`
-sort-by = "name"                           # or "size" or "modified"
-sort-reverse = false                       # the other way round
 columns = ["size", "modified"]             # beside the name; [] for names alone
+
+[files.sort]
+by = "name"                                # or "size" or "modified"
+reverse = false                            # the other way round
 
 [mouse]
 hide-while-typing = true                   # hide the pointer while typing text
@@ -656,12 +662,14 @@ default-icon = "app-window"                # a group dropped on it gets this Luc
                                            # a name, or a path to a layout file
 start = "default"                          # termfiles on its own (unset: default.toml,
                                            # else the built-in one)
-pick = "picker"                            # termfiles pick, any kind left out below
-                                           # (unset: a file pane of its own)
-pick-multiple = "picker-many"              # pick --multiple
-pick-directory = "folder"                  # pick --directory
-pick-multiple-directory = "folders"        # pick --multiple --directory
-pick-save = "saving"                       # pick --save
+
+[layouts.default.pick]                     # termfiles pick
+any = "picker"                             # any kind left out below (unset: a file
+                                           # pane of its own)
+multiple = "picker-many"                   # pick --multiple
+directory = "folder"                       # pick --directory
+multiple-directory = "folders"             # pick --multiple --directory
+save = "saving"                            # pick --save
 
 [theme]                                    # colors as "#rrggbb"; the lengths in px
 text = "#e8e8e8"                           # the palette, notices and dialogs
@@ -701,8 +709,10 @@ text = "#bdbdbd"
 
 [theme.button]
 text = "#707070"
-hover-background = "#1c1c1c"
-hover-text = "#ffffff"
+
+[theme.button.hover]                       # under the pointer
+background = "#1c1c1c"
+text = "#ffffff"
 
 # Rows laid over the built-in keymap. A row wins over a built-in one on the
 # same keys in the same context.
@@ -715,11 +725,11 @@ context = "Terminal"
 The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]`, `[bar]` and `[theme]` values shown are the defaults; the
 `[terminal]` ones are examples, with each default in its comment.
 
-`cursor-shape` and `cursor-blink` are the cursor a terminal starts with. A
+`[terminal.cursor]` is the cursor a terminal starts with. A
 program can set another with DECSCUSR (`CSI Ps SP q`, which says both its shape
 and whether it blinks), as Neovim does for its modes and some shells at their
 prompt; the cursor goes back to these settings when the program asks for the
-default one (`CSI 0 SP q`) or resets the terminal (`reset`). With `cursor-blink`
+default one (`CSI 0 SP q`) or resets the terminal (`reset`). With `blink`
 at 0 none blinks, whatever a program asks for. Blinking alone (`CSI ? 12 h` and
 `l`) is not a program's to turn on or off: many turn it off on their way out
 without meaning to. A cursor blinks only in the pane with focus, while the window
@@ -980,9 +990,9 @@ children = [
   `"$args.N"` back, not the path given, so the layout stays one to give
   paths to.
 - A file pane also takes `[files]`' keys for how it shows its rows:
-  `files = { dir = "~", view = "list", sort-by = "modified",
-  sort-reverse = true, columns = ["modified"], show-hidden = true }`. Each one left out is as
-  `[files]` says.
+  `files = { dir = "~", view = "list", columns = ["modified"],
+  show-hidden = true, sort = { by = "modified", reverse = true } }`. Each one
+  left out is as `[files]` says.
 - `link` names a [link](#linked-panes): the panes given the same name are
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
@@ -1016,8 +1026,8 @@ with one `name`, an `attached-to` or `feeds` entry naming no other pane,
 a feed with both or neither of `dir` and `cursor`, or naming no pane,
 `cursor` fed by a terminal or to anything but a preview, `dir` fed to
 a file log or a chosen pane, `sends-to` or `send` (the keys `feeds`
-replaced, refused saying how to write them), `view`, `show-hidden`, `sort-by`,
-`sort-reverse` or `columns` on a terminal or a file log, both `dir` and
+replaced, refused saying how to write them), `view`, `show-hidden`, `sort`
+or `columns` on a terminal or a file log, both `dir` and
 `default-dir` (but beside a `dir` naming a path), a `dir`,
 `default-dir`, `shell`, `link` or `feeds` on a file log, `tabs = []` in a group not kept, a `name`, `keep`, `hidden`,
 `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
@@ -1244,7 +1254,7 @@ A save writes the splits, each split's sizes as percentages (so the layout
 fits another window size), the tabs in each group, and where each pane is: a
 file pane's directory, and the directory its shell is in now for a terminal.
 A file pane keeps how it shows its rows where that differs from `[files]`
-(`view`, `show-hidden`, `sort-by`, `sort-reverse`, `columns`); the rest it leaves
+(`view`, `show-hidden`, `sort`, `columns`); the rest it leaves
 to `[files]`, so a pane shown as `[files]` says follows it when it changes.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
@@ -1560,8 +1570,8 @@ folder (for a save, the name offered). The window is one file pane (with a chose
 pane, for `--multiple`), under the app id `termfiles-picker`, for a
 compositor rule to float it by; `--layout` opens a layout instead,
 choosing from the file pane used last, and so does the config's
-`[layouts.default]`, a layout for each kind of pick: `pick-save`,
-`pick-directory`, `pick-multiple`, `pick-multiple-directory`, and `pick`
+`[layouts.default.pick]`, a layout for each kind of pick: `save`,
+`directory`, `multiple`, `multiple-directory`, and `any`
 for any left out (see [Configuration](#configuration)). A layout with a
 chosen pane has to place it, `chosen = {}`. Choose, Cancel, Add, Clear and
 Open Chosen Pane are `picker::Choose`, `picker::Cancel`, `picker::Add`,
@@ -1651,7 +1661,7 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   focused terminal.** In another, the pointer has to move first; the click
   works all the same.
 - **A block cursor hides the character under it**, or the half of a wide one
-  that it is on. The other shapes (`cursor-shape`) leave it to be read.
+  that it is on. The other shapes (`[terminal.cursor]`) leave it to be read.
 
 ### File pane
 

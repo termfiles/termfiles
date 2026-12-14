@@ -181,11 +181,15 @@ fn view_fields(view: &FilesView) -> Vec<String> {
     if let Some(show) = view.show_hidden {
         fields.push(format!("show-hidden = {show}"));
     }
-    if let Some(key) = view.sort_by {
-        fields.push(format!("sort-by = {}", string_value(key.name())));
-    }
-    if let Some(reverse) = view.sort_reverse {
-        fields.push(format!("sort-reverse = {reverse}"));
+    let by = view
+        .sort_by
+        .map(|key| format!("by = {}", string_value(key.name())));
+    let reverse = view
+        .sort_reverse
+        .map(|reverse| format!("reverse = {reverse}"));
+    let sort: Vec<String> = by.into_iter().chain(reverse).collect();
+    if !sort.is_empty() {
+        fields.push(format!("sort = {{ {} }}", sort.join(", ")));
     }
     if let Some(columns) = view.columns {
         let names: Vec<String> = columns.names().into_iter().map(string_value).collect();

@@ -157,9 +157,16 @@ struct RawPane {
     // How a file pane shows its rows, as `[files]` says it for a new one.
     view: Option<ViewName>,
     show_hidden: Option<bool>,
-    sort_by: Option<SortBy>,
-    sort_reverse: Option<bool>,
+    sort: Option<RawSort>,
     columns: Option<Vec<Column>>,
+}
+
+/// A file pane's `sort`, as written.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+struct RawSort {
+    by: Option<SortBy>,
+    reverse: Option<bool>,
 }
 
 /// One of a pane's `feeds`, as written: what it feeds (`dir` or `cursor`,
@@ -762,8 +769,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
     let view_key = [
         ("view", raw.view.is_some()),
         ("show-hidden", raw.show_hidden.is_some()),
-        ("sort-by", raw.sort_by.is_some()),
-        ("sort-reverse", raw.sort_reverse.is_some()),
+        ("sort", raw.sort.is_some()),
         ("columns", raw.columns.is_some()),
     ]
     .into_iter()
@@ -784,8 +790,12 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             view: FilesView {
                 arrangement: raw.view.map(Arrangement::from),
                 show_hidden: raw.show_hidden,
-                sort_by: raw.sort_by.map(SortKey::from),
-                sort_reverse: raw.sort_reverse,
+                sort_by: raw
+                    .sort
+                    .as_ref()
+                    .and_then(|sort| sort.by)
+                    .map(SortKey::from),
+                sort_reverse: raw.sort.as_ref().and_then(|sort| sort.reverse),
                 columns: raw.columns.as_deref().map(columns_of),
             },
         },

@@ -97,7 +97,7 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
         r#"
         version = 1
         [root]
-        tabs = [{ files = { dir = "/", sort-by = "size", columns = ["modified"] } }]
+        tabs = [{ files = { dir = "/", sort = { by = "size" }, columns = ["modified"] } }]
         "#,
     );
     let files = cx.update(|_window, cx| workspace.read(cx).primary_files.upgrade());
