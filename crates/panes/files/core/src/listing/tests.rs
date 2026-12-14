@@ -281,6 +281,26 @@ fn the_cursor_goes_to_a_name_wanted_once_a_listing_has_it() {
     assert_eq!(targets, ["new"]);
 }
 
+/// A listing scrolls to its cursor when its directory is moved to, or has a
+/// name wanted, and not when it is only read again.
+#[test]
+fn a_listing_scrolls_to_the_cursor_only_where_it_puts_it() {
+    let mut pane = pane(&["a", "b"]);
+    assert!(pane.update().scroll_to_cursor, "first shown");
+    let read = |pane: &mut Files, dir: &str, names: &[&str]| {
+        let entries = names.iter().map(|name| entry(name)).collect();
+        pane.set_listing(Path::new(dir), Ok(entries));
+        pane.update().scroll_to_cursor
+    };
+    assert!(!read(&mut pane, "/tmp", &["a", "b", "c"]), "read again");
+    pane.put_cursor_on("new");
+    assert!(!pane.update().scroll_to_cursor, "not there yet");
+    assert!(read(&mut pane, "/tmp", &["a", "new"]));
+    pane.set_cwd(PathBuf::from("/"));
+    assert!(read(&mut pane, "/", &["etc", "tmp"]), "moved to");
+    assert_eq!(cursor(&pane), Some("tmp"));
+}
+
 #[test]
 fn an_empty_listing_has_no_cursor() {
     let mut pane = files("/tmp");

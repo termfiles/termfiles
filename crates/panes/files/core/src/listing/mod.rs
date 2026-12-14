@@ -231,6 +231,12 @@ impl Files {
         }
         let arriving_on = self.arriving_on.take();
         let wanted = self.wanted.take();
+        // A directory just moved to is shown where its cursor lands. Read
+        // again, it stays as it is scrolled: it changes on disk while the
+        // user looks elsewhere in it.
+        if !matches!(self.state.listing, Listing::Entries(_)) {
+            self.scroll_to_cursor();
+        }
         self.regroup(wanted, arriving_on, |pane| {
             pane.state.listing = match result {
                 Ok(entries) => Listing::Entries(entries.into()),
@@ -294,12 +300,14 @@ impl Files {
         self.state.cursor = new_cursor;
         self.anchor = new_anchor;
         self.state.selection = new_selection;
-        // A name wanted and found is picked alone, as a click would.
+        // A name wanted and found is picked alone, as a click would, and
+        // shown.
         if wanted_name.is_some()
             && wanted_name.as_deref() == self.state.cursor.and_then(|ix| self.state.name(ix))
         {
             self.state.selection = self.state.cursor.into_iter().collect();
             self.anchor = self.state.cursor;
+            self.scroll_to_cursor();
         }
         // With nothing it held left, the selection is the cursor's row, as it
         // is when a listing is first shown.
@@ -344,7 +352,7 @@ impl Files {
         match found {
             Some(ix) => {
                 self.pick(ix);
-                self.scroll_to_cursor = true;
+                self.scroll_to_cursor();
             }
             None => self.wanted = Some(name.to_owned()),
         }

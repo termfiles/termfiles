@@ -48,6 +48,11 @@ impl FilesPane {
 
     /// Show what the core changed: by a command, or by a read finishing.
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
+        // A directory moved to starts at its top, until its cursor, if it
+        // has one, is scrolled to.
+        if self.state.cwd != update.state.cwd {
+            self.viewport.to_top();
+        }
         self.state = update.state;
         if update.scroll_to_cursor {
             self.viewport.reveal_cursor();

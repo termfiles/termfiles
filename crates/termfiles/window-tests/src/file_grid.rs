@@ -392,3 +392,81 @@ fn a_name_cut_short_is_whole_in_a_tooltip(cx: &mut TestAppContext) {
     assert!(!wait_over("short", cx));
     assert!(wait_over(&long, cx));
 }
+
+/// Two long directories in one, `two` the last of its entries: a pane far
+/// down one has the other's cursor out of view unless it scrolls to it.
+fn long_dirs(dir: &TempDir) {
+    for n in 0..300 {
+        std::fs::create_dir_all(dir.join(format!("dir-{n:03}"))).unwrap();
+        std::fs::create_dir_all(dir.join(format!("dir-250/sub-{n:03}"))).unwrap();
+    }
+}
+
+/// Moving to a directory shows the entry its cursor lands on: the one come
+/// out of, far down, or the first. Read again, it stays where it was
+/// scrolled, away from the cursor. The same in a list and in a grid.
+#[gpui::test]
+fn moving_to_a_directory_scrolls_to_its_cursor(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = files_in(cx, "reveal", &[]);
+    long_dirs(&dir);
+    cx.simulate_resize(gpui::size(px(FOUR_ACROSS), px(500.0)));
+    let (up, down) = (dir.to_path_buf(), dir.join("dir-250"));
+    for kind in ["file-row", "file-tile"] {
+        let is_drawn = |path: PathBuf, cx: &mut VisualTestContext| drawn(kind, &path, cx).is_some();
+        cx.update(|_, cx| panel.update(cx, |panel, cx| panel.reload(cx)));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("ctrl-home");
+        cx.update(|_, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.send(
+                    termfiles_files_protocol::Command::PutCursorOn("dir-250".into()),
+                    cx,
+                )
+            })
+        });
+        cx.run_until_parked();
+        assert!(is_drawn(up.join("dir-250"), cx), "{kind}");
+
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        assert_eq!(cwd_of(&panel, cx), down);
+        assert!(is_drawn(down.join("sub-000"), cx), "{kind}: the top");
+
+        cx.simulate_keystrokes("backspace");
+        cx.run_until_parked();
+        assert_eq!(picked(&panel, cx).0.as_deref(), Some("dir-250"));
+        assert!(is_drawn(up.join("dir-250"), cx), "{kind}: come out of");
+
+        // As the wheel does, and then a change on disk.
+        cx.update(|_, cx| {
+            let pane = panel.read(cx).pane.read(cx);
+            pane.scroll().scroll_to_item(0, gpui::ScrollStrategy::Top);
+            panel.update(cx, |panel, cx| panel.reload(cx));
+        });
+        redraw(cx);
+        assert!(is_drawn(up.join("dir-000"), cx), "{kind}: left scrolled");
+        assert!(!is_drawn(up.join("dir-250"), cx), "{kind}");
+        cx.dispatch_action(ToggleGrid);
+        cx.run_until_parked();
+    }
+}
+
+/// With `empty-cursor`, a directory gone into starts at its top, though its
+/// cursor is on nothing to scroll to.
+#[gpui::test]
+fn a_directory_with_an_empty_cursor_starts_at_its_top(cx: &mut TestAppContext) {
+    let mut settings = termfiles_ui::settings::Settings::default();
+    settings.files.empty_cursor = true;
+    cx.update(|cx| termfiles_ui::settings::install(cx, settings));
+    let (panel, dir, cx) = files_in(cx, "reveal-empty", &[]);
+    long_dirs(&dir);
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.reload(cx)));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("up");
+    cx.run_until_parked();
+    let down = dir.join("dir-250");
+    cx.update(|_, cx| panel.update(cx, |panel, cx| panel.navigate_to(down.clone(), cx)));
+    cx.run_until_parked();
+    assert_eq!(picked(&panel, cx).0, None);
+    assert!(drawn("file-row", &down.join("sub-000"), cx).is_some());
+}

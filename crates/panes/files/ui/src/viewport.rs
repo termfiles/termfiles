@@ -38,6 +38,11 @@ impl Viewport {
         self.reveal.set(true);
     }
 
+    /// Have the first line in view when the listing is next drawn.
+    pub fn to_top(&self) {
+        self.scroll.scroll_to_item_strict(0, ScrollStrategy::Top);
+    }
+
     /// The listing is about to be drawn in `lines`, the cursor on the entry
     /// at `cursor` of those shown: scroll to it if that was asked for.
     ///
