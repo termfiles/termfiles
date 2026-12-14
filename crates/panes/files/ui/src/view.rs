@@ -22,7 +22,9 @@ use std::sync::Arc;
 
 use termfiles_files_protocol::{Arrangement, Entry, Listing, SortKey, State};
 
-use crate::drag::{DraggedFiles, DropHandler, FileDrop, take_drops};
+use crate::drag::{
+    CarriedKind, Dragged, DropHandler, Dropped, goes_into_folder, is_taken, take_drops,
+};
 use crate::pane::FilesPane;
 use crate::style::FilesStyle;
 use crate::viewport::Viewport;
@@ -57,8 +59,8 @@ pub(crate) const ICON_GAP: f32 = 6.0;
 ///
 /// A double-clicked row is handed to [`Self::on_open`].
 ///
-/// A row drags its file ([`DraggedFiles`]). Files dropped on the listing
-/// are handed to [`Self::on_drop`], into the directory row under the
+/// A row drags its file ([`Dragged`]). What is dropped on the listing
+/// is handed to [`Self::on_drop`], into the directory row under the
 /// pointer or else the directory listed; without a handler, nothing takes
 /// a drop.
 ///
@@ -71,13 +73,20 @@ pub(crate) const ICON_GAP: f32 = 6.0;
 pub struct FilesPaneElement {
     pane: Entity<FilesPane>,
     style: FilesStyle,
-    on_drop: Option<DropHandler>,
+    on_drop: Option<Drops>,
     on_open: Option<OpenHandler>,
     on_sort: Option<SortHandler>,
     address: Option<AnyElement>,
     address_focused: bool,
     filter_field: Option<AnyElement>,
     name_field: Option<(PathBuf, NameField)>,
+}
+
+/// What a listing takes, and what it calls with a drop.
+#[derive(Clone)]
+struct Drops {
+    takes: &'static [CarriedKind],
+    handler: DropHandler,
 }
 
 /// What draws the field a name is typed in: called for each time its row
@@ -128,9 +137,17 @@ impl FilesPaneElement {
         self
     }
 
-    /// Call `handler` with files dropped on the listing.
-    pub fn on_drop(mut self, handler: impl Fn(FileDrop, &mut Window, &mut App) + 'static) -> Self {
-        self.on_drop = Some(std::rc::Rc::new(handler));
+    /// Call `handler` with what is dropped on the listing, of the kinds in
+    /// `takes`.
+    pub fn on_drop(
+        mut self,
+        takes: &'static [CarriedKind],
+        handler: impl Fn(Dropped, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_drop = Some(Drops {
+            takes,
+            handler: std::rc::Rc::new(handler),
+        });
         self
     }
 
@@ -162,7 +179,7 @@ impl RenderOnce for FilesPaneElement {
         let header = path_header(
             &pane,
             &viewport,
-            self.on_drop.is_some(),
+            self.on_drop.as_ref().map(|drops| drops.takes),
             self.address,
             self.address_focused,
             style,
@@ -223,7 +240,13 @@ impl RenderOnce for FilesPaneElement {
                 }
             });
         match &self.on_drop {
-            Some(handler) => take_drops(listing, pane.cwd.clone(), handler).into_any_element(),
+            Some(drops) => take_drops(
+                listing,
+                drops.takes,
+                Some(pane.cwd.clone()),
+                drops.handler.clone(),
+            )
+            .into_any_element(),
             None => listing.into_any_element(),
         }
     }
@@ -250,13 +273,13 @@ fn error_listing(header: impl IntoElement, message: &str, style: FilesStyle) -> 
 
 /// The header: the `address` of the directory listed, raised as a row's
 /// surface is, its icon over the rows' icons. It names the directory
-/// a drop on the listing goes into, so it is what lights up for one, when
-/// the listing `takes_drops`, but not where the drop would go into a
-/// directory's row instead.
+/// a drop on the listing goes into, so it is what lights up for one the
+/// listing `takes`, but not where the drop would go into a directory's row
+/// instead.
 fn path_header(
     pane: &State,
     viewport: &Viewport,
-    takes_drops: bool,
+    takes: Option<&'static [CarriedKind]>,
     address: Option<AnyElement>,
     focused: bool,
     style: FilesStyle,
@@ -280,16 +303,18 @@ fn path_header(
         .bg(style.wash())
         .text_color(rgb(style.text_muted))
         .debug_selector(move || format!("files-header {}", cwd.display()))
-        .when(takes_drops, |header| {
+        .when_some(takes, |header, takes| {
             header
                 // gpui-pre 0.3.9 gives an element with only the styles below
                 // no hitbox, and without one applies neither: a group of its
                 // own gets it one.
                 .group("files-header")
-                .can_drop(move |_, window, _| {
-                    !directory_at(&state, &viewport, window.mouse_position())
+                .can_drop(move |dragged, window, _| {
+                    is_taken(dragged, takes)
+                        && !(goes_into_folder(dragged)
+                            && directory_at(&state, &viewport, window.mouse_position()))
                 })
-                .group_drag_over::<DraggedFiles>(DROP_GROUP, |s| drop_target(s, style))
+                .group_drag_over::<Dragged>(DROP_GROUP, |s| drop_target(s, style))
                 .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| drop_target(s, style))
         })
         .child(

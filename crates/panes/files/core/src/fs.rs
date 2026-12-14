@@ -42,7 +42,8 @@ pub fn read_dir(dir: &Path) -> anyhow::Result<Vec<Entry>> {
     Ok(entries)
 }
 
-fn entry_for(path: PathBuf) -> Entry {
+/// `path` as a listing has it: not `ok` where there is nothing. Blocks.
+pub fn entry_for(path: PathBuf) -> Entry {
     let name = path
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

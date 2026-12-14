@@ -7,7 +7,7 @@ use gpui::{Bounds, Pixels};
 
 /// Press at `from`, drag to `to` in steps, press Esc there, then release:
 /// a drag cancelled before its drop.
-fn drag_escape_release(
+pub fn drag_escape_release(
     cx: &mut VisualTestContext,
     from: gpui::Point<Pixels>,
     to: gpui::Point<Pixels>,

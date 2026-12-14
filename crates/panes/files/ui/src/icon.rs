@@ -14,6 +14,9 @@ use termfiles_files_protocol::{Entry, Kind};
 /// The asset path of the icon for more files than one, together.
 pub const FILES_ICON: &str = "icons/files.svg";
 
+/// The asset path of the icon for an address being dragged.
+pub(crate) const LINK_ICON: &str = "icons/link.svg";
+
 /// The asset path of the icon for `entry`.
 pub fn icon_path(entry: &Entry) -> &'static str {
     match entry.kind {

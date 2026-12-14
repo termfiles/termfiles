@@ -12,16 +12,16 @@ use std::rc::Rc;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
-    Task, WeakEntity, Window, canvas, div, px, rgb,
+    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription, Task, WeakEntity,
+    Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
 use termfiles_files_protocol::home_dir;
-use termfiles_files_ui::DraggedFiles;
+use termfiles_files_ui::{DragPreview, Dragged, FilesStyle, Origin};
 use termfiles_protocol::shells::Start;
 use termfiles_protocol::work;
 use termfiles_terminal_protocol::{
@@ -39,6 +39,7 @@ use crate::settings::{TerminalSettings, Theme};
 use crate::work::Core;
 
 use super::chrome::docked_title_suffix;
+use super::drops::drop_area;
 use super::link::{Link, Member, ShellCd};
 use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
@@ -460,12 +461,19 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::copy_link))
-            .on_drop(cx.listener(|panel, files: &DraggedFiles, window, cx| {
-                panel.type_paths(&files.paths(), window, cx);
-            }))
-            .on_drop(cx.listener(|panel, outside: &ExternalPaths, window, cx| {
-                panel.type_paths(outside.paths(), window, cx);
-            }))
+            // gpui notes a press, to begin a drag from it, only where a drag or
+            // a click is heard when the button goes down; and a link can be
+            // pressed on before it was pointed out (gpui-pre 0.3.9).
+            .on_click(|_, _, _| {})
+            .when_some(self.dragged_link(), |panel, link| {
+                let this = cx.entity();
+                panel
+                    .on_drag(link, move |link, begun, _window, cx| {
+                        let style = this.update(cx, |panel, cx| panel.lift_hyperlink(cx));
+                        cx.new(|_| DragPreview::new(link, begun, style))
+                    })
+                    .external_drag_payload(|link: &Dragged, _, _| link.external())
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
@@ -500,6 +508,7 @@ impl Render for TerminalPanel {
                     .child(element),
             )
             .children(self.hyperlink_address(cx))
+            .child(drop_area(cx))
             .when(self.grab.is_some(), |panel| {
                 panel.child(drag_listener(cx.weak_entity()))
             });

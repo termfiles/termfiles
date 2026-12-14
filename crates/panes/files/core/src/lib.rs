@@ -15,7 +15,7 @@ mod transfer;
 mod view_options;
 mod watch;
 
-pub use fs::{expand_user_path, home_dir};
+pub use fs::{entry_for, expand_user_path, home_dir};
 pub use fuzzy::{Match, fuzzy_match};
 pub use listing::{Changed, Files, Listed, read_listing};
 pub use ops::{

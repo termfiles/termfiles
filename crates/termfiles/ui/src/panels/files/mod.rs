@@ -12,7 +12,7 @@ pub mod archive;
 mod filter;
 mod folders;
 mod renaming;
-mod render;
+pub mod render;
 
 use gpui::prelude::*;
 use gpui::{
@@ -181,6 +181,21 @@ impl FilesPanel {
         self.go_to(dir.to_path_buf(), window, cx);
         let name = name.to_string_lossy().into_owned();
         self.send(Command::PutCursorOn(name), cx);
+    }
+
+    /// Show `path`, dropped here to be looked at: into a folder, onto a file in
+    /// its folder. The pane takes focus, to go on from there.
+    pub fn go_to_dropped(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if !path.exists() {
+            let why = format!("there is no file or folder at {}", path.display());
+            let workspace = self.workspace.clone();
+            cx.defer(move |cx| {
+                let _ = workspace.update(cx, |workspace, cx| workspace.show_notice(Err(why), cx));
+            });
+            return;
+        }
+        self.focus.focus(window, cx);
+        self.show_path(path, false, window, cx);
     }
 
     /// Move to a directory and repopulate the list, and tell the panes linked

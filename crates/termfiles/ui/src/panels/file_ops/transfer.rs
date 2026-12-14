@@ -3,15 +3,21 @@
 use super::*;
 
 impl Workspace {
-    /// Move or copy what `drop` carries into its directory: copied with
-    /// Ctrl held at the drop, moved otherwise.
-    pub fn drop_files(&mut self, drop: FileDrop, window: &mut Window, cx: &mut Context<Self>) {
+    /// Move or copy `paths`, dropped on a file pane, into the directory `into`:
+    /// copied with Ctrl held at the drop, moved otherwise.
+    pub fn drop_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        into: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let how = if window.modifiers().control {
             Transfer::Copy
         } else {
             Transfer::Move
         };
-        self.transfer_files(drop.paths, drop.into, how, window, cx);
+        self.transfer_files(paths, into, how, window, cx);
     }
 
     /// Move or copy `paths` into `into`, as a paste or a drop does, asking

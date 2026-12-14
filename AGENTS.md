@@ -65,6 +65,7 @@ split" below):
 A **pane** is what is shown; a **panel** is a pane made dockable. The code
 keeps the two apart, while the UI and the README say "pane" for both. A new
 kind of panel starts at the top of `panels/panel.rs` in `termfiles-ui`.
+What each kind takes when something is dropped on it is in `panels/drops.rs`.
 
 ## How the crates are split
 

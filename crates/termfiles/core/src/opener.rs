@@ -23,6 +23,11 @@ const NAMED_BY: usize = 60;
 /// [`HYPERLINK_SCHEMES`]. A `file:` address is the file it names, which
 /// opens as that file does from a file pane; one naming another machine is
 /// refused, not taken for the file of that path on this one.
+///
+/// Nor is a path with a control character in it taken, which the address can
+/// hold encoded: the link can be dragged to a terminal, which types its path,
+/// and a line editor without bracketed paste would take the character for a
+/// key, to clear the line or run it.
 pub fn target_of(address: &str) -> Result<Target, String> {
     let refused = |why: &str| format!("cannot open {}: {why}", short(address));
     let mut url = Url::parse(address).map_err(|err| refused(&err.to_string()))?;
@@ -44,6 +49,9 @@ pub fn target_of(address: &str) -> Result<Target, String> {
     let path = url
         .to_file_path()
         .map_err(|()| refused("it names no file"))?;
+    if path.to_string_lossy().chars().any(char::is_control) {
+        return Err(refused("its path has a control character in it"));
+    }
     Ok(Target::File(path))
 }
 
@@ -227,6 +235,11 @@ mod tests {
             target_of("file://elsewhere.invalid/tmp/a"),
             Err("cannot open file://elsewhere.invalid/tmp/a: it is on another machine".into())
         );
+        // A line editor could take these for keys.
+        for path in ["a%0Aid", "a%15id", "a%1B[201~id", "a%09b"] {
+            let refused = target_of(&format!("file:///tmp/{path}")).unwrap_err();
+            assert!(refused.ends_with("control character in it"), "{refused}");
+        }
     }
 
     #[test]

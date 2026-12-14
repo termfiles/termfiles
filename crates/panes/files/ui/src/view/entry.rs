@@ -11,8 +11,8 @@ use gpui::{
 };
 use termfiles_files_protocol::{Command, Entry, Held, State};
 
-use super::{NameField, OpenHandler, RADIUS, drop_target};
-use crate::drag::{DragPreview, DraggedFiles, DropHandler, take_drops};
+use super::{Drops, NameField, OpenHandler, RADIUS, drop_target};
+use crate::drag::{DragPreview, Dragged, Origin, goes_into_folder, take_drops};
 use crate::icon::icon_path;
 use crate::pane::FilesPane;
 use crate::style::FilesStyle;
@@ -27,7 +27,7 @@ pub(super) struct Entries {
     /// Whether the cursor is outlined: only where the highlight alone would
     /// not show it, with more than its own entry selected, or its own not.
     outline_cursor: bool,
-    on_drop: Option<DropHandler>,
+    on_drop: Option<Drops>,
     on_open: Option<OpenHandler>,
     /// The field to draw in place of a name, and whose.
     name_field: Option<(PathBuf, NameField)>,
@@ -38,7 +38,7 @@ impl Entries {
     pub fn new(
         pane: Entity<FilesPane>,
         picked: State,
-        on_drop: Option<DropHandler>,
+        on_drop: Option<Drops>,
         on_open: Option<OpenHandler>,
         name_field: Option<(PathBuf, NameField)>,
         style: FilesStyle,
@@ -84,14 +84,23 @@ impl Entries {
             .id((kind, ix))
             .debug_selector(selector(kind, &entry.path))
             .on_drag(
-                DraggedFiles(self.picked.dragged_from(ix)),
-                move |files, begun, _window, cx| cx.new(|_| DragPreview::new(files, begun, style)),
+                Dragged::Files {
+                    entries: self.picked.dragged_from(ix),
+                    from: Origin::Files,
+                },
+                move |dragged, begun, _window, cx| {
+                    cx.new(|_| DragPreview::new(dragged, begun, style))
+                },
             )
-            .external_drag_payload(|files: &DraggedFiles, _window, _cx| Some(files.external()));
+            .external_drag_payload(|dragged: &Dragged, _window, _cx| dragged.external());
         // A directory takes a drop into itself.
         let (holder, takes_drops) = match &self.on_drop {
-            Some(handler) if entry.kind.is_dir() => {
-                (take_drops(holder, entry.path.clone(), handler), true)
+            Some(drops) if entry.kind.is_dir() => {
+                let into = Some(entry.path.clone());
+                (
+                    take_drops(holder, drops.takes, into, drops.handler.clone()),
+                    true,
+                )
             }
             _ => (holder, false),
         };
@@ -229,7 +238,8 @@ impl Surface {
         };
         surface.when(self.takes_drops, |s| {
             s.group(DROP_SURFACE_GROUP)
-                .group_drag_over::<DraggedFiles>(self.group.clone(), |s| drop_target(s, style))
+                .can_drop(|dragged, _, _| goes_into_folder(dragged))
+                .group_drag_over::<Dragged>(self.group.clone(), |s| drop_target(s, style))
                 .group_drag_over::<ExternalPaths>(self.group, |s| drop_target(s, style))
         })
     }

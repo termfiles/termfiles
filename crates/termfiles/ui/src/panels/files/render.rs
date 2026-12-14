@@ -7,9 +7,10 @@ use std::rc::Rc;
 use gpui::{Div, EntityId, Stateful};
 
 use super::*;
+use crate::panels::drops::TakesDrops as _;
 
 /// The file pane's colors, from the theme.
-fn files_style(theme: &Theme) -> FilesStyle {
+pub fn files_style(theme: &Theme) -> FilesStyle {
     FilesStyle {
         directory: theme.files_directory,
         executable: theme.files_executable,
@@ -101,12 +102,10 @@ impl FilesPanel {
                     let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
                 }
             })
-            .on_drop({
-                let workspace = self.workspace.clone();
-                move |drop, window, cx| {
-                    let _ = workspace.update(cx, |workspace, cx| {
-                        workspace.drop_files(drop, window, cx);
-                    });
+            .on_drop(FilesPanel::TAKES, {
+                let panel = cx.entity().downgrade();
+                move |dropped, window, cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.take_drop(dropped, window, cx));
                 }
             })
     }

@@ -174,8 +174,10 @@ impl TerminalPanel {
         };
         match self.grab {
             Some(MouseGrab::Selecting) => {
+                if self.hold_hyperlink(event.position, cx) {
+                    return;
+                }
                 self.drag_at = Some(event.position);
-                self.drag_off_hyperlink(event.position);
                 self.pane.update(cx, |terminal, cx| {
                     terminal.send(Command::SelectDrag(pos), cx)
                 });
@@ -241,6 +243,18 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// Let go of the selecting gesture at `at`.
+    pub fn end_selecting(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.grab = None;
+        self.drag_at = None;
+        self.edge_scroll = None;
+        if let Some(pos) = self.pointer_at(at) {
+            self.pane.update(cx, |terminal, cx| {
+                terminal.send(Command::SelectRelease(pos), cx)
+            });
+        }
+    }
+
     /// End the gesture, wherever the button came up — only for the button
     /// that started it. A finished selection also goes to the primary
     /// selection, as an X11 or Wayland desktop expects, so a middle click
@@ -255,14 +269,7 @@ impl TerminalPanel {
         let pos = self.pointer_at(event.position);
         match self.grab {
             Some(MouseGrab::Selecting) if button == Some(TermMouseButton::Left) => {
-                self.grab = None;
-                self.drag_at = None;
-                self.edge_scroll = None;
-                if let Some(pos) = pos {
-                    self.pane.update(cx, |terminal, cx| {
-                        terminal.send(Command::SelectRelease(pos), cx)
-                    });
-                }
+                self.end_selecting(event.position, cx);
                 if let Some(text) = self.pane.read(cx).selected_text() {
                     cx.write_to_primary(ClipboardItem::new_string(text));
                 }
@@ -275,6 +282,8 @@ impl TerminalPanel {
                     self.report(MouseAction::Release, Some(held), event.modifiers, pos, cx);
                 }
             }
+            // The end of a link's drag: what was pressed on is done with.
+            None if button == Some(TermMouseButton::Left) => self.hyperlinks.pressed = None,
             _ => {}
         }
     }

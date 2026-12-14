@@ -1,87 +1,197 @@
-//! Dragging files out of a listing, and dropping files on one.
+//! What is dragged between panes, and how a pane takes it.
 //!
-//! A row drags a [`DraggedFiles`]. Inside the window it is gpui's own drag,
-//! which a pane takes by its type; leaving the window, it is handed to the
+//! A drag is a [`Dragged`]: what it carries, and which pane it is from. Inside
+//! the window it is gpui's own drag; files leaving the window are handed to the
 //! platform as a file drag, for another application to take (where gpui can:
-//! Wayland, in gpui-pre 0.3.9). Files dragged in from outside arrive as
-//! gpui's [`ExternalPaths`] instead, and a listing takes either.
+//! Wayland, in gpui-pre 0.3.9). Files dragged in from outside arrive as gpui's
+//! [`ExternalPaths`] instead. A pane hears of neither: it says what it takes
+//! ([`CarriedKind`]), and is handed a [`Dropped`] either way
+//! ([`take_drops`]).
 //!
-//! What a drop does is not the listing's business: it says where the files
-//! went ([`FileDrop`]), and the application moves them.
+//! What a drop does is the application's business, the listing's too.
 
+use std::any::Any;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
     App, Context, ExternalDragPayload, ExternalPaths, FileDragPaths, IntoElement, Pixels, Point,
-    Render, SharedString, Window, div, prelude::*, px, rgb, svg,
+    Render, SharedString, StyleRefinement, Window, div, prelude::*, px, rgb, svg,
 };
 
-use crate::icon::{FILES_ICON, icon_path};
+use crate::icon::{FILES_ICON, LINK_ICON, icon_path};
 use crate::style::FilesStyle;
 use crate::view::{ICON_GAP, ICON_SIZE, RADIUS};
 use termfiles_files_protocol::Entry;
 
-/// Files dragged from a file pane.
-#[derive(Clone, Debug)]
-pub struct DraggedFiles(pub Vec<Entry>);
+/// Where a drag began.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// A file pane's listing: files the user picked there.
+    Files,
+    /// A link in a terminal's text, which any program can have printed.
+    Terminal,
+    /// Another application, or another window.
+    Outside,
+}
 
-impl DraggedFiles {
-    pub fn paths(&self) -> Vec<PathBuf> {
-        self.0.iter().map(|entry| entry.path.clone()).collect()
+impl Origin {
+    /// Whether files from here are moved or copied into the folder they are
+    /// dropped on. One a terminal names is only gone to: it was picked out
+    /// to be looked at, and by its name alone, which a program chose.
+    pub fn files_are_moved(self) -> bool {
+        self != Self::Terminal
+    }
+}
+
+/// What a pane can say it takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CarriedKind {
+    Files,
+    /// The address of something that is no file here.
+    Address,
+}
+
+/// What a drop brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Carried {
+    Files(Vec<PathBuf>),
+    Address(String),
+}
+
+/// Something dropped on a pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub what: Carried,
+    pub from: Origin,
+    /// The folder under the pointer, or else the one listed, where it was
+    /// dropped on a listing.
+    pub into: Option<PathBuf>,
+}
+
+/// Something being dragged from a pane.
+#[derive(Clone, Debug)]
+pub enum Dragged {
+    Files { entries: Vec<Entry>, from: Origin },
+    Address { address: String, from: Origin },
+}
+
+impl Dragged {
+    fn kind(&self) -> CarriedKind {
+        match self {
+            Self::Files { .. } => CarriedKind::Files,
+            Self::Address { .. } => CarriedKind::Address,
+        }
     }
 
-    /// The files as the platform takes them, for a drag leaving the window.
-    pub(crate) fn external(&self) -> ExternalDragPayload {
-        ExternalDragPayload::Files(FileDragPaths::new(
-            self.0
+    fn dropped(&self, into: Option<PathBuf>) -> Dropped {
+        let (what, from) = match self {
+            Self::Files { entries, from } => {
+                let paths = entries.iter().map(|entry| entry.path.clone()).collect();
+                (Carried::Files(paths), *from)
+            }
+            Self::Address { address, from } => (Carried::Address(address.clone()), *from),
+        };
+        Dropped { what, from, into }
+    }
+
+    /// It as the platform takes it, for a drag leaving the window: files alone
+    /// can.
+    pub fn external(&self) -> Option<ExternalDragPayload> {
+        let Self::Files { entries, .. } = self else {
+            return None;
+        };
+        Some(ExternalDragPayload::Files(FileDragPaths::new(
+            entries
                 .iter()
                 .map(|entry| (entry.path.clone(), entry.kind.is_dir())),
-        ))
+        )))
     }
 }
 
-/// Files dropped on a listing: which, and the directory they were dropped
-/// into — the one under the pointer, or else the one listed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileDrop {
-    pub paths: Vec<PathBuf>,
-    pub into: PathBuf,
+/// Whether `value`, a drag gpui has under way, is of a kind in `takes`.
+pub(crate) fn is_taken(value: &dyn Any, takes: &[CarriedKind]) -> bool {
+    let kind = match value.downcast_ref::<Dragged>() {
+        Some(dragged) => dragged.kind(),
+        None if value.is::<ExternalPaths>() => CarriedKind::Files,
+        None => return false,
+    };
+    takes.contains(&kind)
 }
 
-/// What a listing calls when files are dropped on it.
-pub(crate) type DropHandler = Rc<dyn Fn(FileDrop, &mut Window, &mut App)>;
+/// Whether `value`, a drag of files, is to go into the folder it is dropped on
+/// (see [`Origin::files_are_moved`]).
+pub(crate) fn goes_into_folder(value: &dyn Any) -> bool {
+    match value.downcast_ref::<Dragged>() {
+        Some(Dragged::Files { from, .. }) => from.files_are_moved(),
+        Some(Dragged::Address { .. }) => false,
+        None => true,
+    }
+}
 
-/// Have `element` take a drop of either kind, from a pane or from outside,
-/// as files dropped into `into`.
-pub(crate) fn take_drops<E: InteractiveElement>(
+/// What is called with a drop.
+pub type DropHandler = Rc<dyn Fn(Dropped, &mut Window, &mut App)>;
+
+/// Draw `element` as `marked` says while something in `takes` is dragged over
+/// it.
+pub fn mark_drops<E: InteractiveElement>(
     element: E,
-    into: PathBuf,
-    handler: &DropHandler,
+    takes: &'static [CarriedKind],
+    marked: impl Fn(StyleRefinement) -> StyleRefinement + Clone + 'static,
 ) -> E {
-    let (pane_into, pane_handler) = (into.clone(), handler.clone());
-    let handler = handler.clone();
+    let outside = marked.clone();
     element
-        .on_drop(move |files: &DraggedFiles, window, cx| {
-            let drop = FileDrop {
-                paths: files.paths(),
-                into: pane_into.clone(),
-            };
-            pane_handler(drop, window, cx);
+        .drag_over::<Dragged>(move |style, dragged, _, _| {
+            if is_taken(dragged, takes) {
+                marked(style)
+            } else {
+                style
+            }
         })
-        .on_drop(move |outside: &ExternalPaths, window, cx| {
-            let drop = FileDrop {
-                paths: outside.paths().to_vec(),
-                into: into.clone(),
-            };
-            handler(drop, window, cx);
+        .drag_over::<ExternalPaths>(move |style, paths, _, _| {
+            if is_taken(paths, takes) {
+                outside(style)
+            } else {
+                style
+            }
         })
 }
+
+/// Have `element` hand `handler` what is dropped on it, `into` the folder it
+/// stands for, if it is one. What is not in `takes` is dropped there too, and
+/// does nothing.
+pub fn take_drops<E: InteractiveElement>(
+    element: E,
+    takes: &'static [CarriedKind],
+    into: Option<PathBuf>,
+    handler: DropHandler,
+) -> E {
+    let (outside_into, outside) = (into.clone(), handler.clone());
+    element
+        .on_drop(move |dragged: &Dragged, window, cx| {
+            if is_taken(dragged, takes) {
+                handler(dragged.dropped(into.clone()), window, cx);
+            }
+        })
+        .on_drop(move |paths: &ExternalPaths, window, cx| {
+            if is_taken(paths, takes) {
+                let dropped = Dropped {
+                    what: Carried::Files(paths.paths().to_vec()),
+                    from: Origin::Outside,
+                    into: outside_into.clone(),
+                };
+                outside(dropped, window, cx);
+            }
+        })
+}
+
+/// How much of an address the card shows.
+const ADDRESS_SHOWN: usize = 64;
 
 /// The room around the preview's label, which the pointer holds it by.
 const PADDING: Pixels = px(10.0);
 
-/// What follows the pointer while files are dragged: their names (one
+/// What follows the pointer during a drag: an address, or files' names (one
 /// file's with its icon, as its row has it; more with a stack of files), up and
 /// left of the pointer, wherever in the row it was picked up, the pointer
 /// holding the card at its label's bottom right corner.
@@ -99,7 +209,7 @@ const PADDING: Pixels = px(10.0);
 /// a window that moves under a still pointer (as niri scrolls one into view
 /// when a press focuses it) has the pointer jump that far within it, which
 /// begins the drag there and then.
-pub(crate) struct DragPreview {
+pub struct DragPreview {
     label: SharedString,
     /// The icon before the label, and its color.
     icon: &'static str,
@@ -111,11 +221,21 @@ pub(crate) struct DragPreview {
 }
 
 impl DragPreview {
-    /// The preview of `files`, the drag begun `begun` into their row.
-    pub(crate) fn new(files: &DraggedFiles, begun: Point<Pixels>, style: FilesStyle) -> Self {
-        let (label, icon, icon_color) = match files.0.as_slice() {
-            [one] => (one.name.clone(), icon_path(one), style.name_color(one.kind)),
-            many => (format!("{} files", many.len()), FILES_ICON, style.text),
+    /// The preview of `dragged`, the drag begun `begun` into what it was
+    /// picked up from. An address is shown itself, whatever text it was under.
+    pub fn new(dragged: &Dragged, begun: Point<Pixels>, style: FilesStyle) -> Self {
+        let (label, icon, icon_color) = match dragged {
+            Dragged::Files { entries, .. } => match entries.as_slice() {
+                [one] => (one.name.clone(), icon_path(one), style.name_color(one.kind)),
+                many => (format!("{} files", many.len()), FILES_ICON, style.text),
+            },
+            Dragged::Address { address, .. } => {
+                let label = match address.char_indices().nth(ADDRESS_SHOWN) {
+                    Some((end, _)) => format!("{}…", &address[..end]),
+                    None => address.clone(),
+                };
+                (label, LINK_ICON, style.text)
+            }
         };
         Self {
             label: label.into(),

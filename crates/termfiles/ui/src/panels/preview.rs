@@ -15,16 +15,16 @@ use std::path::Path;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, Entity, EventEmitter, ExternalPaths, FocusHandle, Focusable, IntoElement, Render,
-    Subscription, WeakEntity, Window, div, rgb,
+    App, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement, Render, Subscription,
+    WeakEntity, Window, div, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
-use termfiles_files_ui::DraggedFiles;
 use termfiles_preview_ui::{PreviewPane, PreviewStyle, PreviewView};
 
 use crate::layout;
 
 use super::chrome::docked_title_suffix;
+use super::drops::drop_area;
 use super::panel::WindowPanel;
 use super::workspace::Workspace;
 
@@ -122,30 +122,18 @@ impl Render for PreviewPanel {
             muted: theme.files_text_muted,
             accent: theme.accent,
         };
-        let (background, ring) = (theme.pane_background, theme.files_directory);
+        let background = theme.pane_background;
         let id = cx.entity_id();
         div()
             .id(("preview", id))
             .debug_selector(move || format!("preview {id:?}"))
             .track_focus(&self.focus)
+            .relative()
             .size_full()
             .bg(rgb(background))
             .text_sm()
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .drag_over::<DraggedFiles>(move |style, _, _, _| style.border_color(rgb(ring)))
-            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(rgb(ring)))
-            .on_drop(cx.listener(|preview, files: &DraggedFiles, _window, cx| {
-                if let Some(path) = files.paths().into_iter().next() {
-                    preview.show(path, cx);
-                }
-            }))
-            .on_drop(cx.listener(|preview, paths: &ExternalPaths, _window, cx| {
-                if let Some(path) = paths.paths().first().cloned() {
-                    preview.show(path, cx);
-                }
-            }))
             .child(PreviewView::new(self.pane.clone(), style))
+            .child(drop_area(cx))
     }
 }
 

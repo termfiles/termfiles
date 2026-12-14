@@ -4,9 +4,8 @@
 //!
 //! The files are the selection, or the row under the cursor when nothing
 //! is selected (`FilesPane::targets`); a drop carries its own, from a
-//! pane's rows or from outside the window (`termfiles_files_ui::DraggedFiles`).
-//! A drop on a terminal types their paths instead
-//! (`TerminalPanel::type_paths`). The work is the file pane crate's
+//! pane's rows or from outside the window (`termfiles_files_ui::Dragged`).
+//! What else a drop does is in [`super::drops`]. The work is the file pane crate's
 //! (asked of the app's core: see [`crate::work`]),
 //! done off the UI thread; what can fail says why in a notice, and the
 //! panes on a directory changed are read again.
@@ -39,7 +38,6 @@ use std::path::{Path, PathBuf};
 use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
 use termfiles_files_protocol::{Transfer, destinations};
-use termfiles_files_ui::FileDrop;
 use termfiles_protocol::work::Command;
 
 use crate::palette::Palette;

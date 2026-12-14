@@ -13,7 +13,9 @@ pub mod text;
 mod view;
 mod viewport;
 
-pub use drag::{DraggedFiles, FileDrop};
+pub use drag::{
+    Carried, CarriedKind, DragPreview, Dragged, Dropped, Origin, mark_drops, take_drops,
+};
 pub use icon::{FILES_ICON, icon_path};
 pub use pane::{CursorMoved, FilesPane, SendCommand};
 pub use style::FilesStyle;

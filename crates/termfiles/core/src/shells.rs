@@ -25,6 +25,7 @@
 //! one left instead of adding to it. Without a runtime directory nothing is
 //! written and the shell starts as usual: a link could not reach it anyway.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -132,7 +133,7 @@ impl Shell {
             }
             Self::Fish => with_args(vec![
                 "--init-command".into(),
-                format!("source {}", posix_string(&script)),
+                format!("source {}", posix_string(script.display())),
             ]),
         })
     }
@@ -170,25 +171,24 @@ pub fn start_for(program: &str) -> Start {
 pub fn typed_paths(program: &str, paths: &[PathBuf]) -> String {
     paths
         .iter()
-        .map(|path| quote_path(program, path) + " ")
+        .map(|path| quoted(program, &path.display().to_string()) + " ")
         .collect()
 }
 
-/// `path` as `program` would read it typed on its command line: as it is
+/// `text` as `program` would read it typed on its command line: as it is
 /// when nothing in it means anything to a shell, else quoted the way that
 /// shell quotes (a shell termfiles does not know is taken to be POSIX).
-fn quote_path(program: &str, path: &Path) -> String {
-    let text = path.display().to_string();
+fn quoted(program: &str, text: &str) -> String {
     let plain = !text.is_empty()
         && text
             .chars()
             .all(|c| c.is_alphanumeric() || "/._-+,:@%".contains(c));
     if plain {
-        text
+        text.to_owned()
     } else if Shell::of(program) == Some(Shell::Nushell) {
-        nu_string(path)
+        nu_string(text)
     } else {
-        posix_string(path)
+        posix_string(text)
     }
 }
 
@@ -197,9 +197,9 @@ fn nushell_config(script: &Path, user: Option<&Path>) -> String {
     let mut text =
         String::from("# Written by termfiles for the nushell it starts; see its README.\n");
     if let Some(user) = user {
-        text.push_str(&format!("source {}\n", nu_string(user)));
+        text.push_str(&format!("source {}\n", nu_string(user.display())));
     }
-    text.push_str(&format!("source {}\n", nu_string(script)));
+    text.push_str(&format!("source {}\n", nu_string(script.display())));
     text
 }
 
@@ -210,7 +210,7 @@ fn bash_rc(script: &Path) -> String {
         "# Written by termfiles for the bash it starts; see its README.\n\
          [ -f ~/.bashrc ] && . ~/.bashrc\n\
          . {}\n",
-        posix_string(script)
+        posix_string(script.display())
     )
 }
 
@@ -225,7 +225,7 @@ fn bash_rc(script: &Path) -> String {
 fn zsh_startup(ours: &Path, script: &Path, user: Option<&Path>) -> (String, String) {
     let header = "# Written by termfiles for the zsh it starts; see its README.\n";
     let restore = match user {
-        Some(user) => format!("ZDOTDIR={}\n", posix_string(user)),
+        Some(user) => format!("ZDOTDIR={}\n", posix_string(user.display())),
         None => "unset ZDOTDIR\n".into(),
     };
     let zshenv = format!(
@@ -233,7 +233,7 @@ fn zsh_startup(ours: &Path, script: &Path, user: Option<&Path>) -> (String, Stri
          [[ -f ${{ZDOTDIR:-$HOME}}/.zshenv ]] && source ${{ZDOTDIR:-$HOME}}/.zshenv\n\
          [[ -v ZDOTDIR ]] && termfiles_zdotdir=$ZDOTDIR\n\
          ZDOTDIR={}\n",
-        posix_string(ours)
+        posix_string(ours.display())
     );
     let zshrc = format!(
         "{header}\
@@ -241,7 +241,7 @@ fn zsh_startup(ours: &Path, script: &Path, user: Option<&Path>) -> (String, Stri
          unset termfiles_zdotdir\n\
          [[ -f ${{ZDOTDIR:-$HOME}}/.zshrc ]] && source ${{ZDOTDIR:-$HOME}}/.zshrc\n\
          source {}\n",
-        posix_string(script)
+        posix_string(script.display())
     );
     (zshenv, zshrc)
 }
@@ -260,24 +260,34 @@ fn nushell_user_config() -> Option<PathBuf> {
     Some(base.join("nushell").join("config.nu")).filter(|path| path.exists())
 }
 
-/// `path` as a nushell string literal: a raw string, so nothing in it is an
-/// escape, long enough a delimiter that the path cannot end it.
-fn nu_string(path: &Path) -> String {
-    let path = path.display().to_string();
+/// `text` as a nushell string literal: a raw string, so nothing in it is an
+/// escape, long enough a delimiter that the text cannot end it.
+fn nu_string(text: impl Display) -> String {
+    let text = text.to_string();
     let mut hashes = String::from("#");
-    while path.contains(&format!("'{hashes}")) {
+    while text.contains(&format!("'{hashes}")) {
         hashes.push('#');
     }
-    format!("r{hashes}'{path}'{hashes}")
+    format!("r{hashes}'{text}'{hashes}")
 }
 
-/// `path` single-quoted, for bash, zsh and fish, each `'` in it written so as to
-/// close the quote, give the `'` and reopen.
+/// `text` single-quoted, for bash, zsh and fish, each `'` and `\` in it
+/// written so as to close the quote, give it after a `\` and reopen.
 ///
-/// fish also takes `\'` inside single quotes, but it reads `'\''` the same
-/// way as bash, so one form serves both.
-fn posix_string(path: &Path) -> String {
-    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+/// The `\` is for fish, which takes `\'` inside single quotes as a `'`: a
+/// text with the two together would end the quote there, and what follows
+/// would be run. Outside quotes all three read them the same way.
+fn posix_string(text: impl Display) -> String {
+    let mut quoted = String::from("'");
+    for c in text.to_string().chars() {
+        if matches!(c, '\'' | '\\') {
+            quoted.extend(["'\\", c.encode_utf8(&mut [0; 4]), "'"]);
+        } else {
+            quoted.push(c);
+        }
+    }
+    quoted.push('\'');
+    quoted
 }
 
 #[cfg(test)]
@@ -286,23 +296,27 @@ mod tests {
 
     #[test]
     fn a_path_is_quoted_only_when_it_needs_to_be_and_as_its_shell_quotes() {
-        assert_eq!(
-            quote_path("bash", Path::new("/tmp/a-b_c.txt")),
-            "/tmp/a-b_c.txt"
-        );
-        assert_eq!(quote_path("zsh", Path::new("/tmp/a b")), "'/tmp/a b'");
-        assert_eq!(
-            quote_path("/bin/sh", Path::new("/tmp/it's")),
-            r"'/tmp/it'\''s'"
-        );
-        assert_eq!(quote_path("fish", Path::new("/tmp/$x")), "'/tmp/$x'");
-        assert_eq!(quote_path("nu", Path::new("/tmp/it's")), "r#'/tmp/it's'#");
+        assert_eq!(quoted("bash", "/tmp/a-b_c.txt"), "/tmp/a-b_c.txt");
+        assert_eq!(quoted("zsh", "/tmp/a b"), "'/tmp/a b'");
+        assert_eq!(quoted("/bin/sh", "/tmp/it's"), r"'/tmp/it'\''s'");
+        assert_eq!(quoted("fish", "/tmp/$x"), "'/tmp/$x'");
+        // fish would take the two together for a quote, and run the rest.
+        assert_eq!(quoted("fish", r"\';rm x"), r"''\\''\'';rm x'");
+        assert_eq!(quoted("nu", "/tmp/it's"), "r#'/tmp/it's'#");
     }
 
     #[test]
     fn dropped_paths_are_typed_each_followed_by_a_space() {
         let paths = [PathBuf::from("/a"), PathBuf::from("/b c")];
         assert_eq!(typed_paths("bash", &paths), "/a '/b c' ");
+    }
+
+    #[test]
+    fn an_address_is_typed_so_that_no_shell_reads_into_it() {
+        let address = "http://a.org/?b=$(id)&c;d";
+        assert_eq!(quoted("bash", "http://a.org/b"), "http://a.org/b");
+        assert_eq!(quoted("fish", address), format!("'{address}'"));
+        assert_eq!(quoted("nu", address), format!("r#'{address}'#"));
     }
 
     #[test]
@@ -339,7 +353,7 @@ mod tests {
                 "source r#'/run/termfiles/shells/termfiles.nu'#",
             ]
         );
-        assert_eq!(nu_string(Path::new("/a'#b")), "r##'/a'#b'##");
+        assert_eq!(nu_string("/a'#b"), "r##'/a'#b'##");
         assert!(!nushell_config(Path::new("/s.nu"), None).contains("config.nu"));
 
         let rc = bash_rc(Path::new("/it's/termfiles.bash"));

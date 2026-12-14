@@ -29,7 +29,10 @@ fn layout(dir: &Scratch) -> String {
     )
 }
 
-fn the_preview(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<PreviewPanel> {
+pub fn the_preview(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Entity<PreviewPanel> {
     cx.update(|_, cx| {
         workspace
             .read(cx)
@@ -44,7 +47,7 @@ fn the_preview(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Ent
 }
 
 /// What the preview shows, once read.
-fn shown(
+pub fn shown(
     preview: &Entity<PreviewPanel>,
     cx: &mut VisualTestContext,
 ) -> (Option<PathBuf>, Option<Content>) {

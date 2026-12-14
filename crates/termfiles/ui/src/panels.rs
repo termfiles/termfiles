@@ -48,6 +48,8 @@
 //!   who takes focus) when a group goes, [`wide_drop`] dropping a
 //!   pane beside a whole split, and [`dock_shared`] what the workspace and
 //!   the dock's renderer share;
+//! - [`drops`] what each kind of pane takes when it is dropped on it, and does
+//!   with it;
 //! - how panes go together: [`link`] following each other, [`feeds`]
 //!   feeding their directory or the entry under their cursor one way,
 //!   [`attach`] closing with others; [`targets`] which pane or group an
@@ -88,6 +90,7 @@ pub mod compress;
 pub mod dock_shared;
 pub mod docking;
 pub mod dragging;
+pub mod drops;
 pub mod editing;
 pub mod empty;
 pub mod extract;

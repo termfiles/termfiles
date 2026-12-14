@@ -223,6 +223,9 @@ pub enum Command {
     /// What to open for this address, which a program in a terminal printed:
     /// or why it is not opened (see [`Target`]).
     HyperlinkTarget(String, Answer<Result<Target, String>>),
+    /// The file a link names, as a file pane lists it, to be dragged as one
+    /// is. Blocks.
+    EntryOf(PathBuf, Answer<Entry>),
     /// Open `target` with the opener `command` (a program and any arguments
     /// before it): whether it started, and in `done`, once it has ended,
     /// whether it opened it.

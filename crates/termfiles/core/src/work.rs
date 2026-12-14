@@ -206,6 +206,7 @@ impl Core {
                 answer.give(apps::default_for(&path, &apps::Sources::from_env()));
             }
             Command::HyperlinkTarget(address, answer) => answer.give(opener::target_of(&address)),
+            Command::EntryOf(path, answer) => answer.give(files::entry_for(path)),
             Command::Launch { argv, name, answer } => answer.give(opener::launch(&argv, &name)),
             Command::Open {
                 command,

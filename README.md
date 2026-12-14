@@ -202,6 +202,9 @@ In a terminal:
   address, the address it goes to shows in the pane's corner. Links are
   handed to `[files] opener`, except that a `file` one opens as its file does
   from a file pane.
+- Ctrl+drag on a link carries it to another pane: a terminal types it, a
+  preview shows its file, a file pane goes to it (see
+  [Dragging links](#dragging-links)).
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
 - Right click opens a menu with Copy, Paste and Select All, Open Linked
@@ -211,7 +214,7 @@ In a terminal:
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
-  to select text anyway, and Ctrl+Shift to open a link.
+  to select text anyway, and Ctrl+Shift to open or drag a link.
 
 In a file pane: arrow keys move the cursor; Enter or a double click opens a
 row, going into a directory in the pane, and handing a file to the
@@ -533,7 +536,7 @@ many. It goes:
   a removal. A name taken there is dealt with as `[name-taken]` says (see
   [Working on files](#working-on-files)); a directory that would go inside
   itself is not moved, and a notice says why.
-- **Onto a terminal**, its path is typed at the prompt, quoted
+- **Onto a terminal** (outlined), its path is typed at the prompt, quoted
   for the program in the terminal's foreground (nushell's own way, POSIX
   for the others) and followed by a space: bash started from nushell gets
   bash's quoting, and a program that is no shell (vim, ssh) gets POSIX
@@ -551,6 +554,33 @@ and the desktop's, and Esc there is theirs.
 
 Files dragged in from another application are taken the same way, onto a
 file pane or a terminal.
+
+### Dragging links
+
+A link in a terminal (see [Keys and mouse](#keys-and-mouse)) is dragged by
+holding Ctrl and dragging it. Those that can be are those that open (see
+[Terminal](#terminal) under the limitations).
+
+A `file` link is dragged as a file, and any other as its address, which the
+card shows whatever the link's text says. What it does depends on the pane:
+
+| Dropped on | A file or folder | Another address |
+|---|---|---|
+| A terminal, the one it came from too | Its path is typed, as a [dropped file's](#dragging-files) is | The address is typed the same way |
+| A preview | Shown | Nothing; it is not fetched |
+| A file pane | The pane goes there: into a folder, or to a file's folder with the cursor on it | Nothing |
+
+A file pane never moves or copies a file by a link, whichever keys are held:
+the link is whatever a program printed, and dragging one is for going to it.
+Only a pane that takes what is dragged is outlined. What is typed is quoted, so
+that a `&` or `$(…)` in it means nothing to a shell, and is not run.
+
+A `file` link can be dragged out of the window too, as a file (on Wayland).
+There it is like any file: another application, or another termfiles window,
+does with it what it does with files.
+
+Esc cancels the drag. One let go within a few pixels of where it began was a
+click, and opens the link.
 
 ## Configuration
 
@@ -1388,7 +1418,8 @@ all of it, once the text has been clicked (see
 It shows nothing until it is given a path:
 
 - **Drop** a file on it, from a file pane or from outside the window; it
-  shows the first of them. Nothing is moved or copied.
+  shows the first of them. Nothing is moved or copied. A terminal's link to a
+  file can be dropped too (see [Dragging links](#dragging-links)).
 - **Feed** it the entry under a file pane's cursor: a file pane that
   feeds it that (`feeds = [{ cursor = [...] }]`, or Feed ▸ Entry Under
   Cursor To…, see [Feeding](#feeding)) shows it the entry you move the cursor
@@ -1588,6 +1619,8 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
   another kind can start a program to its liking. One marked with OSC 8 can
   still be copied, from the menu. A `file` link to another machine (from `ls
   --hyperlink` over ssh) is refused.
+- **A link to a file with a control character in its path neither opens nor is
+  dragged**: typed into a terminal, the character could be taken for a key.
 - **An address written out ends at the first character outside ASCII**, so
   that Japanese text right after one is not taken into it. One with such
   characters in it, not percent-encoded, is cut short there. Nor is an
@@ -2038,6 +2071,11 @@ the limit may be gone, and the workaround with it.
   Link and Copy Link, and Open Link is left out, not disabled, for a link
   that does not open
   (`crates/termfiles/ui/src/panels/terminal/hyperlinks.rs`).
+- **A drag begins only from a press its element was listening for.** gpui-pre
+  0.3.9 notes a press where a drag or a click is heard as the button goes down,
+  and a terminal offers a drag only once a link is pressed on. So the terminal also hears
+  clicks, and does nothing with them
+  (`crates/termfiles/ui/src/panels/terminal/mod.rs`).
 - **A shortcut hint shows only the first key of a sequence.** `Kbd`'s
   lookup of an action's binding (`Kbd::binding_for_action_in`, which the
   menus draw their hints with) keeps its first keystroke alone, so vim's

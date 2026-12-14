@@ -1,10 +1,18 @@
 //! The links in a terminal's text: pointed out while Ctrl is held, opened
-//! by Ctrl+click, and offered in the menu. "Hyperlink" in the code, as a
-//! link there is what ties panes together (`super::super::link`).
+//! by Ctrl+click, dragged with Ctrl held, and offered in the menu. "Hyperlink"
+//! in the code, as a link there is what ties panes together (`super::super::link`).
 //!
 //! Which cells a link is in is asked of the core only for the cell under the
 //! pointer, and only while Ctrl is held or the menu opens, so output going
 //! by costs nothing more.
+//!
+//! A link to a file is dragged as a file, and one to anything else as its
+//! address, either said to be from a terminal ([`Origin::Terminal`]): what the
+//! pane it is dropped on does is that pane's to say (see
+//! [`drops`](crate::panels::drops)).
+
+use termfiles_files_protocol::Entry;
+use termfiles_protocol::work::Target;
 
 use super::*;
 
@@ -19,8 +27,29 @@ const SHOWN: usize = 5 * LINE;
 const NEAR_BOTTOM: f32 = 8.0;
 
 /// How far, in pixels, the pointer may move between a press and its release
-/// and still click: a hand is not perfectly still.
+/// and still click: a hand is not perfectly still. gpui begins a drag sooner
+/// (2 px), so one dropped again within this is taken for the click.
 const SLIP: f64 = 4.0;
+
+/// A link the left button went down on.
+pub struct Pressed {
+    address: String,
+    /// What it goes to, or why it is not opened: then it is not dragged
+    /// either.
+    target: Result<Target, String>,
+    /// The file it goes to, once looked at, to be dragged.
+    file: Option<Entry>,
+    _looking: Option<Task<()>>,
+    at: gpui::Point<Pixels>,
+    /// It is being dragged.
+    lifted: bool,
+}
+
+impl Pressed {
+    fn clicks_at(&self, at: gpui::Point<Pixels>) -> bool {
+        (at - self.at).magnitude() <= SLIP
+    }
+}
 
 /// What is kept of the links under the pointer.
 #[derive(Default)]
@@ -29,9 +58,9 @@ pub struct Hyperlinks {
     pointer: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
     /// The link pointed out, which a click now would open.
     pub shown: Option<Hyperlink>,
-    /// The address pressed on, and where, until the button comes up or the
-    /// pointer has moved by [`SLIP`].
-    pressed: Option<(String, gpui::Point<Pixels>)>,
+    /// The link pressed on, until the button comes up, or a drag of it has
+    /// moved by more than [`SLIP`].
+    pub pressed: Option<Pressed>,
 }
 
 /// `address` in lines of at most `width` characters, cut short if it is
@@ -46,6 +75,11 @@ fn lines_of(address: &str, width: usize) -> Vec<String> {
         .chunks(width.max(8))
         .map(|line| line.iter().collect())
         .collect()
+}
+
+/// What to open for `address`, or why it is not opened.
+fn target_of(address: &str, cx: &App) -> Result<Target, String> {
+    Core::get(cx).ask(|answer| work::Command::HyperlinkTarget(address.to_owned(), answer))
 }
 
 impl TerminalPanel {
@@ -70,6 +104,14 @@ impl TerminalPanel {
         pointer: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
         cx: &mut Context<Self>,
     ) {
+        if let Some((at, _)) = pointer
+            && let Some(pressed) = &self.hyperlinks.pressed
+            && pressed.lifted
+            && !pressed.clicks_at(at)
+        {
+            // A drag for good, even if it comes back.
+            self.hyperlinks.pressed = None;
+        }
         self.hyperlinks.pointer = pointer;
         self.find_hyperlink(cx);
     }
@@ -91,10 +133,11 @@ impl TerminalPanel {
     /// the pointer, the keys held or the screen changed.
     pub fn find_hyperlink(&mut self, cx: &mut Context<Self>) {
         let selecting = self.grab.is_some() && self.hyperlinks.pressed.is_none();
+        let busy = selecting || cx.has_active_drag();
         let found = self
             .hyperlinks
             .pointer
-            .filter(|(_, modifiers)| !selecting && self.follows_links(*modifiers, cx))
+            .filter(|(_, modifiers)| !busy && self.follows_links(*modifiers, cx))
             .and_then(|(position, _)| self.hyperlink_under(position, cx))
             .filter(|link| link.opens);
         if found != self.hyperlinks.shown {
@@ -106,26 +149,116 @@ impl TerminalPanel {
     /// The left button went down, and not on the child's account: note the
     /// link there, for [`Self::release_hyperlink`]. A second click of two is
     /// the selection's, so that a double click opens one page.
-    pub fn press_hyperlink(&mut self, event: &MouseDownEvent, cx: &App) {
-        self.hyperlinks.pressed =
-            if event.click_count == 1 && self.follows_links(event.modifiers, cx) {
-                self.hyperlink_under(event.position, cx)
-                    .filter(|link| link.opens)
-                    .map(|link| (link.address, event.position))
-            } else {
-                None
-            };
+    pub fn press_hyperlink(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        self.hyperlinks.pressed = None;
+        if event.click_count != 1 || !self.follows_links(event.modifiers, cx) {
+            return;
+        }
+        let Some(link) = self
+            .hyperlink_under(event.position, cx)
+            .filter(|link| link.opens)
+        else {
+            return;
+        };
+        let target = target_of(&link.address, cx);
+        // Off the UI thread: whatever printed the link chose the path, which
+        // may be on a disk that is slow to answer.
+        let looking = target.as_ref().ok().and_then(|target| match target {
+            Target::File(path) => {
+                let (core, path) = (Core::get(cx), path.clone());
+                let found = cx
+                    .background_executor()
+                    .spawn(async move { core.ask(|answer| work::Command::EntryOf(path, answer)) });
+                Some(cx.spawn(async move |this, cx| {
+                    let file = found.await;
+                    let _ = this.update(cx, |panel, cx| {
+                        if let Some(pressed) = &mut panel.hyperlinks.pressed {
+                            pressed.file = Some(file);
+                            cx.notify();
+                        }
+                    });
+                }))
+            }
+            Target::Address(_) => None,
+        });
+        self.hyperlinks.pressed = Some(Pressed {
+            target,
+            file: None,
+            _looking: looking,
+            address: link.address,
+            at: event.position,
+            lifted: false,
+        });
     }
 
-    /// The pointer moved to `at` with the button held: far enough from where
-    /// it pressed, it is selecting, not clicking.
-    pub fn drag_off_hyperlink(&mut self, at: gpui::Point<Pixels>) {
-        if let Some((_, from)) = &self.hyperlinks.pressed
-            && (at - *from).magnitude() > SLIP
-        {
-            self.hyperlinks.pressed = None;
-            self.hyperlinks.shown = None;
+    /// What a drag begun now would carry: the link pressed on.
+    pub fn dragged_link(&self) -> Option<Dragged> {
+        let pressed = self.hyperlinks.pressed.as_ref()?;
+        let from = Origin::Terminal;
+        match &pressed.target {
+            Ok(Target::File(_)) => {
+                let entries = vec![pressed.file.clone()?];
+                Some(Dragged::Files { entries, from })
+            }
+            Ok(Target::Address(address)) => Some(Dragged::Address {
+                address: address.clone(),
+                from,
+            }),
+            Err(_) => None,
         }
+    }
+
+    /// gpui has begun to drag the link pressed on: the press was no
+    /// selection's. What its card is drawn with.
+    pub fn lift_hyperlink(&mut self, cx: &mut Context<Self>) -> FilesStyle {
+        if let Some(pressed) = &mut self.hyperlinks.pressed {
+            pressed.lifted = true;
+            let at = pressed.at;
+            self.end_selecting(at, cx);
+        }
+        self.hyperlinks.shown = None;
+        cx.notify();
+        crate::panels::files::render::files_style(&crate::settings::get(cx).theme)
+    }
+
+    /// The pointer moved to `at` with the button held: whether it is holding a
+    /// link, and so selects nothing. gpui drags one that opens by itself; for
+    /// one that does not, the workspace says why, as on a click.
+    pub fn hold_hyperlink(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        let Some(pressed) = &self.hyperlinks.pressed else {
+            return false;
+        };
+        if let Err(why) = &pressed.target
+            && !pressed.clicks_at(at)
+        {
+            let (why, from) = (why.clone(), pressed.at);
+            self.hyperlinks.pressed = None;
+            self.end_selecting(from, cx);
+            self.refuse(why, cx);
+            cx.notify();
+        }
+        true
+    }
+
+    /// Whether what is dropped here is this terminal's own link, only picked
+    /// up by a slip of a click: then it is opened.
+    pub fn slipped_click(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        match self.hyperlinks.pressed.take() {
+            Some(pressed) if pressed.lifted && pressed.clicks_at(window.mouse_position()) => {
+                self.open_address(pressed.address, window, cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Have the workspace say `why` a link was not taken: once this panel is
+    /// done, as it may look at its panels on the way.
+    fn refuse(&self, why: String, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |workspace, cx| workspace.show_notice(Err(why), cx));
+        });
     }
 
     /// The button came up: open the link it went down on, if the same link is
@@ -136,7 +269,7 @@ impl TerminalPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((address, _)) = self.hyperlinks.pressed.take() else {
+        let Some(Pressed { address, .. }) = self.hyperlinks.pressed.take() else {
             return;
         };
         if self
