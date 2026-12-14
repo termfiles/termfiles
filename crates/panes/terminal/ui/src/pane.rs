@@ -32,7 +32,10 @@ pub struct TerminalPane {
     screen: SharedScreen,
     state: State,
     send: SendCommand,
-    /// Where the caret was drawn last frame, in window coordinates.
+    /// The text being composed in the input method; empty when none is.
+    composing: String,
+    /// Where the caret was last frame, in window coordinates: the cell of
+    /// the cursor, or the start of the text being composed.
     ///
     /// Written by the painter (the only place that knows where the grid was laid
     /// out and which cell the cursor is on) and read by
@@ -58,6 +61,7 @@ impl TerminalPane {
             screen,
             state,
             send,
+            composing: String::new(),
             ime_caret: None,
             blink: None,
         }
@@ -148,6 +152,20 @@ impl TerminalPane {
         self.send(Command::KeyReleased(keystroke_from(keystroke)), cx);
     }
 
+    /// The text being composed in the input method, to draw at the cursor;
+    /// empty when none is. The child has not been sent it.
+    pub fn composing(&self) -> &str {
+        &self.composing
+    }
+
+    /// Note what is being composed now, all of it; empty ends it.
+    pub fn set_composing(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.composing != text {
+            self.composing = text.to_owned();
+            cx.notify();
+        }
+    }
+
     /// The selected text, ready for the clipboard; `None` when nothing is
     /// selected.
     pub fn selected_text(&self) -> Option<String> {
@@ -192,8 +210,8 @@ impl TerminalPane {
     /// Tell the pane where the caret is, so the IME's candidate window can
     /// follow it.
     ///
-    /// The painter calls this every frame with the cell of the cursor it just drew, in
-    /// window coordinates: only it knows where the grid was laid out and which
+    /// The painter calls this every frame with the cell of the cursor, or of the
+    /// text being composed that it just drew, in window coordinates: only it knows where the grid was laid out and which
     /// cell the cursor is on. See [`TerminalPane::ime_bounds`] for how the
     /// platform uses it.
     pub fn set_ime_caret(&mut self, caret: Option<Bounds<Pixels>>) {
@@ -208,7 +226,7 @@ impl TerminalPane {
     /// Where the IME's candidate window belongs.
     ///
     /// The platform hands this rectangle to the input method as the caret
-    /// position. It is the cell the last frame drew the cursor in, so it is
+    /// position. It is the cell the last frame had the cursor in, so it is
     /// handed back unchanged — a pane that returned its whole rectangle instead
     /// put the candidate list in the corner no matter where the user was typing.
     ///
@@ -227,9 +245,10 @@ impl TerminalPane {
     /// never gets a cursor rectangle at all. The range's *value* is never used —
     /// the platform only passes it back to `bounds_for_range`, which answers
     /// from the painted caret — so an empty range is enough; `None` only while no
-    /// caret has been drawn.
+    /// caret has been drawn and nothing is composed. The platform ends a
+    /// composition by replacing this range, and does not where there is none.
     pub fn ime_caret_range(&self) -> Option<Range<usize>> {
-        self.ime_caret.as_ref().map(|_| 0..0)
+        (self.ime_caret.is_some() || !self.composing.is_empty()).then_some(0..0)
     }
 }
 

@@ -2171,6 +2171,11 @@ the limit may be gone, and the workaround with it.
   (`flake.nix`); a system whose driver does not suit them is where it
   fails. None is termfiles' own to replace.
 - **A window cannot be hidden and shown again** (see Layouts above).
+- **Text being composed in an input method is drawn plain**, underlined, with
+  a cursor at its end, in a terminal: not where the input method has its own
+  cursor in it, nor which part is being converted. gpui hands over the text
+  alone (`handle_ime` in gpui-pre-linux's `wayland/window.rs`). The
+  candidates' own window still shows the part being converted.
 - **A window's own icon is set only on X11** (`WindowOptions::icon`, an
   `image::RgbaImage`); there termfiles draws `assets/termfiles.svg` with
   resvg 0.46 at start (`crates/termfiles/src/app_icon.rs`). Wayland has no

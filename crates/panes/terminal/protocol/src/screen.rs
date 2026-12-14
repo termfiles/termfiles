@@ -184,7 +184,13 @@ pub struct Screen {
     /// Color for the caret. An application choice rather than terminal state, so
     /// it is not overwritten by the emulator when it reports its own colors.
     pub cursor_color: Rgb8,
+    /// The cursor to draw; `None` while the program hides it, or it is
+    /// scrolled out of view.
     pub cursor: Option<Cursor>,
+    /// The column and row of the cursor, hidden or not, if it is in view:
+    /// where what is typed goes. A program that draws a cursor of its own
+    /// hides this one, yet leaves it there.
+    pub cursor_cell: Option<(u16, u16)>,
     /// What is selected, a span to each row with any of it, top to bottom.
     pub selection: Vec<SelectedSpan>,
     /// Kitty graphics images, keyed by their protocol id.
@@ -247,6 +253,7 @@ impl Screen {
             foreground: Rgb8::new(0xd7, 0xde, 0xe9),
             cursor_color: Rgb8::new(0x62, 0xa0, 0xea),
             cursor: None,
+            cursor_cell: None,
             selection: Vec::new(),
             images: Vec::new(),
             placements: Vec::new(),

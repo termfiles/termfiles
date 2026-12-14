@@ -6,11 +6,9 @@
 //! no document (there is none — the child owns the line) and forwards commits
 //! to the pane as if they had been typed.
 //!
-//! The pre-edit (composing) text is deliberately not drawn. Painting it would
-//! mean overwriting the child's own line and undoing that on commit; the IME's
-//! candidate window already shows what is being composed. Note that the
-//! composing text does reach `replace_and_mark_text_in_range`, so it is dropped
-//! there rather than sent.
+//! The pre-edit (composing) text is not the child's until it is committed, so
+//! it is never sent: the pane keeps it, and the painter lays it over the
+//! screen at the cursor (see `composing`).
 
 use std::ops::Range;
 
@@ -76,7 +74,11 @@ impl EntityInputHandler for TerminalPane {
         self.ime_caret_range()
     }
 
-    fn unmark_text(&mut self, _window: &mut Window, _cx: &mut Context<Self>) {}
+    /// The composition is over, its text kept: what was composed is input.
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composing().to_owned();
+        self.replace_text_in_range(None, &text, window, cx);
+    }
 
     fn replace_text_in_range(
         &mut self,
@@ -85,20 +87,25 @@ impl EntityInputHandler for TerminalPane {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // What the IME committed: the user finished composing, so this is input.
-        self.send(Command::TypeText(text.to_owned()), cx);
+        self.set_composing("", cx);
+        // What the IME committed: the user finished composing, so this is
+        // input. Nothing, when they gave the composition up.
+        if !text.is_empty() {
+            self.send(Command::TypeText(text.to_owned()), cx);
+        }
     }
 
     fn replace_and_mark_text_in_range(
         &mut self,
         _range: Option<Range<usize>>,
-        _new_text: &str,
+        new_text: &str,
         _new_selected_range: Option<Range<usize>>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
-        // The composing text, and it is not sent: only a commit is input. See
-        // the module comment.
+        // The whole of it each time, and not sent: only a commit is input.
+        // See the module comment.
+        self.set_composing(new_text, cx);
     }
 
     fn bounds_for_range(

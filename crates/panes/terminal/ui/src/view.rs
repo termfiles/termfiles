@@ -14,6 +14,7 @@ use gpui::{
     TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
+use crate::composing::Composed;
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
 use termfiles_terminal_protocol::{
     Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, PixelFormat, Rgb8, Screen, SelectedSpan,
@@ -125,6 +126,10 @@ pub struct PrepaintState {
     selection: Vec<gpui::Path<Pixels>>,
     lines: Vec<ShapedRow>,
     cursor: Option<PaintedCursor>,
+    /// The cell the IME puts its candidates by, whatever the cursor's
+    /// shape, and even if it is hidden.
+    caret: Option<Bounds<Pixels>>,
+    composing: Option<PaintedComposing>,
     /// Images to draw, in draw order, with the grid quad each one covers.
     images: Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)>,
 }
@@ -134,17 +139,39 @@ struct PaintedCursor {
     /// What is filled, in its shape.
     quad: Bounds<Pixels>,
     color: Hsla,
-    /// The whole cell it is in, which the IME puts its candidates by
-    /// whatever the shape.
-    cell: Bounds<Pixels>,
     /// The column and row it is in, and how long its turns are, if it is
     /// one that blinks.
     blinking: Option<((u16, u16), Duration)>,
 }
 
+/// Text being composed, laid out. It is drawn over the screen, with a cursor
+/// of its own at its end in place of the terminal's.
+struct PaintedComposing {
+    rows: Vec<(Bounds<Pixels>, ShapedRow)>,
+    background: Hsla,
+    cursor: (Bounds<Pixels>, Hsla),
+}
+
 struct ShapedRow {
     line: gpui::ShapedLine,
     origin: Point<Pixels>,
+}
+
+impl ShapedRow {
+    fn paint(&self, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
+        // `TextAlign::Left` + `None`: the caller positions every run, so the
+        // align/baseline-width arguments gpui-pre's `paint` grew are unused.
+        if let Err(err) = self.line.paint(
+            self.origin,
+            metrics.line_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        ) {
+            log::warn!("failed to paint terminal row: {err}");
+        }
+    }
 }
 
 /// Paints a [`Screen`] snapshot.
@@ -193,6 +220,62 @@ impl TerminalElement {
     pub fn with_hyperlink(mut self, spans: Vec<HyperlinkSpan>) -> Self {
         self.hyperlink = spans;
         self
+    }
+
+    /// The text being composed, laid out from the cursor on, and the cell
+    /// for the IME to put its candidates by: where its last row starts, so
+    /// that they cover none of it.
+    fn lay_composing(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (cols, rows): (u16, u16),
+        window: &Window,
+        cx: &App,
+    ) -> Option<(PaintedComposing, Bounds<Pixels>)> {
+        let input = self.input.as_ref()?;
+        let at = screen
+            .cursor_cell
+            .filter(|(col, row)| *col < cols && *row < rows)?;
+        let composed = Composed::lay(input.pane.read(cx).composing(), at, cols, rows)?;
+        let metrics = self.metrics;
+        let last = composed.rows.last()?;
+        let caret = span_quad(bounds, metrics, last.row, last.start, last.start + 1);
+        let cursor = bar_quad(
+            span_quad(bounds, metrics, last.row, last.end, last.end),
+            self.style.font_size,
+            |length| window.pixel_snap(length),
+        );
+        let color = hsla(screen.foreground);
+        let laid = composed.rows.into_iter().map(|row| {
+            let quad = span_quad(bounds, metrics, row.row, row.start, row.end);
+            let run = TextRun {
+                len: row.text.len(),
+                font: build_font(self.style.font_family.clone(), FontWeight::NORMAL, false),
+                color,
+                background_color: None,
+                underline: Some(UnderlineStyle {
+                    thickness: px(1.0),
+                    color: Some(color),
+                    wavy: false,
+                }),
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(
+                row.text.into(),
+                self.style.font_size,
+                &[run],
+                None,
+            );
+            let origin = quad.origin;
+            (quad, ShapedRow { line, origin })
+        });
+        let composing = PaintedComposing {
+            rows: laid.collect(),
+            background: hsla(screen.background),
+            cursor: (cursor, hsla(screen.cursor_color)),
+        };
+        Some((composing, caret))
     }
 
     /// Convert a window-relative position into a grid cell.
@@ -342,8 +425,16 @@ impl Element for TerminalElement {
         bounds: Bounds<Pixels>,
         _style: &mut Style,
         window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> PrepaintState {
+        // An input method does not say that it has given up what was being
+        // composed when the pane or the window loses focus.
+        if let Some(input) = &self.input
+            && !(input.focus.is_focused(window) && window.is_window_active())
+        {
+            input.pane.update(cx, |pane, cx| pane.set_composing("", cx));
+        }
+
         // Held only for this pass; the pane writes the screen between frames, so
         // there is no contention on the UI thread.
         let screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
@@ -439,11 +530,22 @@ impl Element for TerminalElement {
                     |length| window.pixel_snap(length),
                 ),
                 color: hsla(screen.cursor_color),
-                cell: span_quad(bounds, metrics, cursor.row, cursor.col, cursor.col + 1),
                 blinking: (cursor.blinking && !self.style.cursor_blink.is_zero())
                     .then_some(((cursor.col, cursor.row), self.style.cursor_blink)),
             })
         });
+
+        let visible = (visible_cols, visible_rows);
+        let (composing, caret) = match self.lay_composing(bounds, &screen, visible, window, cx) {
+            Some((composing, caret)) => (Some(composing), Some(caret)),
+            None => {
+                let cell = screen
+                    .cursor_cell
+                    .filter(|(col, row)| *col < visible_cols && *row < visible_rows);
+                let quad = |(col, row)| span_quad(bounds, metrics, row, col, col + 1);
+                (None, cell.map(quad))
+            }
+        };
 
         let selected: Vec<_> = screen
             .selection
@@ -466,7 +568,7 @@ impl Element for TerminalElement {
         // element state across frames and rebuilt only when the emulator's
         // content stamp changes. Placements are already sorted by z, so drawing
         // them in this order gives the right layering.
-        let images = self.upload_images(bounds, metrics, &screen, _id, window, _cx);
+        let images = self.upload_images(bounds, metrics, &screen, _id, window, cx);
 
         PrepaintState {
             background: hsla(screen.background),
@@ -474,6 +576,8 @@ impl Element for TerminalElement {
             selection,
             lines,
             cursor,
+            caret,
+            composing,
             images,
         }
     }
@@ -503,18 +607,7 @@ impl Element for TerminalElement {
         }
 
         for row in prepaint.lines.drain(..) {
-            // `TextAlign::Left` + `None`: the caller positions every run, so the
-            // align/baseline-width arguments gpui-pre's `paint` grew are unused.
-            if let Err(err) = row.line.paint(
-                row.origin,
-                self.metrics.line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            ) {
-                log::warn!("failed to paint terminal row: {err}");
-            }
+            row.paint(self.metrics, window, cx);
         }
 
         // Images last: they are above-text placements, and the below-text case
@@ -541,7 +634,7 @@ impl Element for TerminalElement {
             }
         });
 
-        let caret = prepaint.cursor.as_ref().map(|cursor| cursor.cell);
+        let caret = prepaint.caret;
         // Only the focused pane's cursor blinks, and only in the active
         // window: anywhere else it stays, and no timer runs.
         let blinking = prepaint.cursor.as_ref().and_then(|cursor| cursor.blinking);
@@ -551,7 +644,14 @@ impl Element for TerminalElement {
                 pane.draws_cursor(blinking.filter(|_| focused), cx)
             })
         });
-        if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
+        if let Some(composing) = prepaint.composing.take() {
+            for (quad, row) in composing.rows {
+                window.paint_quad(fill(quad, composing.background));
+                row.paint(self.metrics, window, cx);
+            }
+            let (quad, color) = composing.cursor;
+            window.paint_quad(fill(quad, color));
+        } else if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
             window.paint_quad(fill(cursor.quad, cursor.color));
         }
 
@@ -615,6 +715,22 @@ fn span_quad(
     )
 }
 
+/// How thick a cursor that is a line is.
+fn cursor_thickness(font_size: Pixels, snap: impl Fn(Pixels) -> Pixels) -> Pixels {
+    snap((font_size / 8.0).round().max(px(2.0)))
+}
+
+/// A cursor that is a line along the left edge of `cells`.
+fn bar_quad(
+    cells: Bounds<Pixels>,
+    font_size: Pixels,
+    snap: impl Fn(Pixels) -> Pixels,
+) -> Bounds<Pixels> {
+    let origin = point(snap(cells.origin.x), cells.origin.y);
+    let width = cursor_thickness(font_size, snap);
+    Bounds::new(origin, size(width, cells.size.height))
+}
+
 /// What the cursor fills. A line is drawn by the whole of a wide character,
 /// on whichever of its two columns the cursor is: along its left edge, or
 /// under both columns.
@@ -638,16 +754,12 @@ fn cursor_quad(
         _ if is_wide(col) => (col, col + 2),
         _ => (col, col + 1),
     };
-    let thickness = snap((font_size / 8.0).round().max(px(2.0)));
     let mut quad = span_quad(bounds, metrics, row, start, end);
     match cursor.shape {
         CursorShape::Block => span_quad(bounds, metrics, row, col, col + 1),
-        CursorShape::Bar => {
-            quad.origin.x = snap(quad.origin.x);
-            quad.size.width = thickness;
-            quad
-        }
+        CursorShape::Bar => bar_quad(quad, font_size, snap),
         CursorShape::Underline => {
+            let thickness = cursor_thickness(font_size, &snap);
             quad.origin.y = snap(quad.bottom()) - thickness;
             quad.size.height = thickness;
             quad

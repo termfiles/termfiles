@@ -10,3 +10,6 @@ gpui.workspace = true
 # produced the pixel buffer has to be the same one GPUI reads it with.
 image = "0.25"
 log.workspace = true
+# How many cells a character being composed takes (`composing`). The version
+# gpui-kit already builds.
+unicode-width = "0.2"

@@ -569,21 +569,21 @@ fn rebuild(
         row_index += 1;
     }
 
-    screen.cursor = if snapshot.cursor_visible().unwrap_or(false) {
-        snapshot
-            .cursor_viewport()
-            .ok()
-            .flatten()
-            .map(|cursor| Cursor {
-                col: cursor.x,
-                row: cursor.y,
-                shape: cursor_shape(snapshot),
-                // Not for the snapshot to say; see `Vt::update_screen`.
-                blinking: false,
-            })
-    } else {
-        None
-    };
+    screen.cursor_cell = snapshot
+        .cursor_viewport()
+        .ok()
+        .flatten()
+        .map(|cursor| (cursor.x, cursor.y));
+    screen.cursor = screen
+        .cursor_cell
+        .filter(|_| snapshot.cursor_visible().unwrap_or(false))
+        .map(|(col, row)| Cursor {
+            col,
+            row,
+            shape: cursor_shape(snapshot),
+            // Not for the snapshot to say; see `Vt::update_screen`.
+            blinking: false,
+        });
 
     if let Err(err) = collect_images(terminal, screen) {
         // A malformed image should not blank the text that shares the frame.

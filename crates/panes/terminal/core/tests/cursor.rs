@@ -168,3 +168,14 @@ fn a_program_showing_the_cursor_again_leaves_it_blinking() {
     let cursor = cursor_after(&mut terminal, "\x1b[?25l\x1b[?12l\x1b[?25h");
     assert_eq!(cursor, Some((CursorShape::Bar, true)));
 }
+
+/// A program that hides the cursor to draw its own still has one, which is
+/// where what is typed goes.
+#[test]
+fn a_hidden_cursor_is_still_somewhere() {
+    let mut terminal = terminal(CursorShape::Block);
+    assert_eq!(shape_after(&mut terminal, "\x1b[?25l\x1b[3;7H"), None);
+    let screen = terminal.screen();
+    let screen = screen.lock().expect("screen lock");
+    assert_eq!(screen.cursor_cell, Some((6, 2)));
+}

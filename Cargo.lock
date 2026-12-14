@@ -6897,6 +6897,7 @@ dependencies = [
  "image",
  "log",
  "termfiles-terminal-protocol",
+ "unicode-width",
 ]
 
 [[package]]
