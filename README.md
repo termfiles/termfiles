@@ -673,6 +673,11 @@ background = "#000000"
 foreground = "#e8e8e8"
 cursor = "#7cb0ff"
 
+[theme.terminal.selection]                 # drawn over selected text, under its letters
+color = "#7cb0ff"
+opacity = 0.3                              # above 0, up to 1
+radius = 4                                 # px, its corners; 0 for square ones
+
 [theme.files]                              # the file pane
 directory = "#7cb0ff"
 executable = "#7ee0a1"

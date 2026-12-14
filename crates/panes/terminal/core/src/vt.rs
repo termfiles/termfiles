@@ -34,7 +34,7 @@ use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
     Attrs, Cell, Cursor, CursorShape, Hyperlink, Image, MouseInput, PixelFormat, Placement,
-    PointerPos, Rgb8, Screen, Size,
+    PointerPos, Rgb8, Screen, SelectedSpan, Size,
 };
 
 use crate::cursor_blink::CursorBlink;
@@ -532,19 +532,14 @@ fn rebuild(
     let mut cells_iter = CellIterator::new()?;
     let mut row_iter = rows_iter.update(snapshot)?;
 
+    screen.selection.clear();
     let mut row_index = 0usize;
     'rows: while let Some(row) = row_iter.next() {
         if row_index >= rows as usize {
             break;
         }
         let row_start = row_index * cols as usize;
-        // The selection is drawn as inverse video, the way xterm shows it, so
-        // the painter needs no notion of a selection at all.
-        let selected = row
-            .selection()
-            .ok()
-            .flatten()
-            .map(|range| usize::from(range.start_x)..=usize::from(range.end_x));
+        let selected = row.selection().ok().flatten();
         let mut cell_iter = cells_iter.update(row)?;
         let mut col_index = 0usize;
         while let Some(cell) = cell_iter.next() {
@@ -557,13 +552,19 @@ fn rebuild(
                 log::warn!("read cell ({row_index},{col_index}) failed: {err}");
                 *slot = Cell::default();
             }
-            if selected
-                .as_ref()
-                .is_some_and(|range| range.contains(&col_index))
-            {
-                slot.attrs.inverse = !slot.attrs.inverse;
-            }
             col_index += 1;
+        }
+        if let Some(range) = selected {
+            let row = row_index as u16;
+            let is_wide = |col| screen.cell(row, col).is_some_and(|cell| cell.width == 2);
+            // Either half of a wide character is all of it.
+            let before = range.start_x.checked_sub(1).filter(|&col| is_wide(col));
+            let last = range.end_x + u16::from(is_wide(range.end_x));
+            screen.selection.push(SelectedSpan {
+                row,
+                start: before.unwrap_or(range.start_x),
+                end: (last + 1).min(cols),
+            });
         }
         row_index += 1;
     }

@@ -187,6 +187,15 @@ fn theme(theme: &mut Reader) -> Theme {
                 ("cursor", &mut t.terminal_cursor),
             ],
         );
+        terminal.read_section("selection", |selection| {
+            colors(selection, [("color", &mut t.terminal_selection)]);
+            if let Some(opacity) = selection.opacity("opacity") {
+                t.terminal_selection_opacity = opacity;
+            }
+            if let Some(radius) = selection.length("radius") {
+                t.terminal_selection_radius = radius;
+            }
+        });
     });
     theme.read_section("files", |files| {
         colors(
@@ -357,6 +366,26 @@ impl<'a, 'p> Reader<'a, 'p> {
             let path = self.path(key);
             self.problems.push(format!(
                 "`{path}`: expected a number, zero or more, got {value}"
+            ));
+            None
+        }
+    }
+
+    /// How opaque something is, 1 hiding what is under it. Not 0, which
+    /// would leave nothing to see.
+    fn opacity(&mut self, key: &'static str) -> Option<f32> {
+        let value = self.raw(key)?;
+        let number = match value {
+            Value::Float(number) => *number as f32,
+            Value::Integer(number) => *number as f32,
+            _ => f32::NAN,
+        };
+        if number > 0.0 && number <= 1.0 {
+            Some(number)
+        } else {
+            let path = self.path(key);
+            self.problems.push(format!(
+                "`{path}`: expected a number above 0, up to 1, got {value}"
             ));
             None
         }

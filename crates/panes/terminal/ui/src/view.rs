@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, PixelFormat, Rgb8, Screen,
+    Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, PixelFormat, Rgb8, Screen, SelectedSpan,
 };
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
@@ -122,6 +122,7 @@ fn hsla(color: Rgb8) -> Hsla {
 pub struct PrepaintState {
     background: Hsla,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
+    selection: Vec<gpui::Path<Pixels>>,
     lines: Vec<ShapedRow>,
     cursor: Option<PaintedCursor>,
     /// Images to draw, in draw order, with the grid quad each one covers.
@@ -444,6 +445,23 @@ impl Element for TerminalElement {
             })
         });
 
+        let selected: Vec<_> = screen
+            .selection
+            .iter()
+            .filter(|span| span.row < visible_rows && span.start < visible_cols)
+            .map(|span| SelectedSpan {
+                end: span.end.min(visible_cols),
+                ..*span
+            })
+            .collect();
+        let selection = crate::selection::shapes(
+            &selected,
+            bounds,
+            metrics,
+            self.style.selection_radius,
+            |length| window.pixel_snap(length),
+        );
+
         // Kitty graphics. The upload is the expensive part, so it is cached in
         // element state across frames and rebuilt only when the emulator's
         // content stamp changes. Placements are already sorted by z, so drawing
@@ -453,6 +471,7 @@ impl Element for TerminalElement {
         PrepaintState {
             background: hsla(screen.background),
             backgrounds,
+            selection,
             lines,
             cursor,
             images,
@@ -475,6 +494,12 @@ impl Element for TerminalElement {
 
         for (quad, color) in prepaint.backgrounds.drain(..) {
             window.paint_quad(fill(quad, color));
+        }
+
+        // Over the backgrounds, so that it is seen on one a program set, and
+        // under the text, which keeps its own color.
+        for shape in prepaint.selection.drain(..) {
+            window.paint_path(shape, self.style.selection);
         }
 
         for row in prepaint.lines.drain(..) {

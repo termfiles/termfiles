@@ -185,6 +185,8 @@ pub struct Screen {
     /// it is not overwritten by the emulator when it reports its own colors.
     pub cursor_color: Rgb8,
     pub cursor: Option<Cursor>,
+    /// What is selected, a span to each row with any of it, top to bottom.
+    pub selection: Vec<SelectedSpan>,
     /// Kitty graphics images, keyed by their protocol id.
     pub images: Vec<Image>,
     /// Where those images go on the grid.
@@ -222,6 +224,16 @@ pub struct Cursor {
     pub blinking: bool,
 }
 
+/// The cells selected in one row: whole characters, so never half of a
+/// wide one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SelectedSpan {
+    pub row: u16,
+    /// The first column selected, and the one past the last.
+    pub start: u16,
+    pub end: u16,
+}
+
 impl Screen {
     /// An empty screen of the given size.
     pub fn new(cols: u16, rows: u16) -> Self {
@@ -235,6 +247,7 @@ impl Screen {
             foreground: Rgb8::new(0xd7, 0xde, 0xe9),
             cursor_color: Rgb8::new(0x62, 0xa0, 0xea),
             cursor: None,
+            selection: Vec::new(),
             images: Vec::new(),
             placements: Vec::new(),
         }

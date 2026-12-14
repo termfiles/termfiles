@@ -55,14 +55,12 @@ fn drag(vt: &mut Vt, from: PointerPos, to: PointerPos) {
     vt.select_release(to);
 }
 
-fn inverted_columns(screen: &Screen, row: u16) -> Vec<usize> {
-    screen
-        .row(row)
-        .iter()
-        .enumerate()
-        .filter(|(_, cell)| cell.attrs.inverse)
-        .map(|(col, _)| col)
-        .collect()
+/// The row, first column and column past the last of each span selected.
+fn selected_spans(vt: &mut Vt) -> Vec<(u16, u16, u16)> {
+    let mut screen = Screen::new(COLS, ROWS);
+    vt.update_screen(&mut screen);
+    let spans = screen.selection.iter();
+    spans.map(|span| (span.row, span.start, span.end)).collect()
 }
 
 /// A drag across a word selects the cells under it, end points included.
@@ -114,25 +112,30 @@ fn a_double_click_selects_a_word() {
     assert_eq!(vt.selected_text().as_deref(), Some("world"));
 }
 
-/// The selection is drawn as inverse video on exactly the selected cells, and
-/// clearing it puts them back.
+/// The screen has exactly the selected cells, and none once it is cleared;
+/// the cells themselves are as the child left them.
 #[test]
-fn the_selection_is_highlighted_and_cleared() {
-    let mut vt = vt_with(b"hello world");
-    let mut screen = Screen::new(COLS, ROWS);
-    vt.update_screen(&mut screen);
-    assert!(inverted_columns(&screen, 0).is_empty());
+fn the_selection_is_on_the_screen_and_cleared() {
+    let mut vt = vt_with(b"hello world\r\nsecond");
+    assert!(selected_spans(&mut vt).is_empty());
 
-    drag(&mut vt, left(6, 0), right(10, 0));
-    vt.update_screen(&mut screen);
-    assert_eq!(inverted_columns(&screen, 0), vec![6, 7, 8, 9, 10]);
+    drag(&mut vt, left(6, 0), right(3, 1));
+    let spans = selected_spans(&mut vt);
+    assert_eq!(spans, [(0, 6, COLS), (1, 0, 4)]);
 
     vt.clear_selection();
-    vt.update_screen(&mut screen);
-    assert!(
-        inverted_columns(&screen, 0).is_empty(),
-        "clearing the selection takes the highlight away"
-    );
+    assert!(selected_spans(&mut vt).is_empty());
+}
+
+/// A wide character is selected whole, whichever half of it an end is on.
+#[test]
+fn a_wide_character_is_selected_whole() {
+    // Columns: あ 0-1, い 2-3, う 4-5.
+    for (from, to) in [(left(2, 0), right(2, 0)), (left(3, 0), right(3, 0))] {
+        let mut vt = vt_with("あいう".as_bytes());
+        drag(&mut vt, from, to);
+        assert_eq!(selected_spans(&mut vt), [(0, 2, 4)]);
+    }
 }
 
 /// A pointer outside the grid (dragged past its edge) is clamped onto it

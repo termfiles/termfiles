@@ -318,3 +318,27 @@ fn an_empty_cursor_is_read_and_refused_with_vim_keys() {
     );
     assert!(!settings.files.empty_cursor);
 }
+
+#[test]
+fn the_terminals_selection_is_read() {
+    let (settings, problems) = parse(
+        r##"
+        [theme.terminal.selection]
+        color = "#112233"
+        opacity = 1
+        radius = 0
+        "##,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    assert_eq!(settings.theme.terminal_selection, 0x112233);
+    assert_eq!(settings.theme.terminal_selection_opacity, 1.0);
+    assert_eq!(settings.theme.terminal_selection_radius, 0.0);
+
+    for opacity in ["0", "1.5", "-0.1", "\"half\"", "nan"] {
+        let text = format!("[theme.terminal.selection]\nopacity = {opacity}");
+        let (settings, problems) = parse(&text);
+        assert_eq!(settings.theme, Theme::default(), "{opacity}");
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("theme.terminal.selection.opacity"));
+    }
+}

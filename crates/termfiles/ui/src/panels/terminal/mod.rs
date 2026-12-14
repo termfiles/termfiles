@@ -14,9 +14,9 @@ use std::time::Duration;
 use gpui::prelude::*;
 use gpui::{
     App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, FocusHandle,
-    Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription, Task, WeakEntity,
-    Window, canvas, div, px, rgb,
+    Focusable, Hsla, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
+    Task, WeakEntity, Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
@@ -36,7 +36,7 @@ use termfiles_terminal_ui::{
 use crate::actions::context;
 use crate::actions::terminal::{Copy, CopyLink, OpenLink, Paste, SelectAll};
 use crate::layout;
-use crate::settings::TerminalSettings;
+use crate::settings::Settings;
 use crate::work::Core;
 
 use super::chrome::docked_title_suffix;
@@ -74,13 +74,23 @@ fn rgb8(color: u32) -> Rgb8 {
     Rgb8::new(r, g, b)
 }
 
-/// The terminal's font and how its cursor blinks, from `[terminal]`.
-fn terminal_style(settings: &TerminalSettings) -> TerminalStyle {
+/// The terminal's font and how its cursor blinks, from `[terminal]`, and how
+/// its selection looks, from `[theme.terminal.selection]`.
+fn terminal_style(
+    Settings {
+        terminal: settings,
+        theme,
+        ..
+    }: &Settings,
+) -> TerminalStyle {
     TerminalStyle {
         font_family: settings.font_family.clone().into(),
         font_size: px(settings.font_size),
         line_height_factor: settings.line_height,
         cursor_blink: Duration::from_millis(settings.cursor_blink.into()),
+        selection: Hsla::from(rgb(theme.terminal_selection))
+            .opacity(theme.terminal_selection_opacity),
+        selection_radius: px(theme.terminal_selection_radius),
         ..TerminalStyle::default()
     }
 }
@@ -210,7 +220,7 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) -> Result<Self, anyhow::Error> {
         let settings = crate::settings::get(cx);
-        let style = terminal_style(&settings.terminal);
+        let style = terminal_style(settings);
         let metrics = CellMetrics::measure_in(&style, cx);
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`

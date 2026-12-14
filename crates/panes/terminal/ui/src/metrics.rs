@@ -6,7 +6,9 @@
 
 use std::time::Duration;
 
-use gpui::{App, Font, FontStyle, FontWeight, Pixels, SharedString, Size, TextSystem, px};
+use gpui::{
+    App, Font, FontStyle, FontWeight, Hsla, Pixels, SharedString, Size, TextSystem, px, rgba,
+};
 
 /// Terminal appearance. The cell size is derived from the font's own metrics so
 /// the grid never drifts away from the glyphs.
@@ -21,6 +23,10 @@ pub struct TerminalStyle {
     /// How long a blinking cursor is shown, and then hidden; zero for one
     /// that stays, though it is asked to blink.
     pub cursor_blink: Duration,
+    /// What is drawn over the cells selected, under their text.
+    pub selection: Hsla,
+    /// The corners of a selection.
+    pub selection_radius: Pixels,
 }
 
 impl Default for TerminalStyle {
@@ -33,6 +39,8 @@ impl Default for TerminalStyle {
             line_height_factor: 1.4,
             letter_spacing: 0.0,
             cursor_blink: Duration::ZERO,
+            selection: rgba(0x7cb0ff4d).into(),
+            selection_radius: px(4.0),
         }
     }
 }

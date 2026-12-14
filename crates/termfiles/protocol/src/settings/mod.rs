@@ -427,6 +427,12 @@ pub struct Theme {
     pub terminal_background: u32,
     pub terminal_foreground: u32,
     pub terminal_cursor: u32,
+    /// What is drawn over selected text, under its letters: this color, as
+    /// opaque as `terminal_selection_opacity` (above 0, to 1) says.
+    pub terminal_selection: u32,
+    pub terminal_selection_opacity: f32,
+    /// Its corners, in pixels.
+    pub terminal_selection_radius: f32,
     // The file pane.
     pub files_directory: u32,
     pub files_executable: u32,
@@ -469,6 +475,9 @@ impl Default for Theme {
             terminal_background: 0x000000,
             terminal_foreground: 0xe8e8e8,
             terminal_cursor: 0x7cb0ff,
+            terminal_selection: 0x7cb0ff,
+            terminal_selection_opacity: 0.3,
+            terminal_selection_radius: 4.0,
             files_directory: 0x7cb0ff,
             files_executable: 0x7ee0a1,
             files_selection: 0x1f1f1f,

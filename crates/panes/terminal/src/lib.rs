@@ -31,7 +31,7 @@ use termfiles_terminal_core::Terminal;
 pub use termfiles_terminal_protocol::{
     Attrs, Cell, Command, Cursor, CursorShape, HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan, Image,
     KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PixelFormat, Placement,
-    PointerPos, Reply, Rgb8, Screen, SharedScreen, Size, State, Update,
+    PointerPos, Reply, Rgb8, Screen, SelectedSpan, SharedScreen, Size, State, Update,
 };
 pub use termfiles_terminal_ui::{
     CellMetrics, Exited, OutputTaken, TerminalElement, TerminalPane, TerminalStyle, handle_ime,

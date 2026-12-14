@@ -17,6 +17,7 @@ pub mod blink;
 pub mod input_handler;
 pub mod metrics;
 pub mod pane;
+mod selection;
 pub mod view;
 
 pub use input_handler::handle_ime;
