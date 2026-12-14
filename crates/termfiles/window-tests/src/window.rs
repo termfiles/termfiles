@@ -38,6 +38,7 @@ mod support;
 mod test_programs;
 use support::*;
 
+mod address;
 mod chrome;
 mod dock;
 mod floating;

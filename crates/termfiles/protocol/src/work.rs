@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 
 use termfiles_file_log_protocol::{Kind, Logged, Record, State};
-use termfiles_files_protocol::{Transfer, Trashed};
+use termfiles_files_protocol::{Entry, Transfer, Trashed};
 
 use crate::apps::{Choices, DesktopApp};
 use crate::archives::{Mount, MountError};
@@ -96,6 +96,14 @@ pub enum Command {
     /// Where this path goes into an archive: the archive, and the rest of
     /// the path inside it.
     ThroughArchive(PathBuf, Answer<Option<(PathBuf, PathBuf)>>),
+    /// The folders in this directory, by name, the hidden among them with
+    /// `hidden`. The directory is as the UI shows it, through the archive
+    /// for a mount. Reads it; blocks.
+    Folders {
+        dir: PathBuf,
+        hidden: bool,
+        answer: Answer<Result<Vec<Entry>, String>>,
+    },
     /// The nearest directory there is on the way to this path.
     NearestDir(PathBuf, Answer<Option<PathBuf>>),
 

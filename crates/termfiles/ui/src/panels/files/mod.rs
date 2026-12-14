@@ -3,11 +3,14 @@
 //! This module is the panel itself: building it, reading and watching its
 //! directory, moving to another, and opening what is in it. [`actions`] is
 //! what its keys and menu do, [`render`] draws it and its right-click menu,
-//! and [`filter`] is its search bar.
+//! [`filter`] is its search bar, and [`address`] the bar over it that says
+//! where the pane is, with [`folders`] the lists it opens.
 
 mod actions;
+pub mod address;
 pub mod archive;
 mod filter;
+mod folders;
 mod renaming;
 mod render;
 
@@ -61,6 +64,8 @@ pub struct FilesPanel {
     search: Option<SearchField>,
     /// The name being typed in a row, while one is (see [`renaming`]).
     renaming: Option<renaming::Renaming>,
+    /// What the address bar keeps: see [`address`].
+    address: address::Address,
     /// Tells the previews it feeds of each move of the cursor the user
     /// makes (see [`CursorMoved`]).
     _cursor_moves: Subscription,
@@ -112,6 +117,7 @@ impl FilesPanel {
             hidden: false,
             search: None,
             renaming: None,
+            address: address::Address::default(),
             _cursor_moves: cursor_moves,
             _redraws: redraws,
         }
@@ -197,6 +203,7 @@ impl FilesPanel {
         self.send(Command::GoTo(dir.to_path_buf()), cx);
         self.send(Command::SetShownPath(shown), cx);
         self.forget_search();
+        self.close_list(cx);
         true
     }
 

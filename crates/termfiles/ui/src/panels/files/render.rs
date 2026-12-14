@@ -1,6 +1,9 @@
 //! Drawing a file pane: the listing with its search bar, the actions its
 //! keys reach, drops onto it, and its right-click menu.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{Div, EntityId, Stateful};
 
 use super::*;
@@ -23,18 +26,17 @@ impl Render for FilesPanel {
         let theme = crate::settings::get(cx).theme.clone();
         let search_bar = self.search_bar(&theme, window, cx);
         let mut keys = gpui::KeyContext::default();
-        // While a name is typed in a row, the listing's keys are out: a key
+        // While a name is typed in a row, or in the address bar, the listing's keys are out: a key
         // the field leaves would act on the listing otherwise, as Backspace
         // at the start of the name does (the field passes it on, there being
         // nothing to delete), which would go to the parent folder.
-        let renaming = self.rename_focused(window, cx);
-        if !renaming {
+        let typing = self.rename_focused(window, cx) || self.address_focused(window, cx);
+        if !typing {
             keys.add(context::FILES);
         }
         // vim's keys are characters, which the search field takes while it
         // has focus.
-        if crate::settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !renaming
-        {
+        if crate::settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !typing {
             keys.add(context::VIM);
         }
         let menu = Menu {
@@ -42,6 +44,7 @@ impl Render for FilesPanel {
             pane: self.pane.clone(),
             focus: self.focus.clone(),
             workspace: self.workspace.clone(),
+            on_address: self.address.pressed.clone(),
         };
         div()
             .id(("files-pane", cx.entity_id()))
@@ -67,10 +70,13 @@ impl FilesPanel {
         &self,
         search_bar: Option<impl IntoElement + 'static>,
         theme: &Theme,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> FilesPaneElement {
+        let address = self.address_bar(theme, window, cx);
+        let typing_path = self.path_focused(window, cx);
         FilesPaneElement::new(self.pane.clone(), files_style(theme))
+            .address(address, typing_path)
             .when_some(search_bar, |element, bar| element.filter_field(bar))
             .when_some(
                 self.name_field(theme, window, cx),
@@ -145,6 +151,9 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::rename))
             .on_action(cx.listener(FilesPanel::confirm_rename))
             .on_action(cx.listener(FilesPanel::cancel_rename))
+            .on_action(cx.listener(FilesPanel::edit_path))
+            .on_action(cx.listener(FilesPanel::go_to_path))
+            .on_action(cx.listener(FilesPanel::cancel_edit_path))
             .on_action(cx.listener(FilesPanel::create))
             .on_action(cx.listener(FilesPanel::go_to_parent))
             .on_action(cx.listener(FilesPanel::go_home))
@@ -157,6 +166,8 @@ struct Menu {
     pane: Entity<FilesPane>,
     focus: FocusHandle,
     workspace: WeakEntity<Workspace>,
+    /// Whether it was opened on the address bar, which has its own.
+    on_address: Rc<Cell<bool>>,
 }
 
 impl Menu {
@@ -170,6 +181,9 @@ impl Menu {
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let (pane, focus) = (&self.pane, &self.focus);
+        if self.on_address.take() {
+            return super::address::menu(menu, focus, pane);
+        }
         let view = pane.read(cx).state().view_options();
         let (columns, sort) = (view.columns, view.sort);
         let sort_focus = focus.clone();

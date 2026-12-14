@@ -70,6 +70,8 @@ pub struct FilesPaneElement {
     on_drop: Option<DropHandler>,
     on_open: Option<OpenHandler>,
     on_sort: Option<SortHandler>,
+    address: Option<AnyElement>,
+    address_focused: bool,
     filter_field: Option<AnyElement>,
     name_field: Option<(PathBuf, NameField)>,
 }
@@ -93,9 +95,19 @@ impl FilesPaneElement {
             on_drop: None,
             on_open: None,
             on_sort: None,
+            address: None,
+            address_focused: false,
             filter_field: None,
             name_field: None,
         }
+    }
+
+    /// Draw `address` in the header, for the directory listed: its path, or a
+    /// field to type one in, which `focused` says has focus.
+    pub fn address(mut self, address: impl IntoElement, focused: bool) -> Self {
+        self.address = Some(address.into_any_element());
+        self.address_focused = focused;
+        self
     }
 
     /// Draw `field` under the header, for typing the filter in.
@@ -143,11 +155,19 @@ impl RenderOnce for FilesPaneElement {
             (ui.state().clone(), ui.scroll.clone())
         };
         let style = self.style;
+        let header = path_header(
+            &pane,
+            &scroll,
+            self.on_drop.is_some(),
+            self.address,
+            self.address_focused,
+            style,
+        );
 
         let entries = match &pane.listing {
             Listing::Entries(entries) => entries.clone(),
             Listing::Empty => Arc::from([]),
-            Listing::Error(message) => return error_listing(message, style),
+            Listing::Error(message) => return error_listing(header, message, style),
         };
         let shown = pane.rows().to_vec();
         let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
@@ -174,7 +194,7 @@ impl RenderOnce for FilesPaneElement {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .child(path_header(&pane, &scroll, self.on_drop.is_some(), style))
+            .child(header)
             .children(filter_field)
             .child(column_names)
             .map(|listing| {
@@ -197,22 +217,27 @@ impl RenderOnce for FilesPaneElement {
     }
 }
 
-/// What is drawn in place of the rows when the directory could not be read.
-fn error_listing(message: &str, style: FilesStyle) -> AnyElement {
+/// What is drawn in place of the rows when the directory could not be read,
+/// under the header, which leads elsewhere.
+fn error_listing(header: impl IntoElement, message: &str, style: FilesStyle) -> AnyElement {
     div()
         .id("files-error")
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
-        .p_3()
-        .text_color(rgb(style.error))
-        .child(SharedString::from(message.to_owned()))
+        .child(header)
+        .child(
+            div()
+                .p_3()
+                .text_color(rgb(style.error))
+                .child(SharedString::from(message.to_owned())),
+        )
         .into_any_element()
 }
 
-/// The header: the directory listed, and how its rows are shown, raised as
-/// a row's surface is, its icon over the rows' icons. It names the directory
+/// The header: the `address` of the directory listed, raised as a row's
+/// surface is, its icon over the rows' icons. It names the directory
 /// a drop on the listing goes into, so it is what lights up for one, when
 /// the listing `takes_drops`, but not where the drop would go into a
 /// directory's row instead.
@@ -220,8 +245,15 @@ fn path_header(
     pane: &State,
     scroll: &UniformListScrollHandle,
     takes_drops: bool,
+    address: Option<AnyElement>,
+    focused: bool,
     style: FilesStyle,
 ) -> impl IntoElement + use<> {
+    let edge = if focused {
+        style.directory
+    } else {
+        style.border
+    };
     let (state, scroll) = (pane.clone(), scroll.clone());
     let cwd = pane.cwd.clone();
     let header = div()
@@ -232,7 +264,7 @@ fn path_header(
         .h(px(ROW_HEIGHT))
         .rounded(px(RADIUS))
         .border_1()
-        .border_color(rgb(style.border))
+        .border_color(rgb(edge))
         .bg(style.wash())
         .text_color(rgb(style.text_muted))
         .debug_selector(move || format!("files-header {}", cwd.display()))
@@ -248,32 +280,6 @@ fn path_header(
                 .group_drag_over::<DraggedFiles>(DROP_GROUP, |s| drop_target(s, style))
                 .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| drop_target(s, style))
         })
-        .gap_3()
-        .child(path_shown(&pane.display_path(), style))
-        .child(
-            div()
-                .flex_none()
-                .text_xs()
-                .debug_selector(|| "files-view-state".to_string())
-                .child(SharedString::from(view_state(pane))),
-        );
-    div().flex_none().px(px(INSET)).pb(px(INSET)).child(header)
-}
-
-/// `path` with its icon, the directory itself standing out from the way to
-/// it, which is what is cut, from its start, where there is no room.
-fn path_shown(path: &str, style: FilesStyle) -> impl IntoElement + use<> {
-    let (way, name) = match path.rfind('/') {
-        Some(slash) if slash + 1 < path.len() => path.split_at(slash + 1),
-        _ => ("", path),
-    };
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .items_center()
-        .whitespace_nowrap()
-        .overflow_hidden()
         .child(
             svg()
                 .path("icons/folder.svg")
@@ -282,27 +288,8 @@ fn path_shown(path: &str, style: FilesStyle) -> impl IntoElement + use<> {
                 .mr(px(ICON_GAP))
                 .text_color(rgb(style.text_muted)),
         )
-        .when(!way.is_empty(), |line| {
-            line.child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_ellipsis_start()
-                    // Cut, it is a little short of its room: kept against
-                    // the name.
-                    .text_right()
-                    .child(SharedString::from(way.to_owned())),
-            )
-        })
-        .child(
-            div()
-                .flex_none()
-                .max_w_full()
-                .overflow_hidden()
-                .text_ellipsis_middle()
-                .text_color(rgb(style.text))
-                .child(SharedString::from(name.to_owned())),
-        )
+        .children(address);
+    div().flex_none().px(px(INSET)).pb(px(INSET)).child(header)
 }
 
 /// Whether `at`, in the window, is on a directory's row, by where the list
@@ -812,20 +799,6 @@ fn marked_name(name: &str, marks: &[usize]) -> StyledText {
         })
         .collect();
     StyledText::new(SharedString::from(name.to_owned())).with_highlights(highlights)
-}
-
-/// What the header says of how the rows are shown: the order, and that
-/// hidden names are among them when they are (`name ↑`, `size ↓ · hidden`).
-fn view_state(pane: &State) -> String {
-    let view = pane.view_options();
-    let sort = view.sort;
-    let key = sort.key.name();
-    let arrow = if sort.reverse { "↓" } else { "↑" };
-    if view.show_hidden {
-        format!("{key} {arrow} · hidden")
-    } else {
-        format!("{key} {arrow}")
-    }
 }
 
 /// The size a row's size and time are drawn in, smaller than its name:

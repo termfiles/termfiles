@@ -2,6 +2,7 @@
 //! it names. It holds what is mounted, and the file log, behind locks, since a blocking
 //! command is handed over from another thread than the UI's.
 
+use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use termfiles_protocol::archives::{Mount, MountError};
@@ -10,6 +11,7 @@ use termfiles_protocol::work::Command;
 use termfiles_chosen_core::Added;
 use termfiles_file_log_core::FileLog;
 use termfiles_files_core as files;
+use termfiles_files_protocol::Entry;
 use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
@@ -68,6 +70,23 @@ impl Core {
                 let _ = archives::unmount(&*mounter, &mount, true);
             }
         }
+    }
+
+    /// The folders in `dir`, by name, a path through a mounted archive read
+    /// where it is mounted.
+    fn folders(&self, mut dir: PathBuf, hidden: bool) -> Result<Vec<Entry>, String> {
+        // An archive in another is in the mount of that one.
+        while !dir.is_dir()
+            && let Some((archive, rest)) = archives::through_archive(&dir)
+            && let Some(at) = self
+                .archives(|archives| archives.mount_of(&archive).map(|mount| mount.at.clone()))
+                .flatten()
+        {
+            dir = at.join(rest);
+        }
+        let mut entries = files::read_listing(&dir)?;
+        entries.retain(|entry| entry.kind.is_dir() && (hidden || !entry.name.starts_with('.')));
+        Ok(entries)
     }
 
     /// What a pick of many has added.
@@ -131,6 +150,11 @@ impl Core {
             Command::ThroughArchive(path, answer) => {
                 answer.give(archives::through_archive(&path));
             }
+            Command::Folders {
+                dir,
+                hidden,
+                answer,
+            } => answer.give(self.folders(dir, hidden)),
             Command::NearestDir(path, answer) => answer.give(archives::nearest_dir(&path)),
             Command::Trash(paths, answer) => answer.give(files::trash(&paths)),
             Command::DeletePermanently(paths, answer) => {

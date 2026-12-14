@@ -441,6 +441,13 @@ pub mod files {
             ConfirmRename,
             /// Leave the name being typed in a row as it was.
             CancelRename,
+            /// Type the path of the directory to show, in place of the one the
+            /// address bar shows.
+            EditPath,
+            /// Go to the path being typed in the address bar.
+            GoToPath,
+            /// Leave the path being typed in the address bar, going nowhere.
+            CancelEditPath,
             /// Make a file, or a folder with a name ending in `/`.
             Create,
             /// Go to the home directory.
@@ -464,6 +471,9 @@ pub mod context {
     pub const FILES_SEARCH: &str = "FilesSearch";
     /// The name being typed in a file pane's row, inside `Files`.
     pub const FILES_RENAME: &str = "FilesRename";
+    /// The path being typed in a file pane's address bar, where `Files` does
+    /// not hold.
+    pub const FILES_PATH: &str = "FilesPath";
     /// While vim's keys move about a file pane (`[files] vim-keys`): on its
     /// search bar's `FilesSearch`, and on its `Files` while the bar's field
     /// does not have focus, since the keys bound there are plain
@@ -633,6 +643,9 @@ pub const COMMANDS: &[Command] = &[
     command("files::Rename", "Files: Rename"),
     command("files::ConfirmRename", "Files: Confirm Rename"),
     command("files::CancelRename", "Files: Cancel Rename"),
+    command("files::EditPath", "Files: Edit Path"),
+    command("files::GoToPath", "Files: Go to Typed Path"),
+    command("files::CancelEditPath", "Files: Cancel Editing Path"),
     command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),

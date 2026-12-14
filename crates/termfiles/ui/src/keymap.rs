@@ -91,6 +91,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("delete", "files::Trash", context::FILES),
     bind("shift-delete", "files::DeletePermanently", context::FILES),
     bind("f2", "files::Rename", context::FILES),
+    bind("ctrl-l", "files::EditPath", context::FILES),
     bind("ctrl-n", "files::Create", context::FILES),
     bind("ctrl-z", "workspace::UndoFileOperation", context::FILES),
     bind(
@@ -153,6 +154,9 @@ pub const DEFAULT: &[Binding] = &[
     // as it was, ahead of the listing's Enter (open) and Escape.
     bind("enter", "files::ConfirmRename", "FilesRename > Input"),
     bind("escape", "files::CancelRename", "FilesRename > Input"),
+    // The same of the path being typed in the address bar.
+    bind("enter", "files::GoToPath", "FilesPath > Input"),
+    bind("escape", "files::CancelEditPath", "FilesPath > Input"),
 ];
 
 /// A row that could not be turned into a binding.

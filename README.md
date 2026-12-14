@@ -217,8 +217,20 @@ Shift+click and Shift with the arrows select every row from the last one
 picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
 alone. The cursor is outlined when the selection is more than its row, and
 rows selected one after another are drawn as one block. The header over the
-rows names the directory, the way to it cut from its start where there is no
-room.
+rows is the address bar.
+
+The address bar shows the way to the directory as a row of names. A click
+on one lists the folders in it, the one on the way chosen, with a row for
+going to the directory itself: a click or Enter goes there, the arrows move,
+typing narrows the list, and Escape closes it. Hidden folders are in it when
+the pane shows hidden files. Where there is no room for every name, the first
+ones go behind a `…`, which lists them. To type the path instead,
+double-click the bar beside the names, press Ctrl+L (`files::EditPath`), or
+choose Edit Path in the menu a right click on the bar opens, which has Copy
+Path too. Enter goes to the path typed (an absolute one, one from `~`, or
+one from the directory shown), into an archive too, or onto a file in its
+folder; where there is nothing at the path it says so, and the field stays
+to correct it. Escape, or a click elsewhere, leaves it.
 
 With `empty-cursor = true` under `[files]`, the cursor can be on no row.
 A directory shown starts with it on none, nothing selected, until a click
@@ -268,8 +280,7 @@ on a column's name, Sort By in the pane's right-click menu (Name, Size,
 Modified, the one in use checked), or Files: Sort by Name, by Size or by
 Modified in the palette, orders them otherwise, and the same one again
 turns the order round; the name sorted by is marked with the way it goes
-(`Size ↑`). The header's right end says how they are shown: `name ↑`,
-`modified ↓ · hidden`. The size and the time are each a pane's own
+(`Size ↑`). The size and the time are each a pane's own
 to show: Show Size and Show Modified in its right-click menu (or Files:
 Show or Hide the Size Column, and the Modified Column, in the palette)
 take one out or bring it back, the name taking the room. A new pane
@@ -438,7 +449,7 @@ A tar (`.tar`, and compressed: `.tar.gz`, `.tgz`, `.tar.xz`, `.tar.zst`,
 ...), a `.zip`, a `.7z`, and the rest libarchive reads (`.rar`, `.iso`,
 `.cpio`, `.cab`) open as folders: Enter, a double click or vim's `l` goes
 in, and Backspace at its top comes back out, onto the archive. Open With...
-still hands one to an application. The header shows the path through the
+still hands one to an application. The address bar shows the path through the
 archive (`~/src/a.zip/docs`), and so do a layout and the list of panes.
 
 A file with no extension at all is looked into: one that begins the way a
@@ -635,9 +646,10 @@ The actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
+| `FilesPath > Input` | the path being typed in a file pane's address bar (Ctrl+L); its defaults bind Enter to `files::GoToPath` and Escape to `files::CancelEditPath`. `Files` does not hold there either |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and neither its search bar nor a name being typed has focus: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
 
