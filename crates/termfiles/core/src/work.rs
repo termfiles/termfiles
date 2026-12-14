@@ -205,13 +205,14 @@ impl Core {
             Command::DefaultApp(path, answer) => {
                 answer.give(apps::default_for(&path, &apps::Sources::from_env()));
             }
+            Command::HyperlinkTarget(address, answer) => answer.give(opener::target_of(&address)),
             Command::Launch { argv, name, answer } => answer.give(opener::launch(&argv, &name)),
             Command::Open {
                 command,
-                path,
+                target,
                 done,
                 answer,
-            } => answer.give(opener::open_with(&command, &path, move |outcome| {
+            } => answer.give(opener::open_with(&command, &target, move |outcome| {
                 done.give(outcome);
             })),
             Command::ShellStart(program, answer) => answer.give(shells::start_for(&program)),

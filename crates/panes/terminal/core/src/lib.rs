@@ -16,6 +16,7 @@
 //! the UI asks (`Command::StartReading`), so a test never has it wake the
 //! UI.
 
+mod hyperlink;
 pub mod input;
 pub mod mouse;
 pub mod png;

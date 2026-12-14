@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
 use termfiles_terminal_protocol::{
-    Command, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State, Update,
+    Command, Hyperlink, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State, Update,
 };
 
 /// Hands a command to the terminal's core, returning what it changed.
@@ -141,6 +141,14 @@ impl TerminalPane {
     pub fn selected_text(&self) -> Option<String> {
         match self.ask(Command::SelectedText) {
             Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
+    /// The link in this cell of the screen, if there is one.
+    pub fn hyperlink_at(&self, col: u16, row: u16) -> Option<Hyperlink> {
+        match self.ask(Command::HyperlinkAt { col, row }) {
+            Some(Reply::Hyperlink(link)) => link,
             _ => None,
         }
     }

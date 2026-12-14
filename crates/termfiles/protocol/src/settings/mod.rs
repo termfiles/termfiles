@@ -114,8 +114,9 @@ impl Default for TerminalSettings {
 /// `[files]`
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilesSettings {
-    /// The program a file is opened with, given its path: the desktop's
-    /// application for the file, by default (see `termfiles_core::opener`). Split
+    /// The program a file is opened with, given its path, or a link in a
+    /// terminal, given its address: the desktop's application for it, by
+    /// default (see `termfiles_core::opener`). Split
     /// on spaces, so it can carry arguments (`handlr open`).
     pub opener: String,
     /// Move about a file pane with vim's keys, as yazi does: `j`, `k`, `h`,

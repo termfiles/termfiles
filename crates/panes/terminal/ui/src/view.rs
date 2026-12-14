@@ -14,7 +14,7 @@ use gpui::{
 };
 
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
-use termfiles_terminal_protocol::{Attrs, Cell, PixelFormat, Rgb8, Screen};
+use termfiles_terminal_protocol::{Attrs, Cell, HyperlinkSpan, PixelFormat, Rgb8, Screen};
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
 /// plain text shapes as a single run.
@@ -42,7 +42,9 @@ impl RunBuilder {
         self.runs.clear();
     }
 
-    fn push(&mut self, cell: &Cell, screen: &Screen) {
+    /// Add `cell`, underlined if the child says so or it is of the `linked`
+    /// cells.
+    fn push(&mut self, cell: &Cell, linked: bool, screen: &Screen) {
         // `len` is the utf8 byte count of the text shaped for this cell;
         // `text_or_space` is what the painter appended, so the two agree.
         let len = cell.text_or_space().len();
@@ -62,7 +64,7 @@ impl RunBuilder {
             font: self.font(attrs),
             color: hsla(fg),
             background_color: bg.map(hsla),
-            underline: attrs.underline.then(|| UnderlineStyle {
+            underline: (attrs.underline || linked).then(|| UnderlineStyle {
                 thickness: px(1.0),
                 color: Some(hsla(fg)),
                 wavy: false,
@@ -136,6 +138,8 @@ pub struct TerminalElement {
     /// The pane to route text input to. `None` for a pane with no entity (a
     /// standalone element), which simply gets no IME.
     input: Option<InputTarget>,
+    /// The cells of the link to underline, if one is pointed out.
+    hyperlink: Vec<HyperlinkSpan>,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -153,6 +157,7 @@ impl TerminalElement {
             style,
             metrics,
             input: None,
+            hyperlink: Vec::new(),
         }
     }
 
@@ -164,6 +169,12 @@ impl TerminalElement {
         focus: gpui::FocusHandle,
     ) -> Self {
         self.input = Some(InputTarget { pane, focus });
+        self
+    }
+
+    /// Underline these cells: the link the pointer is on.
+    pub fn with_hyperlink(mut self, spans: Vec<HyperlinkSpan>) -> Self {
+        self.hyperlink = spans;
         self
     }
 
@@ -352,7 +363,8 @@ impl Element for TerminalElement {
                     continue;
                 }
                 line_text.push_str(cell.text_or_space());
-                runs.push(cell, &screen);
+                let linked = self.hyperlink.iter().any(|span| span.contains(row, col));
+                runs.push(cell, linked, &screen);
 
                 // One quad per run of identical backgrounds, not one per cell.
                 let key = painted_background(cell, &screen).map(Rgb8::to_hex);

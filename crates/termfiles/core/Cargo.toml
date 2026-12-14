@@ -12,6 +12,8 @@ termfiles-files-core = { path = "../../panes/files/core" }
 termfiles-file-log-core = { path = "../../panes/file-log/core" }
 # What a pick of many has added, which the core keeps.
 termfiles-chosen-core = { path = "../../panes/chosen/core" }
+# The kinds of link that are opened (`opener`).
+termfiles-terminal-protocol = { path = "../../panes/terminal/protocol" }
 log.workspace = true
 serde = { version = "1", features = ["derive"] }
 # `termfiles msg`: one JSON line each way over a Unix socket.
@@ -20,8 +22,8 @@ serde_json = "1"
 flume = "0.11"
 # Waiting for an archive mount to be made: a poll on the mount table and on
 # archivemount's stderr (`archives::mounter`). The version the terminal
-# crate already builds.
-nix = { version = "0.28", default-features = false, features = ["poll"] }
+# crate already builds. And this machine's name, for `file:` links (`opener`).
+nix = { version = "0.28", default-features = false, features = ["poll", "hostname"] }
 # Making and extracting an archive with a password: bsdtar asks it on a
 # terminal, a pty of its own here, so it is in no command line (`bsdtar`).
 portable-pty = "0.9"
@@ -35,4 +37,3 @@ url = "2"
 [dev-dependencies]
 # Each shell started through a real pty (`shells::real_shells`).
 termfiles-terminal-core = { path = "../../panes/terminal/core" }
-termfiles-terminal-protocol = { path = "../../panes/terminal/protocol" }

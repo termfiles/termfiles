@@ -2,7 +2,8 @@
 //! the shell's output.
 //!
 //! This module is the panel itself: building it, reading the output, keys,
-//! and drawing it. [`mouse`] is the mouse on it, [`text`] text in and out
+//! and drawing it. [`mouse`] is the mouse on it, [`hyperlinks`]
+//! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), and [`moves`] its shell's moves.
 
 use std::cell::Cell;
@@ -17,22 +18,22 @@ use gpui::{
     Task, WeakEntity, Window, canvas, div, px, rgb,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
-use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
 use termfiles_files_protocol::home_dir;
 use termfiles_files_ui::DraggedFiles;
 use termfiles_protocol::shells::Start;
 use termfiles_protocol::work;
 use termfiles_terminal_protocol::{
-    Command, KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Rgb8,
-    Size,
+    Command, Hyperlink, KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput,
+    PointerPos, Rgb8, Size,
 };
 use termfiles_terminal_ui::{
     CellMetrics, Exited, OutputTaken, TerminalElement, TerminalPane, TerminalStyle, mods_from,
 };
 
 use crate::actions::context;
-use crate::actions::terminal::{Copy, Paste, SelectAll};
+use crate::actions::terminal::{Copy, CopyLink, OpenLink, Paste, SelectAll};
 use crate::layout;
 use crate::settings::{TerminalSettings, Theme};
 use crate::work::Core;
@@ -43,12 +44,14 @@ use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 
+pub mod hyperlinks;
 mod mouse;
 mod moves;
 #[cfg(feature = "testing")]
 pub use moves::READ_BY_HAND;
 mod text;
 
+use hyperlinks::Hyperlinks;
 use mouse::{MouseGrab, drag_listener};
 
 /// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
@@ -150,6 +153,8 @@ pub struct TerminalPanel {
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
+    /// The links in the text, as the pointer is on them.
+    pub hyperlinks: Hyperlinks,
     /// Asking the shell to change directory, for a linked pane.
     shell_cd: ShellCd,
     /// The panes this one is linked with, if any.
@@ -233,6 +238,7 @@ impl TerminalPanel {
             grab: None,
             drag_at: None,
             edge_scroll: None,
+            hyperlinks: Hyperlinks::default(),
             shell_cd,
             link: None,
             workspace: WeakEntity::new_invalid(),
@@ -319,6 +325,7 @@ impl TerminalPanel {
             cx.subscribe(pane, |panel, _, _: &OutputTaken, cx| {
                 panel.notice_move(cx);
                 panel.offer_cd(cx);
+                panel.find_hyperlink(cx);
                 cx.notify();
             }),
             cx.subscribe_in(pane, window, |_, _, _: &Exited, window, cx| {
@@ -430,8 +437,10 @@ impl Render for TerminalPanel {
             .unwrap_or_else(|err| err.into_inner())
             .background
             .to_hex();
+        let link = self.hyperlinks.shown.as_ref();
         let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
-            .with_input(self.pane.clone(), self.focus.clone());
+            .with_input(self.pane.clone(), self.focus.clone())
+            .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()));
 
         let panel = div()
             .id(("terminal-pane", cx.entity_id()))
@@ -439,14 +448,18 @@ impl Render for TerminalPanel {
             .track_focus(&self.focus)
             .flex()
             .flex_col()
+            .relative()
             .size_full()
             .min_w_0()
+            .when(link.is_some(), |panel| panel.cursor_pointer())
             .bg(rgb(background))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::open_link))
+            .on_action(cx.listener(Self::copy_link))
             .on_drop(cx.listener(|panel, files: &DraggedFiles, window, cx| {
                 panel.type_paths(&files.paths(), window, cx);
             }))
@@ -460,6 +473,12 @@ impl Render for TerminalPanel {
             // drag's are heard window-wide instead (below). The release is
             // caught either way, so the gesture always ends.
             .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_hover(cx.listener(|panel, over: &bool, _window, cx| {
+                if !over {
+                    panel.pointer_moved(None, cx);
+                }
+            }))
+            .on_modifiers_changed(cx.listener(Self::modifiers_changed))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
@@ -480,6 +499,7 @@ impl Render for TerminalPanel {
                     })
                     .child(element),
             )
+            .children(self.hyperlink_address(cx))
             .when(self.grab.is_some(), |panel| {
                 panel.child(drag_listener(cx.weak_entity()))
             });
@@ -495,13 +515,21 @@ impl Render for TerminalPanel {
         let has_selection = self.pane.read(cx).has_selection();
         let this = cx.entity_id();
         let workspace = self.workspace.clone();
+        let opened_on = cx.weak_entity();
         let focus = self.focus.clone();
         panel
             .context_menu(move |menu, window, cx| {
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
+                let menu = menu.action_context(focus.clone());
+                let menu = match opened_on.upgrade() {
+                    Some(panel) => {
+                        let position = window.mouse_position();
+                        panel.read(cx).hyperlink_items(menu, position, cx)
+                    }
+                    None => menu,
+                };
                 let menu = menu
-                    .action_context(focus.clone())
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
                     .menu("Paste", Box::new(Paste))
                     .separator()

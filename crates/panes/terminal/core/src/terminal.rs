@@ -424,6 +424,9 @@ impl Terminal {
                 None
             }
             Command::SelectedText => Some(Reply::Text(self.selected_text())),
+            Command::HyperlinkAt { col, row } => {
+                Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))
+            }
             Command::Cwd => Some(Reply::Path(self.cwd())),
             Command::ForegroundProgram => Some(Reply::Path(self.foreground_program())),
             Command::AtPrompt => Some(Reply::Yes(self.at_prompt())),

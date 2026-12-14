@@ -2,12 +2,14 @@
 //! split"): the screen the core fills and the UI draws, what the user does,
 //! and the commands and updates between them.
 
+mod hyperlink;
 mod input;
 mod screen;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
+pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
 
@@ -81,6 +83,8 @@ pub enum Command {
     Feed(Vec<u8>),
     /// Answer `Reply::Text` with the selected text.
     SelectedText,
+    /// Answer `Reply::Hyperlink` with the link in this cell of the viewport.
+    HyperlinkAt { col: u16, row: u16 },
     /// Answer `Reply::Path` with the working directory of the program
     /// started (the shell).
     Cwd,
@@ -95,6 +99,7 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Text(Option<String>),
+    Hyperlink(Option<Hyperlink>),
     Path(Option<PathBuf>),
     Yes(bool),
 }

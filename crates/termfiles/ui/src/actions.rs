@@ -344,9 +344,19 @@ pub mod picker {
 
 /// Actions on the focused terminal, bound in the `Terminal` context.
 pub mod terminal {
-    use gpui::actions;
+    use gpui::{Action, SharedString, actions};
 
     actions!(terminal, [Copy, Paste, SelectAll]);
+
+    /// Open the address of the link right-clicked.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct OpenLink(pub SharedString);
+
+    /// Copy the address of the link right-clicked.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct CopyLink(pub SharedString);
 }
 
 /// Actions on the focused file pane, bound in the `Files` context.

@@ -31,7 +31,8 @@ use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, Image, MouseInput, PixelFormat, Placement, PointerPos, Rgb8, Screen, Size,
+    Attrs, Cell, Cursor, Hyperlink, Image, MouseInput, PixelFormat, Placement, PointerPos, Rgb8,
+    Screen, Size,
 };
 
 use crate::mouse::MouseReporter;
@@ -306,6 +307,12 @@ impl Vt {
                 None
             }
         }
+    }
+
+    /// The link in this cell of the viewport: one the child marked with OSC
+    /// 8, or an address in the text.
+    pub fn hyperlink_at(&self, col: u16, row: u16) -> Option<Hyperlink> {
+        crate::hyperlink::at(&self.terminal, col, row)
     }
 
     /// The emulator handle, for things that need terminal modes rather than

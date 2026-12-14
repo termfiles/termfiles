@@ -42,6 +42,7 @@ mod address;
 mod chrome;
 mod dock;
 mod floating;
+mod hyperlinks;
 mod terminal;
 
 mod keymap;

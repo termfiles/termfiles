@@ -1,5 +1,5 @@
-//! Opening a file with the application the desktop has for it: `xdg-open`
-//! on Linux and the BSDs, `open` on macOS.
+//! Opening a file, or a link in a terminal, with the application the desktop
+//! has for it: `xdg-open` on Linux and the BSDs, `open` on macOS.
 //!
 //! The opener is started at once, so a missing one is known at once; what
 //! it says of the file comes later, when it exits. `xdg-open` returns as
@@ -7,29 +7,79 @@
 //! program in its own place, so it is waited for on a thread of its own,
 //! not on the UI's.
 
-use std::path::Path;
+use std::ffi::OsStr;
 use std::process::{Command, Stdio};
 
 pub use termfiles_protocol::OPENER;
+use termfiles_protocol::work::Target;
+use termfiles_terminal_protocol::HYPERLINK_SCHEMES;
+use url::Url;
 
-/// Open `path` with `command` (see [`OPENER`]): a program, and any arguments
-/// to give it before the path, split on spaces. `done` is called from another
-/// thread with an error to show if it could not. Fails at once when the
-/// program cannot be started.
+/// How much of an address a message names it by.
+const NAMED_BY: usize = 60;
+
+/// What to open for `address`, which a program in a terminal printed, and so
+/// nothing to trust: refused unless its scheme is one of
+/// [`HYPERLINK_SCHEMES`]. A `file:` address is the file it names, which
+/// opens as that file does from a file pane; one naming another machine is
+/// refused, not taken for the file of that path on this one.
+pub fn target_of(address: &str) -> Result<Target, String> {
+    let refused = |why: &str| format!("cannot open {}: {why}", short(address));
+    let mut url = Url::parse(address).map_err(|err| refused(&err.to_string()))?;
+    if !HYPERLINK_SCHEMES.contains(&url.scheme()) {
+        return Err(refused("links of this kind are not opened"));
+    }
+    if url.scheme() != "file" {
+        return Ok(Target::Address(address.to_owned()));
+    }
+    // `ls --hyperlink` and shells put this machine's own name in.
+    if let Some(host) = url.host_str() {
+        let here = nix::unistd::gethostname().unwrap_or_default();
+        if !here.eq_ignore_ascii_case(host) {
+            return Err(refused("it is on another machine"));
+        }
+        url.set_host(Some("localhost"))
+            .map_err(|err| refused(&err.to_string()))?;
+    }
+    let path = url
+        .to_file_path()
+        .map_err(|()| refused("it names no file"))?;
+    Ok(Target::File(path))
+}
+
+/// The start of `address`, to name it by in a message.
+fn short(address: &str) -> String {
+    match address.char_indices().nth(NAMED_BY) {
+        Some((end, _)) => format!("{}…", &address[..end]),
+        None => address.to_owned(),
+    }
+}
+
+/// Open `target` with `command` (see [`OPENER`]): a program, and any
+/// arguments to give it before the target, split on spaces. No shell is in
+/// between: the target is one argument, whatever it holds. `done` is called
+/// from another thread with an error to show if it could not. Fails at once
+/// when the program cannot be started.
 pub fn open_with(
     command: &str,
-    path: &Path,
+    target: &Target,
     done: impl FnOnce(Result<(), String>) + Send + 'static,
 ) -> Result<(), String> {
-    let name = path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    );
+    let (argument, name): (&OsStr, String) = match target {
+        Target::File(path) => (
+            path.as_os_str(),
+            path.file_name().map_or_else(
+                || path.display().to_string(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+        ),
+        Target::Address(address) => (address.as_ref(), short(address)),
+    };
     let mut words = command.split_whitespace();
     let program = words.next().unwrap_or(OPENER);
     let child = Command::new(program)
         .args(words)
-        .arg(path)
+        .arg(argument)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -92,7 +142,7 @@ mod tests {
 
     fn open(program: &str, path: &str) -> Result<Result<(), String>, String> {
         let (tx, rx) = mpsc::channel();
-        open_with(program, Path::new(path), move |outcome| {
+        open_with(program, &Target::File(path.into()), move |outcome| {
             let _ = tx.send(outcome);
         })?;
         Ok(rx
@@ -149,6 +199,46 @@ mod tests {
             err.starts_with("cannot open x: termfiles-no-such-app:"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn an_address_is_given_to_the_opener_as_it_is() {
+        // `test ADDRESS = ADDRESS`: one argument, nothing in it expanded.
+        let address = "https://a.org/$(id);'x'&b=*";
+        let target = target_of(address).unwrap();
+        assert_eq!(target, Target::Address(address.into()));
+        let (tx, rx) = mpsc::channel();
+        open_with(&format!("test {address} ="), &target, move |outcome| {
+            let _ = tx.send(outcome);
+        })
+        .unwrap();
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(Ok(())));
+    }
+
+    #[test]
+    fn a_file_address_is_the_file_on_this_machine() {
+        let file = |path: &str| Ok(Target::File(path.into()));
+        assert_eq!(target_of("file:///tmp/a%20b#12"), file("/tmp/a b"));
+        assert_eq!(target_of("file://localhost/tmp/a"), file("/tmp/a"));
+        let here = nix::unistd::gethostname().unwrap();
+        let here = format!("file://{}/tmp/a", here.to_string_lossy());
+        assert_eq!(target_of(&here), file("/tmp/a"));
+        assert_eq!(
+            target_of("file://elsewhere.invalid/tmp/a"),
+            Err("cannot open file://elsewhere.invalid/tmp/a: it is on another machine".into())
+        );
+    }
+
+    #[test]
+    fn an_address_of_another_kind_is_refused() {
+        for address in [
+            "javascript:alert(1)",
+            "ssh://-oProxyCommand=x/",
+            "/bin/sh",
+            "--help",
+        ] {
+            assert!(target_of(address).is_err(), "{address}");
+        }
     }
 
     #[test]

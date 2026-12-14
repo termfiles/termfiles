@@ -49,7 +49,7 @@ impl TerminalPanel {
     /// Whether the mouse goes to the child: it asked for it, and Shift is not
     /// held. Shift is the usual way to select text in spite of a program
     /// that tracks the mouse, so it is never reported.
-    fn reports_mouse(&self, modifiers: gpui::Modifiers, cx: &App) -> bool {
+    pub fn reports_mouse(&self, modifiers: gpui::Modifiers, cx: &App) -> bool {
         !modifiers.shift && self.pane.read(cx).is_mouse_tracking()
     }
 
@@ -80,7 +80,7 @@ impl TerminalPanel {
     /// which side of a cell the pointer is on. A point off the grid is
     /// clamped onto its nearest edge, which is where a drag that has left
     /// the pane goes on selecting (or is reported) from.
-    fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
+    pub fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
         // Just short of the far edge, so it still falls in the last cell.
         let within = |value: f32, cells: u16| value.clamp(0.0, (f32::from(cells) - 0.01).max(0.0));
         let area = self.area.get()?;
@@ -121,6 +121,7 @@ impl TerminalPanel {
         match button {
             TermMouseButton::Left => {
                 self.grab = Some(MouseGrab::Selecting);
+                self.press_hyperlink(event, cx);
                 self.pane.update(cx, |terminal, cx| {
                     terminal.send(Command::SelectPress(pos), cx)
                 });
@@ -144,7 +145,8 @@ impl TerminalPanel {
         }
     }
 
-    /// A move with no button held, over the panel: only any-event tracking
+    /// A move over the panel: a link there is pointed out while Ctrl is held.
+    /// With no button held, the child hears of it too: only any-event tracking
     /// (1003) reports it. Moves during a drag go to [`Self::on_drag`].
     pub fn on_mouse_move(
         &mut self,
@@ -152,6 +154,7 @@ impl TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.pointer_moved(Some((event.position, event.modifiers)), cx);
         if self.grab.is_some() || !self.reports_mouse(event.modifiers, cx) {
             return;
         }
@@ -172,6 +175,7 @@ impl TerminalPanel {
         match self.grab {
             Some(MouseGrab::Selecting) => {
                 self.drag_at = Some(event.position);
+                self.drag_off_hyperlink(event.position);
                 self.pane.update(cx, |terminal, cx| {
                     terminal.send(Command::SelectDrag(pos), cx)
                 });
@@ -244,7 +248,7 @@ impl TerminalPanel {
     pub fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let button = terminal_button(event.button);
@@ -262,6 +266,7 @@ impl TerminalPanel {
                 if let Some(text) = self.pane.read(cx).selected_text() {
                     cx.write_to_primary(ClipboardItem::new_string(text));
                 }
+                self.release_hyperlink(event, window, cx);
                 cx.notify();
             }
             Some(MouseGrab::Reporting(held)) if button == Some(held) => {
@@ -308,6 +313,7 @@ impl TerminalPanel {
         self.pane.update(cx, |terminal, cx| {
             terminal.send(Command::Scroll(-lines * 3), cx)
         });
+        self.find_hyperlink(cx);
         cx.notify();
     }
 }

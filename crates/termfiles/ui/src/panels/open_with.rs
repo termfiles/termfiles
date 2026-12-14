@@ -19,7 +19,7 @@ use gpui::{Context, EntityId, Window};
 
 use termfiles_protocol::OPENER;
 use termfiles_protocol::apps::{Choices, DesktopApp};
-use termfiles_protocol::work::{Answer, Command};
+use termfiles_protocol::work::{Answer, Command, Target};
 
 use crate::palette::{Palette, RowIcon};
 use crate::work::Core;
@@ -175,10 +175,42 @@ impl Workspace {
         if self.picker.is_some() {
             return self.picked_file(path, from, window, cx);
         }
+        self.open_by_default(path, from, window, cx);
+    }
+
+    /// Open the link to `address` in the terminal `from`: a file on this
+    /// machine as a file pane opens it, anything else by handing the address
+    /// to the opener. Why it could not shows as a notice.
+    pub fn open_hyperlink(
+        &mut self,
+        address: String,
+        from: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match Core::get(cx).ask(|answer| Command::HyperlinkTarget(address, answer)) {
+            Ok(Target::File(path)) => self.open_by_default(path, from, window, cx),
+            Ok(target) => {
+                let opener = crate::settings::get(cx).files.opener.clone();
+                self.hand_to_opener(&opener, target, cx);
+            }
+            Err(err) => {
+                let _ = self.show_notice(Err(err), cx);
+            }
+        }
+    }
+
+    fn open_by_default(
+        &mut self,
+        path: PathBuf,
+        from: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let opener = crate::settings::get(cx).files.opener.clone();
         if opener != OPENER {
             // Another opener chooses the application, a terminal one too.
-            return self.hand_to_opener(&opener, &path, cx);
+            return self.hand_to_opener(&opener, Target::File(path), cx);
         }
         let found = cx.background_executor().spawn({
             let (core, path) = (Core::get(cx), path.clone());
@@ -189,21 +221,21 @@ impl Workspace {
             let _ = this.update_in(cx, |workspace, window, cx| {
                 match in_terminal_pane(default) {
                     Some(app) => workspace.open_in_app(&app, &path, from, window, cx),
-                    None => workspace.hand_to_opener(OPENER, &path, cx),
+                    None => workspace.hand_to_opener(OPENER, Target::File(path), cx),
                 }
             });
         })
         .detach();
     }
 
-    /// Hand the file at `path` to the opener `command`. Why it could not
+    /// Hand `target` to the opener `command`. Why it could not
     /// open it shows as a notice: at once if it would not start, or when it
     /// ends saying so.
-    fn hand_to_opener(&mut self, command: &str, path: &Path, cx: &mut Context<Self>) {
+    fn hand_to_opener(&mut self, command: &str, target: Target, cx: &mut Context<Self>) {
         let (done, heard) = Answer::new();
         let started = Core::get(cx).ask(|answer| Command::Open {
             command: command.to_string(),
-            path: path.to_path_buf(),
+            target,
             done,
             answer,
         });

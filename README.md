@@ -195,6 +195,15 @@ In a terminal:
 - Drag selects text; a double click selects a word, a triple click a line.
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
+- Ctrl+click opens a link: holding Ctrl over one underlines it. An address
+  written out (`http`, `https`, `ftp`, `file` or `mailto`) is a link, over
+  the rows it wraps to as well, and so is text a program marked as one
+  (OSC 8, as `ls --hyperlink` does); where such text is not itself the
+  address, the address it goes to shows in the pane's corner. Links are
+  handed to `[files] opener`, except that a `file` one opens as its file does
+  from a file pane.
+- Right click on a link adds Open Link and Copy Link to the menu, with the
+  address, if the text is not it.
 - Right click opens a menu with Copy, Paste and Select All, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
   Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To…
@@ -202,7 +211,7 @@ In a terminal:
 - The wheel scrolls the scrollback.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
-  to select text anyway.
+  to select text anyway, and Ctrl+Shift to open a link.
 
 In a file pane: arrow keys move the cursor; Enter or a double click opens a
 row, going into a directory in the pane, and handing a file to the
@@ -571,7 +580,8 @@ cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to
                                            # the archive is in; default: false
 
 [files]
-opener = "xdg-open"                        # given a file's path, opens it; "open"
+opener = "xdg-open"                        # given a file's path, or the address of
+                                           # a link in a terminal, opens it; "open"
                                            # on macOS; may carry arguments, as
                                            # "handlr open"
 vim-keys = false                           # move about a file pane by vim's keys
@@ -1572,7 +1582,22 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **No context menu while a program tracks the mouse.** The right button
   goes to the program then, and the menu is not offered at all — Shift does
   not bring it back, since the menu opens before the terminal sees the
-  click. Use the key bindings instead.
+  click. Use the key bindings instead, and Ctrl+Shift+click for a link.
+- **Only some kinds of link open**: `http`, `https`, `ftp`, `file` and
+  `mailto`. Whatever runs in a terminal can print a link, and an address of
+  another kind can start a program to its liking. One marked with OSC 8 can
+  still be copied, from the menu. A `file` link to another machine (from `ls
+  --hyperlink` over ssh) is refused.
+- **An address written out ends at the first character outside ASCII**, so
+  that Japanese text right after one is not taken into it. One with such
+  characters in it, not percent-encoded, is cut short there. Nor is an
+  address without its scheme (`example.com`) a link, or a file's path.
+- **An address a program breaks over rows itself is cut at the row's end**:
+  only the terminal's own wrapping is seen through. A link marked with OSC 8
+  is whole either way.
+- **Ctrl pressed with the pointer still underlines a link only in the
+  focused terminal.** In another, the pointer has to move first; the click
+  works all the same.
 - The cursor does not blink.
 
 ### File pane
@@ -1893,7 +1918,7 @@ output is parsed; where there is one, it is named.
   of termfiles' own, on D-Bus with the `zbus` crate, would take it and its
   wrapper away, and could pass an app's filters on.
 - **xdg-mime** tells a file's type and its default application
-  (`crates/termfiles/core/src/apps.rs`), and **xdg-open** opens it
+  (`crates/termfiles/core/src/apps.rs`), and **xdg-open** opens it, or a link
   (`crates/termfiles/core/src/opener.rs`). The `xdg-mime` crate reads the
   shared-mime-info database and `mimeapps.list` itself, and
   `freedesktop-desktop-entry` the `.desktop` files, which would leave only
@@ -2008,6 +2033,11 @@ the limit may be gone, and the workaround with it.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
   a terminal tracking the mouse gets no menu at all (see Terminal above).
+- **A menu's first Down goes to its first item, and Enter runs it, whether
+  or not it is a label or disabled.** So a link's address comes below Open
+  Link and Copy Link, and Open Link is left out, not disabled, for a link
+  that does not open
+  (`crates/termfiles/ui/src/panels/terminal/hyperlinks.rs`).
 - **A shortcut hint shows only the first key of a sequence.** `Kbd`'s
   lookup of an action's binding (`Kbd::binding_for_action_in`, which the
   menus draw their hints with) keeps its first keystroke alone, so vim's
@@ -2125,6 +2155,10 @@ the limit may be gone, and the workaround with it.
 - **Its `RustPngDecoder` cannot be constructed** (no `new`, a private field),
   so termfiles has its own PNG decoder for Kitty graphics
   (`crates/panes/terminal/core/src/png.rs`).
+- **An OSC 8 link's `id` is not exposed**, only its address, so the parts of
+  one link that are apart on screen (a link wrapped within a column of a
+  table) are underlined one at a time (`marked_link`,
+  `crates/panes/terminal/core/src/hyperlink.rs`). Each still opens it.
 - **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
   they arrived in**, not as RGBA, so `render_image`
   (`crates/panes/terminal/ui/src/view.rs`) converts each format itself.

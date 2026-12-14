@@ -36,6 +36,15 @@ impl<T> Answer<T> {
     }
 }
 
+/// What an opener is given.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// A file or a directory, by its path.
+    File(PathBuf),
+    /// An address of another kind (`https://...`), as it is.
+    Address(String),
+}
+
 /// What a UI asks of the app's core. Quick unless it says it blocks.
 #[derive(Debug)]
 pub enum Command {
@@ -211,12 +220,15 @@ pub enum Command {
         name: String,
         answer: Answer<Result<(), String>>,
     },
-    /// Open `path` with the opener `command` (a program and any arguments
-    /// before the path): whether it started, and in `done`, once it has
-    /// ended, whether it opened the file.
+    /// What to open for this address, which a program in a terminal printed:
+    /// or why it is not opened (see [`Target`]).
+    HyperlinkTarget(String, Answer<Result<Target, String>>),
+    /// Open `target` with the opener `command` (a program and any arguments
+    /// before it): whether it started, and in `done`, once it has ended,
+    /// whether it opened it.
     Open {
         command: String,
-        path: PathBuf,
+        target: Target,
         done: Answer<Result<(), String>>,
         answer: Answer<Result<(), String>>,
     },
