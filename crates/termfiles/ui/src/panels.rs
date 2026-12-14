@@ -41,6 +41,7 @@
 //!   on screen, and [`selection`] the groups chosen there to act on
 //!   together;
 //! - [`chrome`] the dock's look and the panels' title-bar controls,
+//!   [`tab_bar`] a group's tabs, or its one pane's title,
 //!   [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
 //!   a dialog drawn over the window,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
@@ -120,6 +121,7 @@ pub mod saving;
 pub mod selection;
 pub mod shares;
 pub mod spawn;
+pub mod tab_bar;
 pub mod targets;
 pub mod terminal;
 pub mod undo;

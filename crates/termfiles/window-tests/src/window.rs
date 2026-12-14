@@ -102,6 +102,7 @@ mod cancelled_drags;
 
 /// The room the bar takes, from the groups along the bottom.
 mod bar_room;
+mod tab_bar;
 
 mod editing;
 /// The preview pane, and what reaches it.

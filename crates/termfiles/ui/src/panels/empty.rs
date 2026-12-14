@@ -86,11 +86,7 @@ impl ComponentPanel for EmptyPanel {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
         let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
-        Some(empty_title_suffix(
-            cx.entity_id(),
-            locked,
-            &crate::settings::get(cx).theme,
-        ))
+        empty_title_suffix(locked, &crate::settings::get(cx).theme)
     }
 }
 

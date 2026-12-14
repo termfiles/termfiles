@@ -361,7 +361,7 @@ fn dragging_the_last_tab_out_hides_the_group_not_the_tab(cx: &mut TestAppContext
     let (workspace, cx) = workspace(cx, HIDE_EMPTY);
     let terminal = group_panels(&workspace, cx)[1];
     let bounds = drawn(&workspace, cx);
-    let close = cx.debug_bounds("title-button-×").expect("a tab drawn");
+    let close = cx.debug_bounds("title-close").expect("a tab drawn");
     let own = bounds
         .iter()
         .find(|each| each.contains(&close.center()))

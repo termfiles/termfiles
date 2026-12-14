@@ -115,16 +115,16 @@ fn clicking_a_title_button_dispatches(
     );
 }
 
-/// A docked pane's ⇱ asks to float it.
+/// A docked pane's float button asks to float it.
 #[gpui::test]
 fn clicking_float_asks_to_float_the_pane(cx: &mut TestAppContext) {
-    clicking_a_title_button_dispatches(cx, "title-button-⇱", true, FLOAT);
+    clicking_a_title_button_dispatches(cx, "title-float", true, FLOAT);
 }
 
-/// A docked pane's × asks to close it.
+/// A floating pane's × asks to close it.
 #[gpui::test]
 fn clicking_close_asks_to_close_the_pane(cx: &mut TestAppContext) {
-    clicking_a_title_button_dispatches(cx, "title-button-×", true, CLOSE);
+    clicking_a_title_button_dispatches(cx, "title-close", false, CLOSE);
 }
 
 /// A floating pane has no dock button: it goes back by being dragged, so
@@ -146,11 +146,11 @@ fn a_floating_pane_offers_only_close(cx: &mut TestAppContext) {
     cx.run_until_parked();
 
     assert!(
-        cx.debug_bounds("title-button-×").is_some(),
+        cx.debug_bounds("title-close").is_some(),
         "a floating pane can still be closed"
     );
     assert!(
-        cx.debug_bounds("title-button-⇲").is_none(),
+        cx.debug_bounds("title-float").is_none(),
         "and has no button to dock it back — that is the drag's job"
     );
 }

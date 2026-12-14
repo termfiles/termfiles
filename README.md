@@ -185,9 +185,12 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+C | Copy the terminal's selection |
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
-| `+` on a pane's title bar | Open a terminal or file pane as a tab beside it |
-| ⇱ / × on a title bar | Float the pane / close it (the last of its group: focus goes to the group that takes its space) |
+| `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it |
+| The box with an arrow on a pane's title bar | Float the pane |
+| × in the shown tab, or beside a lone pane's title | Close the pane (the last of its group: focus goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
+| Click a tab | Show its pane |
+| Drag a tab, or a lone pane's title, onto a group's tabs | Move it there, before the tab a line shows, or past the last |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole split the group is in |
 | Esc while dragging | Cancel the drag, dropping nothing (see [Dragging files](#dragging-files)) |
 | Ctrl+Shift+E | Edit the panes and groups on screen; Esc stops (see [Editing on screen](#editing-on-screen)) |
@@ -696,10 +699,10 @@ radius = 4                                 # px, its corners; 0 for square ones
 [theme.files]                              # the file pane
 directory = "#7cb0ff"
 executable = "#7ee0a1"
-selection = "#1f1f1f"
-border = "#3a3a3a"                         # the faint line around the header and a selection
+selection = "#1f1f1f"                      # under the cursor's row, and the shown tab
+border = "#3a3a3a"                         # the faint line around the header, a selection and the shown tab
 text = "#e8e8e8"
-text-muted = "#808080"
+text-muted = "#808080"                     # the other tabs too
 error = "#ff6b7a"
 
 [theme.pane]                               # the chrome around the panes
@@ -712,7 +715,7 @@ divider = false                            # a line between docked panes, in pan
 
 [theme.title]
 background = "#000000"
-text = "#bdbdbd"
+text = "#bdbdbd"                           # a lone pane's title, and the shown tab
 
 [theme.button]
 text = "#707070"
@@ -1168,9 +1171,9 @@ kept. Its panes are used as ever: a file pane moves about, a terminal
 runs. A terminal in it whose shell ends gets a new shell in the same
 place, in the directory it was last in, so the tab stays.
 
-Its title bar shows a lock in place of `+`, `⇱` and `×`; clicking the lock
-makes the group mutable again. It is made immutable, or mutable, from a
-pane's right-click menu (**Make Group Immutable** / **Make Group
+Its title bar shows a lock in place of the box with an arrow, and has no `+` or
+`×`; clicking the lock makes the group mutable again. It is made
+immutable, or mutable, from a pane's right-click menu (**Make Group Immutable** / **Make Group
 Mutable**), from its button's menu in the bar, or with **Workspace: Toggle
 Immutable Group** in the palette (`workspace::ToggleImmutable`, for the
 group with focus). A layout starts one immutable with
@@ -1640,11 +1643,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   viewports (gpui-kit 0.7.3). The color is solid: a background that is not
   one color (a gradient) would show the corners as notches of `pane.gap`.
   A collapsed group (only its tab bar) is rounded by its bar alone.
-- **Not everything can be themed yet.** The dock's own tab bar and dividers
-  are drawn by gpui-kit (0.7.3), which takes only part of the `[theme]`
-  colors: its tab bar, dividers and drop zones follow `[theme.pane]`,
-  `[theme.title]` and `[theme.button]`, the rest of its palette stays its
-  own dark one. The terminal's 256-color palette is the built-in one.
+- **Not everything can be themed yet.** The dock's dividers, drop zones and
+  menus are drawn by gpui-kit (0.7.3), which takes only part of the `[theme]`
+  colors: they follow `[theme.pane]`, `[theme.title]` and `[theme.button]`,
+  the rest of its palette stays its own dark one. The terminal's
+  256-color palette is the built-in one.
 
 ### Terminal
 
@@ -1848,7 +1851,7 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   offers to show it: only its key brings it back, so a layout that hides
   such a group should bind one. One with an icon has its button in the bar.
 - **The dock's own close is removed**, its tab × and its group menu's: every
-  pane closes by the × in its title bar, which keeps the window's
+  pane closes by the × in its tab, termfiles' own, which keeps the window's
   proportions and a kept group as the dock's own close could not.
 
 ### Linked panes
@@ -2080,7 +2083,7 @@ the limit may be gone, and the workaround with it.
   A swap in the dock would make that one call.
 - **A panel's own close in the dock goes around the host**: its tab's × and
   its group menu close it with no say from termfiles. So the panels tell the
-  dock they cannot be closed (`closable`), and close by their title bar's ×.
+  dock they cannot be closed (`closable`), and close by a × of termfiles' own.
 - **The dock calls a region empty when nothing in it is drawn**
   (`DockArea::is_empty`), so a window whose every group is hidden would
   count as empty and close. termfiles counts the panes in its groups
@@ -2098,16 +2101,11 @@ the limit may be gone, and the workaround with it.
 
 **gpui-component 0.7.3**
 
-- **A dragged tab's preview can show far left of the pointer.** gpui keeps
-  a drag's view where the dragged element was, at the same place under the
-  pointer, and the dock's tab preview (`DragPanelPreview`, 96 px wide) is
-  narrower than a wide tab: one picked up at its right end shows its title
-  well left of the pointer. The preview and the drag that makes it are the
-  dock's, with no way for termfiles to move them. A file pane's row had the
-  same trouble in termfiles' own preview, which now has the pointer hold
-  its card at its label's bottom right corner instead
-  (`crates/panes/files/ui/src/drag.rs`). A preview that did the same, or
-  one the host could draw, would fix tabs.
+- **The dock's tab bar has one look**, tabs divided by lines, with no way to
+  choose another, and a drag preview that can show far from the pointer. So
+  termfiles draws a group's bar itself, over what the dock's renderer hands it
+  (`crates/termfiles/ui/src/panels/tab_bar.rs`). A choice of the kit's own tab
+  styles (`TabVariant`) in the dock's skin would do.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
   a terminal tracking the mouse gets no menu at all (see Terminal above).
@@ -2176,6 +2174,11 @@ the limit may be gone, and the workaround with it.
 
 **gpui-pre 0.3.9**
 
+- **A scrolled strip cannot start scrolled to one of its items.** What a
+  `ScrollHandle` is to scroll to is let go as the strip first draws, before it
+  learns that the strip scrolls, so a group with more tabs than fit would
+  start with the shown one out of sight. termfiles asks again once it
+  is drawn (`crates/termfiles/ui/src/panels/tab_bar.rs`).
 - **It needs the system's shared libraries to draw and to read
   the keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
   library, libGL/EGL, the Vulkan loader and the GPU's driver, and

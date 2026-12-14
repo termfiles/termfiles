@@ -6,28 +6,25 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Action, Anchor, AnyElement, AnyView, App, AppContext, Axis, Bounds, Div, Entity, EntityId,
-    IntoElement, SharedString, Stateful, Window, div, px, rgb, rgba,
+    Action, AnyElement, AnyView, App, AppContext, Axis, Bounds, Div, Entity, EntityId, IntoElement,
+    SharedString, Stateful, Window, div, px, rgb, rgba,
 };
 use gpui_kit::base::{ElementExt as _, ResizeHandleContext};
-use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
     BasePanelView, DockArea, DockAreaRenderer, DockContext, DockSkin, DropIndicator, NodeId,
     PanelState, TabGroupContext, TabGroupRenderer,
 };
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::component::{Icon, Sizable as _};
 
 // The title-bar buttons are actions rather than click handlers because a
 // panel has no handle on the workspace: only the workspace holds both the
 // dock and the floating list.
-use crate::actions::workspace::{
-    ClosePanel, FloatPanel, NewFilesTab, NewTerminalTab, ToggleImmutableGroup,
-};
+use crate::actions::workspace::{ClosePanel, FloatPanel, ToggleImmutableGroup};
 use crate::settings::Theme;
 
 use super::dock_shared::DockShared;
 use super::editing::{CONTROLS_PRIORITY, edit_controls};
+use super::tab_bar::{Now, TabStrip};
 
 /// The drag session a dock reports for a drag it does not own — what a
 /// floating panel's title bar drags. The dock numbers its own tab drags from 1.
@@ -118,14 +115,16 @@ impl DockAreaRenderer for ShiftGatedSkin {
         Rc::new(ShiftGatedTabs {
             shared: self.shared.clone(),
             inner: self.inner.tab_group_renderer(),
+            strip: TabStrip::default(),
         })
     }
 }
 
-/// One group's appearance, with the drop area the one hook that differs.
+/// One group's appearance: a card, with termfiles' own bar along its top.
 struct ShiftGatedTabs {
     shared: DockShared,
     inner: Rc<dyn TabGroupRenderer>,
+    strip: TabStrip,
 }
 
 impl TabGroupRenderer for ShiftGatedTabs {
@@ -196,6 +195,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
         // tab bar rounds the card alone (below).
         self.inner
             .content_frame(group, window, cx)
+            // The dock pads what is under its own tabs.
+            .pt_0()
             .bg(fill)
             .rounded_b(px(radius))
     }
@@ -206,13 +207,17 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
-        let theme = &crate::settings::get(cx).theme;
+        let theme = crate::settings::get(cx).theme.clone();
         let (fill, backdrop, radius) = (
             rgb(theme.title_background),
             theme.pane_gap,
             theme.pane_radius,
         );
-        let bar = self.inner.render_tab_bar(group, window, cx);
+        let now = Now {
+            mutable: !self.shared.is_locked(group.node()),
+            elsewhere: self.shared.wide_shown(),
+        };
+        let bar = self.strip.render(group, now, &theme, window, cx);
         let collapsed = group.is_collapsed();
         // The card's upper half, rounded and clipped.
         div()
@@ -305,23 +310,23 @@ pub fn dock_area(
     })
 }
 
-/// A small control at the end of a panel's title bar: a × to close, a ⇱ to pop
-/// the panel out.
+/// A small button at the end of a panel's title bar, dispatching `action`.
+/// `name` tells it from the bar's others.
 ///
 /// Hand-rolled rather than the dock's own ×, which refuses to appear in a
 /// dock's last tab group. The action is dispatched through `window`, not `cx`:
 /// `App::dispatch_action` re-enters the window from inside this click and is
 /// refused (it logs `window not found`), while the window form defers it.
 fn title_button(
-    panel: EntityId,
-    glyph: &'static str,
+    name: &'static str,
+    icon: &'static str,
     action: impl Action + Clone + 'static,
     theme: &Theme,
 ) -> impl IntoElement {
     let (hover_bg, hover_text) = (theme.button_hover_background, theme.button_hover_text);
     div()
-        .id(format!("title-button-{glyph}-{panel:?}"))
-        .debug_selector(move || format!("title-button-{glyph}"))
+        .id(name)
+        .debug_selector(move || name.to_string())
         .flex()
         .items_center()
         .justify_center()
@@ -331,7 +336,7 @@ fn title_button(
         .text_color(rgb(theme.button_text))
         .hover(move |style| style.bg(rgb(hover_bg)).text_color(rgb(hover_text)))
         .cursor_pointer()
-        .child(glyph)
+        .child(Icon::default().path(icon).xsmall())
         .on_click(move |_event, window, cx| {
             cx.stop_propagation();
             window.dispatch_action(Box::new(action.clone()), cx);
@@ -342,9 +347,9 @@ fn title_controls() -> Div {
     div().flex().flex_row().items_center().gap(px(2.0))
 }
 
-/// A docked panel's title-bar controls: add a tab beside it, pop it out,
-/// close; in an immutable group (`locked`, its node), only the lock that
-/// makes it mutable again.
+/// A docked panel's title-bar controls: pop it out;
+/// in an immutable group (`locked`, its node), only the lock that makes it
+/// mutable again. Its × is in its tab, and the `+` after the tabs (see [`super::tab_bar`]).
 pub fn docked_title_suffix(
     panel: EntityId,
     locked: Option<NodeId>,
@@ -352,34 +357,24 @@ pub fn docked_title_suffix(
 ) -> impl IntoElement {
     match locked {
         Some(node) => title_controls().child(lock_button(node, theme)),
-        None => title_controls()
-            .child(new_tab_button(panel))
-            .child(title_button(panel, "⇱", FloatPanel(panel.into()), theme))
-            .child(title_button(panel, "×", ClosePanel(panel.into()), theme)),
+        None => title_controls().child(title_button(
+            "title-float",
+            "icons/square-arrow-out-up-right.svg",
+            FloatPanel(panel.into()),
+            theme,
+        )),
     }
 }
 
 /// The lock an immutable group's title bar shows: clicked, the group is
 /// mutable again (see [`super::immutable`]).
 fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
-    let (hover_bg, hover_text) = (theme.button_hover_background, theme.button_hover_text);
-    div()
-        .id(SharedString::from(format!("title-lock-{node:?}")))
-        .debug_selector(|| "title-lock".to_string())
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(20.0))
-        .flex_shrink_0()
-        .rounded(px(4.0))
-        .text_color(rgb(theme.button_text))
-        .hover(move |style| style.bg(rgb(hover_bg)).text_color(rgb(hover_text)))
-        .cursor_pointer()
-        .child(Icon::default().path("icons/lock.svg").xsmall())
-        .on_click(move |_event, window, cx| {
-            cx.stop_propagation();
-            window.dispatch_action(Box::new(ToggleImmutableGroup(node.into())), cx);
-        })
+    title_button(
+        "title-lock",
+        "icons/lock.svg",
+        ToggleImmutableGroup(node.into()),
+        theme,
+    )
 }
 
 /// The node of `panel`'s group, if that group is immutable: for its title
@@ -398,36 +393,18 @@ pub fn locked_group(
 /// A floating panel's title-bar controls: only a ×. It goes back into the dock
 /// by Shift-dragging its title bar, which also says *where* it lands.
 pub fn floating_title_suffix(panel: EntityId, theme: &Theme) -> impl IntoElement {
-    title_controls().child(title_button(panel, "×", ClosePanel(panel.into()), theme))
+    title_controls().child(title_button(
+        "title-close",
+        "icons/x.svg",
+        ClosePanel(panel.into()),
+        theme,
+    ))
 }
 
-/// An empty group's title-bar controls: only the `+` to put a tab back in
-/// it. It cannot be popped out or closed: it is what keeps the group. An
-/// immutable one has only its lock.
-pub fn empty_title_suffix(
-    panel: EntityId,
-    locked: Option<NodeId>,
-    theme: &Theme,
-) -> impl IntoElement {
-    match locked {
-        Some(node) => title_controls().child(lock_button(node, theme)),
-        None => title_controls().child(new_tab_button(panel)),
-    }
-}
-
-/// The `+` that opens another panel as a tab in this panel's group.
-fn new_tab_button(panel: EntityId) -> impl IntoElement {
-    Button::new(format!("new-tab-{panel:?}"))
-        .icon(IconName::Plus)
-        .tooltip("New tab")
-        .xsmall()
-        .ghost()
-        .debug_selector(|| "new-tab-button".to_string())
-        // Under the button, like the dock's own ellipsis menu.
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _window, _cx| {
-            menu.item(PopupMenuItem::new("Terminal").action(Box::new(NewTerminalTab(panel.into()))))
-                .item(PopupMenuItem::new("Files").action(Box::new(NewFilesTab(panel.into()))))
-        })
+/// An empty group's title-bar controls: none, or its lock if it is immutable.
+/// It cannot be popped out or closed: it is what keeps the group.
+pub fn empty_title_suffix(locked: Option<NodeId>, theme: &Theme) -> Option<impl IntoElement> {
+    locked.map(|node| title_controls().child(lock_button(node, theme)))
 }
 
 /// Fills the corners of the card (the parent, which must be `relative`) that

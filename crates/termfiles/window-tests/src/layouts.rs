@@ -543,7 +543,7 @@ mod wide_drops {
         groups: &[Bounds<Pixels>],
         cx: &mut VisualTestContext,
     ) -> Point<Pixels> {
-        let close = cx.debug_bounds("title-button-×").expect("a tab drawn");
+        let close = cx.debug_bounds("title-close").expect("a tab drawn");
         let own = groups
             .iter()
             .find(|bounds| bounds.contains(&close.center()))

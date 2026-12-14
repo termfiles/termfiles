@@ -138,7 +138,7 @@ fn a_drag_out_of_it_or_into_it_is_refused(cx: &mut TestAppContext) {
     assert_eq!(tabs(&workspace, cx), [2], "dropped in");
 }
 
-/// Its title bar shows a lock in place of `+`, `⇱` and `×`; clicked, the
+/// Its title bar shows a lock in place of its other buttons; clicked, the
 /// group is mutable again. The palette's command makes the group with
 /// focus immutable again.
 #[gpui::test]

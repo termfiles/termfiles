@@ -14,6 +14,7 @@ use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 use super::chrome::floating_title_suffix;
 use super::docking::{DropLanding, insert_panel, remove_from_dock};
 use super::panel::Panel;
+use super::tab_bar;
 use super::workspace::Workspace;
 
 /// A panel lifted out of the dock, drawn over the layout instead.
@@ -166,8 +167,9 @@ pub fn floating_panel(
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .h(px(28.0))
-                .px_2()
+                .h(px(tab_bar::HEIGHT))
+                .pl(px(tab_bar::TEXT_INSET))
+                .pr(px(tab_bar::INSET))
                 .bg(rgb(theme.title_background))
                 .cursor_move()
                 .debug_selector(|| "floating-title".to_string())

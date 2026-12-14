@@ -91,6 +91,11 @@ impl DockShared {
         *self.0.locked.borrow_mut() = locked;
     }
 
+    /// Whether the group `node` is immutable.
+    pub fn is_locked(&self, node: NodeId) -> bool {
+        self.0.locked.borrow().contains(&node)
+    }
+
     /// The immutable group drawn at `at`, if one is.
     pub fn locked_at(&self, at: Point<Pixels>) -> Option<NodeId> {
         let bounds = self.0.bounds.borrow();

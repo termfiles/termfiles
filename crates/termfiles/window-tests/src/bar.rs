@@ -119,7 +119,7 @@ fn a_tab_dropped_on_the_bar_puts_its_group_in(cx: &mut TestAppContext) {
             .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
             .collect()
     });
-    let close = cx.debug_bounds("title-button-×").expect("a tab drawn");
+    let close = cx.debug_bounds("title-close").expect("a tab drawn");
     let own = groups
         .iter()
         .find(|each| each.contains(&close.center()))
