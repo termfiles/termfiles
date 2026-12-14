@@ -240,6 +240,10 @@ pub struct ShellCd {
     pub takes_part: bool,
     /// Where the shell is to go, until it asks; a later move replaces it.
     pub pending: Option<PathBuf>,
+    /// The waiting move was asked for on this terminal itself (a link in it
+    /// clicked), not by a pane it follows: so the panes that follow it are
+    /// told once it is made, as of a `cd` typed.
+    pub own: bool,
     /// The key has been sent for the move waiting, which is not sent twice.
     pub offered: bool,
     /// The file that says a move waits (see the protocol), where there is a
@@ -248,7 +252,8 @@ pub struct ShellCd {
     /// The file is there.
     marked: bool,
     /// Where the shell last went when asked, until the terminal sees it
-    /// there: that move followed the link, so it is not passed on.
+    /// there: that move followed the link, so it is not passed on. Not set
+    /// for a move of its own ([`Self::own`]).
     pub taken: Option<PathBuf>,
     /// The app's core, which makes the file and takes it away.
     core: Core,
@@ -261,6 +266,7 @@ impl ShellCd {
         Self {
             takes_part: false,
             pending: None,
+            own: false,
             offered: false,
             marker: core.ask(|answer| Command::CdMarker(terminal.as_u64(), answer)),
             marked: false,

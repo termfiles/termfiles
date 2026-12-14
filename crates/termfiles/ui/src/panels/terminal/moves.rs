@@ -1,6 +1,7 @@
 //! A terminal's shell and the directories it moves to: telling its links
 //! and the panes it feeds its directory when it moves, and asking it to move for a
-//! linked pane, once its prompt can take the request (see [`ShellCd`]).
+//! linked pane, or to the directory a link clicked in it names, once its
+//! prompt can take the request (see [`ShellCd`]).
 
 use super::*;
 
@@ -74,6 +75,24 @@ impl TerminalPanel {
         self.last_cwd.as_deref()
     }
 
+    /// Move this terminal to `dir`, as asked for on it and not by a pane it
+    /// follows: those following it go along, as after a `cd` typed. Says so
+    /// if it has to wait for the program running in it; refused for a shell
+    /// that cannot be moved.
+    pub fn go_to(&mut self, dir: &Path, cx: &mut Context<Self>) -> Result<Option<String>, String> {
+        if !self.shell_cd.takes_part {
+            return Err(format!(
+                "cannot go to {}: {} does not run termfiles' script",
+                dir.display(),
+                shell_label(&self.shell)
+            ));
+        }
+        self.request_cd(dir, cx);
+        self.shell_cd.own = true;
+        let waits = self.shell_cd.pending.is_some() && !self.shell_cd.offered;
+        Ok(waits.then(|| format!("Going to {} once the prompt is back", dir.display())))
+    }
+
     /// Ask the shell to change to `dir`, unless it is there already: at once
     /// if it is at its prompt, else as it comes back to it. A shell not up
     /// yet is asked once it says it runs the script, as a pane sent a start
@@ -88,6 +107,7 @@ impl TerminalPanel {
             return;
         }
         self.shell_cd.pending = Some(dir.to_path_buf());
+        self.shell_cd.own = false;
         self.shell_cd.offered = false;
         self.offer_cd(cx);
     }
@@ -139,7 +159,7 @@ impl TerminalPanel {
         self.shell_cd.unmark();
         self.shell_cd.offered = false;
         let dir = self.shell_cd.pending.take();
-        self.shell_cd.taken.clone_from(&dir);
+        self.shell_cd.taken = dir.clone().filter(|_| !self.shell_cd.own);
         dir
     }
 }

@@ -208,6 +208,74 @@ fn a_file_link_opens_its_file(cx: &mut TestAppContext) {
     assert!(said.ends_with("it is on another machine"), "{said}");
 }
 
+/// A link to a folder moves the terminal it is in, and the panes linked with
+/// it, as a `cd` typed there would; nothing is opened.
+#[gpui::test]
+fn a_folder_link_moves_its_terminal(cx: &mut TestAppContext) {
+    let dir = Scratch::new("folder-link");
+    let layout = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { dir = "/", shell = "@sh@", link = "x" } }] },
+          { tabs = [{ files = { dir = "/", link = "x" } }] },
+        ]
+    "#;
+    let (opening, cx) = Opening::in_layout(cx, layout, "");
+    cx.executor().allow_parking();
+    let files = file_panels(&opening.workspace, cx).remove(0);
+    let to = dir.path("b/sub");
+    opening.show(&format!("\x1b[2J\x1b[Hfile://{}", to.display()), cx);
+    let at = opening.at(3.5, cx);
+    let take = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| opening.panel.update(cx, |panel, _| panel.take_cd()))
+    };
+
+    // Not a shell termfiles can move, as far as it has said.
+    cx.simulate_click(at, Modifiers::secondary_key());
+    cx.run_until_parked();
+    let said = notice(&opening.workspace, cx).expect("a notice");
+    assert!(said.ends_with("does not run termfiles' script"), "{said}");
+
+    cx.update(|_, cx| opening.panel.update(cx, |panel, cx| panel.shell_ready(cx)));
+    assert_eq!(take(cx), None, "what was refused does not wait");
+    cx.simulate_click(at, Modifiers::secondary_key());
+    cx.run_until_parked();
+    assert_eq!(take(cx).as_ref(), Some(&to));
+
+    // This shell has no script to go there by: typed, as the script
+    // would, on a line without the key it was sent.
+    let cd = termfiles_terminal_protocol::Command::TypeText(format!("\ncd '{}'\n", to.display()));
+    cx.update(|_, cx| {
+        let pane = opening.panel.read(cx).pane.clone();
+        pane.update(cx, |pane, cx| pane.send(cd, cx));
+    });
+    wait_until("followed", cx, |cx| {
+        cx.update(|_, cx| opening.panel.update(cx, |panel, cx| panel.read_by_hand(cx)));
+        cx.run_until_parked();
+        cwd_of(&files, cx) == to
+    });
+    assert_eq!(opening.opened(), []);
+}
+
+/// While a program runs, the move waits for the prompt, and says so.
+#[gpui::test]
+fn a_folder_link_waits_for_the_program_running(cx: &mut TestAppContext) {
+    let dir = Scratch::new("folder-link-waits");
+    let to = dir.path("b/sub");
+    let (opening, cx) = Opening::new(cx, &format!("file://{}", to.display()));
+    cx.update(|_, cx| opening.panel.update(cx, |panel, cx| panel.shell_ready(cx)));
+    let at = opening.at(3.5, cx);
+    cx.simulate_click(at, Modifiers::secondary_key());
+    cx.run_until_parked();
+    let said = notice(&opening.workspace, cx).expect("a notice");
+    assert!(said.ends_with("once the prompt is back"), "{said}");
+    let waiting = cx.update(|_, cx| opening.panel.read(cx).pending_cd());
+    assert_eq!(waiting, Some(to));
+    assert_eq!(opening.opened(), []);
+}
+
 /// A program tracking the mouse gets a Ctrl+click, and Shift takes it back,
 /// as it does a selection.
 #[gpui::test]

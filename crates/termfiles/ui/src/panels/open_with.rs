@@ -26,6 +26,7 @@ use crate::work::Core;
 
 use super::panel::Panel;
 use super::prompts::Pick;
+use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
 
 /// The applications the palette is offering for a file, in its order.
@@ -178,9 +179,10 @@ impl Workspace {
         self.open_by_default(path, from, window, cx);
     }
 
-    /// Open the link to `address` in the terminal `from`: a file on this
-    /// machine as a file pane opens it, anything else by handing the address
-    /// to the opener. Why it could not shows as a notice.
+    /// Open the link to `address` in the terminal `from`: a directory on
+    /// this machine by moving that terminal there, a file as a file pane
+    /// opens it, anything else by handing the address to the opener. Why it
+    /// could not shows as a notice.
     pub fn open_hyperlink(
         &mut self,
         address: String,
@@ -189,7 +191,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match Core::get(cx).ask(|answer| Command::HyperlinkTarget(address, answer)) {
-            Ok(Target::File(path)) => self.open_by_default(path, from, window, cx),
+            Ok(Target::File(path)) => self.open_linked_file(path, from, window, cx),
             Ok(target) => {
                 let opener = crate::settings::get(cx).files.opener.clone();
                 self.hand_to_opener(&opener, target, cx);
@@ -198,6 +200,42 @@ impl Workspace {
                 let _ = self.show_notice(Err(err), cx);
             }
         }
+    }
+
+    /// Open `path`, which a link in the terminal `from` names. It is looked
+    /// at off the UI thread: whatever printed the link chose it, and it may
+    /// be on a disk that is slow to answer.
+    fn open_linked_file(
+        &mut self,
+        path: PathBuf,
+        from: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = cx.background_executor().spawn({
+            let (core, path) = (Core::get(cx), path.clone());
+            async move { core.ask(|answer| Command::EntryOf(path, answer)) }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let is_dir = found.await.kind.is_dir();
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                if !is_dir {
+                    return workspace.open_by_default(path, from, window, cx);
+                }
+                // Closed meanwhile, it goes nowhere.
+                let Some(terminal) = workspace
+                    .panel_view(from, cx)
+                    .and_then(|view| view.downcast::<TerminalPanel>().ok())
+                else {
+                    return;
+                };
+                let going = terminal.update(cx, |terminal, cx| terminal.go_to(&path, cx));
+                if let Some(said) = going.transpose() {
+                    let _ = workspace.show_notice(said, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     fn open_by_default(

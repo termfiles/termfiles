@@ -201,7 +201,10 @@ In a terminal:
   (OSC 8, as `ls --hyperlink` does); where such text is not itself the
   address, the address it goes to shows in the pane's corner. Links are
   handed to `[files] opener`, except that a `file` one opens as its file does
-  from a file pane.
+  from a file pane, and one to a folder moves the terminal there, as `cd`
+  would, with the panes that follow it. What is typed on the line stays; while
+  a program runs, the move waits for the prompt. It takes a shell termfiles
+  can move (see [Linked panes](#linked-panes)).
 - Ctrl+drag on a link carries it to another pane: a terminal types it, a
   preview shows its file, a file pane goes to it (see
   [Dragging links](#dragging-links)).
@@ -1357,8 +1360,8 @@ The script is a small protocol any shell could implement, over
 (its executable), `TERMFILES_TO` (its pid), `TERMFILES_TERMINAL` (the
 terminal's id) and `TERMFILES_CD_WAITING` (a file's path, in the runtime
 directory). The shell sends `shell-ready <terminal>` once, to say it takes
-part. When a pane linked with it, or [feeding](#feeding) it, moves,
-termfiles keeps the directory (one that comes before `shell-ready` too,
+part. When a pane linked with it, or [feeding](#feeding) it, moves, or a link
+to a folder is opened in it, termfiles keeps the directory (one that comes before `shell-ready` too,
 sent once it comes), and the shell asks for it with `take-cd <terminal>`,
 which replies with the directory, and changes there. It asks on F17, which
 termfiles sends if its line editor is reading keys when the move comes;
