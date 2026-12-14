@@ -14,21 +14,21 @@ pub use entry::{Entry, Kind};
 pub use home::{expand_user_path, home_dir};
 pub use ops::{Transfer, Trashed, destinations, is_makeable, is_name};
 pub use state::{Listing, Row, State};
-pub use view_options::{Columns, Sort, SortKey, ViewOptions};
+pub use view_options::{Arrangement, Columns, Sort, SortKey, ViewOptions};
 
 /// What a file pane's UI asks of its core. Each is the user's doing (a key,
 /// a click, the search) unless it says otherwise.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Move the cursor by this many rows, picking the row it lands on
-    /// alone; wraps at both ends.
-    MoveCursor(isize),
-    /// Move the cursor by this many rows, selecting every row from the
-    /// anchor to where it lands; stops at the ends.
-    ExtendCursor(isize),
-    /// Move the cursor by this many rows, picking the row it lands on
-    /// alone; stops at the ends (a page).
-    JumpCursor(isize),
+    /// Move the cursor so far, picking the row it lands on alone; wraps at
+    /// both ends.
+    MoveCursor(Step),
+    /// Move the cursor so far, selecting every row from the anchor to
+    /// where it lands; stops at the ends.
+    ExtendCursor(Step),
+    /// Move the cursor so far, picking the row it lands on alone; stops at
+    /// the ends (a page).
+    JumpCursor(Step),
     /// Put the cursor on the first row shown, or with `true` the last.
     CursorToEnd(bool),
     /// Add the cursor's row to the selection, or take it out, and step down.
@@ -65,6 +65,27 @@ pub enum Command {
     /// Read the directory again whenever it changes on disk, from now on.
     /// Not the user's doing.
     Watch,
+}
+
+/// How far a key moves the cursor: `lines` lines down (up, when negative),
+/// where a line has `across` entries side by side. A list has one; in a grid
+/// the UI says how many fit, which only it knows, and the cursor keeps to
+/// its column.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub lines: isize,
+    pub across: usize,
+}
+
+impl Step {
+    /// `by` entries on in the order shown: what a list's rows move by, and
+    /// the way along a grid's line and on to the next.
+    pub fn entries(by: isize) -> Self {
+        Self {
+            lines: by,
+            across: 1,
+        }
+    }
 }
 
 /// The keys held with a press or a release of a row.

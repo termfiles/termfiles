@@ -2,7 +2,7 @@
 //! focused choosing which pane a feed reaches, and keeping it in a layout.
 
 use super::*;
-use termfiles_files_protocol::{Columns, Sort, SortKey, ViewOptions};
+use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey, ViewOptions};
 use termfiles_protocol::layout;
 use termfiles_ui::actions::workspace::{FeedCursor, FeedDirectory, SplitPane};
 use termfiles_ui::panels::feeds::{Feed, Reach};
@@ -271,6 +271,7 @@ fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, &feeding(r#"["a"]"#, ""));
     let Panes { a, .. } = panes(&workspace, cx);
     let shown = ViewOptions {
+        arrangement: Arrangement::Grid,
         show_hidden: true,
         sort: Sort {
             key: SortKey::Modified,

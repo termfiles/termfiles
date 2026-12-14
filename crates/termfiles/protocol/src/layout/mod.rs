@@ -25,8 +25,8 @@
 //! they follow, `{ cursor = [..] }` the entry under its cursor, which
 //! previews show, either with `only = "last-focused"` to feed only the one
 //! of them focused last. A file pane may say how it shows its rows, with the keys
-//! `[files]` has for a new pane (`show-hidden`, `sort-by`, `sort-reverse`,
-//! `columns`); those it leaves out are as `[files]` says.
+//! `[files]` has for a new pane (`view`, `show-hidden`, `sort-by`,
+//! `sort-reverse`, `columns`); those it leaves out are as `[files]` says.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -43,7 +43,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use termfiles_files_protocol::{Columns, SortKey, ViewOptions, home_dir};
+use termfiles_files_protocol::{Arrangement, Columns, SortKey, ViewOptions, home_dir};
 
 use crate::keymap::Binding;
 
@@ -493,6 +493,8 @@ impl Node {
 /// [`ViewOptions`]): each `None` is as `[files]` says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FilesView {
+    /// A list or a grid: `view`.
+    pub arrangement: Option<Arrangement>,
     pub show_hidden: Option<bool>,
     pub sort_by: Option<SortKey>,
     pub sort_reverse: Option<bool>,
@@ -504,6 +506,7 @@ impl FilesView {
     /// this says in its place.
     pub fn over(self, base: ViewOptions) -> ViewOptions {
         ViewOptions {
+            arrangement: self.arrangement.unwrap_or(base.arrangement),
             show_hidden: self.show_hidden.unwrap_or(base.show_hidden),
             sort: termfiles_files_protocol::Sort {
                 key: self.sort_by.unwrap_or(base.sort.key),
@@ -521,6 +524,7 @@ impl FilesView {
             (shown != base).then_some(shown)
         }
         Self {
+            arrangement: differs(shown.arrangement, base.arrangement),
             show_hidden: differs(shown.show_hidden, base.show_hidden),
             sort_by: differs(shown.sort.key, base.sort.key),
             sort_reverse: differs(shown.sort.reverse, base.sort.reverse),

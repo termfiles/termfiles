@@ -1,6 +1,6 @@
-//! How a file pane shows its listing, apart from what is in it: whether the
-//! hidden names are among the rows, the order they go in, and the columns
-//! beside each name ([`ViewOptions`]). Each pane has its own; the listing
+//! How a file pane shows its listing, apart from what is in it: as a list or a
+//! grid, whether the hidden names are among the rows, the order they go in,
+//! and the columns beside each name ([`ViewOptions`]). Each pane has its own; the listing
 //! (in the core) works its rows out by them.
 
 use crate::entry::Entry;
@@ -68,15 +68,38 @@ impl Columns {
     }
 }
 
-/// How a pane shows its listing: whether with the hidden names, in what
-/// order, and with which columns. Each pane has its own.
+/// How the entries are laid out. Their order is the same either way: a
+/// grid's goes along each line, then on to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Arrangement {
+    /// A row each, the columns beside the name.
+    #[default]
+    List,
+    /// A tile each, its icon over its name, as many side by side as fit.
+    Grid,
+}
+
+impl Arrangement {
+    /// The arrangement as the settings and a layout write it (`view`).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::List => "list",
+            Self::Grid => "grid",
+        }
+    }
+}
+
+/// How a pane shows its listing: laid out how, whether with the hidden
+/// names, in what order, and with which columns. Each pane has its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewOptions {
+    /// Whether the entries are a list or a grid.
+    pub arrangement: Arrangement,
     /// Whether names starting with `.` are shown.
     pub show_hidden: bool,
     /// The order the rows go in without a filter.
     pub sort: Sort,
-    /// The columns shown beside the name.
+    /// The columns shown beside the name, in a list.
     pub columns: Columns,
 }
 

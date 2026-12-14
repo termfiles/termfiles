@@ -11,6 +11,7 @@ mod pane;
 mod style;
 pub mod text;
 mod view;
+mod viewport;
 
 pub use drag::{DraggedFiles, FileDrop};
 pub use icon::{FILES_ICON, icon_path};

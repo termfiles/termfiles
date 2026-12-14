@@ -23,15 +23,18 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use std::path::{Path, PathBuf};
 
-use termfiles_files_protocol::{Command, Kind, Sort, SortKey, ViewOptions, home_dir};
+use termfiles_files_protocol::{
+    Arrangement, Command, Kind, Sort, SortKey, Step, ViewOptions, home_dir,
+};
 use termfiles_files_ui::{FilesPane, FilesPaneElement, FilesStyle};
 
 use crate::actions::context;
 use crate::actions::files::{
     ClearSelection, Compress, Copy, Create, Cut, DeletePermanently, EnterDirectory,
-    ExtendSelectionDown, ExtendSelectionUp, Extract, GoHome, GoToBottom, GoToParent, GoToTop,
-    HalfPageDown, HalfPageUp, Open, OpenAsFolder, OpenWith, PageDown, PageUp, Paste, Rename,
-    SelectAll, SelectNext, SelectPrevious, SortByModified, SortByName, SortBySize, ToggleHidden,
+    ExtendSelectionDown, ExtendSelectionLeft, ExtendSelectionRight, ExtendSelectionUp, Extract,
+    GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenAsFolder,
+    OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectLeft, SelectNext, SelectPrevious,
+    SelectRight, SortByModified, SortByName, SortBySize, ToggleGrid, ToggleHidden,
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::layout;
@@ -100,7 +103,8 @@ impl FilesPanel {
         // How a new pane shows its rows, as the settings say.
         let settings = &crate::settings::get(cx).files;
         let make = crate::pane_makers::PaneMakers::get(cx).files;
-        let pane = make(cwd, settings.view, settings.empty_cursor, cx);
+        let view = settings.allowed_view(settings.view);
+        let pane = make(cwd, view, settings.empty_cursor, cx);
         let cursor_moves = cx.subscribe(
             &pane,
             |_panel, _pane, termfiles_files_ui::CursorMoved(path), cx| {
@@ -251,13 +255,21 @@ impl FilesPanel {
         self.open_as_file(path, window, cx);
     }
 
-    /// How this pane shows its rows: hidden names, order and columns.
+    /// How this pane shows its rows: as a list or a grid, hidden names,
+    /// order and columns.
     pub fn view_options(&self, cx: &App) -> ViewOptions {
         self.pane.read(cx).state().view_options()
     }
 
-    /// Show this pane's rows as `view` says.
+    /// Whether this pane shows a grid.
+    pub fn is_grid(&self, cx: &App) -> bool {
+        self.view_options(cx).arrangement == Arrangement::Grid
+    }
+
+    /// Show this pane's rows as `view` says, but as a list while vim's keys
+    /// are on, whoever asks (a layout, say).
     pub fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
+        let view = crate::settings::get(cx).files.allowed_view(view);
         self.send(Command::SetViewOptions(view), cx);
     }
 }

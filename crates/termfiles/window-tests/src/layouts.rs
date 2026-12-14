@@ -114,6 +114,7 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
     files.update(cx, |files, cx| {
         files.set_view_options(
             termfiles_files_protocol::ViewOptions {
+                arrangement: termfiles_files_protocol::Arrangement::Grid,
                 show_hidden: true,
                 ..shown
             },
@@ -130,6 +131,7 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
     assert_eq!(
         *view,
         layout::FilesView {
+            arrangement: Some(termfiles_files_protocol::Arrangement::Grid),
             show_hidden: Some(true),
             sort_by: Some(termfiles_files_protocol::SortKey::Size),
             sort_reverse: None,

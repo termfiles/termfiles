@@ -48,6 +48,8 @@ mod keymap;
 
 mod file_table;
 
+mod file_grid;
+
 mod settings;
 
 mod layouts;

@@ -6,7 +6,7 @@ use termfiles_files_protocol::{expand_user_path, home_dir};
 
 use crate::IsIcon;
 use crate::keymap::{Binding, StepRow};
-use crate::settings::{Column, SortBy, columns_of};
+use crate::settings::{Column, SortBy, ViewName, columns_of};
 
 use super::*;
 
@@ -155,6 +155,7 @@ struct RawPane {
     /// The tab its group shows at first.
     shown: Option<bool>,
     // How a file pane shows its rows, as `[files]` says it for a new one.
+    view: Option<ViewName>,
     show_hidden: Option<bool>,
     sort_by: Option<SortBy>,
     sort_reverse: Option<bool>,
@@ -759,6 +760,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         None => None,
     };
     let view_key = [
+        ("view", raw.view.is_some()),
         ("show-hidden", raw.show_hidden.is_some()),
         ("sort-by", raw.sort_by.is_some()),
         ("sort-reverse", raw.sort_reverse.is_some()),
@@ -780,6 +782,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         "files" => Pane::Files {
             dir,
             view: FilesView {
+                arrangement: raw.view.map(Arrangement::from),
                 show_hidden: raw.show_hidden,
                 sort_by: raw.sort_by.map(SortKey::from),
                 sort_reverse: raw.sort_reverse,

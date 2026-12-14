@@ -13,6 +13,7 @@
 //! [files]
 //! opener = "handlr open"
 //! vim-keys = true
+//! view = "grid"
 //! show-hidden = true
 //! sort-by = "modified"
 //! columns = ["size"]
@@ -60,7 +61,7 @@ mod reading;
 #[cfg(test)]
 mod tests;
 
-use termfiles_files_protocol::{Columns, SortKey, ViewOptions};
+use termfiles_files_protocol::{Arrangement, Columns, SortKey, ViewOptions};
 
 use crate::keymap::Binding;
 
@@ -126,11 +127,32 @@ pub struct FilesSettings {
     /// on one, and a click on no row or Escape takes it off again. Not with
     /// `vim_keys`, which a config file is refused for.
     pub empty_cursor: bool,
-    /// How a new file pane shows its rows: whether names starting with `.`
-    /// are among them (`show-hidden`), their order (`sort-by`,
+    /// How a new file pane shows its rows: as a list or a grid (`view`; a
+    /// grid not with `vim_keys`, see [`Self::allows_grid`]), whether names
+    /// starting with `.` are among them (`show-hidden`), their order (`sort-by`,
     /// `sort-reverse`) and the columns beside the name (`columns`, a list of
     /// `"size"` and `"modified"`). A layout's file pane may say otherwise.
     pub view: ViewOptions,
+}
+
+impl FilesSettings {
+    /// Whether a file pane can show a grid. Not with vim's keys: `h` and `l`
+    /// go up and into a directory, where a grid needs them to go sideways.
+    pub fn allows_grid(&self) -> bool {
+        !self.vim_keys
+    }
+
+    /// `view` as a file pane can show it: a grid, as a list where none is
+    /// allowed.
+    pub fn allowed_view(&self, view: ViewOptions) -> ViewOptions {
+        if self.allows_grid() {
+            return view;
+        }
+        ViewOptions {
+            arrangement: Arrangement::List,
+            ..view
+        }
+    }
 }
 
 impl Default for FilesSettings {
@@ -140,6 +162,24 @@ impl Default for FilesSettings {
             vim_keys: false,
             empty_cursor: false,
             view: ViewOptions::default(),
+        }
+    }
+}
+
+/// `view`, in `[files]` or a layout's file pane, as written: `"list"` or
+/// `"grid"`.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum ViewName {
+    List,
+    Grid,
+}
+
+impl From<ViewName> for Arrangement {
+    fn from(name: ViewName) -> Self {
+        match name {
+            ViewName::List => Self::List,
+            ViewName::Grid => Self::Grid,
         }
     }
 }

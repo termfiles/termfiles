@@ -138,9 +138,9 @@ impl Files {
     /// Do `command`, returning what it changed.
     pub fn handle(&mut self, command: Command) -> Update {
         match command {
-            Command::MoveCursor(delta) => self.move_cursor(delta),
-            Command::ExtendCursor(delta) => self.extend_cursor(delta),
-            Command::JumpCursor(delta) => self.jump_cursor(delta),
+            Command::MoveCursor(step) => self.move_cursor(step),
+            Command::ExtendCursor(step) => self.extend_cursor(step),
+            Command::JumpCursor(step) => self.jump_cursor(step),
             Command::CursorToEnd(last) => self.cursor_to_end(last),
             Command::ToggleAndStep => self.toggle_and_step(),
             Command::SelectAll => self.select_all(),

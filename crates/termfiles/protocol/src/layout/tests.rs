@@ -1,6 +1,6 @@
 use super::{Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, PaneDir, Tab};
 use std::path::PathBuf;
-use termfiles_files_protocol::{Columns, SortKey};
+use termfiles_files_protocol::{Arrangement, Columns, SortKey};
 
 /// `text` read as a layout, with the icons the tests name.
 fn read_layout(text: &str) -> Result<Layout, String> {
@@ -344,6 +344,7 @@ fn a_file_log_tab_is_read_and_saved() {
         "shell = \"sh\"",
         "link = \"a\"",
         "show-hidden = true",
+        "view = \"grid\"",
     ] {
         let err = error(&format!(
             "version = 1\n[root]\ntabs = [{{ log = {{ {key} }} }}]"
@@ -697,6 +698,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         "#,
     );
     let want = FilesView {
+        arrangement: None,
         show_hidden: None,
         sort_by: Some(SortKey::Size),
         sort_reverse: None,
@@ -720,6 +722,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         pane: Pane::Files {
             dir: PaneDir::Fixed(PathBuf::from("/")),
             view: FilesView {
+                arrangement: Some(Arrangement::Grid),
                 show_hidden: Some(true),
                 sort_reverse: Some(true),
                 columns: Some(Columns {
@@ -734,7 +737,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
     let text = replace_root(BUILTIN, &every, crate::test_icons).unwrap();
     assert_eq!(parse(&text).root, every, "saved as:\n{text}");
     assert!(
-        text.contains(r#"show-hidden = true, sort-by = "size", sort-reverse = true, columns = []"#),
+        text.contains(r#"view = "grid", show-hidden = true, sort-by = "size", sort-reverse = true, columns = []"#),
         "saved as:\n{text}"
     );
     let plain = replace_root(

@@ -39,6 +39,11 @@ impl Render for FilesPanel {
         if crate::settings::get(cx).files.vim_keys && !self.search_focused(window, cx) && !typing {
             keys.add(context::VIM);
         }
+        // Left and right are the text's own in a field.
+        let grid = self.is_grid(cx);
+        if grid && !self.search_focused(window, cx) && !typing {
+            keys.add(context::GRID);
+        }
         let menu = Menu {
             panel: cx.entity_id(),
             pane: self.pane.clone(),
@@ -57,7 +62,7 @@ impl Render for FilesPanel {
             .flex_col()
             .size_full()
             .min_w_0()
-            .files_actions(cx)
+            .files_actions(grid, cx)
             .child(self.listing(search_bar, &theme, window, cx))
             .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
     }
@@ -107,13 +112,15 @@ impl FilesPanel {
     }
 }
 
-/// The file pane's actions, each run on it.
+/// The file pane's actions, each run on it: those that mean something to a
+/// `grid` or to a list alone only there, and the change between the two only
+/// where a grid is allowed, so the palette offers them there.
 trait FilesActions {
-    fn files_actions(self, cx: &mut Context<FilesPanel>) -> Self;
+    fn files_actions(self, grid: bool, cx: &mut Context<FilesPanel>) -> Self;
 }
 
 impl FilesActions for Stateful<Div> {
-    fn files_actions(self, cx: &mut Context<FilesPanel>) -> Self {
+    fn files_actions(self, grid: bool, cx: &mut Context<FilesPanel>) -> Self {
         self.on_action(cx.listener(FilesPanel::select_previous))
             .on_action(cx.listener(FilesPanel::select_next))
             .on_action(cx.listener(FilesPanel::extend_selection_up))
@@ -141,8 +148,6 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::sort_by_name))
             .on_action(cx.listener(FilesPanel::sort_by_size))
             .on_action(cx.listener(FilesPanel::sort_by_modified))
-            .on_action(cx.listener(FilesPanel::toggle_size_column))
-            .on_action(cx.listener(FilesPanel::toggle_modified_column))
             .on_action(cx.listener(FilesPanel::copy))
             .on_action(cx.listener(FilesPanel::cut))
             .on_action(cx.listener(FilesPanel::paste))
@@ -157,6 +162,20 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::create))
             .on_action(cx.listener(FilesPanel::go_to_parent))
             .on_action(cx.listener(FilesPanel::go_home))
+            .map(|pane| {
+                if grid {
+                    pane.on_action(cx.listener(FilesPanel::select_left))
+                        .on_action(cx.listener(FilesPanel::select_right))
+                        .on_action(cx.listener(FilesPanel::extend_selection_left))
+                        .on_action(cx.listener(FilesPanel::extend_selection_right))
+                } else {
+                    pane.on_action(cx.listener(FilesPanel::toggle_size_column))
+                        .on_action(cx.listener(FilesPanel::toggle_modified_column))
+                }
+            })
+            .when(crate::settings::get(cx).files.allows_grid(), |pane| {
+                pane.on_action(cx.listener(FilesPanel::toggle_grid))
+            })
     }
 }
 
@@ -172,8 +191,8 @@ struct Menu {
 
 impl Menu {
     /// The menu: opening the file at the cursor, working on the files, how
-    /// the listing is sorted and which columns it shows, and what every
-    /// pane's menu ends with.
+    /// the listing is sorted and laid out, which columns it shows, and what
+    /// every pane's menu ends with.
     fn build(
         &self,
         menu: PopupMenu,
@@ -186,6 +205,7 @@ impl Menu {
         }
         let view = pane.read(cx).state().view_options();
         let (columns, sort) = (view.columns, view.sort);
+        let grid = view.arrangement == Arrangement::Grid;
         let sort_focus = focus.clone();
         // Offered for a file that could be an archive, whatever its
         // extension says (a `.jar` is a zip): read as the menu opens.
@@ -247,13 +267,23 @@ impl Menu {
                     "Modified",
                     Box::new(SortByModified),
                 )
-            })
-            .menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
-            .menu_with_check(
-                "Show Modified",
-                columns.modified,
-                Box::new(ToggleModifiedColumn),
-            );
+            });
+        let menu = if crate::settings::get(cx).files.allows_grid() {
+            menu.menu_with_check("Show as Grid", grid, Box::new(ToggleGrid))
+        } else {
+            menu
+        };
+        // A grid has no columns.
+        let menu = if grid {
+            menu
+        } else {
+            menu.menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
+                .menu_with_check(
+                    "Show Modified",
+                    columns.modified,
+                    Box::new(ToggleModifiedColumn),
+                )
+        };
         pane_items(
             menu,
             self.panel,

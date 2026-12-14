@@ -128,6 +128,11 @@ impl FilesPanel {
     /// as wide as the name: a field fitted to the name scrolls it whenever
     /// the `Input` measures it a little wider, leaving the line past the
     /// end of the text.
+    ///
+    /// In a grid the name is centered, and so is the field, which starts
+    /// where the name does: as wide as the name and a little more, for the
+    /// caret after it, with as much again before it to keep the two in
+    /// place. A name wider than its tile scrolls in it.
     pub fn name_field(
         &self,
         theme: &Theme,
@@ -168,8 +173,9 @@ impl FilesPanel {
         let typed = text_system
             .shape_line(name.clone().into(), size, &[style.to_run(name.len())], None)
             .width;
+        let centered = self.is_grid(cx);
         let field = move || {
-            div()
+            let field = div()
                 .key_context(context::FILES_RENAME)
                 .debug_selector(|| "rename-field".to_string())
                 .relative()
@@ -241,8 +247,18 @@ impl FilesPanel {
                     )
                     .absolute()
                     .size_full()
-                })
-                .into_any_element()
+                });
+            if centered {
+                div()
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(div().w(size))
+                    .child(field.w(typed + size).flex_none().max_w_full())
+                    .into_any_element()
+            } else {
+                field.into_any_element()
+            }
         };
         Some((renaming.path.clone(), field))
     }

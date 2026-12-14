@@ -356,16 +356,30 @@ pub mod files {
     actions!(
         files,
         [
-            /// Move the cursor up one entry, selecting that entry alone.
+            /// Move the cursor up one entry (a line, in a grid), selecting
+            /// that entry alone.
             SelectPrevious,
-            /// Move the cursor down one entry, selecting that entry alone.
+            /// Move the cursor down one entry (a line, in a grid), selecting
+            /// that entry alone.
             SelectNext,
+            /// Move the cursor to the entry before, in a grid, selecting that
+            /// entry alone.
+            SelectLeft,
+            /// Move the cursor to the entry after, in a grid, selecting that
+            /// entry alone.
+            SelectRight,
             /// Move the cursor up one entry, selecting from where the
             /// selection started to it.
             ExtendSelectionUp,
             /// Move the cursor down one entry, selecting from where the
             /// selection started to it.
             ExtendSelectionDown,
+            /// Move the cursor to the entry before, in a grid, selecting from
+            /// where the selection started to it.
+            ExtendSelectionLeft,
+            /// Move the cursor to the entry after, in a grid, selecting from
+            /// where the selection started to it.
+            ExtendSelectionRight,
             /// Put the cursor on the first entry.
             GoToTop,
             /// Put the cursor on the last entry.
@@ -385,6 +399,8 @@ pub mod files {
             SelectAll,
             /// Show the entries whose names start with `.`, or hide them.
             ToggleHidden,
+            /// Show the entries as a grid of tiles, or as a list again.
+            ToggleGrid,
             /// Sort the entries by name; again, the other way round.
             SortByName,
             /// Sort the entries by size; again, the other way round.
@@ -479,6 +495,9 @@ pub mod context {
     /// does not have focus, since the keys bound there are plain
     /// characters, which the field would want.
     pub const VIM: &str = "vim";
+    /// While a file pane shows a grid, beside its `Files`: the keys that go
+    /// sideways mean something only there.
+    pub const GRID: &str = "grid";
 }
 
 /// An action as the command palette shows it.
@@ -603,8 +622,15 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::SelectAll", "Terminal: Select All"),
     command("files::SelectPrevious", "Files: Select Previous"),
     command("files::SelectNext", "Files: Select Next"),
+    command("files::SelectLeft", "Files: Select Left"),
+    command("files::SelectRight", "Files: Select Right"),
     command("files::ExtendSelectionUp", "Files: Extend Selection Up"),
     command("files::ExtendSelectionDown", "Files: Extend Selection Down"),
+    command("files::ExtendSelectionLeft", "Files: Extend Selection Left"),
+    command(
+        "files::ExtendSelectionRight",
+        "Files: Extend Selection Right",
+    ),
     command("files::GoToTop", "Files: Go to Top"),
     command("files::GoToBottom", "Files: Go to Bottom"),
     command("files::PageUp", "Files: Page Up"),
@@ -614,6 +640,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::ToggleSelected", "Files: Toggle Selected"),
     command("files::SelectAll", "Files: Select All"),
     command("files::ToggleHidden", "Files: Show or Hide Hidden Files"),
+    command("files::ToggleGrid", "Files: Show as Grid or List"),
     command("files::SortByName", "Files: Sort by Name"),
     command("files::SortBySize", "Files: Sort by Size"),
     command("files::SortByModified", "Files: Sort by Modified"),

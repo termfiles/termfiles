@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
-use termfiles_files_protocol::{Columns, Sort, SortKey, ViewOptions};
+use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey, ViewOptions};
 
 use crate::IsIcon;
 use crate::keymap::{Binding, StepRow};
@@ -73,7 +73,17 @@ fn files_settings(files: &mut Reader) -> FilesSettings {
                 .to_string(),
         );
     }
-    FilesSettings {
+    let arrangement = files
+        .value::<ViewName>("view")
+        .map_or(Arrangement::List, Arrangement::from);
+    if vim_keys && arrangement == Arrangement::Grid {
+        files.problems.push(
+            "`files.view` cannot be \"grid\" with `files.vim-keys`: `h` and `l` go up and into \
+             a directory, where a grid needs them to go sideways"
+                .to_string(),
+        );
+    }
+    let settings = FilesSettings {
         opener: files
             .value("opener")
             .filter(|opener: &String| !opener.trim().is_empty())
@@ -81,6 +91,7 @@ fn files_settings(files: &mut Reader) -> FilesSettings {
         vim_keys,
         empty_cursor: empty_cursor && !vim_keys,
         view: ViewOptions {
+            arrangement,
             show_hidden: files.value("show-hidden").unwrap_or(false),
             sort: Sort {
                 key: files
@@ -92,6 +103,10 @@ fn files_settings(files: &mut Reader) -> FilesSettings {
                 .value::<Vec<Column>>("columns")
                 .map_or_else(Columns::default, |named| columns_of(&named)),
         },
+    };
+    FilesSettings {
+        view: settings.allowed_view(settings.view),
+        ..settings
     }
 }
 

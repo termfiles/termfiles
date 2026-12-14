@@ -49,6 +49,9 @@ const SEARCH_FIELD: &str = "FilesSearch > Input";
 /// A file pane's listing while vim's keys move about it.
 const VIM_LIST: &str = "Files && vim";
 
+/// A file pane's listing while it is a grid, where keys go sideways too.
+const GRID: &str = "Files && grid";
+
 /// The keymap the app starts with.
 pub const DEFAULT: &[Binding] = &[
     // Anywhere in the window.
@@ -100,10 +103,15 @@ pub const DEFAULT: &[Binding] = &[
         context::FILES,
     ),
     bind("ctrl-h", "files::ToggleHidden", context::FILES),
+    bind("ctrl-g", "files::ToggleGrid", context::FILES),
     bind("pageup", "files::PageUp", context::FILES),
     bind("pagedown", "files::PageDown", context::FILES),
     bind("ctrl-home", "files::GoToTop", context::FILES),
     bind("ctrl-end", "files::GoToBottom", context::FILES),
+    bind("left", "files::SelectLeft", GRID),
+    bind("right", "files::SelectRight", GRID),
+    bind("shift-left", "files::ExtendSelectionLeft", GRID),
+    bind("shift-right", "files::ExtendSelectionRight", GRID),
     // vim's keys, as yazi has them, while `[files] vim-keys` is on (see
     // `crate::actions::context::VIM`). Listed after the plain ones, so on
     // the same keys (Ctrl+F) these win.

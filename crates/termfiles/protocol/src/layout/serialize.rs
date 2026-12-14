@@ -175,6 +175,9 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
 /// A file pane's keys for how it shows its rows, those it says.
 fn view_fields(view: &FilesView) -> Vec<String> {
     let mut fields = Vec::new();
+    if let Some(arrangement) = view.arrangement {
+        fields.push(format!("view = {}", string_value(arrangement.name())));
+    }
     if let Some(show) = view.show_hidden {
         fields.push(format!("show-hidden = {show}"));
     }

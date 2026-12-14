@@ -11,7 +11,7 @@ fn scrolled(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> f32 {
             .read(cx)
             .pane
             .read(cx)
-            .scroll
+            .scroll()
             .0
             .borrow()
             .base_handle

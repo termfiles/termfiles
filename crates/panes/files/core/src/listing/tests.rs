@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use termfiles_files_protocol::{Held, Kind, Sort, SortKey};
+use termfiles_files_protocol::{Held, Kind, Sort, SortKey, Step};
 use termfiles_jobs_core::jobs;
 
 use super::*;
@@ -73,7 +73,7 @@ fn listing_puts_the_cursor_on_the_first_entry_and_selects_it() {
 #[test]
 fn the_cursor_and_the_selection_keep_their_names_across_a_reload() {
     let mut pane = pane(&["a", "b", "c"]);
-    pane.move_cursor(2);
+    pane.move_cursor(Step::entries(2));
     click(&mut pane, 0, CTRL);
     assert_eq!(cursor(&pane), Some("a"));
     assert_eq!(selected(&pane), ["a", "c"]);
@@ -102,9 +102,9 @@ fn the_cursor_and_the_selection_keep_their_names_across_a_reload() {
 #[test]
 fn the_cursor_wraps_at_both_ends() {
     let mut pane = pane(&["a", "b", "c"]);
-    pane.move_cursor(-1);
+    pane.move_cursor(Step::entries(-1));
     assert_eq!(pane.state.cursor, Some(2));
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(pane.state.cursor, Some(0));
 }
 
@@ -112,20 +112,20 @@ fn the_cursor_wraps_at_both_ends() {
 fn moving_the_cursor_selects_its_row_alone() {
     let mut pane = pane(&["a", "b", "c"]);
     pane.select_all();
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(selected(&pane), ["b"]);
 }
 
 #[test]
 fn shift_with_the_arrows_selects_a_range_and_stops_at_the_ends() {
     let mut pane = pane(&["a", "b", "c", "d"]);
-    pane.move_cursor(1);
-    pane.extend_cursor(1);
-    pane.extend_cursor(1);
+    pane.move_cursor(Step::entries(1));
+    pane.extend_cursor(Step::entries(1));
+    pane.extend_cursor(Step::entries(1));
     assert_eq!(selected(&pane), ["b", "c", "d"]);
-    pane.extend_cursor(1);
+    pane.extend_cursor(Step::entries(1));
     assert_eq!(cursor(&pane), Some("d"), "no wrap");
-    pane.extend_cursor(-3);
+    pane.extend_cursor(Step::entries(-3));
     assert_eq!(selected(&pane), ["a", "b"], "back past the anchor");
 }
 
@@ -200,7 +200,7 @@ fn the_right_button_moves_the_cursor_keeping_a_selection_it_lands_in() {
 #[test]
 fn a_jump_stops_at_the_ends_and_space_toggles_and_steps() {
     let mut pane = pane(&["a", "b", "c", "d"]);
-    pane.jump_cursor(10);
+    pane.jump_cursor(Step::entries(10));
     assert_eq!(cursor(&pane), Some("d"), "no wrap");
     pane.cursor_to_end(false);
     assert_eq!(cursor(&pane), Some("a"));
@@ -284,8 +284,8 @@ fn the_cursor_goes_to_a_name_wanted_once_a_listing_has_it() {
 #[test]
 fn an_empty_listing_has_no_cursor() {
     let mut pane = files("/tmp");
-    pane.move_cursor(1);
-    pane.extend_cursor(1);
+    pane.move_cursor(Step::entries(1));
+    pane.extend_cursor(Step::entries(1));
     assert_eq!(pane.state.cursor, None);
     assert!(pane.state.cursor_entry().is_none());
     assert!(pane.state.selected_entries().is_empty());
@@ -337,7 +337,7 @@ fn shown(pane: &Files) -> Vec<&str> {
 #[test]
 fn a_filter_shows_the_matching_names_best_first_with_the_cursor_on_the_best() {
     let mut pane = pane(&["Cargo.lock", "Cargo.toml", "crates", "README.md"]);
-    pane.move_cursor(3);
+    pane.move_cursor(Step::entries(3));
     pane.set_filter("cr");
     assert_eq!(shown(&pane), ["crates", "Cargo.lock", "Cargo.toml"]);
     assert_eq!(cursor(&pane), Some("crates"));
@@ -364,13 +364,13 @@ fn keys_and_ranges_go_by_the_rows_shown() {
     let mut pane = pane(&["ab", "b", "xab", "yab"]);
     pane.set_filter("ab");
     assert_eq!(shown(&pane), ["ab", "xab", "yab"]);
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(cursor(&pane), Some("xab"));
-    pane.extend_cursor(1);
+    pane.extend_cursor(Step::entries(1));
     assert_eq!(selected(&pane), ["xab", "yab"]);
     pane.select_all();
     assert_eq!(selected(&pane), ["ab", "xab", "yab"], "not the hidden b");
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(cursor(&pane), Some("ab"), "wraps among the rows shown");
 }
 
@@ -392,7 +392,7 @@ fn a_reread_keeps_the_filter() {
 #[test]
 fn hidden_names_come_and_go_and_the_cursor_keeps_its_name() {
     let mut pane = pane(&[".config", "a", "b"]);
-    pane.move_cursor(2);
+    pane.move_cursor(Step::entries(2));
     assert_eq!(cursor(&pane), Some("b"));
     pane.set_view_options(ViewOptions::default());
     assert_eq!(shown(&pane), ["a", "b"]);
@@ -414,7 +414,7 @@ fn hidden_names_come_and_go_and_the_cursor_keeps_its_name() {
 #[test]
 fn a_sort_reorders_the_rows_and_the_cursor_keeps_its_name() {
     let mut pane = pane(&["a", "b", "c"]);
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     let reversed = ViewOptions {
         sort: Sort {
             key: SortKey::Name,
@@ -435,13 +435,13 @@ fn only_a_move_by_hand_to_another_entry_is_told() {
     let mut pane = pane(&["a", "b", "c"]);
     assert_eq!(pane.take_hand_move(), None, "the first listing's cursor");
 
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(pane.take_hand_move(), Some(PathBuf::from("/tmp/b")));
     assert_eq!(pane.take_hand_move(), None, "told once");
 
-    pane.extend_cursor(-5);
+    pane.extend_cursor(Step::entries(-5));
     assert_eq!(pane.take_hand_move(), Some(PathBuf::from("/tmp/a")));
-    pane.extend_cursor(-1);
+    pane.extend_cursor(Step::entries(-1));
     assert_eq!(pane.take_hand_move(), None, "it stayed on a");
 
     pane.set_filter("c");
@@ -478,17 +478,17 @@ fn an_empty_cursor_starts_on_nothing_and_a_key_puts_it_on_an_end() {
     let mut pane = pane_with_empty_cursor(&["a", "b", "c"]);
     assert_eq!(cursor(&pane), None);
     assert!(selected(&pane).is_empty());
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     assert_eq!(
         cursor(&pane),
         Some("a"),
         "down from nothing is the first row"
     );
     pane.clear_cursor();
-    pane.move_cursor(-1);
+    pane.move_cursor(Step::entries(-1));
     assert_eq!(cursor(&pane), Some("c"), "up from nothing is the last row");
     pane.clear_cursor();
-    pane.jump_cursor(2);
+    pane.jump_cursor(Step::entries(2));
     assert_eq!(
         cursor(&pane),
         Some("b"),
@@ -508,7 +508,7 @@ fn an_empty_cursor_is_taken_off_by_escape_or_a_press_beside_the_rows() {
     );
     pane.press_beside_rows();
     assert_eq!((cursor(&pane), selected(&pane)), (None, vec![]));
-    pane.move_cursor(1);
+    pane.move_cursor(Step::entries(1));
     pane.select_all();
     pane.clear_cursor();
     assert_eq!((cursor(&pane), selected(&pane)), (None, vec![]));
@@ -554,4 +554,66 @@ fn an_empty_cursor_still_lands_on_the_folder_come_up_from() {
         None,
         "a folder not come up to starts on nothing"
     );
+}
+
+/// `lines` lines down in a grid three across.
+fn down(lines: isize) -> Step {
+    Step { lines, across: 3 }
+}
+
+/// A grid three across, its last line short: `a b c`, `d e f`, `g`.
+const GRID: [&str; 7] = ["a", "b", "c", "d", "e", "f", "g"];
+
+#[test]
+fn a_line_up_or_down_a_grid_keeps_the_column_and_wraps() {
+    let mut pane = pane(&GRID);
+    pane.move_cursor(Step::entries(1));
+    pane.move_cursor(down(1));
+    assert_eq!(cursor(&pane), Some("e"), "under b");
+    assert_eq!(selected(&pane), ["e"]);
+    pane.move_cursor(down(1));
+    assert_eq!(cursor(&pane), Some("g"), "nothing under e: the last");
+    pane.move_cursor(down(1));
+    assert_eq!(cursor(&pane), Some("a"), "round to the top of g's column");
+    pane.move_cursor(down(-1));
+    assert_eq!(cursor(&pane), Some("g"), "and back");
+
+    pane.move_cursor(down(-1));
+    pane.move_cursor(Step::entries(-1));
+    assert_eq!(
+        cursor(&pane),
+        Some("c"),
+        "left of a line is the line before"
+    );
+}
+
+#[test]
+fn shift_and_a_page_stop_at_a_grids_first_and_last_lines() {
+    let mut pane = pane(&GRID);
+    pane.move_cursor(Step::entries(1));
+    pane.extend_cursor(down(1));
+    assert_eq!(selected(&pane), ["b", "c", "d", "e"], "in the order shown");
+    pane.extend_cursor(down(1));
+    pane.extend_cursor(down(1));
+    assert_eq!(cursor(&pane), Some("g"), "no wrap");
+    pane.extend_cursor(down(-5));
+    assert_eq!(cursor(&pane), Some("a"), "g's column, at the top");
+    assert_eq!(selected(&pane), ["a", "b"]);
+
+    pane.jump_cursor(Step::entries(2));
+    pane.jump_cursor(down(10));
+    assert_eq!(cursor(&pane), Some("g"));
+    pane.jump_cursor(Step::entries(-1));
+    pane.jump_cursor(down(-10));
+    assert_eq!(cursor(&pane), Some("c"), "up in f's column");
+}
+
+#[test]
+fn an_empty_cursor_enters_a_grid_at_an_end() {
+    let mut pane = pane_with_empty_cursor(&GRID);
+    pane.move_cursor(down(1));
+    assert_eq!(cursor(&pane), Some("a"));
+    pane.clear_cursor();
+    pane.move_cursor(down(-1));
+    assert_eq!(cursor(&pane), Some("g"));
 }

@@ -1,4 +1,5 @@
-//! Drawing the file listing.
+//! Drawing the file listing: the header with its address, and under it the
+//! entries, as a [`list`] or a [`grid`].
 //!
 //! The pane is drawn by a [`RenderOnce`] element that reads its own
 //! [`FilesPane`] through the entity it belongs to. That is what lets the painter
@@ -6,41 +7,43 @@
 //! `Context`, so a painter needing a `Context` would have to stay in the
 //! application.
 
-use std::path::{Path, PathBuf};
+mod entry;
+mod grid;
+mod list;
+
+use std::path::PathBuf;
 
 use gpui::{
-    AnyElement, App, AppContext, Div, Entity, ExternalPaths, FontWeight, HighlightStyle,
-    IntoElement, ListHorizontalSizingBehavior, MouseButton, MouseDownEvent, Pixels, Point,
-    RenderOnce, SharedString, Stateful, StyledText, UniformListScrollHandle, Window, div,
-    prelude::*, px, rgb, svg, uniform_list,
+    AnyElement, App, Entity, ExternalPaths, IntoElement, RenderOnce, SharedString, Window, div,
+    prelude::*, px, rgb, svg,
 };
 
 use std::sync::Arc;
 
-use termfiles_files_protocol::{Columns, Command, Entry, Held, Listing, Row, SortKey, State};
+use termfiles_files_protocol::{Arrangement, Entry, Listing, SortKey, State};
 
-use crate::drag::{DragPreview, DraggedFiles, DropHandler, FileDrop, take_drops};
-use crate::icon::icon_path;
+use crate::drag::{DraggedFiles, DropHandler, FileDrop, take_drops};
 use crate::pane::FilesPane;
 use crate::style::FilesStyle;
-use crate::text as fs;
+use crate::viewport::Viewport;
+use entry::Entries;
 
-/// Row height, shared so the list and any click mapping cannot disagree. The
-/// header and the line of column names are as tall.
-pub(crate) const ROW_HEIGHT: f32 = 28.0;
+/// How tall a list's row is. The header and the line of column names are as
+/// tall.
+const ROW_HEIGHT: f32 = 28.0;
 
 /// The room left at each side of what is drawn raised (the header, the field
-/// under it, a row's surface), so it stops short of the pane's edges, and
+/// under it, an entry's surface), so it stops short of the pane's edges, and
 /// between one of them and the next.
 const INSET: f32 = 6.0;
 
 /// The room above the first row and below the last, within what scrolls.
-pub(crate) const LIST_PADDING: f32 = 4.0;
+const LIST_PADDING: f32 = 4.0;
 
 /// The corners of what is drawn raised, the same for each.
 pub(crate) const RADIUS: f32 = 8.0;
 
-/// The side of the icon before each name ([`icon_path`]).
+/// The side of the icon before each name in a list, and in the header.
 pub(crate) const ICON_SIZE: f32 = 14.0;
 
 /// The room between a name's icon and the name.
@@ -59,9 +62,10 @@ pub(crate) const ICON_GAP: f32 = 6.0;
 /// pointer or else the directory listed; without a handler, nothing takes
 /// a drop.
 ///
-/// The rows drawn are those the pane's filter shows, in its order, with
-/// the characters it matched in bold. Over them each column is named, and
-/// a click on a name is handed to [`Self::on_sort`] with its key. The field the filter is typed in is
+/// The entries drawn are those the pane's filter shows, in its order, with
+/// the characters it matched in bold: a list or a grid of them, as the
+/// pane's view options say. Over a list each column is named, and a click
+/// on a name is handed to [`Self::on_sort`] with its key. The field the filter is typed in is
 /// the caller's, drawn under the header ([`Self::filter_field`]).
 #[derive(IntoElement)]
 pub struct FilesPaneElement {
@@ -150,14 +154,14 @@ const DROP_GROUP: &str = "files-drop";
 impl RenderOnce for FilesPaneElement {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         // Draw from a copy; the pane itself stays owned by the caller.
-        let (pane, scroll) = {
+        let (pane, viewport) = {
             let ui = self.pane.read(cx);
-            (ui.state().clone(), ui.scroll.clone())
+            (ui.state().clone(), ui.viewport.clone())
         };
         let style = self.style;
         let header = path_header(
             &pane,
-            &scroll,
+            &viewport,
             self.on_drop.is_some(),
             self.address,
             self.address_focused,
@@ -171,18 +175,26 @@ impl RenderOnce for FilesPaneElement {
         };
         let shown = pane.rows().to_vec();
         let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
-        let (widths, widest_row) = ColumnWidths::measure(window, &shown, &entries);
-        let column_names = column_names(&pane, &scroll, widths, self.on_sort.clone(), style);
-        let rows = Rows {
-            pane: self.pane.clone(),
-            picked: pane.clone(),
-            widths,
-            on_drop: self.on_drop.clone(),
-            on_open: self.on_open.clone(),
-            name_field: self.name_field,
+        let drawing = Entries::new(
+            self.pane.clone(),
+            pane.clone(),
+            self.on_drop.clone(),
+            self.on_open.clone(),
+            self.name_field,
             style,
+        );
+        // A grid has no columns to name.
+        let (column_names, listed) = match pane.view_options().arrangement {
+            Arrangement::List => {
+                let (names, list) =
+                    list::list(drawing, shown, entries, &viewport, self.on_sort, window);
+                (Some(names), list.into_any_element())
+            }
+            Arrangement::Grid => {
+                let grid = grid::grid(drawing, shown, entries, &viewport);
+                (None, grid.into_any_element())
+            }
         };
-        let list = file_list(rows, shown, entries, widest_row, &scroll);
 
         let filter_field = self
             .filter_field
@@ -196,7 +208,7 @@ impl RenderOnce for FilesPaneElement {
             .min_w_0()
             .child(header)
             .children(filter_field)
-            .child(column_names)
+            .children(column_names)
             .map(|listing| {
                 if nothing_matched {
                     listing.child(
@@ -207,7 +219,7 @@ impl RenderOnce for FilesPaneElement {
                             .child("No name matches"),
                     )
                 } else {
-                    listing.child(list)
+                    listing.child(listed)
                 }
             });
         match &self.on_drop {
@@ -243,7 +255,7 @@ fn error_listing(header: impl IntoElement, message: &str, style: FilesStyle) -> 
 /// directory's row instead.
 fn path_header(
     pane: &State,
-    scroll: &UniformListScrollHandle,
+    viewport: &Viewport,
     takes_drops: bool,
     address: Option<AnyElement>,
     focused: bool,
@@ -254,7 +266,7 @@ fn path_header(
     } else {
         style.border
     };
-    let (state, scroll) = (pane.clone(), scroll.clone());
+    let (state, viewport) = (pane.clone(), viewport.clone());
     let cwd = pane.cwd.clone();
     let header = div()
         .flex()
@@ -275,7 +287,7 @@ fn path_header(
                 // own gets it one.
                 .group("files-header")
                 .can_drop(move |_, window, _| {
-                    !directory_row_at(&state, &scroll, window.mouse_position())
+                    !directory_at(&state, &viewport, window.mouse_position())
                 })
                 .group_drag_over::<DraggedFiles>(DROP_GROUP, |s| drop_target(s, style))
                 .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| drop_target(s, style))
@@ -292,24 +304,14 @@ fn path_header(
     div().flex_none().px(px(INSET)).pb(px(INSET)).child(header)
 }
 
-/// Whether `at`, in the window, is on a directory's row, by where the list
-/// was last drawn.
-fn directory_row_at(pane: &State, scroll: &UniformListScrollHandle, at: Point<Pixels>) -> bool {
-    let handle = &scroll.0.borrow().base_handle;
-    let bounds = handle.bounds();
-    if !bounds.contains(&at) {
-        return false;
-    }
-    let down = f32::from(at.y - bounds.top() - handle.offset().y) - LIST_PADDING;
-    let Listing::Entries(entries) = &pane.listing else {
-        return false;
-    };
-    down >= 0.0
-        && pane
-            .rows()
-            .get((down / ROW_HEIGHT) as usize)
-            .and_then(|row| entries.get(row.entry))
-            .is_some_and(|entry| entry.kind.is_dir())
+/// Whether `at`, in the window, is on a directory's row or tile, by where
+/// the listing was last drawn.
+fn directory_at(pane: &State, viewport: &Viewport, at: gpui::Point<gpui::Pixels>) -> bool {
+    viewport
+        .place_at(at)
+        .and_then(|place| pane.rows().get(place))
+        .and_then(|row| pane.entries().get(row.entry))
+        .is_some_and(|entry| entry.kind.is_dir())
 }
 
 /// How what a drop goes into is drawn while files are dragged over it.
@@ -319,511 +321,4 @@ fn drop_target(element: gpui::StyleRefinement, style: FilesStyle) -> gpui::Style
         .rounded(px(RADIUS))
         .border_1()
         .border_color(rgb(style.directory))
-}
-
-/// How wide each column is drawn, the name's at its narrowest.
-#[derive(Clone, Copy)]
-struct ColumnWidths {
-    name: Pixels,
-    size: Pixels,
-    time: Pixels,
-    /// The window's rem, for the room a row's padding and gaps take.
-    rem: Pixels,
-}
-
-impl ColumnWidths {
-    /// The widths for the rows `shown` of `entries`, and the place of the
-    /// widest row, which the list takes its width from.
-    ///
-    /// Every row's size and time take the same width, the widest either can
-    /// be in the font they are drawn in, so they line up as a table's columns
-    /// whatever the names before them. The name column is never narrower
-    /// than the longest name shown, so no name is cut short: a pane narrower
-    /// than that scrolls sideways instead. The longest is found by its
-    /// characters and only it is measured, which a directory of thousands can
-    /// afford.
-    fn measure(window: &Window, shown: &[Row], entries: &[Entry]) -> (Self, Option<usize>) {
-        let longest = shown
-            .iter()
-            .enumerate()
-            .filter_map(|(place, row)| Some((place, entries.get(row.entry)?.name.as_str())))
-            .max_by_key(|(_, name)| name.chars().count());
-        let names = window.text_style().font_size.to_pixels(window.rem_size());
-        let details = details_size(window.rem_size());
-        let widths = Self {
-            // The icon before every name, and the gap after it, are the name's.
-            name: longest.map_or(px(0.0), |(_, name)| text_width(window, name, names))
-                + px(ICON_SIZE + ICON_GAP),
-            size: text_width(window, "000.0 M", details),
-            time: text_width(window, "0000-00-00 00:00", details),
-            rem: window.rem_size(),
-        };
-        (widths, longest.map(|(place, _)| place))
-    }
-
-    /// The width a row's content takes: the columns, the gaps between them,
-    /// and the row's padding. `px_3` and `gap_3` are 0.75 rem. A row and the line of column names are both at least this
-    /// wide, so each is as wide as what scrolls and the two stay aligned.
-    fn natural_width(&self, columns: Columns) -> Pixels {
-        let space = self.rem * 0.75;
-        let mut width = self.name + space * 2.0;
-        if columns.size {
-            width += space + self.size;
-        }
-        if columns.modified {
-            width += space + self.time;
-        }
-        width
-    }
-}
-
-/// The rows `shown` of `entries`, drawn as `rows` says: a list as wide as
-/// its widest row, scrolling sideways in a pane narrower.
-fn file_list(
-    rows: Rows,
-    shown: Vec<Row>,
-    entries: Arc<[Entry]>,
-    widest_row: Option<usize>,
-    scroll: &UniformListScrollHandle,
-) -> impl IntoElement + use<> {
-    // A press reaches a row first, then the list under it: one no row took
-    // was on the space beside or below the rows.
-    let beside_rows = {
-        let pane = rows.pane.clone();
-        move |_: &MouseDownEvent, _: &mut Window, cx: &mut App| {
-            pane.update(cx, |pane, cx| pane.send(Command::PressBesideRows, cx));
-        }
-    };
-    uniform_list(
-        "file-list",
-        shown.len(),
-        move |range: std::ops::Range<usize>, _window: &mut Window, _cx: &mut App| {
-            range
-                .filter_map(|place| {
-                    let row = shown.get(place)?;
-                    let selected = |place: Option<usize>| {
-                        place
-                            .and_then(|place| shown.get(place))
-                            .is_some_and(|row| rows.picked.is_selected(row.entry))
-                    };
-                    let beside = Beside {
-                        above: selected(place.checked_sub(1)),
-                        below: selected(place.checked_add(1)),
-                    };
-                    Some(rows.row(row.entry, entries.get(row.entry)?, &row.marks, beside))
-                })
-                .collect::<Vec<_>>()
-        },
-    )
-    .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-    .with_width_from_item(widest_row)
-    // gpui-pre's `track_scroll` borrows the handle rather than taking it.
-    .track_scroll(scroll)
-    .on_mouse_down(MouseButton::Left, beside_rows)
-    .flex_1()
-    .min_h_0()
-    .py(px(LIST_PADDING))
-}
-
-/// Whether the rows above and below one are selected: where they are, its
-/// own selection runs on into theirs.
-#[derive(Clone, Copy)]
-struct Beside {
-    above: bool,
-    below: bool,
-}
-
-/// What every row of a frame is drawn with.
-struct Rows {
-    /// The pane, for a click or a press to pick in.
-    pane: Entity<FilesPane>,
-    /// The pane as this frame draws it: what is selected, and where the
-    /// cursor is.
-    picked: State,
-    widths: ColumnWidths,
-    on_drop: Option<DropHandler>,
-    on_open: Option<OpenHandler>,
-    /// The field to draw in place of a name, and whose.
-    name_field: Option<(PathBuf, NameField)>,
-    style: FilesStyle,
-}
-
-impl Rows {
-    /// The row of the entry at `ix`, with the characters at `marks` of its
-    /// name in bold: it picks on a press or a click (and opens on a double
-    /// one), drags the files picked, and for a directory, takes a drop into
-    /// it.
-    fn row(
-        &self,
-        ix: usize,
-        entry: &Entry,
-        marks: &[usize],
-        beside: Beside,
-    ) -> impl IntoElement + use<> {
-        let style = self.style;
-        let picked = &self.picked;
-        let columns = picked.view_options().columns;
-        // The cursor is outlined only where the highlight alone would not
-        // show it: with more than its own row selected, or its own row not.
-        let outline_cursor = picked.selected_entries().len() > 1
-            || picked.cursor.is_some_and(|ix| !picked.is_selected(ix));
-        let row = div()
-            .id(("file-row", ix))
-            .debug_selector(selector("file-row", &entry.path))
-            .on_drag(
-                DraggedFiles(picked.dragged_from(ix)),
-                move |files, begun, _window, cx| cx.new(|_| DragPreview::new(files, begun, style)),
-            )
-            .external_drag_payload(|files: &DraggedFiles, _window, _cx| Some(files.external()));
-        // A directory row takes a drop into itself.
-        let (row, takes_drops) = match &self.on_drop {
-            Some(handler) if entry.kind.is_dir() => {
-                (take_drops(row, entry.path.clone(), handler), true)
-            }
-            _ => (row, false),
-        };
-        let field = match &self.name_field {
-            Some((path, field)) if *path == entry.path => Some(field()),
-            _ => None,
-        };
-        let surface = RowSurface {
-            group: SharedString::from(format!("file-row-{ix}")),
-            selected: picked.is_selected(ix).then_some(beside),
-            // The ends of a name being typed fade into the color behind it
-            // (see `renaming.rs`), which is to stay the one it knows.
-            hover: field.is_none(),
-            takes_drops,
-        };
-        // The whole width, so the name takes what the columns leave and they
-        // sit at the same x in every row; at least as wide as its content, so
-        // in a pane narrower than the longest name the selection reaches the
-        // end of what scrolls, not just the pane's width.
-        let row = row
-            .w_full()
-            .min_w(self.widths.natural_width(columns))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .h(px(ROW_HEIGHT))
-            .relative()
-            .group(surface.group.clone())
-            .child(surface.draw(style))
-            .when(outline_cursor && picked.cursor == Some(ix), |this| {
-                this.child(cursor_outline(style))
-            });
-        self.take_pointer(row, ix, entry)
-            .child(self.name_cell(entry, marks, field))
-            .when(columns.size, |row| row.child(self.size_cell(entry)))
-            .when(columns.modified, |row| row.child(self.time_cell(entry)))
-    }
-
-    /// Have `row`, the row of the entry at `ix`, pick on a press (the right
-    /// button only pointing at it) and open on a double click.
-    fn take_pointer(&self, row: Stateful<Div>, ix: usize, entry: &Entry) -> Stateful<Div> {
-        row.on_mouse_down(MouseButton::Right, {
-            let pane = self.pane.clone();
-            move |_: &MouseDownEvent, _window, cx| {
-                pane.update(cx, |pane, cx| pane.send(Command::PointAt(ix), cx));
-            }
-        })
-        .on_mouse_down(MouseButton::Left, {
-            let pane = self.pane.clone();
-            move |event: &MouseDownEvent, _window, cx| {
-                let held = held(event.modifiers);
-                pane.update(cx, |pane, cx| pane.send(Command::Press(ix, held), cx));
-            }
-        })
-        .on_click({
-            let (pane, on_open, entry) = (self.pane.clone(), self.on_open.clone(), entry.clone());
-            move |event, window, cx| {
-                let held = held(event.modifiers());
-                pane.update(cx, |pane, cx| pane.send(Command::Release(ix, held), cx));
-                // The first click of the two picked the row.
-                if event.click_count() == 2
-                    && let Some(open) = &on_open
-                {
-                    open(&entry, window, cx);
-                }
-            }
-        })
-    }
-
-    /// The name, with the characters at `marks` in bold: it takes what the
-    /// columns leave, and makes room for them, a long one cut in the middle,
-    /// keeping its extension. Its icon comes first, in the name's color.
-    /// With `field`, that is drawn in place of the name, keeping its presses
-    /// to itself.
-    fn name_cell(
-        &self,
-        entry: &Entry,
-        marks: &[usize],
-        field: Option<AnyElement>,
-    ) -> impl IntoElement + use<> {
-        let color = self.style.name_color(entry.kind);
-        div()
-            .flex_1()
-            .min_w(self.widths.name)
-            .flex()
-            .items_center()
-            .gap(px(ICON_GAP))
-            .text_color(rgb(color))
-            .child(
-                svg()
-                    .debug_selector(selector("file-icon", &entry.path))
-                    .path(icon_path(entry))
-                    .flex_none()
-                    .size(px(ICON_SIZE))
-                    .text_color(rgb(color)),
-            )
-            .child(match field {
-                Some(field) => div()
-                    .id("name-field")
-                    .flex_1()
-                    .min_w_0()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(field)
-                    .into_any_element(),
-                None => div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis_middle()
-                    .child(marked_name(&entry.name, marks))
-                    .into_any_element(),
-            })
-    }
-
-    /// The size, right-aligned; a directory has a dash.
-    fn size_cell(&self, entry: &Entry) -> impl IntoElement + use<> {
-        let size = if entry.kind.is_dir() {
-            String::from("—")
-        } else {
-            fs::format_size(entry.len)
-        };
-        div()
-            .debug_selector(selector("file-size", &entry.path))
-            .flex_none()
-            .w(self.widths.size)
-            .whitespace_nowrap()
-            .flex()
-            .justify_end()
-            .text_sm()
-            .text_color(rgb(self.style.text_muted))
-            .child(SharedString::from(size))
-    }
-
-    /// When it was last written to.
-    fn time_cell(&self, entry: &Entry) -> impl IntoElement + use<> {
-        div()
-            .debug_selector(selector("file-time", &entry.path))
-            .flex_none()
-            .w(self.widths.time)
-            .whitespace_nowrap()
-            .text_sm()
-            .text_color(rgb(self.style.text_muted))
-            .child(SharedString::from(fs::format_time(entry.modified)))
-    }
-}
-
-/// What is drawn under a row's text: its color while it is selected, under
-/// the pointer, or a directory a drop would go into. It is inset from the
-/// row's sides: the row keeps the whole width (the columns line up on it),
-/// the color stops short of the pane's edges.
-struct RowSurface {
-    /// The group its row is, which it follows the pointer by.
-    group: SharedString,
-    /// Selected, and whether the rows beside it are.
-    selected: Option<Beside>,
-    /// Whether it shows the pointer over it.
-    hover: bool,
-    takes_drops: bool,
-}
-
-impl RowSurface {
-    fn draw(self, style: FilesStyle) -> impl IntoElement {
-        let surface = inset_in_row();
-        let surface = match self.selected {
-            // Rows selected one after another are one block, rounded and
-            // edged around them all.
-            Some(Beside { above, below }) => surface
-                .bg(rgb(style.selection))
-                .border_color(rgb(style.border))
-                .border_x_1()
-                .when(!above, |s| s.border_t_1().rounded_t(px(RADIUS)))
-                .when(!below, |s| s.border_b_1().rounded_b(px(RADIUS))),
-            None => surface.rounded(px(RADIUS)).when(self.hover, |s| {
-                s.group_hover(self.group.clone(), |s| s.bg(style.wash()))
-            }),
-        };
-        surface.when(self.takes_drops, |s| {
-            s.group(DROP_SURFACE_GROUP)
-                .group_drag_over::<DraggedFiles>(self.group.clone(), |s| drop_target(s, style))
-                .group_drag_over::<ExternalPaths>(self.group, |s| drop_target(s, style))
-        })
-    }
-}
-
-/// The group a directory row's surface is: named by nothing, and there only
-/// for the hitbox it brings (see [`path_header`]).
-const DROP_SURFACE_GROUP: &str = "file-row-surface";
-
-/// The cursor's outline, where the highlight alone would not show it: the
-/// row's surface ringed, rather than standing out past it at the sides.
-fn cursor_outline(style: FilesStyle) -> impl IntoElement {
-    inset_in_row()
-        .rounded(px(RADIUS))
-        .border_1()
-        .border_color(rgb(style.text_muted))
-}
-
-/// What covers a row but for the inset at its sides.
-fn inset_in_row() -> Div {
-    div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(INSET))
-        .right(px(INSET))
-}
-
-/// What the tests find a part of a row by: `kind` and the entry's path.
-fn selector(kind: &'static str, path: &Path) -> impl Fn() -> String + use<> {
-    let path = path.to_path_buf();
-    move || format!("{kind} {}", path.display())
-}
-
-/// The line naming the columns over the rows, parted from them by a line as
-/// wide as their surfaces, which they scroll away under: laid out as a row is, so each
-/// name sits over its column, and moved as far sideways as the list is
-/// scrolled. The key sorted by is marked with the way it goes, and a click
-/// on a name is handed to `on_sort`.
-fn column_names(
-    pane: &State,
-    scroll: &UniformListScrollHandle,
-    widths: ColumnWidths,
-    on_sort: Option<SortHandler>,
-    style: FilesStyle,
-) -> impl IntoElement + use<> {
-    let view = pane.view_options();
-    let sort = view.sort;
-    // As far as the list itself is scrolled. The handle's offset is what the
-    // wheel asked for, which the list keeps within its edges only as it is
-    // laid out, after this; so it is kept within them here too, by the
-    // furthest the list could go when last laid out.
-    let scrolled = {
-        let handle = &scroll.0.borrow().base_handle;
-        let furthest = handle.max_offset().x.max(px(0.0));
-        handle.offset().x.clamp(-furthest, px(0.0))
-    };
-    let name = move |key: SortKey, title: &str| {
-        let sorted = sort.key == key;
-        let arrow = match (sorted, sort.reverse) {
-            (false, _) => "",
-            (true, false) => " ↑",
-            (true, true) => " ↓",
-        };
-        let on_sort = on_sort.clone();
-        div()
-            .id(key.name())
-            .debug_selector(move || format!("files-column {}", key.name()))
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .when(sorted, |cell| cell.text_color(rgb(style.text)))
-            .child(SharedString::from(format!("{title}{arrow}")))
-            .when_some(on_sort, |cell, on_sort| {
-                cell.hover(move |cell| cell.text_color(rgb(style.text)))
-                    .on_click(move |_, window, cx| on_sort(key, window, cx))
-            })
-    };
-    div()
-        .flex_none()
-        .relative()
-        .overflow_hidden()
-        .child(
-            div()
-                .absolute()
-                .bottom_0()
-                .left(px(INSET))
-                .right(px(INSET))
-                .h(px(1.0))
-                .bg(rgb(style.border)),
-        )
-        .child(
-            // As a row: its padding and gaps.
-            div()
-                .relative()
-                .left(scrolled)
-                .w_full()
-                .min_w(widths.natural_width(view.columns))
-                .flex()
-                .items_center()
-                .gap_3()
-                .px_3()
-                .h(px(ROW_HEIGHT))
-                .text_xs()
-                .text_color(rgb(style.text_muted))
-                .child(name(SortKey::Name, "Name").flex_1().min_w(widths.name))
-                .when(view.columns.size, |line| {
-                    line.child(
-                        name(SortKey::Size, "Size")
-                            .flex_none()
-                            .w(widths.size)
-                            .flex()
-                            .justify_end(),
-                    )
-                })
-                .when(view.columns.modified, |line| {
-                    line.child(
-                        name(SortKey::Modified, "Modified")
-                            .flex_none()
-                            .w(widths.time),
-                    )
-                }),
-        )
-}
-
-/// `name` with the characters at `marks` (byte offsets) in bold.
-fn marked_name(name: &str, marks: &[usize]) -> StyledText {
-    let bold = HighlightStyle {
-        font_weight: Some(FontWeight::BOLD),
-        ..Default::default()
-    };
-    let highlights: Vec<_> = marks
-        .iter()
-        .filter_map(|&at| {
-            let len = name.get(at..)?.chars().next()?.len_utf8();
-            Some((at..at + len, bold))
-        })
-        .collect();
-    StyledText::new(SharedString::from(name.to_owned())).with_highlights(highlights)
-}
-
-/// The size a row's size and time are drawn in, smaller than its name:
-/// `text_sm`'s.
-fn details_size(rem: Pixels) -> Pixels {
-    rem * 0.875
-}
-
-/// How wide `text` is drawn at `font_size` in the window's text style now,
-/// with a pixel to spare against rounding.
-fn text_width(window: &Window, text: &str, font_size: Pixels) -> Pixels {
-    let style = window.text_style();
-    let line = window.text_system().shape_line(
-        SharedString::from(text.to_owned()),
-        font_size,
-        &[style.to_run(text.len())],
-        None,
-    );
-    line.width + px(1.0)
-}
-
-/// The keys gpui says are held, as a command takes them.
-fn held(modifiers: gpui::Modifiers) -> Held {
-    Held {
-        shift: modifiers.shift,
-        control: modifiers.control,
-    }
 }

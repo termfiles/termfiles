@@ -217,7 +217,8 @@ Shift+click and Shift with the arrows select every row from the last one
 picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
 alone. The cursor is outlined when the selection is more than its row, and
 rows selected one after another are drawn as one block. The header over the
-rows is the address bar.
+rows is the address bar. The entries can be a [grid](#a-grid) of tiles
+instead of rows.
 
 The address bar shows the way to the directory as a row of names. A click
 on one goes there. A click on the `>` after it lists the folders in it, the
@@ -284,15 +285,44 @@ turns the order round; the name sorted by is marked with the way it goes
 to show: Show Size and Show Modified in its right-click menu (or Files:
 Show or Hide the Size Column, and the Modified Column, in the palette)
 take one out or bring it back, the name taking the room. A new pane
-starts as `[files]` says (`show-hidden`, `sort-by`, `sort-reverse`,
+starts as `[files]` says (`view`, `show-hidden`, `sort-by`, `sort-reverse`,
 `columns`); one opened by Split shows its rows as the pane split does
-(hidden names, order and columns), and one from a layout as the layout says
-(see [Layouts](#layouts)).
+(a list or a grid, hidden names, order and columns), and one from a layout
+as the layout says (see [Layouts](#layouts)).
 
 A file pane follows its directory on disk: a file made, removed, renamed or
 written to there, by a terminal beside it or anything else, shows in the
 listing a moment later, with the cursor and the selection kept on the same
 names.
+
+### A grid
+
+Ctrl+G (`files::ToggleGrid`), Show as Grid in the pane's right-click menu, or
+Files: Show as Grid or List in the palette turns a file pane's rows into a
+grid of tiles, each an icon over a name, and back. Each pane has its own;
+`view = "grid"` under `[files]` starts new ones so, and a layout's file pane
+can say its `view` too. There is no grid while [vim's keys](#vims-keys) are
+on (see [Known limitations](#known-limitations)).
+
+As many tiles are side by side as the pane is wide enough for, in the order
+the rows have, along each line and on to the next. The address bar, the
+search, hidden names, renaming, and everything the mouse does to a row are the
+same. With no columns, the order is chosen by Sort By in the right-click menu
+or the palette, and Show Size and Show Modified are left out.
+
+A name takes two lines at most, parted between words where it can be. A
+longer one loses its middle, keeping its start and its extension, and
+resting the pointer on the tile shows the whole of it.
+
+| Key | Does in a grid |
+|---|---|
+| ← / → | The tile before / after, from the end of a line on to the next |
+| ↑ / ↓ | The tile above / below; the last one, where a short last line has none below |
+| Shift with the arrows | Select every tile from the last one picked, in the order shown |
+| Page Up / Page Down | Up / down the lines in view, in the same column |
+
+In a list the left and right arrows do nothing, and can be bound to something
+else there with the context `Files && !grid`.
 
 ### vim's keys
 
@@ -300,14 +330,15 @@ With `vim-keys = true` under `[files]` (see [Configuration](#configuration)),
 a file pane moves by vim's keys, much as [yazi](https://yazi-rs.github.io)
 does. A character is then a command, so typing one no longer opens the
 search bar: `/` or `f` does, and in the bar characters are text as ever.
-The keys above keep working beside these.
+The keys above keep working beside these, but a file pane is always a list,
+never a [grid](#a-grid).
 
 | Key | Does |
 |---|---|
 | `j` / `k` | Down / up a row |
 | `J` / `K` | Down / up, selecting from where the selection started |
 | `h` | The parent directory |
-| `l` | Into the directory under the cursor (a file is left alone) |
+| `l` | Into the directory under the cursor, a file left alone |
 | `o` | Open: into a directory, a file with its application (as Enter) |
 | `O` | Open With… |
 | `gg` / `G` | The first row / the last |
@@ -547,6 +578,8 @@ vim-keys = false                           # move about a file pane by vim's key
 empty-cursor = false                       # the cursor starts on no row, and a click
                                            # below the rows or Escape takes it off;
                                            # not with vim-keys
+view = "list"                              # or "grid": tiles, an icon over each name;
+                                           # a grid not with vim-keys
 show-hidden = false                        # show names starting with `.`
 sort-by = "name"                           # or "size" or "modified"
 sort-reverse = false                       # the other way round
@@ -646,7 +679,8 @@ The actions a keymap row can name:
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
 | `FilesPath > Input` | the path being typed in a file pane's address bar (Ctrl+L); its defaults bind Enter to `files::GoToPath` and Escape to `files::CancelEditPath`. `Files` does not hold there either |
@@ -887,8 +921,8 @@ children = [
   `"$args.N"` back, not the path given, so the layout stays one to give
   paths to.
 - A file pane also takes `[files]`' keys for how it shows its rows:
-  `files = { dir = "~", sort-by = "modified", sort-reverse = true,
-  columns = ["modified"], show-hidden = true }`. Each one left out is as
+  `files = { dir = "~", view = "list", sort-by = "modified",
+  sort-reverse = true, columns = ["modified"], show-hidden = true }`. Each one left out is as
   `[files]` says.
 - `link` names a [link](#linked-panes): the panes given the same name are
   linked, however many and of whichever kind, and each name is a link of its
@@ -923,7 +957,7 @@ with one `name`, an `attached-to` or `feeds` entry naming no other pane,
 a feed with both or neither of `dir` and `cursor`, or naming no pane,
 `cursor` fed by a terminal or to anything but a preview, `dir` fed to
 a file log or a chosen pane, `sends-to` or `send` (the keys `feeds`
-replaced, refused saying how to write them), `show-hidden`, `sort-by`,
+replaced, refused saying how to write them), `view`, `show-hidden`, `sort-by`,
 `sort-reverse` or `columns` on a terminal or a file log, both `dir` and
 `default-dir` (but beside a `dir` naming a path), a `dir`,
 `default-dir`, `shell`, `link` or `feeds` on a file log, `tabs = []` in a group not kept, a `name`, `keep`, `hidden`,
@@ -1151,7 +1185,7 @@ A save writes the splits, each split's sizes as percentages (so the layout
 fits another window size), the tabs in each group, and where each pane is: a
 file pane's directory, and the directory its shell is in now for a terminal.
 A file pane keeps how it shows its rows where that differs from `[files]`
-(`show-hidden`, `sort-by`, `sort-reverse`, `columns`); the rest it leaves
+(`view`, `show-hidden`, `sort-by`, `sort-reverse`, `columns`); the rest it leaves
 to `[files]`, so a pane shown as `[files]` says follows it when it changes.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
@@ -1583,6 +1617,17 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - An archivemount left mounted by a termfiles that crashed is unmounted at
   the next start, which writes its changes back; the `<name>.orig` backup
   that leaves stays (see [Because of a library](#because-of-a-library)).
+- **There is no grid with vim's keys**: `h` and `l` go to the parent directory
+  and into one, and would have to go sideways in a grid. With `vim-keys = true`,
+  a config file with `view = "grid"` is refused, Ctrl+G, the right-click menu
+  and the palette offer no grid, and a layout's file pane with
+  `view = "grid"` shows a list; saving that layout drops the key.
+- **In a grid, the search bar's field keeps the left and right arrows for its
+  text**, so from the field only ↑ and ↓ move among the tiles. Files: Focus
+  List (`files::FocusList`, which has no key in a grid unless bound) gives
+  the tiles focus with the search left open, and so does a click on one.
+- A name is typed on one line of its tile (F2), and a longer one scrolls in it.
+- A grid's tiles have one size, and show no picture of what a file holds.
 - A layout keeps how a file pane shows its rows only where it differs from
   `[files]` at the save: a key left unwritten because it matched follows
   `[files]` afterwards, even if `[files]` then changes it. Times are dates,

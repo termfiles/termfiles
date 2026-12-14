@@ -1,6 +1,6 @@
 //! The config file read: each section, and what is done with a mistake.
 
-use termfiles_files_protocol::{Columns, Sort, SortKey};
+use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey};
 
 use super::{Settings, Theme, WhenTaken};
 
@@ -28,6 +28,7 @@ fn every_section_is_read() {
         [files]
         opener = "handlr open"
         vim-keys = true
+        view = "list"
         show-hidden = true
         sort-by = "size"
         sort-reverse = true
@@ -68,6 +69,7 @@ fn every_section_is_read() {
     assert!(settings.terminal.cd_up_to_archive_dir);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
+    assert_eq!(settings.files.view.arrangement, Arrangement::List);
     assert!(settings.files.view.show_hidden);
     assert_eq!(
         settings.files.view.sort,
@@ -269,6 +271,20 @@ fn layouts_name_the_layout_for_each_way_of_starting() {
         problems.iter().any(|p| p.contains("starts")),
         "{problems:?}"
     );
+}
+
+#[test]
+fn a_grid_is_read_and_refused_with_vim_keys() {
+    let (settings, problems) = parse("[files]\nview = \"grid\"\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert_eq!(settings.files.view.arrangement, Arrangement::Grid);
+    let (settings, problems) = parse("[files]\nview = \"grid\"\nvim-keys = true\n");
+    assert_eq!(problems.len(), 1);
+    assert!(
+        problems[0].contains("`files.view`") && problems[0].contains("`files.vim-keys`"),
+        "{problems:?}"
+    );
+    assert_eq!(settings.files.view.arrangement, Arrangement::List);
 }
 
 #[test]

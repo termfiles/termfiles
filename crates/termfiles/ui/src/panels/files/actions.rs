@@ -5,12 +5,28 @@
 use super::*;
 
 impl FilesPanel {
+    /// `by` lines down in the listing: rows, or in a grid lines of tiles.
+    fn lines(&self, by: isize, cx: &App) -> Step {
+        Step {
+            lines: by,
+            across: self.pane.read(cx).across(),
+        }
+    }
+
     pub fn select_previous(&mut self, _: &SelectPrevious, _: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::MoveCursor(-1), cx);
+        self.send(Command::MoveCursor(self.lines(-1, cx)), cx);
     }
 
     pub fn select_next(&mut self, _: &SelectNext, _: &mut Window, cx: &mut Context<Self>) {
-        self.send(Command::MoveCursor(1), cx);
+        self.send(Command::MoveCursor(self.lines(1, cx)), cx);
+    }
+
+    pub fn select_left(&mut self, _: &SelectLeft, _: &mut Window, cx: &mut Context<Self>) {
+        self.send(Command::MoveCursor(Step::entries(-1)), cx);
+    }
+
+    pub fn select_right(&mut self, _: &SelectRight, _: &mut Window, cx: &mut Context<Self>) {
+        self.send(Command::MoveCursor(Step::entries(1)), cx);
     }
 
     pub fn extend_selection_up(
@@ -19,7 +35,7 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::ExtendCursor(-1), cx);
+        self.send(Command::ExtendCursor(self.lines(-1, cx)), cx);
     }
 
     pub fn extend_selection_down(
@@ -28,7 +44,25 @@ impl FilesPanel {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.send(Command::ExtendCursor(1), cx);
+        self.send(Command::ExtendCursor(self.lines(1, cx)), cx);
+    }
+
+    pub fn extend_selection_left(
+        &mut self,
+        _: &ExtendSelectionLeft,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send(Command::ExtendCursor(Step::entries(-1)), cx);
+    }
+
+    pub fn extend_selection_right(
+        &mut self,
+        _: &ExtendSelectionRight,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.send(Command::ExtendCursor(Step::entries(1)), cx);
     }
 
     pub fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
@@ -83,16 +117,16 @@ impl FilesPanel {
         self.send(Command::CursorToEnd(true), cx);
     }
 
-    /// Move the cursor `pages` pages of rows (half ones allowed), as many
-    /// rows as the list shows at once.
+    /// Move the cursor `pages` pages (half ones allowed), each as many lines
+    /// as the listing shows at once.
     pub fn jump_pages(&mut self, pages: f32, cx: &mut Context<Self>) {
-        let rows = (self.pane.read(cx).page_rows() as f32 * pages).round() as isize;
-        let rows = if rows == 0 {
+        let lines = (self.pane.read(cx).page_lines() as f32 * pages).round() as isize;
+        let lines = if lines == 0 {
             pages.signum() as isize
         } else {
-            rows
+            lines
         };
-        self.send(Command::JumpCursor(rows), cx);
+        self.send(Command::JumpCursor(self.lines(lines, cx)), cx);
     }
 
     pub fn page_up(&mut self, _: &PageUp, _: &mut Window, cx: &mut Context<Self>) {
@@ -130,6 +164,16 @@ impl FilesPanel {
     /// Ctrl+H: show the names starting with `.`, or leave them out.
     pub fn toggle_hidden(&mut self, _: &ToggleHidden, _: &mut Window, cx: &mut Context<Self>) {
         self.change_view(cx, |view| view.show_hidden = !view.show_hidden);
+    }
+
+    /// Ctrl+G: show a grid of tiles, or the list again.
+    pub fn toggle_grid(&mut self, _: &ToggleGrid, _: &mut Window, cx: &mut Context<Self>) {
+        self.change_view(cx, |view| {
+            view.arrangement = match view.arrangement {
+                Arrangement::List => Arrangement::Grid,
+                Arrangement::Grid => Arrangement::List,
+            }
+        });
     }
 
     /// Sort by `key`, from the smallest up; by the key already sorted by, the

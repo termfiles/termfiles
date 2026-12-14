@@ -3,9 +3,41 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use termfiles_files_protocol::Held;
+use termfiles_files_protocol::{Held, Step};
 
 use super::Files;
+
+/// What a move past the first line or the last does.
+#[derive(Clone, Copy)]
+enum AtEnds {
+    /// Comes back in at the other end.
+    Wrap,
+    /// Goes no further.
+    Stop,
+}
+
+/// Where among `len` rows a cursor at `place` is after `step`: on the line
+/// so far up or down, in the column it was in, or, where a short last line
+/// has none there, on the last row. From no row, down starts just before
+/// the first and up just past the last. `None` with no rows.
+fn landing(place: Option<usize>, len: usize, step: Step, at_ends: AtEnds) -> Option<usize> {
+    let last = len.checked_sub(1)?;
+    let across = step.across.max(1);
+    let lines = len.div_ceil(across) as isize;
+    let (line, column) = match place {
+        Some(place) => ((place / across) as isize, place % across),
+        None if step.lines < 0 => (lines, last % across),
+        None => (-1, 0),
+    };
+    let line = line.saturating_add(step.lines);
+    let line = match at_ends {
+        // Wrapping keeps `j` at the bottom jumping to the top, which is what
+        // arrow-key navigation in a short listing wants.
+        AtEnds::Wrap => line.rem_euclid(lines),
+        AtEnds::Stop => line.clamp(0, lines - 1),
+    };
+    Some((line as usize * across + column).min(last))
+}
 
 impl Files {
     /// Make `change`, one the user asked for (a key, a click, the search),
@@ -58,70 +90,46 @@ impl Files {
         self.scroll_to_cursor = true;
     }
 
-    /// Move the cursor by `delta` rows, picking the row it lands on alone.
-    /// Wraps at both ends.
-    pub(super) fn move_cursor(&mut self, delta: isize) {
-        self.by_hand(|pane| {
-            let len = pane.state.rows.len();
-            if len == 0 {
-                return;
-            }
-            // From no row, down is the first row and up the last: as if the
-            // cursor were just past the end it moves away from.
-            let current = match pane.state.place_of_cursor() {
-                Some(place) => place as isize,
-                None if delta < 0 => len as isize,
-                None => -1,
-            };
-            // Wrapping keeps `j` at the bottom jumping to the top, which is what
-            // arrow-key navigation in a short listing wants.
-            let next = (current + delta).rem_euclid(len as isize) as usize;
-            pane.pick(pane.state.rows[next].entry);
-            pane.scroll_to_cursor();
-        });
+    /// Move the cursor by `step`, picking the row it lands on alone. Wraps at
+    /// both ends.
+    pub(super) fn move_cursor(&mut self, step: Step) {
+        self.step_to(step, AtEnds::Wrap, Self::pick);
     }
 
-    /// Move the cursor by `delta` rows, selecting every row from the anchor
-    /// to where it lands. Stops at the ends rather than wrapping, which
-    /// would turn the range inside out.
-    pub(super) fn extend_cursor(&mut self, delta: isize) {
-        self.by_hand(|pane| {
-            let len = pane.state.rows.len();
-            if len == 0 {
-                return;
-            }
-            let Some(current) = pane.state.place_of_cursor() else {
-                return pane.move_cursor(delta.signum());
-            };
-            let next = (current as isize + delta).clamp(0, len as isize - 1) as usize;
-            pane.reach(pane.state.rows[next].entry);
-            pane.scroll_to_cursor();
-        });
+    /// Move the cursor by `step`, selecting every row from the anchor to
+    /// where it lands. Stops at the ends rather than wrapping, which would
+    /// turn the range inside out.
+    pub(super) fn extend_cursor(&mut self, step: Step) {
+        if self.state.place_of_cursor().is_none() {
+            // From no row there is no range yet: one line picks an end.
+            let lines = step.lines.signum();
+            return self.move_cursor(Step { lines, ..step });
+        }
+        self.step_to(step, AtEnds::Stop, Self::reach);
     }
 
-    /// Move the cursor by `delta` rows, picking the row it lands on alone,
-    /// and stopping at the ends: a jump of a page, not a step that wraps.
-    pub(super) fn jump_cursor(&mut self, delta: isize) {
+    /// Move the cursor by `step`, picking the row it lands on alone, and
+    /// stopping at the ends: a jump of a page, not a step that wraps.
+    pub(super) fn jump_cursor(&mut self, step: Step) {
+        self.step_to(step, AtEnds::Stop, Self::pick);
+    }
+
+    /// Have `go` take the cursor to the row `step` lands on, and scroll
+    /// there.
+    fn step_to(&mut self, step: Step, at_ends: AtEnds, go: impl FnOnce(&mut Self, usize)) {
         self.by_hand(|pane| {
-            let len = pane.state.rows.len();
-            if len == 0 {
-                return;
+            let (from, len) = (pane.state.place_of_cursor(), pane.state.rows.len());
+            if let Some(place) = landing(from, len, step, at_ends) {
+                go(pane, pane.state.rows[place].entry);
+                pane.scroll_to_cursor();
             }
-            let current = match pane.state.place_of_cursor() {
-                Some(place) => place as isize,
-                None if delta < 0 => len as isize,
-                None => -1,
-            };
-            let next = (current + delta).clamp(0, len as isize - 1) as usize;
-            pane.pick(pane.state.rows[next].entry);
-            pane.scroll_to_cursor();
         });
     }
 
     /// Put the cursor on the first row shown, or the last.
     pub(super) fn cursor_to_end(&mut self, last: bool) {
-        let delta = if last { isize::MAX / 2 } else { isize::MIN / 2 };
-        self.jump_cursor(delta);
+        let lines = if last { isize::MAX } else { isize::MIN };
+        self.jump_cursor(Step::entries(lines));
     }
 
     /// Add the cursor's row to the selection, or take it out, and step the

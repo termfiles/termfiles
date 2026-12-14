@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{Context, EventEmitter, ScrollStrategy, UniformListScrollHandle};
+use gpui::{Context, EventEmitter, UniformListScrollHandle};
 use termfiles_files_protocol::{Command, State, Update};
 
-use crate::view::{LIST_PADDING, ROW_HEIGHT};
+use crate::viewport::Viewport;
 
 /// Hands a command to the pane's core, returning what it changed.
 pub type SendCommand = Rc<dyn Fn(Command) -> Update>;
@@ -19,9 +19,8 @@ pub struct CursorMoved(pub PathBuf);
 pub struct FilesPane {
     state: State,
     send: SendCommand,
-    /// Where the list is scrolled: only seen, so the core never hears of
-    /// it.
-    pub scroll: UniformListScrollHandle,
+    /// What is in view: only seen, so the core never hears of it.
+    pub(crate) viewport: Viewport,
 }
 
 impl EventEmitter<CursorMoved> for FilesPane {}
@@ -32,7 +31,7 @@ impl FilesPane {
         Self {
             state,
             send,
-            scroll: UniformListScrollHandle::new(),
+            viewport: Viewport::default(),
         }
     }
 
@@ -50,10 +49,8 @@ impl FilesPane {
     /// Show what the core changed: by a command, or by a read finishing.
     pub fn apply(&mut self, update: Update, cx: &mut Context<Self>) {
         self.state = update.state;
-        if update.scroll_to_cursor
-            && let Some(place) = self.state.place_of_cursor()
-        {
-            self.scroll.scroll_to_item(place, ScrollStrategy::Center);
+        if update.scroll_to_cursor {
+            self.viewport.reveal_cursor();
         }
         if let Some(path) = update.moved_by_hand {
             cx.emit(CursorMoved(path));
@@ -61,11 +58,19 @@ impl FilesPane {
         cx.notify();
     }
 
-    /// How many rows the list shows at once, as last drawn; 10 before it
-    /// has been. What a page up or down moves by.
-    pub fn page_rows(&self) -> usize {
-        let height = f32::from(self.scroll.0.borrow().base_handle.bounds().size.height);
-        let rows = ((height - 2.0 * LIST_PADDING) / ROW_HEIGHT).floor() as usize;
-        if rows == 0 { 10 } else { rows }
+    /// Where the listing is scrolled.
+    pub fn scroll(&self) -> &UniformListScrollHandle {
+        &self.viewport.scroll
+    }
+
+    /// How many entries are side by side, as last drawn: 1 in a list.
+    pub fn across(&self) -> usize {
+        self.viewport.across()
+    }
+
+    /// How many lines of them (rows, in a list) show at once, as last
+    /// drawn: what a page up or down moves by.
+    pub fn page_lines(&self) -> usize {
+        self.viewport.page_lines()
     }
 }
