@@ -13,7 +13,7 @@ and the programs the tests use:
 nix develop -c cargo fmt --all
 nix develop -c cargo clippy --workspace --all-targets
 nix develop -c cargo test --workspace
-nix develop -c cargo test -p termfiles picker   # the tests matching a name
+nix develop -c cargo test -p termfiles-tests picker   # the window's tests matching a name
 nix develop -c cargo doc --workspace --no-deps --document-private-items
 nix build                                       # the package; runs no tests
 ```
@@ -33,12 +33,15 @@ A bare path copies the whole directory into the store, the ignored `target/`
 
 ## Where things are
 
-The app, and each kind of pane, is four crates (see "How the crates are
+The app, and each kind of pane, is split into crates (see "How the crates are
 split" below):
 
-- `crates/termfiles`: the app, the `termfiles` binary.
+- `crates/termfiles`: the app: the `termfiles` binary, and a library with
+  what it opens the window by (`app.rs`), reads its command line by and
+  checks files by.
   - `protocol/`, `core/`, `ui/`: `termfiles-protocol`, `termfiles-core`,
     `termfiles-ui`.
+  - `window-tests/`: `termfiles-tests`, the window's tests.
   - In the UI, `panels.rs` maps `panels/`, the window and everything in
     it; `actions.rs`, `keymap.rs` hold actions, the palette's commands and
     built-in keys.
@@ -50,7 +53,8 @@ split" below):
 - `crates/panes/preview`: a preview pane (reading what a file holds,
   drawing it).
 - `crates/panes/file-log`, `crates/panes/chosen`: the file log and the
-  pane of files chosen for a file chooser.
+  pane of files chosen for a file chooser. Neither has a joining crate: the
+  app's core holds what they show, and the app's UI makes them.
 - None of the panes' crates knows of the app or the dock.
 - `crates/jobs`: a core's work off the UI thread, and running it.
 - `shell/`: the shell integration scripts, built into the binary, and the
@@ -64,15 +68,16 @@ kind of panel starts at the top of `panels/panel.rs` in `termfiles-ui`.
 
 ## How the crates are split
 
-The app and each kind of pane are four crates, each of one **kind**, told
-by its name:
+The app and each kind of pane are up to four crates, each of one **kind**,
+told by its name:
 
 | Kind | Name | Holds | May use |
 |---|---|---|---|
 | protocol | `…-protocol` | The types the other three share: the **commands** a UI sends, the **state** it draws, the **events** it is told of. No I/O, no gpui. | other protocols |
 | core | `…-core` | The work: state, and every read and change of the file system, process and socket. No gpui. | protocols, other cores |
 | ui | `…-ui` | Drawing and input, with gpui. Reads files only to draw them (an image, an icon, a font). | protocols, other UIs |
-| joining | no suffix | Makes a core and a UI and connects them; the window's tests. | everything |
+| joining | no suffix | Makes a core and a UI and connects them. | everything but tests |
+| tests | `…-tests` | The window's tests, which need a UI's insides and a core at once. Nothing uses it. | everything |
 
 A crate uses crates of its own kind and protocols, never a crate of
 another kind: a UI never calls a core, and a core never knows the UI.
@@ -108,6 +113,13 @@ How a UI and a core talk:
 - The app's UI makes panes through functions the app's joining crate
   registers (`PaneMakers`), since it may not use the panes' joining
   crates.
+- The app's core, unlike a pane's, answers each command by itself: the UI
+  asks with `work::Core::ask`, and the answer comes back to the asker. A
+  quick command is asked from the UI thread; one that may block (copying,
+  compressing, mounting) from gpui's background executor, so the core is
+  reached from several threads and keeps its state behind locks, held only
+  for a moment. It never waits for another command: where several wait for
+  one mount, the UI shares the one task among them.
 
 ## Code
 
@@ -128,12 +140,18 @@ How a UI and a core talk:
 
 ## Tests
 
-- The window's tests are in `crates/termfiles/src/panels/tests/`, with what
-  they share in `support.rs`.
+- The window's tests are in `crates/termfiles/window-tests/src/`, a file to
+  each part of the window, with what they share in `support.rs`. A test of
+  one module that needs neither a core nor a changed file stays in it.
+- They reach the panels through the `testing` feature of `termfiles-ui`,
+  which makes its `panels` and `palette` public; so what is in those is
+  `pub` where another module or a test uses it, and a helper only tests use
+  is `#[cfg(feature = "testing")]`. Nothing but the tests crate turns it on
+  (`crate_kinds.rs` checks it), and what the app does must not depend on it.
 - Run programs through `test_programs` (`TERMFILES_TEST_*`), never from
   `/bin`.
 - Never touch the user's real trash: point it at a scratch directory with
-  `termfiles_files::use_trash_on_this_thread`, and back with `None`.
+  `termfiles_files_core::use_trash_on_this_thread`, and back with `None`.
 - Focus events reach only an active window: call `window.activate_window()`
   in a test that depends on which pane had focus last.
 

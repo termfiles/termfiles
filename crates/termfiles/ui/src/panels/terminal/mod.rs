@@ -1,0 +1,557 @@
+//! A terminal as a dock panel: the shell, its screen, and the loop that reads
+//! the shell's output.
+//!
+//! This module is the panel itself: building it, reading the output, keys,
+//! and drawing it. [`mouse`] is the mouse on it, [`text`] text in and out
+//! (copying, pasting, dropped paths), and [`moves`] its shell's moves.
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use gpui::prelude::*;
+use gpui::{
+    App, Bounds, ClipboardItem, Context, DispatchPhase, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
+    Task, WeakEntity, Window, canvas, div, px, rgb,
+};
+use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
+use gpui_kit::component::menu::ContextMenuExt as _;
+
+use termfiles_files_protocol::home_dir;
+use termfiles_files_ui::DraggedFiles;
+use termfiles_protocol::shells::Start;
+use termfiles_protocol::work;
+use termfiles_terminal_protocol::{
+    Command, KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput, PointerPos, Rgb8,
+    Size,
+};
+use termfiles_terminal_ui::{
+    CellMetrics, Exited, OutputTaken, TerminalElement, TerminalPane, TerminalStyle, mods_from,
+};
+
+use crate::actions::context;
+use crate::actions::terminal::{Copy, Paste, SelectAll};
+use crate::layout;
+use crate::settings::{TerminalSettings, Theme};
+use crate::work::Core;
+
+use super::chrome::docked_title_suffix;
+use super::link::{Link, Member, ShellCd};
+use super::pane_menu::pane_items;
+use super::panel::{PaneKind, WindowPanel};
+use super::workspace::Workspace;
+
+mod mouse;
+mod moves;
+#[cfg(feature = "testing")]
+pub use moves::READ_BY_HAND;
+mod text;
+
+use mouse::{MouseGrab, drag_listener};
+
+/// The program a new terminal runs: `[terminal] shell`, else nushell, whatever
+/// `$SHELL` says — nushell runs a script that lets its linked panes move it (see
+/// `termfiles_core::shells`). A terminal whose shell will not start falls back to
+/// `/bin/sh`.
+pub fn default_shell(cx: &App) -> String {
+    crate::settings::get(cx)
+        .terminal
+        .shell
+        .clone()
+        .unwrap_or_else(|| "nu".into())
+}
+
+/// A theme color for the terminal crate, which keeps its own color type.
+fn rgb8(color: u32) -> Rgb8 {
+    let [_, r, g, b] = color.to_be_bytes();
+    Rgb8::new(r, g, b)
+}
+
+/// The terminal's font, from `[terminal]`.
+fn terminal_style(settings: &TerminalSettings) -> TerminalStyle {
+    TerminalStyle {
+        font_family: settings.font_family.clone().into(),
+        font_size: px(settings.font_size),
+        line_height_factor: settings.line_height,
+        ..TerminalStyle::default()
+    }
+}
+
+/// The grid a laid-out area implies.
+pub fn grid_for(metrics: &CellMetrics, area: Bounds<Pixels>) -> Size {
+    let (cols, rows) = metrics.grid_size(area.size);
+    let (cell_width, cell_height) = metrics.cell_size_px();
+    Size {
+        cols,
+        rows,
+        cell_width,
+        cell_height,
+    }
+}
+
+/// A short name for the program a terminal runs, for its tab: `/bin/bash`
+/// reads as `bash`.
+pub fn shell_label(program: &str) -> &str {
+    Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or(program)
+}
+
+/// The action a key-down carries: gpui marks a key that is already down with
+/// `is_held`, the platform's own repeat detection.
+fn key_action(event: &KeyDownEvent) -> KeyAction {
+    if event.is_held {
+        KeyAction::Repeat
+    } else {
+        KeyAction::Press
+    }
+}
+
+/// One terminal, as a dock panel.
+///
+/// The pane owns the child process and the screen; this owns the read loop, so
+/// a panel that is dropped stops reading and ends its child with it.
+pub struct TerminalPanel {
+    pub pane: Entity<TerminalPane>,
+    pub focus: FocusHandle,
+    pub style: TerminalStyle,
+    pub metrics: CellMetrics,
+    /// The grid the emulator last agreed to, so a resize that does not move a
+    /// whole cell does not ask the child to redraw.
+    pty_size: Size,
+    /// Where the grid was last laid out, captured during prepaint (whose hook
+    /// gets the app context, not this view's — hence the shared cell).
+    pub area: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// What the pane tells: output taken in, and its end.
+    pane_events: [Subscription; 2],
+    /// The program this panel runs, for the tab label.
+    shell: String,
+    /// The shell a layout asked for, which saving the layout keeps; `None`
+    /// for the configured one, so a saved layout follows the config.
+    pub layout_shell: Option<String>,
+    /// Where the shell started, for when its directory now cannot be read.
+    pub start_dir: Option<PathBuf>,
+    /// How its layout gave where it starts (`dir`, `default-dir` or
+    /// `"$args.N"`), which a saved layout gives the same way; a pane no
+    /// layout started is saved with `default-dir`.
+    pub layout_dir: layout::PaneDir,
+    /// Who a button press on the grid went to, until it is released.
+    ///
+    /// Decided once, at the press, so a gesture cannot start as a report to
+    /// the child and end as a selection (or the other way round) because the
+    /// child switched modes or Shift was released halfway.
+    grab: Option<MouseGrab>,
+    /// Where a selecting drag last had the pointer, which may be outside
+    /// the pane; `None` until it first moves.
+    drag_at: Option<gpui::Point<Pixels>>,
+    /// Scrolls a selecting drag held past the top or bottom; dropped, which
+    /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
+    edge_scroll: Option<Task<()>>,
+    /// Asking the shell to change directory, for a linked pane.
+    shell_cd: ShellCd,
+    /// The panes this one is linked with, if any.
+    pub link: Option<Link>,
+    /// The workspace holding the pane, which knows what is sent to it.
+    /// Set once the workspace has made the pane; a pane made on its own (in
+    /// a test) has none, and offers no split.
+    pub workspace: WeakEntity<Workspace>,
+    /// In a hidden group, and so not drawn.
+    pub hidden: bool,
+    /// The shell's directory when it was last looked at, so a move is
+    /// reported once. It starts where the shell does, so starting is not one.
+    last_cwd: Option<PathBuf>,
+}
+
+impl EventEmitter<PanelEvent> for TerminalPanel {}
+
+/// Raised once when a terminal's child process has ended, so the workspace
+/// closes the panel.
+pub struct TerminalExited;
+
+impl EventEmitter<TerminalExited> for TerminalPanel {}
+
+/// Raised when a linked terminal's shell has changed directory, with where
+/// it is now.
+pub struct TerminalMoved(pub PathBuf);
+
+impl EventEmitter<TerminalMoved> for TerminalPanel {}
+
+/// Raised when a terminal's shell has got to a directory another pane asked
+/// it to: not a move of its own to pass on, but where it is is still
+/// news (for an archive it has left; see `termfiles_core::archives`).
+pub struct TerminalArrived;
+
+impl EventEmitter<TerminalArrived> for TerminalPanel {}
+
+impl Focusable for TerminalPanel {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl TerminalPanel {
+    /// Build a panel around a freshly started shell.
+    pub fn new(
+        program: &str,
+        start: &Start,
+        cwd: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Self, anyhow::Error> {
+        let settings = crate::settings::get(cx);
+        let style = terminal_style(&settings.terminal);
+        let theme = settings.theme.clone();
+        let metrics = CellMetrics::measure_in(&style, cx);
+        let pty_size = grid_for(&metrics, window.bounds());
+        // The child is started first: it is the fallible step, and `cx.new`
+        // cannot hand a `Result` back.
+        let shell_cd = ShellCd::new(cx.entity_id(), cx);
+        let link_env = shell_cd.env(cx.entity_id());
+        let env: Vec<_> = link_env
+            .iter()
+            .chain(&start.env)
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .collect();
+        let make = crate::pane_makers::PaneMakers::get(cx).terminal;
+        let pane = make(program, &start.args, cwd, &env, pty_size, cx)?;
+        Self::set_colors(&pane, &theme, cx);
+        Ok(Self {
+            pane_events: Self::hear(&pane, window, cx),
+            pane,
+            focus: cx.focus_handle(),
+            style,
+            metrics,
+            pty_size,
+            area: Rc::new(Cell::new(None)),
+            shell: program.to_string(),
+            layout_shell: None,
+            start_dir: cwd.map(Path::to_path_buf),
+            layout_dir: layout::PaneDir::default(),
+            grab: None,
+            drag_at: None,
+            edge_scroll: None,
+            shell_cd,
+            link: None,
+            workspace: WeakEntity::new_invalid(),
+            hidden: false,
+            last_cwd: cwd.map(Path::to_path_buf),
+        })
+    }
+
+    /// Start its shell again, in the directory it was last in, in place of
+    /// the one that ended: for a tab an immutable group keeps (see
+    /// `panels::immutable`). The panel stays the same, with its links and
+    /// the panes attached to it.
+    pub fn restart(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), anyhow::Error> {
+        let start =
+            Core::get(cx).ask(|answer| work::Command::ShellStart(self.shell.clone(), answer));
+        let link_env = self.shell_cd.env(cx.entity_id());
+        let env: Vec<_> = link_env
+            .iter()
+            .chain(&start.env)
+            .map(|(name, value)| (*name, value.as_os_str()))
+            .collect();
+        let cwd = self.last_cwd.clone().or_else(|| self.start_dir.clone());
+        let make = crate::pane_makers::PaneMakers::get(cx).terminal;
+        let pane = make(
+            &self.shell,
+            &start.args,
+            cwd.as_deref(),
+            &env,
+            self.pty_size,
+            cx,
+        )?;
+        Self::set_colors(&pane, &crate::settings::get(cx).theme.clone(), cx);
+        self.pane_events = Self::hear(&pane, window, cx);
+        self.pane = pane;
+        self.shell_cd = ShellCd::new(cx.entity_id(), cx);
+        self.start_pump(window, cx);
+        cx.notify();
+        Ok(())
+    }
+
+    /// The tab's title: [`Self::label`], with the link's marker when linked.
+    fn title_text(&self, cx: &Context<Self>) -> String {
+        let me = cx.entity_id();
+        match self.link.as_ref().and_then(|link| link.marker(me)) {
+            Some(marker) => format!("{} {marker}", self.label(cx)),
+            None => self.label(cx),
+        }
+    }
+
+    /// The label for this panel's tab: the shell's own title, or the program's
+    /// name when it has set none (or an empty one — a mangled `PS1` can).
+    pub fn label(&self, cx: &App) -> String {
+        self.pane
+            .read(cx)
+            .title()
+            .filter(|title| !title.trim().is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| shell_label(&self.shell).to_string())
+    }
+
+    /// Give the pane `theme`'s colors.
+    fn set_colors(pane: &Entity<TerminalPane>, theme: &Theme, cx: &mut App) {
+        let colors = Command::SetDefaultColors {
+            foreground: rgb8(theme.terminal_foreground),
+            background: rgb8(theme.terminal_background),
+            cursor: rgb8(theme.terminal_cursor),
+        };
+        pane.update(cx, |pane, cx| pane.send(colors, cx));
+    }
+
+    /// Hear what `pane` tells: output taken in, which may have moved the
+    /// shell, and the end of it, which closes the panel the way a shell
+    /// exits on `Ctrl-D`.
+    fn hear(
+        pane: &Entity<TerminalPane>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> [Subscription; 2] {
+        [
+            cx.subscribe(pane, |panel, _, _: &OutputTaken, cx| {
+                panel.notice_move(cx);
+                panel.offer_cd(cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(pane, window, |_, _, _: &Exited, window, cx| {
+                cx.notify();
+                window.refresh();
+                cx.emit(TerminalExited);
+            }),
+        ]
+    }
+
+    /// Start reading the shell's output into the screen.
+    ///
+    /// Separate from [`Self::new`] because a background read loop started at
+    /// construction is a side thread, which a test scheduler refuses.
+    pub fn start_pump(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(feature = "testing")]
+        if moves::READ_BY_HAND.get() {
+            return;
+        }
+        self.pane
+            .update(cx, |pane, cx| pane.send(Command::StartReading, cx));
+    }
+
+    /// Match the child's grid to the area the dock gave the panel.
+    ///
+    /// Run from `render`, against the area the previous frame prepainted: one
+    /// frame of lag and no tearing.
+    fn sync_size(&mut self, cx: &mut Context<Self>) {
+        let Some(area) = self.area.get() else {
+            return;
+        };
+        let size = grid_for(&self.metrics, area);
+        if size != self.pty_size {
+            self.pty_size = size;
+            self.pane
+                .update(cx, |terminal, cx| terminal.send(Command::Resize(size), cx));
+        }
+    }
+
+    /// Send a key to the child. The terminal owns every key while it is
+    /// focused and running — the arrows included — and stops the event so the
+    /// input handler does not type it a second time (`ls` → `llss`).
+    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pane.read(cx).is_running() {
+            return;
+        }
+        self.pane.update(cx, |terminal, cx| {
+            terminal.key(&event.keystroke, key_action(event), cx)
+        });
+        cx.stop_propagation();
+    }
+
+    /// A release is a keystroke of its own under the Kitty keyboard protocol.
+    fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        self.pane.update(cx, |terminal, cx| {
+            terminal.key_released(&event.keystroke, cx)
+        });
+    }
+}
+
+impl BasePanel for TerminalPanel {
+    fn panel_name(&self) -> &'static str {
+        // Every terminal shares this name, so a persisted layout could not tell
+        // two apart. Give each a distinct name before layouts are persisted.
+        "terminal"
+    }
+
+    /// A pane in a hidden group is not drawn, and its group gives up its
+    /// place; see `Workspace::set_group_hidden`.
+    fn visible(&self, _cx: &App) -> bool {
+        !self.hidden
+    }
+
+    /// The dock's own close (its tab's ×, its group menu) would close the
+    /// panel behind the workspace's back, past what a close has to do: keep
+    /// the window's proportions, and keep a kept group from going with it.
+    /// So it is not offered, and the title bar's × is the way to close.
+    fn closable(&self, _cx: &App) -> bool {
+        false
+    }
+}
+
+impl ComponentPanel for TerminalPanel {
+    fn title(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.title_text(cx))
+    }
+
+    fn title_suffix(
+        &mut self,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        Some(docked_title_suffix(
+            cx.entity_id(),
+            locked,
+            &crate::settings::get(cx).theme,
+        ))
+    }
+}
+
+impl Render for TerminalPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_size(cx);
+
+        let screen = self.pane.read(cx).screen();
+        let background = screen
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .background
+            .to_hex();
+        let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
+            .with_input(self.pane.clone(), self.focus.clone());
+
+        let panel = div()
+            .id(("terminal-pane", cx.entity_id()))
+            .key_context(context::TERMINAL)
+            .track_focus(&self.focus)
+            .flex()
+            .flex_col()
+            .size_full()
+            .min_w_0()
+            .bg(rgb(background))
+            .on_key_down(cx.listener(Self::on_key_down))
+            .on_key_up(cx.listener(Self::on_key_up))
+            .on_action(cx.listener(Self::copy))
+            .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::select_all))
+            .on_drop(cx.listener(|panel, files: &DraggedFiles, window, cx| {
+                panel.type_paths(&files.paths(), window, cx);
+            }))
+            .on_drop(cx.listener(|panel, outside: &ExternalPaths, window, cx| {
+                panel.type_paths(outside.paths(), window, cx);
+            }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
+            // These moves only arrive while the pointer is over the panel; a
+            // drag's are heard window-wide instead (below). The release is
+            // caught either way, so the gesture always ends.
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_scroll_wheel(cx.listener(Self::on_scroll_wheel))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .on_children_prepainted({
+                        let area = self.area.clone();
+                        move |bounds: Vec<Bounds<Pixels>>, _window, _cx| {
+                            area.set(bounds.first().copied());
+                        }
+                    })
+                    .child(element),
+            )
+            .when(self.grab.is_some(), |panel| {
+                panel.child(drag_listener(cx.weak_entity()))
+            });
+
+        // The menu opens on the right button's press, ahead of the panel's own
+        // handler, so it cannot be cancelled from there. While the child
+        // tracks the mouse the panel is simply not wrapped, and the right
+        // button goes to the child instead. Decided per frame, and every
+        // chunk of output repaints, so a mode change takes effect at once.
+        if self.pane.read(cx).is_mouse_tracking() {
+            return panel.into_any_element();
+        }
+        let has_selection = self.pane.read(cx).has_selection();
+        let this = cx.entity_id();
+        let workspace = self.workspace.clone();
+        let focus = self.focus.clone();
+        panel
+            .context_menu(move |menu, window, cx| {
+                // The actions go to the terminal the menu was opened on, and its
+                // key bindings show beside them.
+                let menu = menu
+                    .action_context(focus.clone())
+                    .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
+                    .menu("Paste", Box::new(Paste))
+                    .separator()
+                    .menu("Select All", Box::new(SelectAll));
+                pane_items(menu, this, PaneKind::Terminal, &workspace, window, cx)
+            })
+            .into_any_element()
+    }
+}
+
+impl WindowPanel for TerminalPanel {
+    fn hidden(&self) -> bool {
+        self.hidden
+    }
+
+    fn set_hidden(&mut self, hidden: bool) {
+        self.hidden = hidden;
+    }
+
+    fn kind_label(&self, cx: &App) -> String {
+        format!("Terminal “{}”", self.label(cx))
+    }
+
+    fn floating_title(&self, cx: &App) -> String {
+        self.label(cx)
+    }
+
+    /// Where the shell is now, or failing that where it started, with the
+    /// shell a layout asked for.
+    fn layout_pane(&self, cx: &App) -> Option<layout::Pane> {
+        let dir = self
+            .pane
+            .read(cx)
+            .cwd()
+            .or_else(|| self.start_dir.clone())
+            .or_else(home_dir)?;
+        Some(layout::Pane::Terminal {
+            // Through the archive, for a mount, as a file pane saves it.
+            dir: self
+                .layout_dir
+                .moved_to(super::files::FilesPanel::shown(&dir, cx)),
+            shell: self.layout_shell.clone(),
+        })
+    }
+
+    fn link(&self) -> Option<&Link> {
+        self.link.as_ref()
+    }
+
+    fn member(this: &Entity<Self>) -> Option<Member> {
+        Some(Member::from(this))
+    }
+}

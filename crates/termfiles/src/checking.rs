@@ -11,17 +11,18 @@
 
 use std::path::Path;
 
-use crate::keymap::{self, Binding, RegisteredActions};
-use crate::layout;
+use termfiles_core::layout;
+use termfiles_ui::is_icon;
+use termfiles_ui::keymap::{self, Binding, RegisteredActions};
 
 /// What is wrong with the config file at `path`, each with where it is.
 pub fn config(path: &Path) -> Vec<String> {
-    let path = termfiles_files::expand_user_path(&path.to_string_lossy());
+    let path = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
     if !path.is_file() {
         return vec![format!("there is no config file at {}", path.display())];
     }
     // Its own problems say the file already.
-    let (settings, problems) = termfiles_core::settings::load(&path, crate::panels::is_icon);
+    let (settings, problems) = termfiles_core::settings::load(&path, is_icon);
     let at = path.display();
     problems
         .into_iter()
@@ -36,7 +37,7 @@ pub fn layouts(layouts: &[String]) -> Vec<String> {
     layouts
         .iter()
         .flat_map(|name| {
-            match layout::resolve(Some(name), dir.as_deref(), crate::panels::is_icon) {
+            match layout::resolve(Some(name), dir.as_deref(), is_icon) {
                 // The message names the file already.
                 Err(err) => vec![err],
                 Ok((layout, source)) => {

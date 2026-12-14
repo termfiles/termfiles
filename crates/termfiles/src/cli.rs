@@ -3,9 +3,9 @@
 
 use std::path::PathBuf;
 
-use crate::picking::PickRequest;
+use termfiles_protocol::picking::PickRequest;
 
-pub(crate) const USAGE: &str = "\
+pub const USAGE: &str = "\
 usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
        termfiles [--layout <name>|<path>] [--config <path>] <path>...
        termfiles layout list
@@ -64,7 +64,7 @@ its own.";
 
 /// What the command line asked for.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Invocation {
+pub enum Invocation {
     /// Open the window: no subcommand.
     Run {
         /// A layout's name, or a path to a layout file.
@@ -181,7 +181,7 @@ fn split_flag(arg: &str) -> (&str, Option<String>) {
 
 /// Read the command line: a subcommand (`<noun> <verb>`, so each noun has
 /// room for more verbs), or the options to open a window with.
-pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
+pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, String> {
     let mut args = args.peekable();
     if args.peek().is_some_and(|first| first == "msg") {
         args.next();
@@ -275,8 +275,8 @@ pub(crate) fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocatio
 #[cfg(test)]
 mod tests {
     use super::{Invocation, parse_args};
-    use crate::picking::PickRequest;
     use std::path::PathBuf;
+    use termfiles_protocol::picking::PickRequest;
 
     fn parse(args: &[&str]) -> Result<Invocation, String> {
         parse_args(args.iter().map(|arg| arg.to_string()))

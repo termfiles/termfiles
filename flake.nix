@@ -72,7 +72,7 @@
           inherit root;
           fileset = lib.fileset.unions [
             (craneLib.fileset.commonCargoSources root)
-            # The shell integration, built in (`crates/termfiles/src/shells.rs`).
+            # The shell integration, built in (`crates/termfiles/core/src/shells.rs`).
             ./shell
             # The icon, built in for X11 (`crates/termfiles/src/app_icon.rs`),
             # and with the .desktop file installed below.
@@ -80,19 +80,19 @@
           ];
         };
 
-        # Mounts an archive as a folder, writably (`crates/termfiles/src/
+        # Mounts an archive as a folder, writably (`crates/termfiles/core/src/
         # archives/mounter.rs`): its path is built in, so termfiles finds it
         # without it being on PATH.
         archivemount = "${pkgs.archivemount}/bin/archivemount";
 
-        # Makes an archive of files (`crates/termfiles/src/panels/
-        # compress/mod.rs`), in whatever format libarchive writes: built in too.
+        # Makes an archive of files (`crates/termfiles/core/src/
+        # compress.rs`), in whatever format libarchive writes: built in too.
         bsdtar = "${pkgs.libarchive}/bin/bsdtar";
 
         # The programs the tests run, built in so that they run the same
         # everywhere, rather than whatever the system has in /bin
-        # (`crates/termfiles/src/test_programs.rs` and
-        # `crates/termfiles-terminal/tests/programs/mod.rs`). bash with
+        # (`crates/termfiles/core/src/test_programs.rs` and
+        # `crates/panes/terminal/core/tests/programs/mod.rs`). bash with
         # readline: a Nix dev shell's own is built without it.
         testPrograms = {
           TERMFILES_TEST_SH = "${pkgs.bash}/bin/sh";

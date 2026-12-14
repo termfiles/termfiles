@@ -1,0 +1,83 @@
+//! What every pane's right-click menu ends with, a terminal's and a file
+//! pane's alike: panes opened from it (linked, or a split), how it goes
+//! with others (its feeds, its attachments), and its group made immutable
+//! or mutable.
+
+use gpui::prelude::*;
+use gpui::{Action, Context, EntityId, WeakEntity, Window};
+use gpui_kit::component::dock::PanelId;
+use gpui_kit::component::menu::PopupMenu;
+
+use crate::actions::workspace::{
+    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, SplitPane,
+    ToggleImmutableGroup,
+};
+
+use super::feeds::Feed;
+use super::panel::PaneKind;
+use super::workspace::Workspace;
+
+/// `menu` with the items every pane's has, for `pane`, after a separator.
+/// Built as the menu opens: whether a split is allowed depends on what
+/// feeds the pane, and the group's lock on the group as it is, both of
+/// which the workspace keeps. Feed holds what a pane of its `kind` can feed
+/// (see [`PaneKind::feeds`]).
+pub fn pane_items(
+    menu: PopupMenu,
+    pane: EntityId,
+    kind: PaneKind,
+    workspace: &WeakEntity<Workspace>,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let workspace = workspace.upgrade();
+    let workspace = workspace.as_ref().map(|workspace| workspace.read(cx));
+    let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
+    let group_lock = workspace.and_then(|workspace| {
+        let node = workspace.group_of(PanelId::from(pane), cx)?;
+        Some((node, workspace.is_immutable(node)))
+    });
+    menu.separator()
+        .menu(
+            "Open Linked Terminal",
+            Box::new(OpenLinkedTerminal(pane.into())),
+        )
+        .menu(
+            "Open Linked File Pane",
+            Box::new(OpenLinkedFiles(pane.into())),
+        )
+        .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)
+        .separator()
+        .when(Feed::ALL.iter().any(|what| kind.feeds(*what)), |menu| {
+            menu.submenu("Feed", window, cx, move |menu, _window, _cx| {
+                Feed::ALL
+                    .into_iter()
+                    .filter(|what| kind.feeds(*what))
+                    .fold(menu, |menu, what| {
+                        let (label, action): (_, Box<dyn Action>) = match what {
+                            Feed::Dir => ("Directory To…", Box::new(FeedDirectory(pane.into()))),
+                            Feed::Cursor => {
+                                ("Entry Under Cursor To…", Box::new(FeedCursor(pane.into())))
+                            }
+                        };
+                        menu.menu(label, action)
+                    })
+            })
+        })
+        .menu("Attach To…", Box::new(AttachTo(pane.into())))
+        .when_some(group_lock, |menu, (node, immutable)| {
+            menu.separator().menu(
+                lock_label(immutable),
+                Box::new(ToggleImmutableGroup(node.into())),
+            )
+        })
+}
+
+/// The menu item that makes a group the other of `immutable`.
+fn lock_label(immutable: bool) -> &'static str {
+    if immutable {
+        "Make Group Mutable"
+    } else {
+        "Make Group Immutable"
+    }
+}

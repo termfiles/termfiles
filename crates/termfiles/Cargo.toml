@@ -4,57 +4,25 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
+termfiles-protocol = { path = "protocol" }
+termfiles-core = { path = "core" }
+termfiles-ui = { path = "ui" }
+termfiles-files-protocol = { path = "../panes/files/protocol" }
 termfiles-files = { path = "../panes/files" }
 termfiles-preview = { path = "../panes/preview" }
 termfiles-terminal = { path = "../panes/terminal" }
-termfiles-file-log-protocol = { path = "../panes/file-log/protocol" }
-termfiles-file-log-ui = { path = "../panes/file-log/ui" }
-termfiles-chosen-protocol = { path = "../panes/chosen/protocol" }
-termfiles-chosen-ui = { path = "../panes/chosen/ui" }
-termfiles-protocol = { path = "protocol" }
-termfiles-files-protocol = { path = "../panes/files/protocol" }
-termfiles-core = { path = "core" }
-termfiles-terminal-core = { path = "../panes/terminal/core" }
 gpui.workspace = true
 gpui_platform.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
 log.workspace = true
 env_logger = "0.11"
-# The config file and the layouts. The config file is read into a
-# `toml::Table` and read item by item; a layout, which is checked
-# strictly, is read straight into its own types with serde's derive.
-toml = "0.8"
-# Saving a layout rewrites only its `[root]`, keeping the rest of the file —
-# comments, `app-id`, `[window]` — as the user wrote it.
-toml_edit = "0.22"
-serde = { version = "1", features = ["derive"] }
-# `termfiles msg`: one JSON line each way over a Unix socket, and the channel
-# that hands a message from the socket's thread to the window.
-serde_json = "1"
-flume = "0.11"
-# Extracting an archive with a password: bsdtar asks it on a terminal, a
-# pty of its own here, so it is in no command line (`panels::extract`).
-portable-pty = "0.9"
-# One archive mount waited on by every pane going into it.
-futures = "0.3"
-# Waiting for an archive mount to be made: a poll on the mount table and on
-# archivemount's stderr (`archives::mounter`). The version the terminal
-# crate already builds.
-nix = { version = "0.28", default-features = false, features = ["poll"] }
 # The window's icon on X11 (`app_icon`): gpui takes an `image::RgbaImage`,
 # drawn from the SVG by resvg. Both are the versions gpui itself uses, so
 # they add nothing to the build; resvg without its text and font features.
 image = { version = "0.25", default-features = false }
 resvg = { version = "0.46", default-features = false }
-# `termfiles file-manager serve`: org.freedesktop.FileManager1 on the session
-# bus, and the file:// URIs it is given (`file_manager`). Both are the
-# versions gpui already builds, for its portal calls.
-zbus = "5"
-url = "2"
 
 [dev-dependencies]
-# The resize tests drive the real view through a real window (a mouse-down on
-# the divider, moves, a release), which needs gpui's test app and its
-# `debug_bounds`. Nothing in the shipped binary does, so this is test-only.
-gpui = { package = "gpui-pre", version = "=0.3.9", features = ["test-support"] }
+# Reading each crate's `Cargo.toml` (`tests/crate_kinds.rs`).
+toml = "0.8"

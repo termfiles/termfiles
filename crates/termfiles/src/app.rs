@@ -1,8 +1,9 @@
 //! The window: a dock holding the file pane and the terminals, plus the theme
 //! and keys that go with it.
 //!
-//! The panels and their arrangement live in [`crate::panels`], the actions in
-//! [`crate::actions`] and the keys in [`crate::keymap`]. What is here is the
+//! The panels and their arrangement live in [`termfiles_ui`]'s `panels`, the actions in
+//! its [`actions`](termfiles_ui::actions) and the keys in its
+//! [`keymap`]. What is here is the
 //! shell around them — the entry point and the theme.
 //!
 //! Actions are handled on the element that owns the state, not through a
@@ -25,13 +26,13 @@ use gpui::{
 
 use termfiles_core::archives::Archives;
 
-use crate::actions::workspace::{NewFiles, NewTerminal};
-use crate::ipc;
-use crate::keymap;
-use crate::layout::{self, Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
-use crate::panels::Workspace;
-use crate::picking::PickRequest;
-use crate::settings::Settings;
+use termfiles_core::{ipc, layout};
+use termfiles_protocol::layout::{Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
+use termfiles_protocol::picking::PickRequest;
+use termfiles_protocol::settings::Settings;
+use termfiles_ui::actions::workspace::{NewFiles, NewTerminal};
+use termfiles_ui::pane_makers::PaneMakers;
+use termfiles_ui::{Workspace, keymap};
 
 /// Paint the dock's own parts (tab bar, dividers, drop zones, which gpui-kit
 /// draws from its theme) in the `[theme]` colors, so they sit flush with the
@@ -111,7 +112,7 @@ pub fn open(
     paint_dock(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
-    crate::settings::install(cx, settings);
+    termfiles_ui::settings::install(cx, settings);
 
     install_keymap_or_exit(&layout, &source, cx);
 
@@ -120,7 +121,7 @@ pub fn open(
     // keys that run actions are navigation — the arrows, Enter — between
     // which the pointer is still in use, so at most typing (a key that
     // produces text) hides it.
-    cx.set_cursor_hide_mode(if crate::settings::get(cx).mouse.hide_while_typing {
+    cx.set_cursor_hide_mode(if termfiles_ui::settings::get(cx).mouse.hide_while_typing {
         CursorHideMode::OnTyping
     } else {
         CursorHideMode::Never
@@ -140,7 +141,7 @@ pub fn open(
     cx.set_quit_mode(QuitMode::LastWindowClosed);
 
     install_core(cx);
-    register_pane_makers(cx);
+    pane_makers().register(cx);
 
     // Every pane without a `dir` of its own starts where it was asked to.
     if let Some(start) = &start {
@@ -354,20 +355,20 @@ fn layer_shell_options(shell: &LayerShell, app_id: &str) -> LayerShellOptions {
     }
 }
 
-/// Make each kind of pane with its core, as the UI asks (see
-/// [`crate::pane_makers`]).
-pub(crate) fn register_pane_makers(cx: &mut App) {
-    crate::pane_makers::PaneMakers {
+/// How the UI makes each kind of pane, with its core (see
+/// [`termfiles_ui::pane_makers`]).
+pub fn pane_makers() -> PaneMakers {
+    PaneMakers {
         files: termfiles_files::new_files,
         terminal: termfiles_terminal::new_terminal,
         // An archive is told as the file pane tells it, by its name or what
         // it starts with.
         preview: |cx| termfiles_preview::new_preview(termfiles_core::archives::holds_archive, cx),
+        watch_folders: true,
     }
-    .register(cx);
 }
 
-/// Install the app's core (see [`crate::work`]), which lets file panes go
+/// Install the app's core (see [`termfiles_ui::work`]), which lets file panes go
 /// into archives (see [`termfiles_core::archives`]): mounts go under the
 /// runtime directory, ones a termfiles that has exited left there are
 /// unmounted (in the background), and this one's are unmounted at quit,
@@ -388,15 +389,15 @@ fn install_core(cx: &mut App) {
         async {}
     })
     .detach();
-    crate::work::Core::new(Arc::new(move |command| core.handle(command))).install(cx);
+    termfiles_ui::work::Core::new(Arc::new(move |command| core.handle(command))).install(cx);
 }
 
 #[cfg(test)]
 mod tests {
     use super::layer_shell_options;
-    use crate::layout::{Edge, Keyboard, LayerShell, ShellLayer};
     use gpui::layer_shell::{Anchor, KeyboardInteractivity, Layer};
     use gpui::px;
+    use termfiles_protocol::layout::{Edge, Keyboard, LayerShell, ShellLayer};
 
     #[test]
     fn a_layout_layer_shell_becomes_gpuis() {

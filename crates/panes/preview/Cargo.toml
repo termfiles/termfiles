@@ -4,7 +4,6 @@ version = "0.1.0"
 edition.workspace = true
 
 [dependencies]
-termfiles-preview-protocol = { path = "protocol" }
 termfiles-preview-core = { path = "core" }
 termfiles-preview-ui = { path = "ui" }
 termfiles-jobs = { path = "../../jobs" }

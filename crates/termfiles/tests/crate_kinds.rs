@@ -1,6 +1,6 @@
 //! The rule the crates are split by (AGENTS.md, "How the crates are
 //! split"): a crate uses crates of its own kind and protocols, never one of
-//! another kind, and only a UI or a joining crate uses gpui.
+//! another kind, and only a UI, a joining crate or a tests crate uses gpui.
 //!
 //! Read from each crate's `Cargo.toml`, so a dependency added against the
 //! rule fails here rather than in a review.
@@ -16,6 +16,8 @@ enum Kind {
     Core,
     Ui,
     Joining,
+    /// Tests of the whole, which no crate uses.
+    Tests,
 }
 
 impl Kind {
@@ -26,6 +28,8 @@ impl Kind {
             Self::Core
         } else if name.ends_with("-ui") {
             Self::Ui
+        } else if name.ends_with("-tests") {
+            Self::Tests
         } else {
             Self::Joining
         }
@@ -33,12 +37,16 @@ impl Kind {
 
     /// Whether a crate of this kind may use one of `other`.
     fn may_use(self, other: Self) -> bool {
-        self == Self::Joining || other == Self::Protocol || other == self
+        match self {
+            _ if other == Self::Tests => false,
+            Self::Joining | Self::Tests => true,
+            _ => other == Self::Protocol || other == self,
+        }
     }
 
     /// Whether a crate of this kind may use gpui.
     fn may_draw(self) -> bool {
-        matches!(self, Self::Ui | Self::Joining)
+        matches!(self, Self::Ui | Self::Joining | Self::Tests)
     }
 }
 
@@ -126,14 +134,43 @@ fn each_ui_refuses_changing_files_and_running_programs() {
     assert!(missing.is_empty(), "no clippy.toml: {missing:?}");
 }
 
+/// The `testing` feature of `termfiles-ui` opens its panels to the window's
+/// tests. Asked for anywhere else, or as more than a test's dependency, it
+/// would be on in the app too.
+#[test]
+fn only_tests_turn_on_testing() {
+    let mut wrong = Vec::new();
+    for krate in &workspace() {
+        for (table, dependencies) in &krate.manifest {
+            let Some(dependencies) = dependencies.as_table() else {
+                continue;
+            };
+            let allowed = Kind::of(&krate.name) == Kind::Tests && table == "dev-dependencies";
+            for (dependency, asked) in dependencies {
+                let testing = asked
+                    .get("features")
+                    .and_then(|features| features.as_array())
+                    .is_some_and(|all| all.iter().any(|it| it.as_str() == Some("testing")));
+                if testing && !allowed {
+                    wrong.push(format!("{}: {table}.{dependency}", krate.name));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "turns on `testing`: {wrong:?}");
+}
+
 #[test]
 fn kinds_are_told_by_name() {
     assert_eq!(Kind::of("termfiles-files-protocol"), Kind::Protocol);
     assert_eq!(Kind::of("termfiles-core"), Kind::Core);
     assert_eq!(Kind::of("termfiles-preview-ui"), Kind::Ui);
     assert_eq!(Kind::of("termfiles"), Kind::Joining);
+    assert_eq!(Kind::of("termfiles-tests"), Kind::Tests);
     assert!(Kind::Ui.may_use(Kind::Protocol));
     assert!(!Kind::Ui.may_use(Kind::Core));
     assert!(!Kind::Core.may_use(Kind::Ui));
     assert!(Kind::Joining.may_use(Kind::Core));
+    assert!(Kind::Tests.may_use(Kind::Ui));
+    assert!(!Kind::Joining.may_use(Kind::Tests));
 }

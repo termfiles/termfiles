@@ -4,6 +4,8 @@ members = [
   "crates/termfiles",
   "crates/termfiles/protocol",
   "crates/termfiles/core",
+  "crates/termfiles/ui",
+  "crates/termfiles/window-tests",
   "crates/jobs",
   "crates/jobs/core",
   "crates/panes/chosen/protocol",

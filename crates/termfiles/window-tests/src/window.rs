@@ -1,0 +1,105 @@
+//! The window's tests, through the UI's `testing` feature: a file to each part of the window they try, with
+//! what several share (setting the app up, a terminal in a window, a
+//! workspace from a layout, a scratch directory, finding a file pane) in
+//! [`support`]. Each file starts from `use super::*`, which brings the
+//! imports here and everything [`support`] has.
+
+use gpui::{
+    App, AppContext, Context, Entity, EntityId, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, Modifiers, MouseButton, ParentElement, Render, Styled,
+    TestAppContext, VisualTestContext, Window, div, px, size,
+};
+use gpui_kit::base::Placement;
+use gpui_kit::component::dock::{
+    BasePanel, DockArea, DockLayout, DockPlacement, InsertTarget, NodeId, PaneRef,
+    Panel as ComponentPanel, PanelEvent, PanelId, panel_handle,
+};
+use std::path::{Path, PathBuf};
+use termfiles_terminal_ui::CellMetrics;
+use termfiles_ui::actions::terminal::{Copy, SelectAll};
+use termfiles_ui::actions::workspace::{ClosePanel, FloatPanel, PaneTarget};
+use termfiles_ui::panels::chrome::{
+    HOST_DRAG_SESSION, dock_area, docked_title_suffix, drop_indicator_visible,
+    floating_title_suffix,
+};
+use termfiles_ui::panels::dock_shared::DockShared;
+use termfiles_ui::panels::docking::{DropLanding, active_panel_of, insert_panel, tab_groups};
+use termfiles_ui::panels::dragging::escape_lets_go;
+use termfiles_ui::panels::files::FilesPanel;
+use termfiles_ui::panels::floating::FloatingPanel;
+use termfiles_ui::panels::saving::Saving;
+use termfiles_ui::panels::shares::Shares;
+use termfiles_ui::panels::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
+use termfiles_ui::panels::workspace::Workspace;
+use termfiles_ui::settings::Theme;
+
+mod scratch;
+mod support;
+mod test_programs;
+use support::*;
+
+mod chrome;
+mod dock;
+mod floating;
+mod terminal;
+
+mod keymap;
+
+mod file_table;
+
+mod settings;
+
+mod layouts;
+
+mod palette;
+
+mod links;
+
+mod attachments;
+
+mod feeds;
+
+mod kept_groups;
+
+mod hidden_groups;
+
+mod file_drops;
+
+mod confirming;
+
+mod compressing;
+
+mod name_taken;
+
+mod bar;
+
+mod immutable;
+
+mod file_log;
+
+mod archives;
+
+mod watching;
+
+mod palette_backdrop;
+
+mod closing_focus;
+
+mod targets;
+
+mod log_pane;
+
+mod undo;
+
+mod picker;
+
+/// Esc cancelling a drag: a file, a tab, a floating pane.
+mod cancelled_drags;
+
+/// The room the bar takes, from the groups along the bottom.
+mod bar_room;
+
+mod editing;
+/// The preview pane, and what reaches it.
+mod preview;
+mod selection;

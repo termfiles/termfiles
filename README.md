@@ -1801,14 +1801,14 @@ crate would be steadier, and more natural to call than a program whose
 output is parsed; where there is one, it is named.
 
 - **bsdtar** (libarchive) makes and extracts archives, and is given a
-  password on a pty (`crates/termfiles/src/panels/bsdtar.rs`); a preview
-  lists an archive with it (`crates/termfiles-preview/src/content.rs`).
+  password on a pty (`crates/termfiles/core/src/bsdtar.rs`); a preview
+  lists an archive with it (`crates/panes/preview/core/src/read.rs`).
   The `zip` crate reads and writes zips, AES passwords included; `tar` with
   `flate2`, `xz2` and `zstd` (those two bind C libraries) the tars; and
   `sevenz-rust2` 7z, with passwords. With them a password would be a
   function argument, and an error a value rather than text.
 - **archivemount** and FUSE's **fusermount3** mount an archive as a folder
-  (`crates/termfiles/src/archives/mounter.rs`). The `fuser` crate could
+  (`crates/termfiles/core/src/archives/mounter.rs`). The `fuser` crate could
   serve the archive's contents itself, from the crates above; mounting as
   a user still needs the setuid `fusermount3`, which is the kernel's rule.
   So no archive opens in a termfiles started with no_new_privs, as some apps
@@ -1825,8 +1825,8 @@ output is parsed; where there is one, it is named.
   of termfiles' own, on D-Bus with the `zbus` crate, would take it and its
   wrapper away, and could pass an app's filters on.
 - **xdg-mime** tells a file's type and its default application
-  (`crates/termfiles/src/apps.rs`), and **xdg-open** opens it
-  (`crates/termfiles/src/opener.rs`). The `xdg-mime` crate reads the
+  (`crates/termfiles/core/src/apps.rs`), and **xdg-open** opens it
+  (`crates/termfiles/core/src/opener.rs`). The `xdg-mime` crate reads the
   shared-mime-info database and `mimeapps.list` itself, and
   `freedesktop-desktop-entry` the `.desktop` files, which would leave only
   the chosen application to run.
@@ -1849,7 +1849,7 @@ the limit may be gone, and the workaround with it.
   selects. gpui-base's `Root` mounts one, but also binds Tab, Shift+Tab and
   Ctrl+C over the whole window, which a terminal needs, so termfiles mounts
   the layer itself, as the first child of its window
-  (`crates/termfiles/src/panels/workspace.rs`, `Workspace::render`).
+  (`crates/termfiles/ui/src/panels/workspace.rs`, `Workspace::render`).
 - **A preview's Ctrl+C and Ctrl+A are the TextView's own**, bound in its own
   key context: they are not in termfiles' keymap or the palette, and
   cannot be rebound. Ctrl+C copies the selection trimmed of the whitespace
@@ -1858,14 +1858,14 @@ the limit may be gone, and the workaround with it.
   a group at a time, so an [immutable group](#immutable-groups) is kept by
   termfiles: a drag out of it or into it is refused at its release, ahead
   of the dock's drop handlers, and the dock's drop indicator is not drawn
-  over it (`crates/termfiles/src/panels/immutable.rs`). The dock still lets
+  over it (`crates/termfiles/ui/src/panels/immutable.rs`). The dock still lets
   such a tab be picked up, and draws its drag, until it is released.
 - **The dock does not keep proportions when a group goes.** A group that
   loses its last pane leaves its slot to nobody, and the survivors are
   rescaled to fill; a move that dissolves a split can leave the row's sizes
   adding up to less than the window. termfiles measures the slots before
   each close, float and drop and sets them right afterwards
-  (`crates/termfiles/src/panels/shares.rs`). Since the dock reports a tab
+  (`crates/termfiles/ui/src/panels/shares.rs`). Since the dock reports a tab
   drop only once it has moved the pane, the measuring happens on the mouse
   release (`Workspace::measure_before_drop`), and which neighbour a new group
   was split off has to be guessed. If the dock handed a vacated slot to a
@@ -1877,7 +1877,7 @@ the limit may be gone, and the workaround with it.
   one frame drawn that way, as the dock scales the sizes it is given to the
   height it had the frame before. So the dock keeps the window's height:
   the bar is drawn over its bottom, and the groups along the bottom leave
-  room for it under their cards (`crates/termfiles/src/panels/bar_room.rs`).
+  room for it under their cards (`crates/termfiles/ui/src/panels/bar_room.rs`).
   A way to say which slot takes a change of size would let the bar sit
   under the dock.
 - **Adding a panel always lands it in the first tab group**, and shows it
@@ -1888,7 +1888,7 @@ the limit may be gone, and the workaround with it.
   flattens them whenever it tidies its tree.
 - **A tab group is removed the moment its last panel goes**, with no way to
   keep one. A kept group is given an empty panel of termfiles' own just
-  before its last tab leaves it (`crates/termfiles/src/panels/empty.rs`,
+  before its last tab leaves it (`crates/termfiles/ui/src/panels/empty.rs`,
   `Workspace::hold_group`), and loses it once a tab is back
   (`Workspace::tidy_kept`). Since the dock moves a dropped tab itself, the
   drag's release is where its group is held, as with the proportions above.
@@ -1896,7 +1896,8 @@ the limit may be gone, and the workaround with it.
 - **The dock has no swap of two groups**, and drops a group the moment its
   last tab leaves, so a swap in [edit mode](#editing-on-screen) holds each
   group with an empty panel while the tabs cross, then takes the two away
-  (`Workspace::swap_group`, `crates/termfiles/src/panels/editing.rs`).
+  (`Workspace::swap_group`,
+  `crates/termfiles/ui/src/panels/editing/arranging.rs`).
   What termfiles notes of each group goes with its tabs to the other node.
   A swap in the dock would make that one call.
 - **A panel's own close in the dock goes around the host**: its tab's × and
@@ -1911,9 +1912,9 @@ the limit may be gone, and the workaround with it.
   dock offers no way to choose a wider target. termfiles shows its own zone
   near a group's outer edge and takes the release itself, ahead of the
   group, moving the pane beside the whole split
-  (`crates/termfiles/src/panels/wide_drop.rs`). It also learns where the
+  (`crates/termfiles/ui/src/panels/wide_drop.rs`). It also learns where the
   dock drew each node by hooking the renderer's frames, since the dock keeps
-  that to itself (`crates/termfiles/src/panels/dock_shared.rs`). A drop
+  that to itself (`crates/termfiles/ui/src/panels/dock_shared.rs`). A drop
   target the host could choose, or zones for the enclosing splits, would
   make all of it unnecessary.
 
@@ -1927,7 +1928,7 @@ the limit may be gone, and the workaround with it.
   dock's, with no way for termfiles to move them. A file pane's row had the
   same trouble in termfiles' own preview, which now has the pointer hold
   its card at its label's bottom right corner instead
-  (`crates/termfiles-files/src/drag.rs`). A preview that did the same, or
+  (`crates/panes/files/ui/src/drag.rs`). A preview that did the same, or
   one the host could draw, would fix tabs.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
@@ -1937,7 +1938,7 @@ the limit may be gone, and the workaround with it.
   menus draw their hints with) keeps its first keystroke alone, so vim's
   `, n`, `, s` and `, m` would all read `,`. The palette and the file
   pane's Sort By draw the whole binding themselves
-  (`crates/termfiles/src/shortcut.rs`). A menu item made the usual way,
+  (`crates/termfiles/ui/src/shortcut.rs`). A menu item made the usual way,
   and the key in an edit-mode button's tooltip (`Tooltip::action`), still
   show only the first key, which matters once a key you bind
   (`[[keymap]]`) is a sequence; a lookup that kept every keystroke would
@@ -1959,7 +1960,7 @@ the limit may be gone, and the workaround with it.
   than it must, so the caret is often under the gradient and dims with
   the letters. Where the caret is drawn is public only through a hidden
   function (`cursor_layout`, `#[doc(hidden)]`), so the gradient does not
-  step around it (`crates/termfiles/src/panels/files/renaming.rs`). A
+  step around it (`crates/termfiles/ui/src/panels/files/renaming.rs`). A
   public caret position, or a fade the `Input` drew itself, would fix it.
 
 **libarchive 3.8.9** (its `bsdtar`)
@@ -1969,16 +1970,16 @@ the limit may be gone, and the workaround with it.
   variable). On the command line any user's `ps` can read it, so termfiles
   runs bsdtar on a pty of its own and types the password at the prompt,
   telling a wrong one by a second prompt
-  (`crates/termfiles/src/panels/bsdtar.rs`). That reads bsdtar's prompt
+  (`crates/termfiles/core/src/bsdtar.rs`). That reads bsdtar's prompt
   text, which another version may change.
 - **Only a zip can have a password**: libarchive's 7z writer encrypts
-  nothing (`crates/termfiles/src/panels/compress/mod.rs`).
+  nothing (`crates/termfiles/core/src/compress.rs`).
 
 **archivemount 1b**
 
 - **Entries a zip or 7z records no owner for are root's** in the mount,
   so they cannot be renamed or removed. termfiles mounts with the user's
-  `uid` and `gid` (`crates/termfiles/src/archives/mounter.rs`).
+  `uid` and `gid` (`crates/termfiles/core/src/archives/mounter.rs`).
 - **`-o nobackup` is not heeded**: writing an archive back leaves the old one
   beside it as `<name>.orig`. termfiles removes that once the archive is
   unmounted. When a file of that name is there before the mount, the
@@ -2015,7 +2016,7 @@ the limit may be gone, and the workaround with it.
   output arrives on the pty's reader thread, so the workspace tests run a
   silent `cat` instead. Real shells are covered without gpui's scheduler:
   `termfiles-terminal`'s own tests, and the shell scripts' tests in
-  `crates/termfiles/src/shells.rs`, which drive the terminal pane directly.
+  `crates/termfiles/core/src/shells.rs`, which drive the terminal pane directly.
   A workspace test that needs a real shell keeps its terminals' read loops
   from starting (`READ_BY_HAND`, in `panels/terminal/moves.rs`) and reads
   their output itself, which wakes nothing.
@@ -2042,10 +2043,10 @@ the limit may be gone, and the workaround with it.
   (see Terminal above).
 - **Its `RustPngDecoder` cannot be constructed** (no `new`, a private field),
   so termfiles has its own PNG decoder for Kitty graphics
-  (`crates/termfiles-terminal/src/png.rs`).
+  (`crates/panes/terminal/core/src/png.rs`).
 - **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
   they arrived in**, not as RGBA, so `render_image`
-  (`crates/termfiles-terminal/src/view.rs`) converts each format itself.
+  (`crates/panes/terminal/ui/src/view.rs`) converts each format itself.
 - **libghostty-vt-sys builds the Zig code from cargo's `DEBUG`**, not from
   `opt-level`, and a debug build of it parses output some 700 times slower.
   The workspace `Cargo.toml` turns debug info off for that crate so it builds
@@ -2056,4 +2057,4 @@ the limit may be gone, and the workaround with it.
 - **`Child::kill` does not reap the child**: it sends SIGHUP, polls for up
   to ~200 ms on the calling thread, sends SIGKILL, and never waits. A closed
   pane's shell is reaped on a thread of its own instead (the `Drop` of
-  `Pty`, `crates/termfiles-terminal/src/pty.rs`).
+  `Pty`, `crates/panes/terminal/core/src/pty.rs`).

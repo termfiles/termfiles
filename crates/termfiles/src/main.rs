@@ -1,34 +1,15 @@
-//! termfiles — a file manager with a terminal built into it.
-//!
-//! The panes are a file listing and one or more shells, each kind a
-//! self-contained crate ([`termfiles_files`], [`termfiles_terminal`]) that the
-//! dock arranges. This crate owns the window, the dock, and the keys.
+//! The `termfiles` binary: what the command line asks, done or opened as a
+//! window.
 
 use std::path::{Path, PathBuf};
 
 use cli::{Invocation, USAGE};
-use picking::PickRequest;
-use settings::Settings;
-
-mod actions;
-mod app;
-mod app_icon;
-mod checking;
-mod cli;
-mod keymap;
-mod layout;
-mod palette;
-mod pane_makers;
-mod panels;
-#[cfg(test)]
-mod scratch;
-mod settings;
-mod shortcut;
-mod work;
-
+use termfiles::{app, checking, cli};
 use termfiles_core::{file_manager, ipc, picking};
-#[cfg(test)]
-mod test_programs;
+use termfiles_protocol::layout::{Layout, Source};
+use termfiles_protocol::picking::PickRequest;
+use termfiles_protocol::settings::Settings;
+use termfiles_ui::is_icon;
 
 /// `termfiles msg`: send, print the reply, and exit 0 for a message that
 /// worked and 1 for one that did not.
@@ -80,7 +61,7 @@ fn main() {
     // the dock's own ellipsis and zoom glyphs included — renders blank. Every
     // Lucide icon is embedded (`AllAssets`, about 1 MB more than the kit's own
     // 101), so a layout can name any for a group's button in the bar
-    // (`panels::bar`).
+    // (`termfiles_ui::panels`).
     gpui_platform::application()
         .with_assets(gpui_kit::assets::AllAssets::new(""))
         .run(move |cx| {
@@ -122,9 +103,9 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
     match invocation {
         Invocation::Help => println!("{USAGE}"),
         Invocation::ListLayouts => {
-            let names = layout::layouts_dir()
+            let names = termfiles_core::layout::layouts_dir()
                 .ok_or_else(|| "no config directory: set XDG_CONFIG_HOME or HOME".to_string())
-                .and_then(|dir| layout::list(&dir));
+                .and_then(|dir| termfiles_core::layout::list(&dir));
             match names {
                 Ok(names) => names.iter().for_each(|name| println!("{name}")),
                 Err(err) => fail(&err),
@@ -179,7 +160,7 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
 /// `path`, given to start at, made absolute (`~` expanded, as a quoted one
 /// is not); a path that is not there ends the run.
 fn start_path(path: &Path) -> PathBuf {
-    let expanded = termfiles_files::expand_user_path(&path.to_string_lossy());
+    let expanded = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
     let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
     if !absolute.exists() {
         fail(&format!(
@@ -197,7 +178,7 @@ fn start_path(path: &Path) -> PathBuf {
 /// asked for and cannot be used ends the run, rather than starting with
 /// something else. The config first, as it says which layout to open when
 /// none is named.
-fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::Source) {
+fn settings_and_layout(opening: &Opening) -> (Settings, Layout, Source) {
     let Opening {
         layout,
         config,
@@ -206,7 +187,7 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
     } = opening;
     let config = config.as_ref().map(|path| {
         // `~` for a path the shell did not expand, as when it was quoted.
-        let path = termfiles_files::expand_user_path(&path.to_string_lossy());
+        let path = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
         if !path.is_file() {
             fail(&format!("there is no config file at {}", path.display()));
         }
@@ -217,7 +198,7 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
     // not TOML at all applies nothing).
     let (settings, problems) = config
         .or_else(termfiles_core::settings::path)
-        .map(|path| termfiles_core::settings::load(&path, crate::panels::is_icon))
+        .map(|path| termfiles_core::settings::load(&path, is_icon))
         .unwrap_or_default();
     if !problems.is_empty() {
         for problem in &problems {
@@ -242,24 +223,23 @@ fn settings_and_layout(opening: &Opening) -> (Settings, layout::Layout, layout::
             .map(|name| ("start", name)),
     };
     let (layout, source) = match (&picking, &layout, configured) {
-        (_, None, Some((key, name))) => layout::resolve(
+        (_, None, Some((key, name))) => termfiles_core::layout::resolve(
             Some(name),
-            layout::layouts_dir().as_deref(),
-            crate::panels::is_icon,
+            termfiles_core::layout::layouts_dir().as_deref(),
+            is_icon,
         )
         .unwrap_or_else(|err| fail(&format!("`layouts.default.{key}` in the config: {err}"))),
         (Some(request), None, None) => (
-            layout::Layout::parse(&picking::layout_text(request), crate::panels::is_icon)
-                .unwrap_or_else(|err| fail(&err)),
-            layout::Source {
+            Layout::parse(&picking::layout_text(request), is_icon).unwrap_or_else(|err| fail(&err)),
+            Source {
                 path: None,
                 text: picking::layout_text(request),
             },
         ),
-        (_, layout, _) => layout::resolve(
+        (_, layout, _) => termfiles_core::layout::resolve(
             layout.as_deref(),
-            layout::layouts_dir().as_deref(),
-            crate::panels::is_icon,
+            termfiles_core::layout::layouts_dir().as_deref(),
+            is_icon,
         )
         .unwrap_or_else(|err| fail(&err)),
     };
@@ -294,8 +274,8 @@ fn fail(err: &str) -> ! {
 /// Where a layout with no `args` starts, from its one path (`termfiles
 /// <path>`); `None` for a layout with `args`, whose panes take its paths as
 /// they are built. Paths the layout cannot take end the run, saying why.
-fn start_of(layout: &layout::Layout, paths: &[PathBuf], reveal: bool) -> Option<app::Start> {
-    if let Err(err) = layout::check_args(layout, paths) {
+fn start_of(layout: &Layout, paths: &[PathBuf], reveal: bool) -> Option<app::Start> {
+    if let Err(err) = termfiles_core::layout::check_args(layout, paths) {
         fail(&err);
     }
     if !layout.args.is_empty() {

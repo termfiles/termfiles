@@ -12,9 +12,7 @@ use std::rc::Rc;
 use gpui::{App, AppContext as _, Entity};
 use termfiles_jobs::{jobs, run_jobs};
 use termfiles_preview_core::Preview;
-
-pub use termfiles_preview_protocol::{Command, Content, ENTRY_LIMIT, State, TEXT_LIMIT};
-pub use termfiles_preview_ui::{PreviewPane, PreviewStyle, PreviewView};
+use termfiles_preview_ui::PreviewPane;
 
 /// A new, empty preview, telling archives by `is_archive`.
 ///
