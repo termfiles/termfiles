@@ -110,7 +110,9 @@ and links the files made into `~/.config/termfiles`:
   termfiles, linked as
   `~/.config/xdg-desktop-portal-termfilechooser/config`, and termfilechooser
   chosen for file choosing. `fileChooser.settings` adds to that config
-  (`default_dir`, `open_mode`, ...).
+  (`default_dir`, `open_mode`, ...). Where a switch changes that config, as one
+  to another termfiles does, it restarts the portal, which would go on running
+  the old one; a file being chosen then is given up.
 - `fileChooser.desktops` names the `xdg.portal.config` entries that choose
   it: `common` (`portals.conf`) unless set. A desktop's own
   `<desktop>-portals.conf` is read ahead of `portals.conf`, so on such a
@@ -1615,6 +1617,14 @@ and the portal chosen for file choosing, in
 ```ini
 [preferred]
 org.freedesktop.impl.portal.FileChooser=termfilechooser
+```
+
+The portal reads its config only as it starts, so restart it after changing
+the config (and an app's dialog that does not open at all says why in
+`journalctl --user -u xdg-desktop-portal-termfilechooser`):
+
+```sh
+systemctl --user restart xdg-desktop-portal-termfilechooser
 ```
 
 ## Known limitations

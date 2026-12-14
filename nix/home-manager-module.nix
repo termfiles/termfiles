@@ -206,16 +206,28 @@ in
             "org.freedesktop.impl.portal.FileChooser" = [ "termfilechooser" ];
           });
         };
-        xdg.configFile."xdg-desktop-portal-termfilechooser/config".text = lib.generators.toINI { } {
-          filechooser = {
-            cmd = "${cfg.package}/share/termfiles/termfilechooser-wrapper.sh";
-            default_dir = "$HOME";
-            # Off, or the portal puts a file of its own at the name to
-            # save as: termfiles says the name is taken, and saving as
-            # another fails and leaves that file behind.
-            create_help_file = 0;
-          }
-          // chooser.settings;
+        xdg.configFile."xdg-desktop-portal-termfilechooser/config" = {
+          text = lib.generators.toINI { } {
+            filechooser = {
+              cmd = "${cfg.package}/share/termfiles/termfilechooser-wrapper.sh";
+              default_dir = "$HOME";
+              # Off, or the portal puts a file of its own at the name to
+              # save as: termfiles says the name is taken, and saving as
+              # another fails and leaves that file behind.
+              create_help_file = 0;
+            }
+            // chooser.settings;
+          };
+          # The portal reads its config only as it starts, and runs for as long
+          # as the desktop session: left alone, it goes on running the termfiles
+          # it started with, which refuses the settings newer ones have. One
+          # not running reads this when it is next called. Run by NixOS at
+          # boot, this has no XDG_RUNTIME_DIR, and may have no session yet.
+          onChange = ''
+            XDG_RUNTIME_DIR="''${XDG_RUNTIME_DIR:-/run/user/$(id -u)}" \
+              ${config.systemd.user.systemctlPath} --user try-restart \
+              xdg-desktop-portal-termfilechooser.service || true
+          '';
         };
       })
       (mkIf cfg.fileManager.enable {
