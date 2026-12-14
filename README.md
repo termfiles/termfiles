@@ -220,10 +220,10 @@ rows selected one after another are drawn as one block. The header over the
 rows is the address bar.
 
 The address bar shows the way to the directory as a row of names. A click
-on one lists the folders in it, the one on the way chosen, with a row for
-going to the directory itself: a click or Enter goes there, the arrows move,
-typing narrows the list, and Escape closes it. Hidden folders are in it when
-the pane shows hidden files. Where there is no room for every name, the first
+on one goes there. A click on the `>` after it lists the folders in it, the
+one on the way chosen: a click or Enter goes to one, the arrows move, typing
+narrows the list, and Escape closes it. Hidden folders are in it when the
+pane shows hidden files. Where there is no room for every name, the first
 ones go behind a `…`, which lists them. To type the path instead,
 double-click the bar beside the names, press Ctrl+L (`files::EditPath`), or
 choose Edit Path in the menu a right click on the bar opens, which has Copy
@@ -1860,6 +1860,13 @@ the limit may be gone, and the workaround with it.
 
 **gpui-kit 0.7.3** (its dock lives in gpui-base 0.7.3)
 
+- **What is behind a menu shows through its edge.** gpui-component 0.7.3 draws
+  the faint light line around a right-click menu, a submenu, a button's menu
+  and the address bar's list as a shadow one pixel wide outside the menu
+  (`popover_style` in its `styled.rs`), a tenth as opaque as the text, so it
+  lies over the panes and not over the menu's background. Neither its theme
+  nor the menu lets that be changed, and 1.0.0 does the same. Mending it takes
+  a patched copy of the crate.
 - **A TextView's text is selected by a drag only under the window's
   `TextSelectionLayer`**; without it, only a double or triple click
   selects. gpui-base's `Root` mounts one, but also binds Tab, Shift+Tab and

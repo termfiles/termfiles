@@ -582,29 +582,28 @@ fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppC
     assert_eq!(cwd_of(&files, cx), mount.at);
 }
 
-/// In an archive the crumbs go through it: its own lists the folders in its
-/// mount, and the one of the directory it is in leads out.
+/// In an archive the crumbs go through it: the `>` after its own lists the
+/// folders in its mount, and the one of the directory it is in leads out.
 #[gpui::test]
 fn the_crumbs_go_through_an_archive(cx: &mut TestAppContext) {
     let (setup, cx) = set_up(cx, "crumbs", None);
     let files = the_pane(&setup, cx);
     open(&files, setup.dir.join("a.zip"), cx);
     let at = mount_of_a(&setup, cx).expect("mounted");
+    cx.update(|_, cx| files.update(cx, |files, cx| files.navigate_to(at.join("sub"), cx)));
     redraw(cx);
-    let mut click = |selector: String| {
+    let click = |selector: String, cx: &mut VisualTestContext| {
         let bounds = cx.debug_bounds(selector.clone().leak()).expect("drawn");
         cx.simulate_click(bounds.center(), Modifiers::none());
         redraw(cx);
         cx.update(|_, cx| files.read(cx).listed_places(cx))
     };
     let archive = setup.dir.join("a.zip");
-    let listed = click(format!("crumb {}", archive.display()));
+    let listed = click(format!("after {}", archive.display()), cx);
     assert_eq!(listed.unwrap(), ["sub"]);
-    click(format!("place {}", at.join("sub").display()));
-    let listed = click(format!("crumb {}", archive.display()));
-    assert_eq!(listed.unwrap(), ["Go to “a.zip”", "sub"]);
-    click(format!("place {}", archive.display()));
-    click(format!("crumb {}", setup.dir.display()));
-    click(format!("place {}", setup.dir.display()));
+    click(format!("place {}", at.join("sub").display()), cx);
+    click(format!("crumb {}", archive.display()), cx);
+    assert_eq!(cwd_of(&files, cx), at);
+    click(format!("crumb {}", setup.dir.display()), cx);
     assert_eq!(cwd_of(&files, cx), setup.dir.to_path_buf());
 }

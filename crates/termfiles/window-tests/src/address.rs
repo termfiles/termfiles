@@ -1,5 +1,5 @@
-//! The address bar: crumbs that open the folders of each directory on the
-//! way, and the path typed in their place.
+//! The address bar: crumbs that go to each directory on the way, the folders
+//! listed under the `>` after one, and the path typed in their place.
 
 use super::file_drops::{focus_pane, notice};
 use super::*;
@@ -47,6 +47,11 @@ fn crumb(path: &Path) -> String {
     format!("crumb {}", path.display())
 }
 
+/// The `>` after the crumb of `path`.
+fn after(path: &Path) -> String {
+    format!("after {}", path.display())
+}
+
 fn listed(files: &Entity<FilesPanel>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     cx.update(|_, cx| files.read(cx).listed_places(cx))
 }
@@ -65,14 +70,47 @@ fn beside_crumbs(cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
     gpui::point(bar.right() - px(6.0), bar.center().y)
 }
 
-/// A parent's crumb lists the folders in it, and one clicked is gone to.
+/// A click on a crumb goes to its directory, with no list.
 #[gpui::test]
-fn a_crumb_lists_its_folders_and_goes_to_one(cx: &mut TestAppContext) {
+fn a_crumb_goes_to_its_directory(cx: &mut TestAppContext) {
     let (_workspace, files, dir, cx) = set_up(cx, "crumb");
+    let a = at(crumb(&dir.join("a")), cx).unwrap().center();
     click(crumb(&dir.join("a")), cx);
+    assert_eq!(cwd_of(&files, cx), dir.join("a"));
+    assert_eq!(listed(&files, cx), None);
+    assert!(is_focused(&files, cx));
+
+    // The one of the directory shown leaves it, twice too.
+    for click_count in [1, 2] {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: a,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: a,
+            button: MouseButton::Left,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+    }
+    redraw(cx);
+    assert_eq!(cwd_of(&files, cx), dir.join("a"));
+    assert_eq!(typed(&files, cx), None, "only beside the crumbs");
+}
+
+/// The `>` after a crumb lists the folders in its directory, and one
+/// clicked is gone to. None is after the directory shown.
+#[gpui::test]
+fn the_mark_after_a_crumb_lists_its_folders(cx: &mut TestAppContext) {
+    let (_workspace, files, dir, cx) = set_up(cx, "after");
+    assert!(at(after(&dir.join("a/b")), cx).is_none());
+    click(after(&dir.join("a")), cx);
     assert_eq!(
         listed(&files, cx).unwrap(),
-        ["Go to “a”", "b", "beside"],
+        ["b", "beside"],
         "no file, and none hidden"
     );
     assert_eq!(cwd_of(&files, cx), dir.join("a/b"), "nowhere yet");
@@ -81,23 +119,15 @@ fn a_crumb_lists_its_folders_and_goes_to_one(cx: &mut TestAppContext) {
     assert_eq!(cwd_of(&files, cx), dir.join("a/beside"));
     assert_eq!(listed(&files, cx), None, "closed");
     assert!(is_focused(&files, cx), "the listing has focus again");
-
-    // To the directory itself.
-    click(crumb(&dir.join("a")), cx);
-    click(format!("place {}", dir.join("a").display()), cx);
-    assert_eq!(cwd_of(&files, cx), dir.join("a"));
-    // The directory shown has no row for itself.
-    click(crumb(&dir.join("a")), cx);
-    assert_eq!(listed(&files, cx).unwrap(), ["b", "beside"]);
 }
 
 /// By keys: the list starts on the folder the pane is in, the arrows go to
 /// its neighbours, typing narrows, and Escape closes it, with the pane's own
 /// keys out meanwhile.
 #[gpui::test]
-fn a_crumbs_list_is_gone_about_by_keys(cx: &mut TestAppContext) {
+fn a_list_is_gone_about_by_keys(cx: &mut TestAppContext) {
     let (_workspace, files, dir, cx) = set_up(cx, "keys");
-    click(crumb(&dir.join("a")), cx);
+    click(after(&dir.join("a")), cx);
     cx.simulate_keystrokes("backspace");
     redraw(cx);
     assert_eq!(cwd_of(&files, cx), dir.join("a/b"), "not up to the parent");
@@ -105,7 +135,7 @@ fn a_crumbs_list_is_gone_about_by_keys(cx: &mut TestAppContext) {
     redraw(cx);
     assert_eq!(cwd_of(&files, cx), dir.join("a/beside"));
 
-    click(crumb(&dir.join("a")), cx);
+    click(after(&dir.join("a")), cx);
     cx.simulate_input("bes");
     redraw(cx);
     assert_eq!(listed(&files, cx).unwrap(), ["beside"]);
@@ -118,14 +148,11 @@ fn a_crumbs_list_is_gone_about_by_keys(cx: &mut TestAppContext) {
 
 /// The hidden folders are listed where the pane shows them.
 #[gpui::test]
-fn a_crumb_lists_hidden_folders_as_the_pane_does(cx: &mut TestAppContext) {
+fn hidden_folders_are_listed_as_the_pane_does(cx: &mut TestAppContext) {
     let (_workspace, files, dir, cx) = set_up(cx, "hidden");
     cx.simulate_keystrokes("ctrl-h");
-    click(crumb(&dir.join("a")), cx);
-    assert_eq!(
-        listed(&files, cx).unwrap(),
-        ["Go to “a”", ".hid", "b", "beside"]
-    );
+    click(after(&dir.join("a")), cx);
+    assert_eq!(listed(&files, cx).unwrap(), [".hid", "b", "beside"]);
 }
 
 /// A double click beside the crumbs puts the path there to type, Enter
@@ -247,13 +274,12 @@ fn the_bar_stays_over_an_error(cx: &mut TestAppContext) {
     std::fs::remove_dir_all(dir.join("a/b")).unwrap();
     cx.update(|_, cx| files.update(cx, |files, cx| files.reload(cx)));
     redraw(cx);
-    // Its own list has nothing either, and says why.
-    click(crumb(&dir.join("a/b")), cx);
-    assert_eq!(listed(&files, cx), Some(vec![]));
-    cx.simulate_keystrokes("escape");
-    redraw(cx);
-    assert_eq!(listed(&files, cx), None);
-    click(crumb(&dir.join("a")), cx);
+    click(after(&dir.join("a")), cx);
     click(format!("place {}", dir.join("a/beside").display()), cx);
     assert_eq!(cwd_of(&files, cx), dir.join("a/beside"));
+
+    // A list that cannot be read has nothing, and says why.
+    std::fs::remove_dir_all(dir.join("a")).unwrap();
+    click(after(&dir.join("a")), cx);
+    assert_eq!(listed(&files, cx), Some(vec![]));
 }

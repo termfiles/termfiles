@@ -1,9 +1,10 @@
 //! A file pane's address bar: the directory shown as a row of crumbs, one
 //! for each directory on the way to it, and a field its path is typed in.
 //!
-//! A crumb opens the folders in its directory under it (see [`folders`]),
-//! to go into one, or to the directory itself. Where there is no room for
-//! them all, the first ones are gathered behind a `…`, which lists them.
+//! A click on a crumb goes to its directory. One on the `>` after it opens
+//! the folders in that directory (see [`folders`]), to go into another of
+//! them. Where there is no room for every crumb, the first ones are gathered
+//! behind a `…`, which lists them.
 //! The path is the one the UI shows: through the archive, for a mount.
 //!
 //! The field is put in place of the crumbs by a double click on the bar
@@ -36,8 +37,14 @@ use super::*;
 /// The room beside a crumb's name, within it.
 const CRUMB_PADDING: f32 = 5.0;
 
-/// The room the mark between two crumbs takes.
-const BETWEEN: f32 = 12.0;
+/// The room the `>` between two crumbs takes.
+const BETWEEN: f32 = 18.0;
+
+/// How big that `>` is drawn.
+const CHEVRON: f32 = 12.0;
+
+/// How tall the crumbs, and what is between them, are.
+const CRUMB_HEIGHT: f32 = 22.0;
 
 /// The room kept beside the crumbs, for the double click that edits.
 const BESIDE: f32 = 24.0;
@@ -47,7 +54,7 @@ const BESIDE: f32 = 24.0;
 pub struct Address {
     /// The path being typed, while one is.
     editing: Option<Editing>,
-    /// The list open under a crumb, while one is.
+    /// The list open under the bar, while one is.
     list: Option<OpenList>,
     /// How wide the crumbs' room was last drawn, which says how many of
     /// them there is room for.
@@ -64,7 +71,7 @@ struct Editing {
     _events: Subscription,
 }
 
-/// A list open under a crumb.
+/// A list open under the bar.
 struct OpenList {
     under: Under,
     list: Entity<ListState<Folders>>,
@@ -73,8 +80,8 @@ struct OpenList {
 /// What a list is opened under.
 #[derive(Clone, PartialEq)]
 enum Under {
-    /// The crumb of this directory.
-    Crumb(PathBuf),
+    /// The `>` after this directory.
+    After(PathBuf),
     /// The `…` this many of the first crumbs are behind.
     Rest(usize),
 }
@@ -179,17 +186,22 @@ impl FilesPanel {
             0
         };
         let kept = crumbs.split_off(out);
-        let between = || {
-            div()
-                .flex_none()
+        // The `>` after `dir`, where `ix` crumbs are before it.
+        let between = |ix: usize, dir: &Path, cx: &mut Context<Self>| {
+            let selector = format!("after {}", dir.display());
+            let trigger = Button::new(("after", ix))
+                .ghost()
+                .small()
+                .debug_selector(move || selector.clone())
+                .accessibility_label(format!("Folders in {}", dir.display()))
+                .h(px(CRUMB_HEIGHT))
                 .w(px(BETWEEN))
-                .flex()
-                .justify_center()
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(BETWEEN))
-                        .text_color(rgb(theme.files_text_muted)),
-                )
+                .px_0()
+                .rounded(px(6.0))
+                .text_color(rgb(theme.files_text_muted))
+                .child(Icon::new(IconName::ChevronRight).size(px(CHEVRON)));
+            let under = Under::After(dir.to_path_buf());
+            self.popover(("folders", ix).into(), under, trigger, cx)
         };
 
         let mut bar = div()
@@ -219,7 +231,7 @@ impl FilesPanel {
                 .small()
                 .debug_selector(|| "crumb-rest".to_string())
                 .accessibility_label("Parent folders")
-                .h(px(22.0))
+                .h(px(CRUMB_HEIGHT))
                 .w(size + px(2.0 * CRUMB_PADDING))
                 .px_0()
                 .rounded(px(6.0))
@@ -229,8 +241,8 @@ impl FilesPanel {
         }
         let last = kept.len() - 1;
         for (ix, crumb) in kept.into_iter().enumerate() {
-            if out + ix > 0 {
-                bar = bar.child(between());
+            if let Some(before) = crumb.path.parent() {
+                bar = bar.child(between(out + ix, before, cx));
             }
             let color = if ix == last {
                 theme.files_text
@@ -238,12 +250,12 @@ impl FilesPanel {
                 theme.files_text_muted
             };
             let selector = format!("crumb {}", crumb.path.display());
-            let trigger = Button::new(("crumb", out + ix))
+            let button = Button::new(("crumb", out + ix))
                 .ghost()
                 .small()
                 .debug_selector(move || selector.clone())
                 .accessibility_label(crumb.name.clone())
-                .h(px(22.0))
+                .h(px(CRUMB_HEIGHT))
                 .max_w_full()
                 .px(px(CRUMB_PADDING))
                 .rounded(px(6.0))
@@ -254,13 +266,14 @@ impl FilesPanel {
                         .text_size(size)
                         .truncate()
                         .child(crumb.name.clone()),
-                );
-            bar = bar.child(self.popover(
-                ("folders", out + ix).into(),
-                Under::Crumb(crumb.path),
-                trigger,
-                cx,
-            ));
+                )
+                .on_click(cx.listener(move |panel, _, window, cx| {
+                    // Not the bar's too, whose double click edits.
+                    cx.stop_propagation();
+                    panel.go_to_chosen(crumb.path.clone(), window, cx);
+                }));
+            // Where a name alone is too long for the bar, it is cut.
+            bar = bar.child(div().min_w_0().child(button));
         }
         bar.into_any_element()
     }
@@ -332,13 +345,12 @@ impl FilesPanel {
             .is_some_and(|open| open.under == *under)
     }
 
-    /// Open the list of what is `under`: the folders of a crumb's
-    /// directory, read off the UI thread, or the directories left out.
+    /// Open the list of what is `under`: the folders of a directory, read off the UI thread, or the directories left out.
     fn open_list(&mut self, under: Under, window: &mut Window, cx: &mut Context<Self>) {
         let shown = self.shown_path(cx);
         let panel = cx.entity().downgrade();
         let delegate = match &under {
-            Under::Crumb(dir) => Folders::reading(dir, &shown, panel),
+            Under::After(dir) => Folders::reading(dir, &shown, panel),
             Under::Rest(out) => {
                 let places = crumbs(&shown).into_iter().take(*out);
                 Folders::of(places.map(Place::from).collect(), panel)
@@ -346,7 +358,7 @@ impl FilesPanel {
         };
         let list = cx.new(|cx| ListState::new(delegate, window, cx).searchable(true));
         list.update(cx, |list, cx| list.focus(window, cx));
-        if let Under::Crumb(dir) = &under {
+        if let Under::After(dir) = &under {
             let hidden = self.view_options(cx).show_hidden;
             Folders::read(&list, dir.clone(), hidden, window, cx);
         }
@@ -354,18 +366,21 @@ impl FilesPanel {
         cx.notify();
     }
 
-    /// Close the list open under a crumb, if one is.
+    /// Close the list open under the bar, if one is.
     pub fn close_list(&mut self, cx: &mut Context<Self>) {
         if self.address.list.take().is_some() {
             cx.notify();
         }
     }
 
-    /// Go to `dir`, chosen in a list.
+    /// Go to `dir`, chosen in the bar or in a list of it. The directory
+    /// shown is left as it is, its cursor and selection too.
     pub fn go_to_chosen(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.close_list(cx);
         self.focus.focus(window, cx);
-        self.go_to(dir, window, cx);
+        if dir != self.shown_path(cx) {
+            self.go_to(dir, window, cx);
+        }
     }
 
     /// The path of the directory shown, as the bar shows it.
@@ -503,7 +518,6 @@ impl From<Crumb> for Place {
         Self {
             name: crumb.name,
             path: crumb.path,
-            itself: false,
         }
     }
 }
@@ -516,7 +530,7 @@ impl FilesPanel {
         Some(editing.input.read(cx).value().to_string())
     }
 
-    /// The names in the list open under a crumb, if one is.
+    /// The names in the list open under the bar, if one is.
     pub fn listed_places(&self, cx: &App) -> Option<Vec<String>> {
         let open = self.address.list.as_ref()?;
         Some(open.list.read(cx).delegate().names())

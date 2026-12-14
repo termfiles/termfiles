@@ -1,7 +1,7 @@
-//! The list under a crumb of the address bar (see [`super::address`]): the
-//! directory the crumb names, then the folders in it, narrowed by what is
-//! typed over them. The one on the way to the directory shown is chosen
-//! first, so its neighbours are a key away.
+//! The list under a `>` of the address bar (see [`super::address`]): the
+//! folders in the directory before it, narrowed by what is typed over them.
+//! The one on the way to the directory shown is chosen first, so its
+//! neighbours are a key away.
 
 use gpui::{Pixels, SharedString, Task, px};
 use gpui_kit::component::list::{ListDelegate, ListItem, ListState};
@@ -25,8 +25,6 @@ const TALLEST: f32 = 360.0;
 pub struct Place {
     pub name: SharedString,
     pub path: PathBuf,
-    /// The directory whose folders these are, rather than one of them.
-    pub itself: bool,
 }
 
 /// What the list shows.
@@ -57,18 +55,9 @@ impl Folders {
         }
     }
 
-    /// A list of `dir` and the folders in it, not read yet, on the way to
+    /// A list of the folders in `dir`, not read yet, on the way to
     /// `shown`.
     pub fn reading(dir: &Path, shown: &Path, panel: WeakEntity<FilesPanel>) -> Self {
-        // The directory shown is no place to go: the pane is there.
-        let itself = (dir != shown).then(|| Place {
-            name: match dir.file_name() {
-                Some(name) => format!("Go to “{}”", name.to_string_lossy()).into(),
-                None => "Go to “/”".into(),
-            },
-            path: dir.to_path_buf(),
-            itself: true,
-        });
         let next = shown
             .strip_prefix(dir)
             .ok()
@@ -76,7 +65,7 @@ impl Folders {
         Self {
             towards: next.map(|next| PathBuf::from(next.as_os_str())),
             reading: true,
-            ..Self::of(itself.into_iter().collect(), panel)
+            ..Self::of(Vec::new(), panel)
         }
     }
 
@@ -122,19 +111,14 @@ impl Folders {
             Ok(folders) => self.places.extend(folders.into_iter().map(|folder| Place {
                 name: folder.name.into(),
                 path: folder.path,
-                itself: false,
             })),
-            // Going to it would only say the same.
-            Err(why) => {
-                self.places.clear();
-                self.error = Some(why.into());
-            }
+            Err(why) => self.error = Some(why.into()),
         }
         self.matching = (0..self.places.len()).collect();
         let towards = self.towards.as_ref()?;
         self.places
             .iter()
-            .position(|place| !place.itself && place.path.file_name() == Some(towards.as_os_str()))
+            .position(|place| place.path.file_name() == Some(towards.as_os_str()))
     }
 
     /// How tall the list is drawn, for every row it has: typing does not
@@ -145,20 +129,17 @@ impl Folders {
     }
 
     /// Show the places whose names hold `typed`, whatever the case unless
-    /// it has an uppercase letter, as the listing's search has it. The
-    /// directory itself is not searched for.
+    /// it has an uppercase letter, as the listing's search has it.
     fn narrow(&mut self, typed: &str) {
         let exact = typed.chars().any(char::is_uppercase);
         self.matching = (0..self.places.len())
             .filter(|&ix| {
-                let place = &self.places[ix];
-                typed.is_empty()
-                    || !place.itself
-                        && if exact {
-                            place.name.contains(typed)
-                        } else {
-                            place.name.to_lowercase().contains(typed)
-                        }
+                let name = &self.places[ix].name;
+                if exact {
+                    name.contains(typed)
+                } else {
+                    name.to_lowercase().contains(typed)
+                }
             })
             .collect();
     }
@@ -196,11 +177,6 @@ impl ListDelegate for Folders {
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let place = self.places.get(*self.matching.get(ix.row)?)?;
-        let icon = if place.itself {
-            "icons/folder-open.svg"
-        } else {
-            "icons/folder.svg"
-        };
         let selector = format!("place {}", place.path.display());
         Some(
             ListItem::new(ix.row)
@@ -217,7 +193,7 @@ impl ListDelegate for Folders {
                         .gap_2()
                         .child(
                             Icon::empty()
-                                .path(icon)
+                                .path("icons/folder.svg")
                                 .size(px(14.0))
                                 .flex_none()
                                 .text_color(cx.theme().muted_foreground),
