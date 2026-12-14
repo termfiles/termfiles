@@ -10,6 +10,8 @@ use termfiles_terminal_protocol::{
     Command, Hyperlink, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State, Update,
 };
 
+use crate::blink::Blink;
+
 /// Hands a command to the terminal's core, returning what it changed.
 pub type SendCommand = Rc<dyn Fn(Command) -> Update>;
 
@@ -40,6 +42,8 @@ pub struct TerminalPane {
     /// in: the platform hands the rectangle to the input method as-is (Wayland's
     /// `set_cursor_rectangle`), or offsets it by the window frame only (macOS).
     ime_caret: Option<Bounds<Pixels>>,
+    /// The cursor, while it blinks.
+    pub(crate) blink: Option<Blink>,
 }
 
 impl EventEmitter<OutputTaken> for TerminalPane {}
@@ -55,6 +59,7 @@ impl TerminalPane {
             state,
             send,
             ime_caret: None,
+            blink: None,
         }
     }
 
@@ -93,6 +98,13 @@ impl TerminalPane {
 
     /// Have the core do `command`, and show what it changed.
     pub fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        if matches!(
+            command,
+            Command::Key(..) | Command::TypeText(_) | Command::Paste(_)
+        ) {
+            // Typing shows a blinking cursor, even where it is not moved.
+            self.blink = None;
+        }
         let update = (self.send)(command);
         self.apply(update, cx);
     }
@@ -180,7 +192,7 @@ impl TerminalPane {
     /// Tell the pane where the caret is, so the IME's candidate window can
     /// follow it.
     ///
-    /// The painter calls this every frame with the cursor quad it just drew, in
+    /// The painter calls this every frame with the cell of the cursor it just drew, in
     /// window coordinates: only it knows where the grid was laid out and which
     /// cell the cursor is on. See [`TerminalPane::ime_bounds`] for how the
     /// platform uses it.
@@ -196,11 +208,11 @@ impl TerminalPane {
     /// Where the IME's candidate window belongs.
     ///
     /// The platform hands this rectangle to the input method as the caret
-    /// position. It is the quad the last frame drew the cursor with, so it is
+    /// position. It is the cell the last frame drew the cursor in, so it is
     /// handed back unchanged — a pane that returned its whole rectangle instead
     /// put the candidate list in the corner no matter where the user was typing.
     ///
-    /// `_element_bounds` is ignored: the painted quad is already exact, and it is
+    /// `_element_bounds` is ignored: that cell is already exact, and it is
     /// asked *during* an IME event, between paints, so there is nothing fresher
     /// to derive it from.
     pub fn ime_bounds(&self, _element_bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {

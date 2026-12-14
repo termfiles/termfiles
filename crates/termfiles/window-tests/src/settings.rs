@@ -2,6 +2,7 @@
 
 use super::*;
 use std::borrow::Cow;
+use termfiles_terminal_protocol::CursorShape;
 use termfiles_ui::keymap::Binding;
 use termfiles_ui::settings::{Settings, TerminalSettings};
 
@@ -12,12 +13,14 @@ fn install(cx: &mut TestAppContext, settings: Settings) {
 }
 
 #[gpui::test]
-fn a_terminal_starts_with_the_theme_and_the_font(cx: &mut TestAppContext) {
+fn a_terminal_starts_with_the_theme_the_font_and_the_cursor(cx: &mut TestAppContext) {
     install(
         cx,
         Settings {
             terminal: TerminalSettings {
                 font_family: "Configured Mono".into(),
+                cursor_shape: CursorShape::Bar,
+                cursor_blink: 500,
                 ..TerminalSettings::default()
             },
             theme: Theme {
@@ -29,17 +32,19 @@ fn a_terminal_starts_with_the_theme_and_the_font(cx: &mut TestAppContext) {
         },
     );
     let (panel, cx) = terminal_showing(cx, b"");
-    let (background, foreground, font) = cx.update(|_window, cx| {
+    let (background, foreground, cursor, font) = cx.update(|_window, cx| {
         let panel = panel.read(cx);
         let screen = panel.pane.read(cx).screen();
         let screen = screen.lock().expect("screen lock");
         (
             screen.background.to_hex(),
             screen.foreground.to_hex(),
+            screen.cursor.map(|cursor| (cursor.shape, cursor.blinking)),
             panel.style.font_family.to_string(),
         )
     });
     assert_eq!((background, foreground), (0x112233, 0x445566));
+    assert_eq!(cursor, Some((CursorShape::Bar, true)));
     assert_eq!(font, "Configured Mono");
 }
 
@@ -85,4 +90,54 @@ fn a_user_keymap_row_is_bound(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes("ctrl-shift-x");
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello"));
+}
+
+/// In the dock, which keeps what a panel last drew until it says it changed,
+/// the focused terminal's cursor goes on blinking, and the other's stays.
+#[gpui::test]
+fn the_cursor_blinks_in_the_focused_terminal_alone(cx: &mut TestAppContext) {
+    install(
+        cx,
+        Settings {
+            terminal: TerminalSettings {
+                cursor_blink: 500,
+                ..TerminalSettings::default()
+            },
+            ..Settings::default()
+        },
+    );
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { shell = "@cat@" } }], focus = true },
+          { tabs = [{ terminal = { shell = "@cat@" } }] },
+        ]
+        "#,
+    );
+    let panes: Vec<_> = terminals(&workspace, cx)
+        .iter()
+        .map(|panel| panel.read_with(cx, |panel, _| panel.pane.clone()))
+        .collect();
+    cx.update(|window, cx| {
+        window.activate_window();
+        for pane in &panes {
+            let output = termfiles_terminal_protocol::Command::Feed(b"hello".to_vec());
+            pane.update(cx, |pane, cx| pane.send(output, cx));
+        }
+    });
+    cx.run_until_parked();
+    for out in [false, true, false, true, false] {
+        let cursors_out: Vec<_> = panes
+            .iter()
+            .map(|pane| pane.read_with(cx, |pane, _| pane.cursor_is_out()))
+            .collect();
+        assert_eq!(cursors_out, [out, false]);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    }
 }

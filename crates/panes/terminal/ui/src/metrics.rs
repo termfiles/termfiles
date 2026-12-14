@@ -4,6 +4,8 @@
 //! them to size the PTY and the painter needs them to place glyphs; both must
 //! agree, or the child ends up believing it has a different window than it does.
 
+use std::time::Duration;
+
 use gpui::{App, Font, FontStyle, FontWeight, Pixels, SharedString, Size, TextSystem, px};
 
 /// Terminal appearance. The cell size is derived from the font's own metrics so
@@ -16,6 +18,9 @@ pub struct TerminalStyle {
     pub line_height_factor: f32,
     /// Extra horizontal space between cells, as a fraction of the advance width.
     pub letter_spacing: f32,
+    /// How long a blinking cursor is shown, and then hidden; zero for one
+    /// that stays, though it is asked to blink.
+    pub cursor_blink: Duration,
 }
 
 impl Default for TerminalStyle {
@@ -27,6 +32,7 @@ impl Default for TerminalStyle {
             font_size: px(13.0),
             line_height_factor: 1.4,
             letter_spacing: 0.0,
+            cursor_blink: Duration::ZERO,
         }
     }
 }

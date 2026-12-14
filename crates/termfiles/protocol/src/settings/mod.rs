@@ -8,6 +8,8 @@
 //! shell = "/run/current-system/sw/bin/fish"
 //! font-family = "JetBrains Mono"
 //! font-size = 14
+//! cursor-shape = "bar"
+//! cursor-blink = 500
 //! cd-up-to-archive-dir = true
 //!
 //! [files]
@@ -62,6 +64,7 @@ mod reading;
 mod tests;
 
 use termfiles_files_protocol::{Arrangement, Columns, SortKey, ViewOptions};
+use termfiles_terminal_protocol::CursorShape;
 
 use crate::keymap::Binding;
 
@@ -91,6 +94,13 @@ pub struct TerminalSettings {
     pub font_size: f32,
     /// A multiple of the font's own line height.
     pub line_height: f32,
+    /// What the cursor looks like until a program asks for another shape
+    /// (`"block"`, `"bar"` or `"underline"`).
+    pub cursor_shape: CursorShape,
+    /// How long, in milliseconds, the cursor of the pane with focus is
+    /// shown and then hidden, by turns, until a program asks for one that
+    /// does not blink. 0 is no blinking at all.
+    pub cursor_blink: u32,
     /// Set, `cd ..` at the top of an archive goes on to where the archive
     /// is; unset, it stays in the directory the mounts are in, where it
     /// lands (see [`crate::archives`]).
@@ -106,7 +116,29 @@ impl Default for TerminalSettings {
             font_family: "Maple Mono NF CN".into(),
             font_size: 13.0,
             line_height: 1.4,
+            cursor_shape: CursorShape::Block,
+            cursor_blink: 0,
             cd_up_to_archive_dir: false,
+        }
+    }
+}
+
+/// `cursor-shape`, in `[terminal]`, as written: `"block"`, `"bar"` or
+/// `"underline"`.
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub(crate) enum CursorShapeName {
+    Block,
+    Bar,
+    Underline,
+}
+
+impl From<CursorShapeName> for CursorShape {
+    fn from(name: CursorShapeName) -> Self {
+        match name {
+            CursorShapeName::Block => Self::Block,
+            CursorShapeName::Bar => Self::Bar,
+            CursorShapeName::Underline => Self::Underline,
         }
     }
 }

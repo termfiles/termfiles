@@ -9,6 +9,7 @@
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::prelude::*;
 use gpui::{
@@ -35,7 +36,7 @@ use termfiles_terminal_ui::{
 use crate::actions::context;
 use crate::actions::terminal::{Copy, CopyLink, OpenLink, Paste, SelectAll};
 use crate::layout;
-use crate::settings::{TerminalSettings, Theme};
+use crate::settings::TerminalSettings;
 use crate::work::Core;
 
 use super::chrome::docked_title_suffix;
@@ -73,12 +74,13 @@ fn rgb8(color: u32) -> Rgb8 {
     Rgb8::new(r, g, b)
 }
 
-/// The terminal's font, from `[terminal]`.
+/// The terminal's font and how its cursor blinks, from `[terminal]`.
 fn terminal_style(settings: &TerminalSettings) -> TerminalStyle {
     TerminalStyle {
         font_family: settings.font_family.clone().into(),
         font_size: px(settings.font_size),
         line_height_factor: settings.line_height,
+        cursor_blink: Duration::from_millis(settings.cursor_blink.into()),
         ..TerminalStyle::default()
     }
 }
@@ -129,8 +131,8 @@ pub struct TerminalPanel {
     /// Where the grid was last laid out, captured during prepaint (whose hook
     /// gets the app context, not this view's — hence the shared cell).
     pub area: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// What the pane tells: output taken in, and its end.
-    pane_events: [Subscription; 2],
+    /// What the pane tells: that it changed, output taken in, and its end.
+    pane_events: [Subscription; 3],
     /// The program this panel runs, for the tab label.
     shell: String,
     /// The shell a layout asked for, which saving the layout keeps; `None`
@@ -209,7 +211,6 @@ impl TerminalPanel {
     ) -> Result<Self, anyhow::Error> {
         let settings = crate::settings::get(cx);
         let style = terminal_style(&settings.terminal);
-        let theme = settings.theme.clone();
         let metrics = CellMetrics::measure_in(&style, cx);
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
@@ -223,7 +224,7 @@ impl TerminalPanel {
             .collect();
         let make = crate::pane_makers::PaneMakers::get(cx).terminal;
         let pane = make(program, &start.args, cwd, &env, pty_size, cx)?;
-        Self::set_colors(&pane, &theme, cx);
+        Self::set_defaults(&pane, cx);
         Ok(Self {
             pane_events: Self::hear(&pane, window, cx),
             pane,
@@ -275,7 +276,7 @@ impl TerminalPanel {
             self.pty_size,
             cx,
         )?;
-        Self::set_colors(&pane, &crate::settings::get(cx).theme.clone(), cx);
+        Self::set_defaults(&pane, cx);
         self.pane_events = Self::hear(&pane, window, cx);
         self.pane = pane;
         self.shell_cd = ShellCd::new(cx.entity_id(), cx);
@@ -304,25 +305,39 @@ impl TerminalPanel {
             .unwrap_or_else(|| shell_label(&self.shell).to_string())
     }
 
-    /// Give the pane `theme`'s colors.
-    fn set_colors(pane: &Entity<TerminalPane>, theme: &Theme, cx: &mut App) {
+    /// Give the pane the colors and the cursor the settings say, which a
+    /// program in it may change.
+    fn set_defaults(pane: &Entity<TerminalPane>, cx: &mut App) {
+        let settings = crate::settings::get(cx);
+        let cursor = Command::SetDefaultCursor {
+            shape: settings.terminal.cursor_shape,
+            blinking: settings.terminal.cursor_blink > 0,
+        };
+        let theme = &settings.theme;
         let colors = Command::SetDefaultColors {
             foreground: rgb8(theme.terminal_foreground),
             background: rgb8(theme.terminal_background),
             cursor: rgb8(theme.terminal_cursor),
         };
-        pane.update(cx, |pane, cx| pane.send(colors, cx));
+        pane.update(cx, |pane, cx| {
+            pane.send(colors, cx);
+            pane.send(cursor, cx);
+        });
     }
 
-    /// Hear what `pane` tells: output taken in, which may have moved the
-    /// shell, and the end of it, which closes the panel the way a shell
-    /// exits on `Ctrl-D`.
+    /// Hear what `pane` tells: that there is something to draw, output
+    /// taken in, which may have moved the shell, and the end of it, which
+    /// closes the panel the way a shell exits on `Ctrl-D`.
     fn hear(
         pane: &Entity<TerminalPane>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> [Subscription; 2] {
+    ) -> [Subscription; 3] {
         [
+            // The dock draws a panel as it last was until the panel itself
+            // says it changed: its pane saying so (the cursor blinks) is
+            // not enough.
+            cx.observe(pane, |_, _, cx| cx.notify()),
             cx.subscribe(pane, |panel, _, _: &OutputTaken, cx| {
                 panel.notice_move(cx);
                 panel.offer_cd(cx);

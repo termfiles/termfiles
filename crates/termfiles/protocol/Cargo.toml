@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 termfiles-files-protocol = { path = "../../panes/files/protocol" }
+termfiles-terminal-protocol = { path = "../../panes/terminal/protocol" }
 termfiles-file-log-protocol = { path = "../../panes/file-log/protocol" }
 # The config file and the layouts. The config file is read into a
 # `toml::Table` and read item by item; a layout, which is checked

@@ -13,6 +13,7 @@
 //! (ligatures, inline images), [`TerminalElement`] is the only thing that needs
 //! replacing — the `Screen` is already the boundary everything else reads.
 
+pub mod blink;
 pub mod input_handler;
 pub mod metrics;
 pub mod pane;

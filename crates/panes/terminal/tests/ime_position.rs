@@ -72,7 +72,7 @@ fn painted(cx: &mut TestAppContext) -> (Entity<TerminalPane>, VisualTestContext)
     let pane = cx.update(|cx| {
         new_terminal(
             programs::SH,
-            &["-c".into(), "printf 'hello'; sleep 30".into()],
+            &["-c".into(), r"printf '\033[6 qhello'; sleep 30".into()],
             None,
             &[],
             size(),
@@ -133,7 +133,8 @@ fn the_caret_rectangle_follows_the_cursor(cx: &mut TestAppContext) {
 
     let bounds = bounds.expect("the caret has been drawn, so it has a rectangle");
     let metrics = window.update(|_, cx| CellMetrics::measure_in(&style(), cx));
-    // One cell, not the pane: the candidate list is at the cursor.
+    // One cell, not the pane: the candidate list is at the cursor. The whole
+    // cell, though the child asked for a cursor that is only a line.
     assert_eq!(bounds.size.width, metrics.advance);
     assert_eq!(bounds.size.height, metrics.line_height);
     assert!(

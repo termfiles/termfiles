@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
-pub use screen::{Attrs, Cell, Cursor, Image, PixelFormat, Placement, Rgb8, Screen};
+pub use screen::{Attrs, Cell, Cursor, CursorShape, Image, PixelFormat, Placement, Rgb8, Screen};
 
 /// The screen as the core last filled it, which the UI reads as it paints.
 /// Shared rather than sent with each update: a full grid many times a
@@ -73,6 +73,8 @@ pub enum Command {
         background: Rgb8,
         cursor: Rgb8,
     },
+    /// The cursor while the child asks for none of its own.
+    SetDefaultCursor { shape: CursorShape, blinking: bool },
     /// From now on, take in what the child writes as it comes.
     StartReading,
     /// Take in what the child has written so far, now: for a test, which

@@ -197,12 +197,28 @@ impl Default for Screen {
     }
 }
 
+/// What the caret looks like. A child picks one with DECSCUSR
+/// (`CSI Ps SP q`); until it does, and once it gives that up, it is the
+/// default one (`Command::SetDefaultCursor`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CursorShape {
+    /// The whole cell.
+    #[default]
+    Block,
+    /// A line along the left edge of the cell.
+    Bar,
+    /// A line along the bottom of the cell.
+    Underline,
+}
+
 /// Caret position and shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     pub col: u16,
     pub row: u16,
-    /// Whether the terminal asked for a blinking cursor.
+    pub shape: CursorShape,
+    /// Whether it blinks, in the pane with focus, if its UI has cursors
+    /// blink at all.
     pub blinking: bool,
 }
 

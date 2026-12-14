@@ -1,6 +1,7 @@
 //! The config file read: each section, and what is done with a mistake.
 
 use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey};
+use termfiles_terminal_protocol::CursorShape;
 
 use super::{Settings, Theme, WhenTaken};
 
@@ -23,6 +24,8 @@ fn every_section_is_read() {
         font-family = "JetBrains Mono"
         font-size = 14
         line-height = 1.2
+        cursor-shape = "bar"
+        cursor-blink = 500
         cd-up-to-archive-dir = true
 
         [files]
@@ -66,6 +69,8 @@ fn every_section_is_read() {
     assert_eq!(settings.terminal.font_family, "JetBrains Mono");
     assert_eq!(settings.terminal.font_size, 14.0);
     assert_eq!(settings.terminal.line_height, 1.2);
+    assert_eq!(settings.terminal.cursor_shape, CursorShape::Bar);
+    assert_eq!(settings.terminal.cursor_blink, 500);
     assert!(settings.terminal.cd_up_to_archive_dir);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
@@ -118,6 +123,8 @@ fn a_mistake_costs_only_its_own_item() {
         font-size = "big"
         font-famly = "typo"
         font-family = "Iosevka"
+        cursor-shape = "beam"
+        cursor-blink = true
 
         [theme]
         foreground = "#ffffff"
@@ -156,11 +163,22 @@ fn a_mistake_costs_only_its_own_item() {
     let mentions = |needle: &str| problems.iter().any(|problem| problem.contains(needle));
     assert!(mentions("terminal.font-size"), "{problems:#?}");
     assert!(mentions("terminal.font-famly"), "{problems:#?}");
+    assert!(
+        mentions("terminal.cursor-shape") && mentions("underline"),
+        "{problems:#?}"
+    );
+    assert_eq!(
+        settings.terminal.cursor_shape,
+        CursorShape::Block,
+        "the default kept"
+    );
     assert!(mentions("theme.terminal.background"), "{problems:#?}");
     assert!(
         mentions("theme.foreground"),
         "a key no theme has: {problems:#?}"
     );
+    assert!(mentions("terminal.cursor-blink"), "{problems:#?}");
+    assert_eq!(settings.terminal.cursor_blink, 0, "the default kept");
     assert!(mentions("keymap row 1"), "{problems:#?}");
     assert!(mentions("colours"), "{problems:#?}");
     assert!(mentions("name-taken.do"), "{problems:#?}");
@@ -170,7 +188,7 @@ fn a_mistake_costs_only_its_own_item() {
     );
     assert!(mentions("bar.default-icon"), "{problems:#?}");
     assert_eq!(settings.bar.default_icon, "app-window", "the default kept");
-    assert_eq!(problems.len(), 9, "{problems:#?}");
+    assert_eq!(problems.len(), 11, "{problems:#?}");
 }
 
 /// A file that is not TOML at all applies nothing, and reports it.

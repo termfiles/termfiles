@@ -54,6 +54,12 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
         line_height: terminal
             .positive("line-height")
             .unwrap_or(defaults.line_height),
+        cursor_shape: terminal
+            .value::<CursorShapeName>("cursor-shape")
+            .map_or(defaults.cursor_shape, CursorShape::from),
+        cursor_blink: terminal
+            .value("cursor-blink")
+            .unwrap_or(defaults.cursor_blink),
         cd_up_to_archive_dir: terminal
             .value("cd-up-to-archive-dir")
             .unwrap_or(defaults.cd_up_to_archive_dir),

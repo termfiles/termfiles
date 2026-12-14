@@ -606,6 +606,10 @@ shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 font-family = "JetBrains Mono"             # default: "Maple Mono NF CN"
 font-size = 14                             # pixels; default: 13
 line-height = 1.4                          # times the font's own; default: 1.4
+cursor-shape = "bar"                       # a line at the left; or "underline", or
+                                           # "block"; default: "block"
+cursor-blink = 500                         # ms the cursor is shown, then hidden, in the
+                                           # pane with focus; default: 0, no blinking
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
                                            # the archive is in; default: false
 
@@ -705,6 +709,16 @@ context = "Terminal"
 
 The `[files]`, `[mouse]`, `[confirm]`, `[name-taken]`, `[bar]` and `[theme]` values shown are the defaults; the
 `[terminal]` ones are examples, with each default in its comment.
+
+`cursor-shape` and `cursor-blink` are the cursor a terminal starts with. A
+program can set another with DECSCUSR (`CSI Ps SP q`, which says both its shape
+and whether it blinks), as Neovim does for its modes and some shells at their
+prompt; the cursor goes back to these settings when the program asks for the
+default one (`CSI 0 SP q`) or resets the terminal (`reset`). With `cursor-blink`
+at 0 none blinks, whatever a program asks for. Blinking alone (`CSI ? 12 h` and
+`l`) is not a program's to turn on or off: many turn it off on their way out
+without meaning to. A cursor blinks only in the pane with focus, while the window
+is active; elsewhere it stays shown, and typing or moving it shows it at once.
 
 `[theme]` holds the colors of the whole window, `text` and `accent`, and a
 table for each part of it: `[theme.terminal]`, `[theme.files]`,
@@ -1631,7 +1645,8 @@ org.freedesktop.impl.portal.FileChooser=termfilechooser
 - **Ctrl pressed with the pointer still underlines a link only in the
   focused terminal.** In another, the pointer has to move first; the click
   works all the same.
-- The cursor does not blink.
+- **A block cursor hides the character under it**, or the half of a wide one
+  that it is on. The other shapes (`cursor-shape`) leave it to be read.
 
 ### File pane
 
@@ -2197,6 +2212,9 @@ the limit may be gone, and the workaround with it.
   one link that are apart on screen (a link wrapped within a column of a
   table) are underlined one at a time (`marked_link`,
   `crates/panes/terminal/core/src/hyperlink.rs`). Each still opens it.
+- **Whether the cursor blinks is one value**, set by DECSCUSR and by mode 12
+  (`CSI ? 12 h`) alike, so termfiles, which follows the first alone, picks it out
+  of the output itself (`crates/panes/terminal/core/src/cursor_blink.rs`).
 - **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
   they arrived in**, not as RGBA, so `render_image`
   (`crates/panes/terminal/ui/src/view.rs`) converts each format itself.

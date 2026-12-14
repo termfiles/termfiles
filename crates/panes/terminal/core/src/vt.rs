@@ -19,22 +19,25 @@ use libghostty_vt::error::Result as VtResult;
 use libghostty_vt::fmt::Format;
 use libghostty_vt::kitty::graphics::{ImageFormat, PlacementIterator, set_png_decoder};
 use libghostty_vt::paste;
-use libghostty_vt::render::{CellIteration, CellIterator, Dirty, RowIterator, Snapshot};
+use libghostty_vt::render::{
+    CellIteration, CellIterator, CursorVisualStyle, Dirty, RowIterator, Snapshot,
+};
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::screen::GridRef;
 use libghostty_vt::selection::FormatOptions;
 use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
-use libghostty_vt::terminal::{Mode, ScrollViewport};
+use libghostty_vt::terminal::{CursorStyle, Mode, ScrollViewport};
 use libghostty_vt::terminal::{Point, PointCoordinate};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, Hyperlink, Image, MouseInput, PixelFormat, Placement, PointerPos, Rgb8,
-    Screen, Size,
+    Attrs, Cell, Cursor, CursorShape, Hyperlink, Image, MouseInput, PixelFormat, Placement,
+    PointerPos, Rgb8, Screen, Size,
 };
 
+use crate::cursor_blink::CursorBlink;
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
 
@@ -67,11 +70,14 @@ pub struct Vt {
     mouse: MouseReporter,
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
+    cursor_blink: CursorBlink,
+    /// Whether the cursor blinks while the program has not said.
+    blinks_by_default: bool,
     /// Scratch buffer reused while snapshotting, so filling a screen does not
     /// allocate once per cell.
     text_buf: String,
     /// Set when something the snapshot's dirty tracking does not cover has
-    /// changed — the default colors — so the next one is rebuilt anyway.
+    /// changed — the default colors, the default cursor — so the next one is rebuilt anyway.
     redraw: bool,
 }
 
@@ -140,6 +146,8 @@ impl Vt {
             mouse: MouseReporter::new()?,
             terminal,
             render_state: RenderState::new()?,
+            cursor_blink: CursorBlink::default(),
+            blinks_by_default: false,
             text_buf: String::new(),
             redraw: false,
         })
@@ -324,6 +332,7 @@ impl Vt {
     /// Feed raw child output to the emulator.
     pub fn feed(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        self.redraw |= self.cursor_blink.read(bytes);
     }
 
     /// Register the callback that receives terminal responses (device
@@ -382,6 +391,22 @@ impl Vt {
         self.redraw = true;
     }
 
+    /// Set the shape the cursor has, and whether it blinks, where the
+    /// program has not said (DECSCUSR), and once it asks for the default one (`CSI 0 SP q`) or resets the
+    /// terminal.
+    pub fn set_default_cursor(&mut self, shape: CursorShape, blinking: bool) {
+        let style = match shape {
+            CursorShape::Block => CursorStyle::Block,
+            CursorShape::Bar => CursorStyle::Bar,
+            CursorShape::Underline => CursorStyle::Underline,
+        };
+        if let Err(err) = self.terminal.set_default_cursor_style(Some(style)) {
+            log::warn!("failed to set the default shape of the cursor: {err}");
+        }
+        self.blinks_by_default = blinking;
+        self.redraw = true;
+    }
+
     /// Jump back to the live end of the buffer.
     pub fn scroll_to_bottom(&mut self) {
         self.terminal.scroll_viewport(ScrollViewport::Bottom);
@@ -433,6 +458,8 @@ impl Vt {
             render_state,
             text_buf,
             redraw,
+            cursor_blink,
+            blinks_by_default,
             ..
         } = self;
         let selection_changed = std::mem::take(&mut selection.changed) | std::mem::take(redraw);
@@ -453,6 +480,9 @@ impl Vt {
 
         if let Err(err) = rebuild(&snapshot, terminal, text_buf, screen) {
             log::warn!("failed to rebuild terminal screen: {err}");
+        }
+        if let Some(cursor) = &mut screen.cursor {
+            cursor.blinking = cursor_blink.is_on(*blinks_by_default);
         }
     }
 }
@@ -546,7 +576,9 @@ fn rebuild(
             .map(|cursor| Cursor {
                 col: cursor.x,
                 row: cursor.y,
-                blinking: snapshot.cursor_blinking().unwrap_or(false),
+                shape: cursor_shape(snapshot),
+                // Not for the snapshot to say; see `Vt::update_screen`.
+                blinking: false,
             })
     } else {
         None
@@ -560,6 +592,16 @@ fn rebuild(
     }
 
     Ok(())
+}
+
+/// The shape the cursor has now. DECSCUSR can ask for no others, so one
+/// libghostty adds is drawn as the block terminals start with.
+fn cursor_shape(snapshot: &Snapshot<'_, '_>) -> CursorShape {
+    match snapshot.cursor_visual_style() {
+        Ok(CursorVisualStyle::Bar) => CursorShape::Bar,
+        Ok(CursorVisualStyle::Underline) => CursorShape::Underline,
+        _ => CursorShape::Block,
+    }
 }
 
 /// Copy the Kitty graphics images and their placements out of the terminal.

@@ -6853,6 +6853,7 @@ dependencies = [
  "serde",
  "termfiles-file-log-protocol",
  "termfiles-files-protocol",
+ "termfiles-terminal-protocol",
  "toml 0.8.23",
  "toml_edit 0.22.27",
 ]

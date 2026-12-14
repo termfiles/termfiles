@@ -6,6 +6,7 @@
 //! non-default backgrounds".
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui::{
     App, Bounds, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, InspectorElementId,
@@ -14,7 +15,9 @@ use gpui::{
 };
 
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
-use termfiles_terminal_protocol::{Attrs, Cell, HyperlinkSpan, PixelFormat, Rgb8, Screen};
+use termfiles_terminal_protocol::{
+    Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, PixelFormat, Rgb8, Screen,
+};
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
 /// plain text shapes as a single run.
@@ -120,9 +123,22 @@ pub struct PrepaintState {
     background: Hsla,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     lines: Vec<ShapedRow>,
-    cursor: Option<(Bounds<Pixels>, Hsla)>,
+    cursor: Option<PaintedCursor>,
     /// Images to draw, in draw order, with the grid quad each one covers.
     images: Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)>,
+}
+
+/// The cursor, laid out.
+struct PaintedCursor {
+    /// What is filled, in its shape.
+    quad: Bounds<Pixels>,
+    color: Hsla,
+    /// The whole cell it is in, which the IME puts its candidates by
+    /// whatever the shape.
+    cell: Bounds<Pixels>,
+    /// The column and row it is in, and how long its turns are, if it is
+    /// one that blinks.
+    blinking: Option<((u16, u16), Duration)>,
 }
 
 struct ShapedRow {
@@ -412,11 +428,20 @@ impl Element for TerminalElement {
             if cursor.row >= visible_rows || cursor.col >= visible_cols {
                 return None;
             }
-            let quad = span_quad(bounds, metrics, cursor.row, cursor.col, cursor.col + 1);
-            // A blinking cursor is deliberately painted solid: the painter has no
-            // clock, and a one-frame blink looks worse than a steady block.
-            // TODO: drive `cursor.blinking` from a timer once the pane has one.
-            Some((quad, hsla(screen.cursor_color)))
+            Some(PaintedCursor {
+                quad: cursor_quad(
+                    bounds,
+                    metrics,
+                    self.style.font_size,
+                    cursor,
+                    &screen,
+                    |length| window.pixel_snap(length),
+                ),
+                color: hsla(screen.cursor_color),
+                cell: span_quad(bounds, metrics, cursor.row, cursor.col, cursor.col + 1),
+                blinking: (cursor.blinking && !self.style.cursor_blink.is_zero())
+                    .then_some(((cursor.col, cursor.row), self.style.cursor_blink)),
+            })
         });
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
@@ -491,9 +516,18 @@ impl Element for TerminalElement {
             }
         });
 
-        let caret = prepaint.cursor.as_ref().map(|(quad, _)| *quad);
-        if let Some((quad, color)) = prepaint.cursor.take() {
-            window.paint_quad(fill(quad, color));
+        let caret = prepaint.cursor.as_ref().map(|cursor| cursor.cell);
+        // Only the focused pane's cursor blinks, and only in the active
+        // window: anywhere else it stays, and no timer runs.
+        let blinking = prepaint.cursor.as_ref().and_then(|cursor| cursor.blinking);
+        let drawn = self.input.as_ref().is_none_or(|input| {
+            let focused = input.focus.is_focused(window) && window.is_window_active();
+            input.pane.update(cx, |pane, cx| {
+                pane.draws_cursor(blinking.filter(|_| focused), cx)
+            })
+        });
+        if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
+            window.paint_quad(fill(cursor.quad, cursor.color));
         }
 
         // Registering here is what turns text input on: gpui routes IME commits
@@ -504,8 +538,8 @@ impl Element for TerminalElement {
         if let Some(input) = self.input.clone() {
             crate::input_handler::handle_ime(window, &input.focus, input.pane.clone(), bounds, cx);
 
-            // The IME's candidate window is anchored to the caret, and the caret
-            // quad was computed in prepaint — this is the only place that has it.
+            // The IME's candidate window is anchored to the caret, and the caret's
+            // cell was computed in prepaint — this is the only place that has it.
             // Recording it on the pane lets `bounds_for_range` answer between
             // paints, when the platform asks.
             let moved = input.pane.update(cx, |pane, _| {
@@ -554,6 +588,46 @@ fn span_quad(
             metrics.line_height,
         ),
     )
+}
+
+/// What the cursor fills. A line is drawn by the whole of a wide character,
+/// on whichever of its two columns the cursor is: along its left edge, or
+/// under both columns.
+///
+/// `snap` rounds a length to whole pixels of the display. A line is as thick
+/// wherever it is only if its thickness is rounded by itself: gpui rounds
+/// each edge, and where the display is scaled by a fraction, two edges as far
+/// apart can come out a pixel nearer or further.
+fn cursor_quad(
+    bounds: Bounds<Pixels>,
+    metrics: CellMetrics,
+    font_size: Pixels,
+    cursor: Cursor,
+    screen: &Screen,
+    snap: impl Fn(Pixels) -> Pixels,
+) -> Bounds<Pixels> {
+    let Cursor { col, row, .. } = cursor;
+    let is_wide = |col| screen.cell(row, col).is_some_and(|cell| cell.width == 2);
+    let (start, end) = match col.checked_sub(1) {
+        Some(head) if is_wide(head) => (head, col + 1),
+        _ if is_wide(col) => (col, col + 2),
+        _ => (col, col + 1),
+    };
+    let thickness = snap((font_size / 8.0).round().max(px(2.0)));
+    let mut quad = span_quad(bounds, metrics, row, start, end);
+    match cursor.shape {
+        CursorShape::Block => span_quad(bounds, metrics, row, col, col + 1),
+        CursorShape::Bar => {
+            quad.origin.x = snap(quad.origin.x);
+            quad.size.width = thickness;
+            quad
+        }
+        CursorShape::Underline => {
+            quad.origin.y = snap(quad.bottom()) - thickness;
+            quad.size.height = thickness;
+            quad
+        }
+    }
 }
 
 fn background_quad(
@@ -727,5 +801,81 @@ mod tests {
         let rendered = render_image(&image);
         let bytes = rendered.as_bytes(0).expect("one frame");
         assert_eq!(bytes.len(), 8);
+    }
+
+    /// What a cursor of `shape` fills in a column of the row `あa`: its
+    /// left edge, its right edge and its top.
+    fn filled(shape: CursorShape, col: u16) -> (f32, f32, f32) {
+        let mut screen = Screen::new(3, 1);
+        for (cell, (text, width)) in screen.cells.iter_mut().zip([("あ", 2), ("", 0), ("a", 1)]) {
+            cell.text = text.into();
+            cell.width = width;
+        }
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(18.0),
+        };
+        let cursor = Cursor {
+            col,
+            row: 0,
+            shape,
+            blinking: false,
+        };
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(24.0), px(18.0)));
+        let quad = cursor_quad(bounds, metrics, px(13.0), cursor, &screen, |length| length);
+        assert_eq!(quad.bottom(), px(18.0), "down to the bottom of the cell");
+        (quad.left().into(), quad.right().into(), quad.top().into())
+    }
+
+    #[test]
+    fn a_cursor_is_drawn_in_its_shape() {
+        assert_eq!(filled(CursorShape::Block, 2), (16.0, 24.0, 0.0));
+        assert_eq!(filled(CursorShape::Bar, 2), (16.0, 18.0, 0.0));
+        assert_eq!(filled(CursorShape::Underline, 2), (16.0, 24.0, 16.0));
+    }
+
+    /// A line through the middle of a wide character would read as being
+    /// between two.
+    #[test]
+    fn a_line_cursor_is_drawn_by_the_whole_of_a_wide_character() {
+        for col in [0, 1] {
+            assert_eq!(filled(CursorShape::Bar, col), (0.0, 2.0, 0.0));
+            assert_eq!(filled(CursorShape::Underline, col), (0.0, 16.0, 16.0));
+        }
+    }
+
+    /// On a display scaled by a fraction, 2 px is not a whole number of its
+    /// pixels, and nor is where a cell starts.
+    #[test]
+    fn a_line_cursor_is_as_thick_wherever_it_is() {
+        let screen = Screen::new(40, 40);
+        let metrics = CellMetrics {
+            advance: px(7.8),
+            line_height: px(18.2),
+        };
+        let bounds = Bounds::new(point(px(6.0), px(30.3)), size(px(400.0), px(800.0)));
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            // As gpui rounds each edge of what it fills.
+            let device = |length: Pixels| (f32::from(length) * scale).round();
+            let snap = |length| px(device(length) / scale);
+            let expected = device(px(2.0));
+            for at in 0..40 {
+                let quad = |shape| {
+                    let cursor = Cursor {
+                        col: at,
+                        row: at,
+                        shape,
+                        blinking: false,
+                    };
+                    cursor_quad(bounds, metrics, px(13.0), cursor, &screen, snap)
+                };
+                let bar = quad(CursorShape::Bar);
+                let width = device(bar.right()) - device(bar.left());
+                assert_eq!(width, expected, "bar {at}, {scale}");
+                let line = quad(CursorShape::Underline);
+                let height = device(line.bottom()) - device(line.top());
+                assert_eq!(height, expected, "underline {at}, {scale}");
+            }
+        }
     }
 }

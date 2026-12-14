@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context as _, Result};
 use flume::{Receiver, TryRecvError};
 use termfiles_terminal_protocol::{
-    Command, KeyAction, Keystroke, MouseInput, PointerPos, Reply, Rgb8, Screen, SharedScreen, Size,
-    State, Update,
+    Command, CursorShape, KeyAction, Keystroke, MouseInput, PointerPos, Reply, Rgb8, Screen,
+    SharedScreen, Size, State, Update,
 };
 
 use crate::input::KeyEncoder;
@@ -286,6 +286,12 @@ impl Terminal {
         self.refresh();
     }
 
+    /// Set the default cursor; see [`Vt::set_default_cursor`].
+    pub fn set_default_cursor(&mut self, shape: CursorShape, blinking: bool) {
+        self.vt.set_default_cursor(shape, blinking);
+        self.refresh();
+    }
+
     /// Whether the child wants the mouse; see [`Vt::is_mouse_tracking`].
     pub fn is_mouse_tracking(&self) -> bool {
         self.vt.is_mouse_tracking()
@@ -411,6 +417,10 @@ impl Terminal {
                 cursor,
             } => {
                 self.set_default_colors(foreground, background, cursor);
+                None
+            }
+            Command::SetDefaultCursor { shape, blinking } => {
+                self.set_default_cursor(shape, blinking);
                 None
             }
             Command::StartReading => None,
