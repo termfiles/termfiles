@@ -1524,7 +1524,14 @@ in `~/.config/xdg-desktop-portal-termfilechooser/config`:
 [filechooser]
 cmd=/path/to/termfilechooser-wrapper.sh
 default_dir=$HOME
+create_help_file=0
 ```
+
+`create_help_file=0` is needed for saving. Without it the portal (1.4.3)
+first writes a file of instructions at the name offered, for file managers
+that can only choose a file that is there: termfiles then says the name is
+there already, and saving under another name fails and leaves that file
+behind.
 
 and the portal chosen for file choosing, in
 `~/.config/xdg-desktop-portal/portals.conf` (or your desktop's

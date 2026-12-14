@@ -141,7 +141,8 @@ in
         };
         description = ''
           More of the portal's `[filechooser]` config, laid over the `cmd`
-          that runs termfiles and `default_dir = "$HOME"`. See
+          that runs termfiles, `default_dir = "$HOME"` and
+          `create_help_file = 0`, which saving needs. See
           xdg-desktop-portal-termfilechooser(5). It is linked as
           `~/.config/xdg-desktop-portal-termfilechooser/config`.
         '';
@@ -209,6 +210,10 @@ in
           filechooser = {
             cmd = "${cfg.package}/share/termfiles/termfilechooser-wrapper.sh";
             default_dir = "$HOME";
+            # Off, or the portal puts a file of its own at the name to
+            # save as: termfiles says the name is taken, and saving as
+            # another fails and leaves that file behind.
+            create_help_file = 0;
           }
           // chooser.settings;
         };
