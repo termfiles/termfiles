@@ -1,63 +1,36 @@
-//! What the workspace asks through the palette: the commands, a name to
-//! save the layout under, and a choice from a list (the panes to attach to
-//! or feed, and how, an application to open a file with, a name for a file, and
-//! whether to go ahead). The palette itself is [`crate::palette`]; this is
-//! what opens it, and what is done with the row chosen.
+//! What the workspace asks through the palette: the commands, a choice from
+//! a list ([`Workspace::ask_pick`]), whether to go ahead
+//! ([`Workspace::ask_confirm`]), and a line of text
+//! ([`Workspace::ask_text`]). The palette itself is [`crate::palette`]; this
+//! is what opens it, and hands back the answer.
+//!
+//! A question is asked with what to do once it is answered, so asking a new
+//! one is a call to one of these and nothing else. That is always called,
+//! once: with `None` when the question was closed, or another was asked in
+//! its place. One asked while a modal is open waits for it to close (see
+//! [`super::modal`]), which would be drawn over it.
+//!
+//! The panes to attach to or feed are asked here too, being of no one
+//! module.
 
 use gpui::prelude::*;
 use gpui::{App, Context, EntityId, IntoElement, MouseButton, MouseDownEvent, Window, div, px};
 
-use crate::palette::{Chosen, Palette};
+use crate::palette::{Choices, Chosen, Palette, RowsFor};
 
 use super::feeds::{Feed, Reach};
-use super::file_ops::{ConfirmFor, NameFor};
-use super::open_with::AppPick;
 use super::panel::Panel;
 use super::workspace::Workspace;
 
-/// What the palette is choosing, when it is asking to pick one of a list.
-pub enum Pick {
-    /// Panes for a pane to attach to or feed.
-    Panels(PanelPick),
-    /// How a pane feeds one other, once that pane is picked: always, only
-    /// when it is the one focused last, or not at all, in that order.
-    FeedReach {
-        panel: EntityId,
-        what: Feed,
-        to: EntityId,
-    },
-    /// The application to open a file with. See [`super::open_with`].
-    App(AppPick),
-    /// A name for a file. See [`super::file_ops`].
-    Name(NameFor),
-    /// Whether to go ahead. See [`super::file_ops`].
-    Confirm(ConfirmFor),
-    /// An entry of the file log, as listed. See [`super::file_log`].
-    FileLog(Vec<super::file_log::Entry>),
-    /// What an entry of the file log did, item by item: nothing to choose.
-    FileLogDetails,
-    /// A new icon for a group's button in the bar: the icons, as listed.
-    /// See [`super::bar`].
-    BarIcon {
-        node: gpui_kit::component::dock::NodeId,
-        icons: Vec<String>,
-    },
-    /// A name for a group. See [`super::editing`].
-    GroupName(gpui_kit::component::dock::NodeId),
-    /// Whether to close every pane in the groups chosen. See
-    /// [`super::selection`].
-    CloseGroups(Vec<gpui_kit::component::dock::NodeId>),
+/// The palette while it is open, with what to do with its answer.
+pub struct Prompt {
+    palette: Palette,
+    then: Then,
 }
 
-/// What the palette is choosing for a pane: the pane, what for, and the
-/// panes it lists, in its order.
-pub struct PanelPick {
-    purpose: PickFor,
-    panel: EntityId,
-    rows: Vec<EntityId>,
-}
+type Then = Box<dyn FnOnce(&mut Workspace, Option<Chosen>, &mut Window, &mut Context<Workspace>)>;
 
-/// What a [`PanelPick`] is choosing.
+/// What a pane is being chosen for (see [`Workspace::ask_panel_pick`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickFor {
     /// The panes it closes with ([`super::attach`]).
@@ -66,7 +39,7 @@ pub enum PickFor {
     Feed(Feed),
 }
 
-/// The ways one pane can be fed, as [`Pick::FeedReach`] lists them.
+/// The ways one pane can be fed, as [`Workspace::ask_feed_reach`] lists them.
 const REACHES: [Option<Reach>; 3] = [Some(Reach::All), Some(Reach::LastFocused), None];
 
 impl Workspace {
@@ -126,32 +99,15 @@ impl Workspace {
                 "Feed the entry under the cursor to which pane? (✓ always, ◐ when focused last)"
             }
         };
-        self.open_palette(
-            Palette::pick(prompt, choices, window, cx),
-            Some(Pick::Panels(PanelPick {
-                purpose,
-                panel,
-                rows,
-            })),
-            cx,
-        );
-    }
-
-    /// Act on a row of [`Self::ask_panel_pick`]'s.
-    pub fn picked(
-        &mut self,
-        pick: PanelPick,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(&to) = pick.rows.get(ix) else {
-            return;
-        };
-        match pick.purpose {
-            PickFor::Attach => self.attachments.toggle(pick.panel, to),
-            PickFor::Feed(what) => self.ask_feed_reach(pick.panel, what, to, window, cx),
-        }
+        self.ask_pick(prompt, choices, window, cx, move |this, row, window, cx| {
+            let Some(&to) = row.and_then(|row| rows.get(row)) else {
+                return;
+            };
+            match purpose {
+                PickFor::Attach => this.attachments.toggle(panel, to),
+                PickFor::Feed(what) => this.ask_feed_reach(panel, what, to, window, cx),
+            }
+        });
     }
 
     /// Ask how `panel` is to feed `what` to `to`: always, only when `to` is
@@ -183,7 +139,7 @@ impl Workspace {
                 among.join(", ")
             )
         };
-        let choices = REACHES
+        let choices: Vec<String> = REACHES
             .iter()
             .map(|reach| {
                 let mark = if *reach == now { "✓" } else { "  " };
@@ -195,100 +151,179 @@ impl Workspace {
                 format!("{mark} {label}")
             })
             .collect();
-        self.open_palette(
-            Palette::pick("Feed that pane how?", choices, window, cx),
-            Some(Pick::FeedReach { panel, what, to }),
+        let prompt = "Feed that pane how?";
+        self.ask_pick(prompt, choices, window, cx, move |this, row, _, _| {
+            if let Some(reach) = row.and_then(|row| REACHES.get(row)) {
+                this.feeds.set(panel, what, to, *reach);
+            }
+        });
+    }
+
+    /// Ask for one of `choices`, under `prompt`; `then` gets its place in
+    /// them.
+    pub fn ask_pick(
+        &mut self,
+        prompt: &'static str,
+        choices: impl Into<Choices>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<usize>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let choices = choices.into();
+        self.open_prompt(
+            move |window, cx| Palette::pick(prompt, choices, window, cx),
+            move |this, chosen, window, cx| {
+                let row = match chosen {
+                    Some(Chosen::Picked(row)) => Some(row),
+                    _ => None,
+                };
+                then(this, row, window, cx)
+            },
+            window,
             cx,
         );
     }
 
-    /// Act on a row of [`Self::ask_feed_reach`]'s.
-    pub fn feed_reach_picked(&mut self, panel: EntityId, what: Feed, to: EntityId, ix: usize) {
-        if let Some(reach) = REACHES.get(ix) {
-            self.feeds.set(panel, what, to, *reach);
+    /// Ask whether to go ahead, doing `then` if so: `go_ahead` is the row
+    /// that does, over one that cancels.
+    pub fn ask_confirm(
+        &mut self,
+        prompt: &'static str,
+        go_ahead: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let rows = vec![go_ahead, "Cancel".to_string()];
+        self.ask_pick(prompt, rows, window, cx, move |this, row, window, cx| {
+            if row == Some(0) {
+                then(this, window, cx);
+            }
+        });
+    }
+
+    /// Ask for a line of text under `prompt`, `initial` to start from, the
+    /// one row being `label` and what is typed.
+    pub fn ask_text(
+        &mut self,
+        prompt: &'static str,
+        label: &'static str,
+        initial: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let rows = move |typed: &str| match typed {
+            "" => Vec::new(),
+            typed => vec![(format!("{label} “{typed}”"), typed.to_string())],
+        };
+        self.ask_text_among(prompt, initial, Box::new(rows), window, cx, then);
+    }
+
+    /// [`Self::ask_text`], offering the `rows` made from what is typed.
+    pub fn ask_text_among(
+        &mut self,
+        prompt: &'static str,
+        initial: &str,
+        rows: RowsFor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<String>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let initial = initial.to_string();
+        let this = cx.entity().downgrade();
+        let redraw = move |cx: &mut App| {
+            let _ = this.update(cx, |_, cx| cx.notify());
+        };
+        self.open_prompt(
+            move |window, cx| Palette::ask_text(prompt, &initial, rows, redraw, window, cx),
+            move |this, chosen, window, cx| {
+                let text = match chosen {
+                    Some(Chosen::Text(text)) => Some(text),
+                    _ => None,
+                };
+                then(this, text, window, cx)
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Open the palette `make` makes, for `then` to have its answer, in
+    /// place of the one open, if any; or once the modal open has closed.
+    fn open_prompt(
+        &mut self,
+        make: impl FnOnce(&mut Window, &mut App) -> Palette + 'static,
+        then: impl FnOnce(&mut Self, Option<Chosen>, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modals.is_open() {
+            return self.after_modal(move |this, window, cx| {
+                this.open_prompt(make, then, window, cx);
+            });
+        }
+        // Closed before the new one is made, which keeps what has focus to
+        // give it back.
+        self.leave_unanswered(window, cx);
+        self.prompt = Some(Prompt {
+            palette: make(window, cx),
+            then: Box::new(then),
+        });
+        cx.notify();
+    }
+
+    /// Close the palette, if it is open, its question unanswered.
+    fn leave_unanswered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(Prompt { palette, then }) = self.prompt.take() {
+            palette.restore_focus(window, cx);
+            then(self, None, window, cx);
         }
     }
 
-    /// Open `palette` over the window, `pick` saying what its rows or the
-    /// text typed are for, when it asks for one (see [`Self::run_palette`]).
-    pub fn open_palette(&mut self, palette: Palette, pick: Option<Pick>, cx: &mut Context<Self>) {
-        self.palette = Some(palette);
-        self.pick = pick;
-        cx.notify();
+    /// The palette, while it is open.
+    pub fn palette(&self) -> Option<&Palette> {
+        self.prompt.as_ref().map(|prompt| &prompt.palette)
     }
 
     /// Open the command palette over whatever has focus; the same key
     /// again closes it.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.prompt.is_some() {
             self.close_palette(window, cx);
-        } else {
-            self.open_palette(Palette::open(window, cx), None, cx);
+        } else if !self.modals.is_open() {
+            self.open_prompt(Palette::open, |_, _, _, _| {}, window, cx);
         }
     }
 
-    fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // Closing the question about a changed archive keeps it open.
-        if let Some(Pick::Confirm(ConfirmFor::WriteBack { mount })) = self.pick.take() {
-            self.write_back_chosen(mount, usize::MAX, cx);
-        }
-        if let Some(palette) = self.palette.take() {
-            palette.restore_focus(window, cx);
-        }
-        self.after_palette(window, cx);
+    pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_unanswered(window, cx);
+        self.after_asking(window, cx);
     }
 
-    /// The palette is closed: what had to wait for it can go on.
-    fn after_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A changed archive left while the palette was open for something
-        // else is asked about now.
+    /// The palette or a modal is closed: what had to wait for it can go on.
+    pub fn after_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A changed archive left while something else was asked is asked
+        // about now.
         self.release_archives(window, cx);
         cx.notify();
     }
 
+    /// Close the palette and act on `row` of it. No row there is as good as
+    /// closed.
     pub fn run_palette(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let pick = self.pick.take();
-        let Some(palette) = self.palette.take() else {
+        let Some(Prompt { palette, then }) = self.prompt.take() else {
             return;
         };
-        match palette.confirm(row, window, cx) {
-            Some(Chosen::LayoutName(name)) => {
-                let _ = self.save_layout_as(&name, cx);
-            }
-            Some(Chosen::Picked(ix)) => match pick {
-                Some(Pick::Panels(pick)) => self.picked(pick, ix, window, cx),
-                Some(Pick::FeedReach { panel, what, to }) => {
-                    self.feed_reach_picked(panel, what, to, ix)
-                }
-                Some(Pick::App(pick)) => self.open_with_picked(pick, ix, window, cx),
-                Some(Pick::Confirm(what)) => self.confirmed(what, ix, window, cx),
-                Some(Pick::FileLog(entries)) => self.file_log_picked(entries, ix, window, cx),
-                Some(Pick::BarIcon { node, icons }) => self.bar_icon_picked(node, &icons, ix, cx),
-                Some(Pick::CloseGroups(nodes)) => self.close_groups_answered(nodes, ix, window, cx),
-                Some(Pick::Name(_) | Pick::FileLogDetails | Pick::GroupName(_)) => {}
-                None => {}
-            },
-            Some(Chosen::Text(text)) => match pick {
-                Some(Pick::Name(what)) => self.named(what, text, window, cx),
-                Some(Pick::GroupName(node)) => self.group_named(node, text, cx),
-                _ => {}
-            },
-            Some(Chosen::Ran) => {}
-            // No row there: as good as closed, which a question about a
-            // changed archive still hears.
-            None => {
-                if let Some(Pick::Confirm(what)) = pick {
-                    self.confirmed(what, usize::MAX, window, cx);
-                }
-            }
-        }
-        self.after_palette(window, cx);
+        let chosen = palette.confirm(row, window, cx);
+        then(self, chosen, window, cx);
+        self.after_asking(window, cx);
     }
 
     /// The open palette, over everything else, and a backdrop whose click
     /// closes it.
     pub fn render_palette(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let palette = self.palette.as_ref()?;
+        let palette = self.palette()?;
         let this = cx.entity().downgrade();
         let confirm = {
             let this = this.clone();

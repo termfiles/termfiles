@@ -11,7 +11,7 @@ use termfiles_ui::panels::file_ops::NameFor;
 
 /// The rows the palette lists, if it is open.
 fn palette_rows(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
-    cx.update(|_, cx| Some(workspace.read(cx).palette.as_ref()?.titles(cx)))
+    cx.update(|_, cx| Some(workspace.read(cx).palette()?.titles(cx)))
 }
 
 fn show_log(cx: &mut VisualTestContext) {

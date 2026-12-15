@@ -290,7 +290,7 @@ fn go_up(cx: &mut VisualTestContext) {
 /// The rows of the question the palette asks, if it is open.
 fn asked(setup: &Setup, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     cx.update(|_, cx| {
-        let palette = setup.workspace.read(cx).palette.as_ref()?;
+        let palette = setup.workspace.read(cx).palette()?;
         Some(palette.titles(cx))
     })
 }
@@ -369,6 +369,32 @@ fn a_changed_archive_kept_open_is_asked_about_the_next_time_it_is_left(cx: &mut 
 
     go_in(&setup, &files, cx);
     assert_eq!(asked(&setup, cx), None);
+    go_up(cx);
+    assert!(asked(&setup, cx).is_some(), "asked again");
+}
+
+/// Another question asked over the one about a changed archive leaves it
+/// unanswered, which keeps the archive open: it is asked about again the next
+/// time it is left.
+#[gpui::test]
+fn a_question_asked_over_the_one_about_an_archive_keeps_it_open(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "ask-over");
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    std::fs::write(at.join("inside.txt"), "changed").unwrap();
+    go_up(cx);
+    assert!(asked(&setup, cx).is_some());
+    cx.update(|window, cx| {
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.ask_layout_name(window, cx);
+            workspace.close_palette(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(asked(&setup, cx), None, "not asked again at once");
+    assert!(mount_of_a(&setup, cx).is_some(), "kept");
+
+    go_in(&setup, &files, cx);
     go_up(cx);
     assert!(asked(&setup, cx).is_some(), "asked again");
 }

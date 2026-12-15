@@ -388,7 +388,7 @@ pub fn bare_workspace(
     escape: gpui::Subscription,
 ) -> Workspace {
     Workspace {
-        palette: None,
+        prompt: None,
         saving: Saving::default(),
         notice: None,
         dock,
@@ -401,11 +401,8 @@ pub fn bare_workspace(
         feeds: Default::default(),
         pane_names: Default::default(),
         heard: None,
-        pick: None,
         clipboard: None,
-        compress_dialog: None,
-        settling: None,
-        asking_password: None,
+        modals: Default::default(),
         held_archives: Default::default(),
         groups: Default::default(),
         picker: None,

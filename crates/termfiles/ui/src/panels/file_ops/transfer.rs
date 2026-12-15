@@ -52,8 +52,9 @@ impl Workspace {
             called(&paths),
             home_relative(&FilesPanel::shown(&into, cx))
         );
-        let what = ConfirmFor::Transfer { paths, into, how };
-        self.ask_confirm(prompt, row, what, window, cx);
+        self.ask_confirm(prompt, row, window, cx, move |this, window, cx| {
+            this.run_transfer(paths, into, how, window, cx)
+        });
     }
 
     /// Move or copy `paths` into `into`, the names taken there dealt with

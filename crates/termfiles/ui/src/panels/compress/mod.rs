@@ -10,12 +10,11 @@ mod dialog;
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, EntityId, Window};
+use gpui::{Context, EntityId, Window};
 use termfiles_protocol::compress::{Making, part_path};
 use termfiles_protocol::work::Command;
 
 pub use dialog::CompressDialog;
-use dialog::DialogEvent;
 
 use super::file_ops::Done;
 use super::name_taken::{Outcome, Settled, Wanted, make_room};
@@ -60,38 +59,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if paths.is_empty() || self.compress_dialog.is_some() {
+        // Asked for over a modal, as its key can be: not to come up after it.
+        if paths.is_empty() || self.modals.is_open() {
             return;
         }
-        let dialog = cx.new(|cx| CompressDialog::new(panel, paths, window, cx));
-        cx.subscribe_in(&dialog, window, Self::on_compress_dialog)
-            .detach();
-        self.compress_dialog = Some(dialog);
-        cx.notify();
-    }
-
-    fn on_compress_dialog(
-        &mut self,
-        dialog: &Entity<CompressDialog>,
-        event: &DialogEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        dialog.update(cx, |dialog, cx| dialog.restore_focus(window, cx));
-        self.compress_dialog = None;
-        cx.notify();
-        if let DialogEvent::Compress(request) = event {
-            self.compress(request.clone(), window, cx);
-        }
-    }
-
-    /// The open Compress modal, a click outside closing it (see
-    /// [`super::modal`]).
-    pub fn render_compress_dialog(&self) -> Option<impl gpui::IntoElement + use<>> {
-        let dialog = self.compress_dialog.clone()?;
-        Some(super::modal::modal(dialog, 64.0, |dialog, cx| {
-            dialog.cancel(cx)
-        }))
+        let make = move |window: &mut Window, cx: &mut Context<CompressDialog>| {
+            CompressDialog::new(panel, paths, window, cx)
+        };
+        self.ask_in_modal(make, window, cx, |this, request, window, cx| {
+            if let Some(request) = request {
+                this.compress(request, window, cx);
+            }
+        });
     }
 
     /// Make the archive `request` says, under another name if its own is

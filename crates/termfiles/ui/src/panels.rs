@@ -43,7 +43,7 @@
 //! - [`chrome`] the dock's look and the panels' title-bar controls,
 //!   [`tab_bar`] a group's tabs, or its one pane's title,
 //!   [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
-//!   a dialog drawn over the window,
+//!   a dialog drawn over the window, one at a time,
 //!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
 //!   holding a kept one), [`shares`] keeping the window's proportions (and
 //!   who takes focus) when a group goes, [`wide_drop`] dropping a

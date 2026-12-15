@@ -40,15 +40,12 @@ use gpui::{App, ClipboardItem, Context, EntityId, Window};
 use termfiles_files_protocol::{Transfer, destinations};
 use termfiles_protocol::work::Command;
 
-use crate::palette::Palette;
 use crate::work::Core;
-use termfiles_protocol::archives::Mount;
 
 use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
 use super::name_taken::{Outcome, Settled, Wanted, make_room, only};
 use super::panel::{Panel, home_relative};
-use super::prompts::Pick;
 use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
@@ -92,79 +89,7 @@ impl Done {
 }
 pub use naming::NameFor;
 
-/// What the palette is asking to go ahead with, as `[confirm]` says to
-/// (see [`crate::settings::ConfirmSettings`]).
-pub enum ConfirmFor {
-    Transfer {
-        paths: Vec<PathBuf>,
-        into: PathBuf,
-        how: Transfer,
-    },
-    Rename {
-        panel: EntityId,
-        path: PathBuf,
-        name: String,
-    },
-    Trash {
-        paths: Vec<PathBuf>,
-    },
-    DeletePermanently {
-        paths: Vec<PathBuf>,
-    },
-    /// What to do with an archive changed inside, that no pane is in any
-    /// more. See [`super::leaving_archives`].
-    WriteBack {
-        mount: Mount,
-    },
-}
-
 impl Workspace {
-    /// Ask whether to go ahead with `what`, `go_ahead` being the row that
-    /// does, over one that cancels.
-    fn ask_confirm(
-        &mut self,
-        prompt: &'static str,
-        go_ahead: String,
-        what: ConfirmFor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let rows = vec![go_ahead, "Cancel".to_string()];
-        self.open_palette(
-            Palette::pick(prompt, rows, window, cx),
-            Some(Pick::Confirm(what)),
-            cx,
-        );
-    }
-
-    /// A row of a confirmation chosen: the first confirms; for an
-    /// archive, the rows are its own.
-    pub fn confirmed(
-        &mut self,
-        what: ConfirmFor,
-        row: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let ConfirmFor::WriteBack { mount } = what {
-            return self.write_back_chosen(mount, row, cx);
-        }
-        if row != 0 {
-            return;
-        }
-        match what {
-            ConfirmFor::Transfer { paths, into, how } => {
-                self.run_transfer(paths, into, how, window, cx)
-            }
-            ConfirmFor::Rename { panel, path, name } => {
-                self.run_rename(panel, path, name, window, cx)
-            }
-            ConfirmFor::Trash { paths } => self.run_trash(paths, cx),
-            ConfirmFor::DeletePermanently { paths } => self.run_delete_permanently(paths, cx),
-            ConfirmFor::WriteBack { .. } => {}
-        }
-    }
-
     /// Reread the file panes showing any of `dirs`. A watched pane would
     /// see the change itself; this is for one whose directory could not be
     /// watched, and costs a watched one only a second read.

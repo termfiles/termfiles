@@ -10,7 +10,6 @@ use gpui_kit::component::dock::{
 use termfiles_protocol::work::Command;
 
 use crate::layout;
-use crate::palette::Palette;
 use crate::work::Core;
 
 use super::attach::Attachments;
@@ -388,15 +387,13 @@ impl Workspace {
                     .ok()
             })
             .unwrap_or_default();
-        let this = cx.entity().downgrade();
-        let redraw = move |cx: &mut App| {
-            let _ = this.update(cx, |_, cx| cx.notify());
-        };
-        self.open_palette(
-            Palette::ask_layout_name(existing, redraw, window, cx),
-            None,
-            cx,
-        );
+        let rows = Box::new(move |typed: &str| layout_name_rows(&existing, typed));
+        let prompt = "Name the layout to save";
+        self.ask_text_among(prompt, "", rows, window, cx, |this, name, _, cx| {
+            if let Some(name) = name {
+                let _ = this.save_layout_as(&name, cx);
+            }
+        });
     }
 
     pub fn save_layout_as(&mut self, name: &str, cx: &mut Context<Self>) -> Result<String, String> {
@@ -466,6 +463,26 @@ impl Workspace {
             Err(err) => self.show_notice(Err(format!("Could not save the layout: {err}")), cx),
         }
     }
+}
+
+/// What saving a layout offers while `typed` is its name: to save under it,
+/// if it is a new one, and to replace each of the `existing` that has it in
+/// its name, the one typed exactly first.
+fn layout_name_rows(existing: &[String], typed: &str) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    if !typed.is_empty() && !existing.iter().any(|name| name == typed) {
+        rows.push((format!("Save as “{typed}”"), typed.to_string()));
+    }
+    let exact = existing.iter().filter(|name| *name == typed);
+    let others = existing
+        .iter()
+        .filter(|name| *name != typed && name.contains(typed));
+    rows.extend(
+        exact
+            .chain(others)
+            .map(|name| (format!("Replace “{name}”"), name.clone())),
+    );
+    rows
 }
 
 #[cfg(test)]

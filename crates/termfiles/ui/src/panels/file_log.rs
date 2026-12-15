@@ -17,13 +17,11 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Context, Global, Window};
 use termfiles_protocol::work::Command;
 
-use crate::palette::Palette;
 use crate::work::Core;
 
 use super::files::FilesPanel;
 use super::name_taken::Settled;
 use super::panel::home_relative;
-use super::prompts::Pick;
 use super::undo::Undo;
 use super::workspace::Workspace;
 
@@ -163,26 +161,18 @@ impl Workspace {
             let _ = self.show_notice(Ok("No file operations yet".into()), cx);
             return;
         }
-        let rows = entries.iter().map(row).collect();
-        self.open_palette(
-            Palette::pick("File operations, newest first", rows, window, cx),
-            Some(Pick::FileLog(entries)),
-            cx,
-        );
+        let rows: Vec<String> = entries.iter().map(row).collect();
+        let prompt = "File operations, newest first";
+        self.ask_pick(prompt, rows, window, cx, |this, ix, window, cx| {
+            if let Some(entry) = ix.and_then(|ix| entries.into_iter().nth(ix)) {
+                this.show_details(entry, window, cx);
+            }
+        });
     }
 
-    /// An entry chosen in the log: what it did item by item, if it did more
-    /// than its line says.
-    pub fn file_log_picked(
-        &mut self,
-        entries: Vec<Entry>,
-        ix: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(entry) = entries.into_iter().nth(ix) else {
-            return;
-        };
+    /// Show what `entry` did item by item, if it did more than its line
+    /// says. There is nothing to choose there.
+    fn show_details(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
         if entry.logged.details.is_empty() {
             return;
         }
@@ -194,10 +184,6 @@ impl Workspace {
                 .iter()
                 .map(|detail| format!("    {detail}")),
         );
-        self.open_palette(
-            Palette::pick("What it did", rows, window, cx),
-            Some(Pick::FileLogDetails),
-            cx,
-        );
+        self.ask_pick("What it did", rows, window, cx, |_, _, _, _| {});
     }
 }

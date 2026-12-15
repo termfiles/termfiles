@@ -282,7 +282,7 @@ fn open_with_runs_the_application_chosen(cx: &mut TestAppContext) {
 
     offer(cx);
     let (titles, icons) = cx.update(|_window, cx| {
-        let palette = workspace.read(cx).palette.as_ref().expect("the palette");
+        let palette = workspace.read(cx).palette().expect("the palette");
         (palette.titles(cx), palette.icons(cx))
     });
     assert_eq!(titles, ["Missing (default)", "Other: Copy"]);
@@ -332,7 +332,7 @@ fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
             workspace.offer_apps(dir.path("a/note"), from, choices, window, cx);
         });
     });
-    let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
+    let titles = cx.update(|_, cx| workspace.read(cx).palette().unwrap().titles(cx));
     assert_eq!(titles, ["Wait (terminal)"]);
     cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(0, window, cx)));
     cx.run_until_parked();
@@ -429,7 +429,7 @@ fn copy_and_cut_paste_into_another_pane(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-v");
     cx.run_until_parked();
     let asked = super::name_taken::asking(&workspace, cx).expect("asked");
-    super::name_taken::answer(&asked, termfiles_ui::panels::name_taken::Answer::Cancel, cx);
+    super::name_taken::cancel(&asked, cx);
     assert_eq!(fs::read_to_string(dir.path("b/note")).unwrap(), "hi");
 
     fs::remove_file(dir.path("b/note")).unwrap();
@@ -465,7 +465,7 @@ fn rename_in_the_row_and_create_go_to_what_they_make(cx: &mut TestAppContext) {
         "a field in the row"
     );
     assert!(
-        cx.update(|_, cx| workspace.read(cx).palette.is_none()),
+        cx.update(|_, cx| workspace.read(cx).palette().is_none()),
         "not the palette"
     );
     cx.simulate_keystrokes("ctrl-a");
@@ -498,7 +498,7 @@ fn delete_permanently_asks_first(cx: &mut TestAppContext) {
     focus_pane(&workspace, &dir.path("a"), cx);
 
     cx.simulate_keystrokes("shift-delete");
-    let titles = cx.update(|_, cx| workspace.read(cx).palette.as_ref().unwrap().titles(cx));
+    let titles = cx.update(|_, cx| workspace.read(cx).palette().unwrap().titles(cx));
     assert_eq!(titles[1], "Cancel");
     assert!(
         titles[0].starts_with("Delete note permanently"),

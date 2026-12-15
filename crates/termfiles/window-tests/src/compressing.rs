@@ -2,10 +2,12 @@
 //! the archive made beside them, and extracted again, by the real bsdtar.
 
 use super::file_drops::{Scratch, focus_pane, listed};
-use super::name_taken::{answer, asking, offered};
+use super::name_taken::{answer, asking, cancel, offered};
 use super::*;
 use termfiles_ui::actions::files::Compress;
 use termfiles_ui::panels::compress::{CompressDialog, offered_name};
+use termfiles_ui::panels::extract::PasswordDialog;
+use termfiles_ui::panels::modal::Modal as _;
 use termfiles_ui::panels::name_taken::Answer;
 
 /// Open the modal from the file pane on `dir`, with the cursor on `name`.
@@ -28,7 +30,7 @@ fn open_on(
     });
     cx.update(|window, cx| window.dispatch_action(Box::new(Compress), cx));
     cx.run_until_parked();
-    cx.update(|_, cx| workspace.read(cx).compress_dialog.clone())
+    cx.update(|_, cx| workspace.read(cx).modals.open_as())
         .expect("the modal")
 }
 
@@ -42,7 +44,13 @@ fn submit(dialog: &Entity<CompressDialog>, cx: &mut VisualTestContext) {
 }
 
 fn is_open(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|_, cx| workspace.read(cx).compress_dialog.is_some())
+    cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .modals
+            .open_as::<CompressDialog>()
+            .is_some()
+    })
 }
 
 /// The modal offers a name (one file: its own, without its extension),
@@ -200,7 +208,7 @@ fn extracting_onto_a_taken_name_asks(cx: &mut TestAppContext) {
 
     let asked = extract(cx);
     assert_eq!(offered(&asked, cx), "note (2)");
-    answer(&asked, Answer::Cancel, cx);
+    cancel(&asked, cx);
     assert_eq!(
         on_disk(),
         ["note", "note.zip"],
@@ -220,8 +228,6 @@ fn extracting_onto_a_taken_name_asks(cx: &mut TestAppContext) {
 /// wrong, and comes out with its own; Cancel gives up, leaving nothing.
 #[gpui::test]
 fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
-    use termfiles_ui::panels::extract::PasswordDialog;
-
     let dir = Scratch::new("extract-password");
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
     let dialog = open_on(&workspace, &dir.path("a"), "note", cx);
@@ -234,9 +240,6 @@ fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     std::fs::remove_file(dir.path("a/note")).unwrap();
 
-    let asking = |cx: &mut VisualTestContext| -> Option<Entity<PasswordDialog>> {
-        cx.update(|_, cx| Some(workspace.read(cx).asking_password.as_ref()?.dialog.clone()))
-    };
     let extract = |cx: &mut VisualTestContext| {
         let files = files_on(&workspace, &dir.path("a"), cx);
         cx.update(|_, cx| {
@@ -253,15 +256,6 @@ fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
         });
         cx.run_until_parked();
     };
-    let give = |dialog: &Entity<PasswordDialog>, password: &str, cx: &mut VisualTestContext| {
-        cx.update(|window, cx| {
-            dialog.update(cx, |dialog, cx| {
-                dialog.type_password(password, window, cx);
-                dialog.submit(cx);
-            })
-        });
-        cx.run_until_parked();
-    };
     let on_disk = || {
         let mut names: Vec<String> = std::fs::read_dir(dir.path("a"))
             .unwrap()
@@ -273,22 +267,25 @@ fn extracting_a_zip_with_a_password_asks_it(cx: &mut TestAppContext) {
     };
 
     extract(cx);
-    let asked = asking(cx).expect("its password asked");
+    let asked = asking_password(&workspace, cx).expect("its password asked");
     assert!(!cx.update(|_, cx| asked.read(cx).says_wrong()));
-    cx.update(|_, cx| asked.update(cx, |dialog, cx| dialog.cancel(cx)));
-    cx.run_until_parked();
-    assert!(asking(cx).is_none(), "given up");
+    cancel(&asked, cx);
+    assert!(asking_password(&workspace, cx).is_none(), "given up");
     assert_eq!(on_disk(), ["note.zip"], "nothing left, hidden or not");
 
     extract(cx);
-    give(&asking(cx).expect("asked"), "open says me", cx);
-    let asked = asking(cx).expect("asked again");
+    give_password(
+        &asking_password(&workspace, cx).expect("asked"),
+        "open says me",
+        cx,
+    );
+    let asked = asking_password(&workspace, cx).expect("asked again");
     assert!(
         cx.update(|_, cx| asked.read(cx).says_wrong()),
         "saying it was wrong"
     );
-    give(&asked, "open sesame", cx);
-    assert!(asking(cx).is_none());
+    give_password(&asked, "open sesame", cx);
+    assert!(asking_password(&workspace, cx).is_none());
     assert_eq!(std::fs::read_to_string(dir.path("a/note")).unwrap(), "hi");
     assert_eq!(on_disk(), ["note", "note.zip"]);
 }
@@ -308,4 +305,129 @@ fn the_name_offered_is_the_one_picked_or_their_folder() {
     assert_eq!(offered_name(&[dir.join("photos")]), "photos");
     let both = [dir.join("notes.txt"), dir.join("photos")];
     assert_eq!(offered_name(&both), parent, "several: their folder's");
+}
+
+/// The modal asking an archive's password, while it is open.
+fn asking_password(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<Entity<PasswordDialog>> {
+    cx.update(|_, cx| workspace.read(cx).modals.open_as())
+}
+
+fn give_password(dialog: &Entity<PasswordDialog>, password: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.type_password(password, window, cx);
+            dialog.submit(window, cx);
+        })
+    });
+    cx.run_until_parked();
+}
+
+/// Extract the archives called `names` in `dir`, as one go.
+fn extract_all(
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    names: &[&str],
+    cx: &mut VisualTestContext,
+) {
+    let panel = files_on(workspace, dir, cx).entity_id();
+    let paths = names.iter().map(|name| dir.join(name)).collect();
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.extract(panel, paths, window, cx)
+        })
+    });
+}
+
+/// Make `name.zip` in `dir`, holding the file `name`, with `password` if
+/// any, and take the file away.
+fn zipped_away(
+    workspace: &Entity<Workspace>,
+    dir: &Path,
+    name: &str,
+    password: &str,
+    cx: &mut VisualTestContext,
+) {
+    std::fs::write(dir.join(name), name).unwrap();
+    files_on(workspace, dir, cx).update(cx, |files, cx| files.reload(cx));
+    cx.run_until_parked();
+    let dialog = open_on(workspace, dir, name, cx);
+    cx.update(|window, cx| {
+        dialog.update(cx, |dialog, cx| {
+            dialog.type_into("password", password, window, cx);
+            dialog.submit(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    std::fs::remove_file(dir.join(name)).unwrap();
+}
+
+/// A password asked while another is being asked waits its turn: neither
+/// question is lost, nor the archives waiting after the first.
+#[gpui::test]
+fn passwords_are_asked_one_after_another(cx: &mut TestAppContext) {
+    let dir = Scratch::new("extract-passwords");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let a = dir.path("a");
+    for name in ["one", "two", "three"] {
+        zipped_away(&workspace, &a, name, "open sesame", cx);
+    }
+    extract_all(&workspace, &a, &["one.zip", "two.zip"], cx);
+    extract_all(&workspace, &a, &["three.zip"], cx);
+    cx.run_until_parked();
+    for _ in 0..3 {
+        let dialog = asking_password(&workspace, cx).expect("a password asked");
+        give_password(&dialog, "open sesame", cx);
+    }
+    assert!(asking_password(&workspace, cx).is_none(), "all answered");
+    for name in ["one", "two", "three"] {
+        assert!(a.join(name).exists(), "{name} was extracted");
+    }
+}
+
+/// An archive that cannot be extracted says so, and those after it are
+/// extracted all the same.
+#[gpui::test]
+fn an_archive_that_fails_does_not_stop_the_rest(cx: &mut TestAppContext) {
+    let dir = Scratch::new("extract-failing");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    let a = dir.path("a");
+    zipped_away(&workspace, &a, "one", "", cx);
+    std::fs::write(a.join("broken.zip"), b"PK\x03\x04 and nothing of a zip").unwrap();
+    extract_all(&workspace, &a, &["broken.zip", "one.zip"], cx);
+    cx.run_until_parked();
+    assert!(a.join("one").exists(), "the one after it");
+    let said = super::file_drops::notice(&workspace, cx).expect("why it failed");
+    assert!(said.contains("broken.zip"), "{said}");
+}
+
+/// A question for the palette, asked while a modal is open, waits for it to
+/// close; Escape closes each, focus going back to the pane at last.
+#[gpui::test]
+fn a_palette_question_waits_for_the_modal(cx: &mut TestAppContext) {
+    let dir = Scratch::new("modal-then-palette");
+    let (workspace, _, cx) = workspace_from(cx, &dir.layout());
+    cx.update(|window, _| window.activate_window());
+    let a = dir.path("a");
+    open_on(&workspace, &a, "note", cx);
+    let palette_open =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).palette().is_some());
+    cx.simulate_keystrokes("ctrl-shift-p");
+    cx.update(|window, cx| workspace.update(cx, |w, cx| w.ask_layout_name(window, cx)));
+    cx.run_until_parked();
+    assert!(is_open(&workspace, cx));
+    assert!(!palette_open(cx), "it would be under the modal");
+
+    cx.simulate_keystrokes("escape");
+    assert!(!is_open(&workspace, cx));
+    assert!(palette_open(cx), "its turn");
+    cx.simulate_keystrokes("escape");
+    assert!(!palette_open(cx));
+    let files = files_on(&workspace, &a, cx);
+    assert!(
+        cx.update(|window, cx| files.read(cx).focus.contains_focused(window, cx)),
+        "focus is back in the pane"
+    );
 }

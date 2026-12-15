@@ -6,26 +6,18 @@
 use std::path::PathBuf;
 
 use gpui::prelude::*;
-use gpui::{
-    App, Context, Entity, EntityId, EventEmitter, FocusHandle, SharedString, Window, div, px,
-};
+use gpui::{App, Context, Entity, EntityId, EventEmitter, SharedString, Window, div, px};
 use gpui_kit::base::{Disableable as _, Selectable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 
-use super::super::modal;
+use super::super::modal::{self, Answered, Modal};
 
 use termfiles_protocol::compress::{FORMATS, Level, Making};
 use termfiles_protocol::work::Command;
 
 use super::{Request, offered_name};
-
-/// What the modal ends with.
-pub enum DialogEvent {
-    Compress(Request),
-    Cancel,
-}
 
 /// The modal's state.
 pub struct CompressDialog {
@@ -41,12 +33,28 @@ pub struct CompressDialog {
     part_size: Entity<InputState>,
     /// What is wrong with what is filled in, after a try.
     problem: Option<SharedString>,
-    /// What had focus before, to give it back.
-    target: Option<FocusHandle>,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
-impl EventEmitter<DialogEvent> for CompressDialog {}
+impl EventEmitter<Answered<Request>> for CompressDialog {}
+
+impl Modal for CompressDialog {
+    type Answer = Request;
+
+    /// Taller than the others, so nearer the top.
+    const TOP: f32 = 64.0;
+
+    /// Make the archive, if the form is right; else say what is wrong.
+    fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        match self.request(cx) {
+            Ok(request) => self.answered(request, cx),
+            Err(problem) => {
+                self.problem = Some(problem.into());
+                cx.notify();
+            }
+        }
+    }
+}
 
 impl CompressDialog {
     pub fn new(
@@ -55,7 +63,6 @@ impl CompressDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let target = window.focused(cx);
         let offered = offered_name(&paths);
         let name = cx.new(|cx| InputState::new(window, cx).default_value(offered));
         let password = cx.new(|cx| {
@@ -66,7 +73,7 @@ impl CompressDialog {
         let part_size = cx.new(|cx| InputState::new(window, cx).default_value("100"));
         let mut subscriptions = Vec::new();
         for input in [&name, &password, &part_size] {
-            subscriptions.push(cx.subscribe_in(input, window, Self::on_input));
+            subscriptions.push(modal::on_enter(input, window, cx));
         }
         name.update(cx, |name, cx| name.focus(window, cx));
         Self {
@@ -80,27 +87,7 @@ impl CompressDialog {
             password,
             part_size,
             problem: None,
-            target,
             _subscriptions: subscriptions,
-        }
-    }
-
-    fn on_input(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let InputEvent::PressEnter { .. } = event {
-            self.submit(window, cx);
-        }
-    }
-
-    /// Give focus back to what had it before the modal opened.
-    pub fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        if let Some(target) = &self.target {
-            target.focus(window, cx);
         }
     }
 
@@ -207,21 +194,6 @@ impl CompressDialog {
             },
         })
     }
-
-    /// Make the archive, if the form is right; else say what is wrong.
-    pub fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        match self.request(cx) {
-            Ok(request) => cx.emit(DialogEvent::Compress(request)),
-            Err(problem) => {
-                self.problem = Some(problem.into());
-                cx.notify();
-            }
-        }
-    }
-
-    pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        cx.emit(DialogEvent::Cancel);
-    }
 }
 
 impl Render for CompressDialog {
@@ -258,105 +230,99 @@ impl Render for CompressDialog {
             "Everything picked, as it is.".into()
         };
 
-        modal::card(
-            "compress-dialog",
-            520.0,
-            "Compress",
-            |this, cx| this.cancel(cx),
-            cx,
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(label("Name"))
-                .child(
-                    row()
-                        .child(div().flex_1().child(Input::new(&self.name)))
-                        .child(muted(format.ending.into())),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(label("Format"))
-                .child(formats)
-                .child(muted(format.about.into())),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(label("Compression"))
-                .child(levels),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    Checkbox::new("compress-smart")
-                        .label("Smart contents")
-                        .checked(self.smart)
-                        .on_click(
-                            cx.listener(|this, checked: &bool, _, cx| this.set_smart(*checked, cx)),
-                        ),
-                )
-                .child(muted(smart_about)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(label("Password"))
-                .child(Input::new(&self.password).disabled(!format.takes_password))
-                .child(muted(if format.takes_password {
-                    "Encrypted with AES-256.".into()
-                } else {
-                    "Only a zip can have a password.".into()
-                })),
-        )
-        .child(
-            row()
-                .child(
-                    Checkbox::new("compress-split")
-                        .label("Split into parts of")
-                        .checked(self.split)
-                        .on_click(
-                            cx.listener(|this, checked: &bool, _, cx| this.set_split(*checked, cx)),
-                        ),
-                )
-                .child(
-                    div()
-                        .w(px(80.0))
-                        .child(Input::new(&self.part_size).disabled(!self.split)),
-                )
-                .child(muted("MB".into())),
-        )
-        .children(
-            self.problem
-                .clone()
-                .map(|problem| modal::problem(problem, theme)),
-        )
-        .child(
-            modal::buttons()
-                .child(
-                    Button::new("compress-cancel")
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                )
-                .child(
-                    Button::new("compress-go")
-                        .primary()
-                        .label("Compress")
-                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                ),
-        )
+        modal::card("compress-dialog", 520.0, "Compress", cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(label("Name"))
+                    .child(
+                        row()
+                            .child(div().flex_1().child(Input::new(&self.name)))
+                            .child(muted(format.ending.into())),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(label("Format"))
+                    .child(formats)
+                    .child(muted(format.about.into())),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(label("Compression"))
+                    .child(levels),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(
+                        Checkbox::new("compress-smart")
+                            .label("Smart contents")
+                            .checked(self.smart)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_smart(*checked, cx)
+                            })),
+                    )
+                    .child(muted(smart_about)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(label("Password"))
+                    .child(Input::new(&self.password).disabled(!format.takes_password))
+                    .child(muted(if format.takes_password {
+                        "Encrypted with AES-256.".into()
+                    } else {
+                        "Only a zip can have a password.".into()
+                    })),
+            )
+            .child(
+                row()
+                    .child(
+                        Checkbox::new("compress-split")
+                            .label("Split into parts of")
+                            .checked(self.split)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_split(*checked, cx)
+                            })),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.0))
+                            .child(Input::new(&self.part_size).disabled(!self.split)),
+                    )
+                    .child(muted("MB".into())),
+            )
+            .children(
+                self.problem
+                    .clone()
+                    .map(|problem| modal::problem(problem, theme)),
+            )
+            .child(
+                modal::buttons()
+                    .child(
+                        Button::new("compress-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    )
+                    .child(
+                        Button::new("compress-go")
+                            .primary()
+                            .label("Compress")
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                    ),
+            )
     }
 }

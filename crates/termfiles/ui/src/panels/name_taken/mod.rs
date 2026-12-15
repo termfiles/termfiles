@@ -17,7 +17,7 @@ mod dialog;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, Window};
+use gpui::{App, Context, Window};
 
 use crate::settings::WhenTaken;
 
@@ -25,10 +25,11 @@ use super::file_log::{FileLog, Logged};
 use super::panel::home_relative;
 use super::workspace::Workspace;
 
+use dialog::Clash;
 pub use dialog::{Answer, NameTakenDialog};
-use dialog::{Clash, DialogEvent};
 
 /// Where an operation would put a thing.
+#[derive(Clone)]
 pub struct Wanted {
     pub to: PathBuf,
     /// A folder is numbered on its whole name; a file before its extension.
@@ -67,17 +68,130 @@ pub type Outcome = Option<Vec<Option<Settled>>>;
 /// What is done once settled.
 pub type Then = Box<dyn FnOnce(&mut Workspace, Outcome, &mut Window, &mut Context<Workspace>)>;
 
-/// A settling under way, while the dialog asks.
-pub struct Settling {
+/// The names of an operation being settled: what it wants, what is settled
+/// so far, and what is taken and still to answer.
+#[derive(Clone)]
+pub struct Clashes {
     wanted: Vec<Wanted>,
     settled: Vec<Option<Settled>>,
     /// The places in `wanted` whose names are taken, still to answer; the
     /// first is the one asked.
-    clashes: VecDeque<usize>,
+    taken: VecDeque<usize>,
     /// Those left out, to report them.
     left_out: Vec<usize>,
-    then: Then,
-    pub dialog: Entity<NameTakenDialog>,
+}
+
+impl Clashes {
+    /// Settle what of `wanted` is free, the free ones first, so that a new
+    /// name keeps clear of them too.
+    fn new(wanted: Vec<Wanted>) -> Self {
+        let mut settled: Vec<Option<Settled>> = Vec::with_capacity(wanted.len());
+        let mut taken = VecDeque::new();
+        for (ix, each) in wanted.iter().enumerate() {
+            if name_taken(each, &each.to, &settled) {
+                settled.push(None);
+                taken.push_back(ix);
+            } else {
+                settled.push(Some(Settled {
+                    to: each.to.clone(),
+                    replace: false,
+                }));
+            }
+        }
+        Self {
+            wanted,
+            settled,
+            taken,
+            left_out: Vec::new(),
+        }
+    }
+
+    /// What the dialog shows of the first still to answer.
+    fn first(&self, cx: &App) -> Option<Clash> {
+        let each = &self.wanted[*self.taken.front()?];
+        Some(Clash {
+            name: file_name(&each.to),
+            folder: home_relative(each.to.parent().unwrap_or(Path::new("/"))),
+            offered: file_name(&self.new_name(each, cx)),
+            can_replace: self.can_replace(each, cx),
+            more: self.taken.len() - 1,
+        })
+    }
+
+    /// Do as `answer` says with the first still to answer, and with the rest
+    /// too if `for_rest`; or what is wrong with it, nothing being done.
+    fn settle(&mut self, answer: &Answer, for_rest: bool, cx: &App) -> Result<(), String> {
+        let Some(&ix) = self.taken.front() else {
+            return Ok(());
+        };
+        let each = &self.wanted[ix];
+        match answer {
+            Answer::Rename(name) => {
+                let to = each.to.with_file_name(name);
+                if !termfiles_files_protocol::is_name(name) {
+                    return Err(format!("“{name}” is not a name"));
+                }
+                if name_taken(each, &to, &self.settled) {
+                    return Err(format!("{name} is taken too"));
+                }
+                self.settled[ix] = Some(Settled { to, replace: false });
+            }
+            Answer::Replace => self.replace(ix),
+            Answer::Skip => self.left_out.push(ix),
+        }
+        self.taken.pop_front();
+        if !for_rest {
+            return Ok(());
+        }
+        for ix in std::mem::take(&mut self.taken) {
+            match answer {
+                Answer::Rename(_) => self.rename(ix, cx),
+                Answer::Replace if self.can_replace(&self.wanted[ix], cx) => self.replace(ix),
+                // One that cannot be replaced is still asked about.
+                Answer::Replace => self.taken.push_back(ix),
+                Answer::Skip => self.left_out.push(ix),
+            }
+        }
+        Ok(())
+    }
+
+    /// Give `wanted[ix]` a new name by itself.
+    fn rename(&mut self, ix: usize, cx: &App) {
+        let to = self.new_name(&self.wanted[ix], cx);
+        self.settled[ix] = Some(Settled { to, replace: false });
+    }
+
+    /// Have `wanted[ix]` take the place of what is there.
+    fn replace(&mut self, ix: usize) {
+        let to = self.wanted[ix].to.clone();
+        self.settled[ix] = Some(Settled { to, replace: true });
+    }
+
+    /// The free name `[name-taken]` gives `each`.
+    fn new_name(&self, each: &Wanted, cx: &App) -> PathBuf {
+        let pattern = &crate::settings::get(cx).name_taken.new_name;
+        pattern.free(&each.to, each.is_dir, |path| {
+            name_taken(each, path, &self.settled)
+        })
+    }
+
+    /// Whether what is at `each`'s place can go to the trash to make room:
+    /// something there of its own (not another thing of this operation, nor
+    /// what the work reads), the one name it takes, and a trash to go to (an
+    /// archive has none).
+    fn can_replace(&self, each: &Wanted, cx: &App) -> bool {
+        let to = &each.to;
+        let mut settled = self.settled.iter().flatten();
+        let ours = settled.any(|settled| settled.to == *to);
+        let read = each
+            .sources
+            .iter()
+            .any(|source| source == to || to.starts_with(source));
+        let in_archive = crate::work::Core::get(cx)
+            .ask(|answer| termfiles_protocol::work::Command::MountHolding(to.to_path_buf(), answer))
+            .is_some();
+        to.symlink_metadata().is_ok() && !ours && !read && each.also.is_none() && !in_archive
+    }
 }
 
 /// The place settled for an operation of one thing; `None` when it was
@@ -127,31 +241,13 @@ impl Workspace {
         cx: &mut Context<Self>,
         then: Then,
     ) {
-        if self.settling.is_some() {
-            let _ = self.show_notice(Err("a taken name is being asked about already".into()), cx);
-            return then(self, None, window, cx);
-        }
-        let mut settled: Vec<Option<Settled>> = Vec::with_capacity(wanted.len());
-        let mut clashes = VecDeque::new();
-        // The free ones first, so a new name keeps clear of them too.
-        for (ix, each) in wanted.iter().enumerate() {
-            if name_taken(each, &each.to, &settled) {
-                settled.push(None);
-                clashes.push_back(ix);
-            } else {
-                settled.push(Some(Settled {
-                    to: each.to.clone(),
-                    replace: false,
-                }));
-            }
-        }
-        if clashes.is_empty() {
-            return then(self, Some(settled), window, cx);
-        }
-        let taken = &crate::settings::get(cx).name_taken;
-        match taken.then {
+        let mut clashes = Clashes::new(wanted);
+        let Some(&first) = clashes.taken.front() else {
+            return then(self, Some(clashes.settled), window, cx);
+        };
+        match crate::settings::get(cx).name_taken.then {
             WhenTaken::Refuse => {
-                let first = &wanted[clashes[0]];
+                let first = &clashes.wanted[first];
                 let why = format!(
                     "{} already has {}; nothing was {verb}",
                     home_relative(first.to.parent().unwrap_or(Path::new("/"))),
@@ -163,117 +259,34 @@ impl Workspace {
                 then(self, None, window, cx)
             }
             WhenTaken::Skip => {
-                let left_out: Vec<usize> = clashes.into();
-                self.say_left_out(&wanted, &left_out, cx);
-                then(self, Some(settled), window, cx)
+                let left_out: Vec<usize> = clashes.taken.into();
+                self.say_left_out(&clashes.wanted, &left_out, cx);
+                then(self, Some(clashes.settled), window, cx)
             }
             WhenTaken::Rename => {
-                let pattern = taken.new_name.clone();
-                for ix in clashes {
-                    let each = &wanted[ix];
-                    let to = pattern.free(&each.to, each.is_dir, |path| {
-                        name_taken(each, path, &settled)
+                for ix in std::mem::take(&mut clashes.taken) {
+                    clashes.rename(ix, cx);
+                }
+                then(self, Some(clashes.settled), window, cx)
+            }
+            // Looked at again at its turn: what closes first may take, or
+            // free, a name of these.
+            WhenTaken::Ask if self.modals.is_open() => self.after_modal(move |this, window, cx| {
+                this.settle_names(clashes.wanted, verb, window, cx, then);
+            }),
+            WhenTaken::Ask => self.ask_in_modal(
+                move |window, cx| NameTakenDialog::new(clashes, window, cx),
+                window,
+                cx,
+                move |this, answer, window, cx| {
+                    let outcome = answer.map(|clashes| {
+                        this.say_left_out(&clashes.wanted, &clashes.left_out, cx);
+                        clashes.settled
                     });
-                    settled[ix] = Some(Settled { to, replace: false });
-                }
-                then(self, Some(settled), window, cx)
-            }
-            WhenTaken::Ask => {
-                let first = clash(&wanted, &settled, clashes[0], clashes.len() - 1, cx);
-                let dialog = cx.new(|cx| NameTakenDialog::new(first, window, cx));
-                cx.subscribe_in(&dialog, window, Self::on_name_taken_dialog)
-                    .detach();
-                self.settling = Some(Settling {
-                    wanted,
-                    settled,
-                    clashes,
-                    left_out: Vec::new(),
-                    then,
-                    dialog,
-                });
-                cx.notify();
-            }
+                    then(this, outcome, window, cx);
+                },
+            ),
         }
-    }
-
-    fn on_name_taken_dialog(
-        &mut self,
-        dialog: &Entity<NameTakenDialog>,
-        event: &DialogEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mut settling) = self.settling.take() else {
-            return;
-        };
-        let DialogEvent::Answered(answer, for_rest) = event;
-        let Some(ix) = settling.clashes.front().copied() else {
-            return;
-        };
-        match answer {
-            Answer::Cancel => {
-                dialog.update(cx, |dialog, cx| dialog.restore_focus(window, cx));
-                cx.notify();
-                return (settling.then)(self, None, window, cx);
-            }
-            Answer::Rename(name) => {
-                let each = &settling.wanted[ix];
-                let to = each.to.with_file_name(name);
-                let problem = if !termfiles_files_protocol::is_name(name) {
-                    Some(format!("“{name}” is not a name"))
-                } else if name_taken(each, &to, &settling.settled) {
-                    Some(format!("{name} is taken too"))
-                } else {
-                    None
-                };
-                if let Some(problem) = problem {
-                    dialog.update(cx, |dialog, cx| dialog.set_problem(problem, cx));
-                    self.settling = Some(settling);
-                    return;
-                }
-                settling.settled[ix] = Some(Settled { to, replace: false });
-            }
-            Answer::Replace => {
-                let to = settling.wanted[ix].to.clone();
-                settling.settled[ix] = Some(Settled { to, replace: true });
-            }
-            Answer::Skip => settling.left_out.push(ix),
-        }
-        settling.clashes.pop_front();
-        if *for_rest {
-            let pattern = crate::settings::get(cx).name_taken.new_name.clone();
-            let mut asked = VecDeque::new();
-            for ix in std::mem::take(&mut settling.clashes) {
-                let each = &settling.wanted[ix];
-                match answer {
-                    Answer::Rename(_) => {
-                        let to = pattern.free(&each.to, each.is_dir, |path| {
-                            name_taken(each, path, &settling.settled)
-                        });
-                        settling.settled[ix] = Some(Settled { to, replace: false });
-                    }
-                    Answer::Replace if can_replace(each, &settling.settled, cx) => {
-                        let to = each.to.clone();
-                        settling.settled[ix] = Some(Settled { to, replace: true });
-                    }
-                    // One that cannot be replaced is still asked about.
-                    Answer::Replace => asked.push_back(ix),
-                    Answer::Skip | Answer::Cancel => settling.left_out.push(ix),
-                }
-            }
-            settling.clashes = asked;
-        }
-        if let Some(&next) = settling.clashes.front() {
-            let more = settling.clashes.len() - 1;
-            let next = clash(&settling.wanted, &settling.settled, next, more, cx);
-            dialog.update(cx, |dialog, cx| dialog.show(next, window, cx));
-            self.settling = Some(settling);
-            return;
-        }
-        dialog.update(cx, |dialog, cx| dialog.restore_focus(window, cx));
-        cx.notify();
-        self.say_left_out(&settling.wanted, &settling.left_out, cx);
-        (settling.then)(self, Some(settling.settled), window, cx);
     }
 
     /// Say which of `wanted` were left out, their names being taken.
@@ -299,54 +312,6 @@ impl Workspace {
         };
         FileLog::record(cx, Logged::new(said.clone()).with_details(details), None);
         let _ = self.show_notice(Ok(said), cx);
-    }
-
-    /// The open name dialog, a click outside cancelling (see
-    /// [`super::modal`]).
-    pub fn render_name_taken_dialog(&self) -> Option<impl gpui::IntoElement + use<>> {
-        let dialog = self.settling.as_ref()?.dialog.clone();
-        Some(super::modal::modal(dialog, 96.0, |dialog, cx| {
-            dialog.answer(Answer::Cancel, cx)
-        }))
-    }
-}
-
-/// Whether what is at `wanted`'s place can go to the trash to make room:
-/// something there of its own (not another thing of this operation, nor
-/// what the work reads), the one name it takes, and a trash to go to (an
-/// archive has none).
-fn can_replace(wanted: &Wanted, settled: &[Option<Settled>], cx: &gpui::App) -> bool {
-    let to = &wanted.to;
-    let ours = settled.iter().flatten().any(|settled| settled.to == *to);
-    let read = wanted
-        .sources
-        .iter()
-        .any(|source| source == to || to.starts_with(source));
-    let in_archive = crate::work::Core::get(cx)
-        .ask(|answer| termfiles_protocol::work::Command::MountHolding(to.to_path_buf(), answer))
-        .is_some();
-    to.symlink_metadata().is_ok() && !ours && !read && wanted.also.is_none() && !in_archive
-}
-
-/// What the dialog shows of `wanted[ix]`, with `more` still to ask after it.
-fn clash(
-    wanted: &[Wanted],
-    settled: &[Option<Settled>],
-    ix: usize,
-    more: usize,
-    cx: &gpui::App,
-) -> Clash {
-    let each = &wanted[ix];
-    let pattern = &crate::settings::get(cx).name_taken.new_name;
-    let offered = pattern.free(&each.to, each.is_dir, |path| {
-        name_taken(each, path, settled)
-    });
-    Clash {
-        name: file_name(&each.to),
-        folder: home_relative(each.to.parent().unwrap_or(Path::new("/"))),
-        offered: file_name(&offered),
-        can_replace: can_replace(each, settled, cx),
-        more,
     }
 }
 

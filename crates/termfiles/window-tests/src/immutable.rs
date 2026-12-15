@@ -80,7 +80,7 @@ fn an_immutable_group_keeps_its_tabs_and_its_button(cx: &mut TestAppContext) {
         assert_eq!(tabs(&workspace, cx), [1, 1], "{action:?}");
         assert!(refused(&workspace, cx), "{action:?} says why");
     }
-    let palette = cx.update(|_, cx| workspace.read(cx).palette.is_some());
+    let palette = cx.update(|_, cx| workspace.read(cx).palette().is_some());
     assert!(!palette, "no icons offered");
 
     // Hiding and showing it still work.

@@ -29,10 +29,9 @@ use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::component::{Icon, Sizable as _};
 
 use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGroup};
-use crate::palette::{Palette, RowIcon};
+use crate::palette::RowIcon;
 
 use super::groups::GroupInfo;
-use super::prompts::Pick;
 use super::workspace::Workspace;
 
 /// The bar's height, which the groups along the window's bottom leave
@@ -163,7 +162,7 @@ impl Workspace {
             icons.retain(|icon| *icon != now.as_ref());
             icons.insert(0, now.to_string());
         }
-        let rows = icons
+        let rows: Vec<(String, Option<RowIcon>)> = icons
             .iter()
             .map(|icon| {
                 let title = if now.as_deref() == Some(icon.as_str()) {
@@ -174,29 +173,27 @@ impl Workspace {
                 (title, Some(RowIcon::Svg(icon_path(icon).into())))
             })
             .collect();
-        self.open_palette(
-            Palette::pick_with_icons("Icon for the button", rows, window, cx),
-            Some(Pick::BarIcon { node, icons }),
+        self.ask_pick(
+            "Icon for the button",
+            rows,
+            window,
             cx,
+            move |this, ix, _, cx| {
+                if let Some(icon) = ix.and_then(|ix| icons.get(ix)) {
+                    this.give_icon(node, icon, cx);
+                }
+            },
         );
     }
 
-    /// The icon chosen for the button of the group `node`.
-    pub fn bar_icon_picked(
-        &mut self,
-        node: NodeId,
-        icons: &[String],
-        ix: usize,
-        cx: &mut Context<Self>,
-    ) {
+    /// Give the button of the group `node` the `icon` chosen.
+    fn give_icon(&mut self, node: NodeId, icon: &str, cx: &mut Context<Self>) {
         if self.is_immutable(node) {
             self.refuse_immutable(cx);
             return;
         }
-        if let Some(icon) = icons.get(ix) {
-            self.groups.set_icon(node, Some(icon.clone().into()));
-            cx.notify();
-        }
+        self.groups.set_icon(node, Some(icon.to_string().into()));
+        cx.notify();
     }
 
     /// Take the button of the group `node` out of the bar. A hidden group

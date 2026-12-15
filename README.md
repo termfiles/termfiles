@@ -413,7 +413,8 @@ default a modal asks, offering the name `new-name` gives (`note (2)`,
 Rename. Replace puts the one there in the trash and takes its place (not
 for what is being copied itself, nor in an archive, which has no trash);
 Skip leaves this one out and does the rest; Cancel, Escape or a click
-outside does none of it. With more taken, "Do the same for the rest"
+outside does none of it. A second operation's names are asked about once the
+first's are answered. With more taken, "Do the same for the rest"
 answers them all at once, a new name being numbered for each. The other
 choices are to name unasked (`rename`), leave the taken ones out unasked
 (`skip`), or do nothing and say why (`refuse`). A copy pasted where its
@@ -456,7 +457,9 @@ copy. It is extracted into a hidden folder of its own first, so a failure
 halfway, or a cancel, leaves nothing but the archive. A zip with a password
 asks it in a modal (shown as dots), and again, saying so, while the one
 given is wrong; Cancel gives up, on the rest too. bsdtar is given it at its
-own prompt, on a pty of its own, so it is in no command line.
+own prompt, on a pty of its own, so it is in no command line. Of several
+archives, one that cannot be extracted does not stop the others: why is said
+once they are done.
 
 Workspace: Show File Log in the palette (`workspace::ShowFileLog`) lists
 what termfiles has done to files since it started, newest first, each with

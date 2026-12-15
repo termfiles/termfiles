@@ -77,8 +77,7 @@ fn offered(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<
     cx.update(|_window, cx| {
         workspace
             .read(cx)
-            .palette
-            .as_ref()
+            .palette()
             .map(|palette| palette.titles(cx))
     })
 }

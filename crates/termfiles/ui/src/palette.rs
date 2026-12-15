@@ -37,6 +37,37 @@ pub enum RowIcon {
     Svg(SharedString),
 }
 
+/// What a pick lists, in order: the title of each, and for one with icons,
+/// the icon drawn before it, `None` for one that has none (a stand-in is
+/// drawn).
+pub struct Choices {
+    titles: Vec<String>,
+    icons: Option<Vec<Option<RowIcon>>>,
+}
+
+impl From<Vec<String>> for Choices {
+    fn from(titles: Vec<String>) -> Self {
+        Self {
+            titles,
+            icons: None,
+        }
+    }
+}
+
+impl From<Vec<(String, Option<RowIcon>)>> for Choices {
+    fn from(choices: Vec<(String, Option<RowIcon>)>) -> Self {
+        let (titles, icons) = choices.into_iter().unzip();
+        Self {
+            titles,
+            icons: Some(icons),
+        }
+    }
+}
+
+/// The rows offered for what is typed: the title of each, and the text it
+/// answers with.
+pub type RowsFor = Box<dyn Fn(&str) -> Vec<(String, String)>>;
+
 /// The palette while it is open.
 pub struct Palette {
     state: Entity<CommandState>,
@@ -51,20 +82,12 @@ pub struct Palette {
 enum Mode {
     /// Commands to run.
     Commands(Vec<Entry>),
-    /// A layout name to save under, typed or picked from these.
-    LayoutName { existing: Vec<String> },
-    /// A line of text, typed: one row, `label` and the text, confirms it.
-    Text {
-        prompt: &'static str,
-        label: &'static str,
-    },
+    /// A line of text, typed: the rows are made from it.
+    Text { prompt: &'static str, rows: RowsFor },
     /// One of these, by its place in the list.
     Pick {
         prompt: &'static str,
-        choices: Vec<String>,
-        /// An icon for each choice, drawn before it, when the list has them:
-        /// an image or an embedded icon, or `None` for a choice without one.
-        icons: Option<Vec<Option<RowIcon>>>,
+        choices: Choices,
     },
 }
 
@@ -79,9 +102,7 @@ struct Entry {
 pub enum Chosen {
     /// A command, which has been dispatched.
     Ran,
-    /// A layout name; nothing is saved yet.
-    LayoutName(String),
-    /// The text typed for an `ask_text`.
+    /// The text of the row chosen, for an [`Palette::ask_text`].
     Text(String),
     /// The choice at this place in the list a pick was opened with.
     Picked(usize),
@@ -113,35 +134,21 @@ impl Palette {
         Self::with_mode(Mode::Commands(entries), target, window, cx)
     }
 
-    /// Open asking for a layout name, offering `existing` to replace.
-    ///
-    /// `on_query` runs on each change to what is typed: the rows are made
-    /// from it, so whoever draws the palette has to draw again.
-    pub fn ask_layout_name(
-        existing: Vec<String>,
-        on_query: impl Fn(&mut App) + 'static,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let target = window.focused(cx);
-        let mut palette = Self::with_mode(Mode::LayoutName { existing }, target, window, cx);
-        palette._query = Some(cx.observe(&palette.state, move |_, cx| on_query(cx)));
-        palette
-    }
-
     /// Open asking for a line of text under `prompt`, `initial` in the field
-    /// to start from. The one row is `label` and what is typed; `on_query`
-    /// runs on each change to it, since the row is made from it.
+    /// to start from, offering the `rows` made from what is typed.
+    ///
+    /// `on_query` runs on each change to it: whoever draws the palette has
+    /// to draw the rows again.
     pub fn ask_text(
         prompt: &'static str,
-        label: &'static str,
         initial: &str,
+        rows: RowsFor,
         on_query: impl Fn(&mut App) + 'static,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
         let target = window.focused(cx);
-        let mut palette = Self::with_mode(Mode::Text { prompt, label }, target, window, cx);
+        let mut palette = Self::with_mode(Mode::Text { prompt, rows }, target, window, cx);
         let initial = initial.to_owned();
         palette
             .state
@@ -152,37 +159,9 @@ impl Palette {
 
     /// Open asking for one of `choices`, under `prompt`; the one confirmed
     /// comes back as [`Chosen::Picked`] with its place in the list.
-    pub fn pick(
-        prompt: &'static str,
-        choices: Vec<String>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
+    pub fn pick(prompt: &'static str, choices: Choices, window: &mut Window, cx: &mut App) -> Self {
         let target = window.focused(cx);
-        let mode = Mode::Pick {
-            prompt,
-            choices,
-            icons: None,
-        };
-        Self::with_mode(mode, target, window, cx)
-    }
-
-    /// [`Self::pick`], with each choice drawn after its icon, or `None` for a
-    /// choice that has none (a stand-in is drawn).
-    pub fn pick_with_icons(
-        prompt: &'static str,
-        choices: Vec<(String, Option<RowIcon>)>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Self {
-        let target = window.focused(cx);
-        let (choices, icons) = choices.into_iter().unzip();
-        let mode = Mode::Pick {
-            prompt,
-            choices,
-            icons: Some(icons),
-        };
-        Self::with_mode(mode, target, window, cx)
+        Self::with_mode(Mode::Pick { prompt, choices }, target, window, cx)
     }
 
     fn with_mode(
@@ -220,38 +199,27 @@ impl Palette {
         }
     }
 
-    /// Close and act on `row`. The palette is consumed: it is closed, and
-    /// focus back where it was, before a command runs.
+    /// Close and act on `row`, `None` when there is no such row. The palette
+    /// is consumed: it is closed, and focus back where it was, before a
+    /// command runs.
     pub fn confirm(self, row: usize, window: &mut Window, cx: &mut App) -> Option<Chosen> {
-        let chosen = match &self.mode {
+        self.restore_focus(window, cx);
+        match &self.mode {
             Mode::Commands(entries) => {
-                let action = entries.get(row)?.action.boxed_clone();
-                self.restore_focus(window, cx);
                 // Deferred by gpui to after this dispatch, by which time the
                 // focus above is in place, so the action starts from the
                 // target's element.
-                window.dispatch_action(action, cx);
-                Chosen::Ran
-            }
-            Mode::LayoutName { .. } => {
-                let name = self.rows(cx).into_iter().nth(row)?.name?;
-                self.restore_focus(window, cx);
-                Chosen::LayoutName(name)
+                window.dispatch_action(entries.get(row)?.action.boxed_clone(), cx);
+                Some(Chosen::Ran)
             }
             Mode::Text { .. } => {
-                let text = self.rows(cx).into_iter().nth(row)?.name?;
-                self.restore_focus(window, cx);
-                Chosen::Text(text)
+                let text = self.rows(cx).into_iter().nth(row)?.text?;
+                Some(Chosen::Text(text))
             }
             Mode::Pick { choices, .. } => {
-                if row >= choices.len() {
-                    return None;
-                }
-                self.restore_focus(window, cx);
-                Chosen::Picked(row)
+                (row < choices.titles.len()).then_some(Chosen::Picked(row))
             }
-        };
-        Some(chosen)
+        }
     }
 
     /// What the palette lists now.
@@ -262,64 +230,33 @@ impl Palette {
                 .map(|entry| Row {
                     title: entry.title.to_string(),
                     key: entry.key.clone(),
-                    name: None,
+                    text: None,
                     icon: None,
                 })
                 .collect(),
-            Mode::Pick { choices, icons, .. } => choices
+            Mode::Pick { choices, .. } => choices
+                .titles
                 .iter()
                 .enumerate()
-                .map(|(at, choice)| Row {
-                    title: choice.clone(),
+                .map(|(at, title)| Row {
+                    title: title.clone(),
                     key: None,
-                    name: None,
-                    icon: icons.as_ref().map(|icons| icons.get(at).cloned().flatten()),
+                    text: None,
+                    icon: choices
+                        .icons
+                        .as_ref()
+                        .map(|icons| icons.get(at).cloned().flatten()),
                 })
                 .collect(),
-            Mode::Text { label, .. } => {
-                let query = self.state.read(cx).query(cx).trim().to_string();
-                if query.is_empty() {
-                    return Vec::new();
-                }
-                vec![Row {
-                    title: format!("{label} “{query}”"),
+            Mode::Text { rows, .. } => rows(self.state.read(cx).query(cx).trim())
+                .into_iter()
+                .map(|(title, text)| Row {
+                    title,
                     key: None,
-                    name: Some(query),
+                    text: Some(text),
                     icon: None,
-                }]
-            }
-            Mode::LayoutName { existing } => {
-                let query = self.state.read(cx).query(cx).trim().to_string();
-                let replace = |name: &str| Row {
-                    title: format!("Replace “{name}”"),
-                    key: None,
-                    name: Some(name.to_string()),
-                    icon: None,
-                };
-                let mut rows = Vec::new();
-                if !query.is_empty() && !existing.contains(&query) {
-                    rows.push(Row {
-                        title: format!("Save as “{query}”"),
-                        key: None,
-                        name: Some(query.clone()),
-                        icon: None,
-                    });
-                }
-                // The one typed exactly first, then the rest that match.
-                rows.extend(
-                    existing
-                        .iter()
-                        .filter(|name| **name == query)
-                        .map(|name| replace(name)),
-                );
-                rows.extend(
-                    existing
-                        .iter()
-                        .filter(|name| **name != query && name.contains(&query))
-                        .map(|name| replace(name)),
-                );
-                rows
-            }
+                })
+                .collect(),
         }
     }
 
@@ -369,7 +306,6 @@ impl Palette {
         let (placeholder, filterable) = match self.mode {
             Mode::Commands(_) => ("Run a command", true),
             // The rows are made from the query already.
-            Mode::LayoutName { .. } => ("Name the layout to save", false),
             Mode::Text { prompt, .. } => (prompt, false),
             Mode::Pick { prompt, .. } => (prompt, true),
         };
@@ -402,8 +338,8 @@ impl Palette {
 struct Row {
     title: String,
     key: Option<Shortcut>,
-    /// For a name prompt, the name this row saves under.
-    name: Option<String>,
+    /// For a line of text, what choosing this row answers with.
+    text: Option<String>,
     /// For a pick with icons, this row's: `Some(None)` for one without.
     icon: Option<Option<RowIcon>>,
 }

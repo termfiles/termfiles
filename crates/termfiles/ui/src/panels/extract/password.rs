@@ -3,14 +3,11 @@
 //! gives it; Escape, Cancel or a click outside gives up.
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window};
+use gpui::{Context, Entity, EventEmitter, SharedString, Window};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 
-use super::super::modal;
-
-/// What the modal ends with: the password typed, or `None` to give up.
-pub struct Answered(pub Option<String>);
+use super::super::modal::{self, Answered, Modal};
 
 pub struct PasswordDialog {
     /// The archive's name.
@@ -18,61 +15,38 @@ pub struct PasswordDialog {
     /// Whether the last password tried was wrong.
     wrong: bool,
     password: Entity<InputState>,
-    /// What had focus before, to give it back.
-    target: Option<FocusHandle>,
     _subscription: gpui::Subscription,
 }
 
-impl EventEmitter<Answered> for PasswordDialog {}
+impl EventEmitter<Answered<String>> for PasswordDialog {}
+
+impl Modal for PasswordDialog {
+    type Answer = String;
+
+    /// Give the password typed. An empty one is no password to try.
+    fn submit(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let password = self.password.read(cx).value().to_string();
+        if !password.is_empty() {
+            self.answered(password, cx);
+        }
+    }
+}
 
 impl PasswordDialog {
     pub fn new(name: String, wrong: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let target = window.focused(cx);
         let password = cx.new(|cx| {
             InputState::new(window, cx)
                 .masked(true)
                 .placeholder("Password")
         });
-        let subscription = cx.subscribe_in(&password, window, Self::on_input);
+        let subscription = modal::on_enter(&password, window, cx);
         password.update(cx, |password, cx| password.focus(window, cx));
         Self {
             name,
             wrong,
             password,
-            target,
             _subscription: subscription,
         }
-    }
-
-    fn on_input(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let InputEvent::PressEnter { .. } = event {
-            self.submit(cx);
-        }
-    }
-
-    /// Give focus back to what had it before the modal opened.
-    pub fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        if let Some(target) = &self.target {
-            target.focus(window, cx);
-        }
-    }
-
-    /// Give the password typed. An empty one is no password to try.
-    pub fn submit(&mut self, cx: &mut Context<Self>) {
-        let password = self.password.read(cx).value().to_string();
-        if !password.is_empty() {
-            cx.emit(Answered(Some(password)));
-        }
-    }
-
-    pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        cx.emit(Answered(None));
     }
 
     /// Set the field, as typing would.
@@ -94,30 +68,24 @@ impl Render for PasswordDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &crate::settings::get(cx).theme;
         let title: SharedString = format!("{} has a password", self.name).into();
-        modal::card(
-            "password-dialog",
-            420.0,
-            title,
-            |this, cx| this.cancel(cx),
-            cx,
-        )
-        .child(Input::new(&self.password))
-        .when(self.wrong, |dialog| {
-            dialog.child(modal::problem("That password is wrong: try again.", theme))
-        })
-        .child(
-            modal::buttons()
-                .child(
-                    Button::new("password-cancel")
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
-                )
-                .child(
-                    Button::new("password-extract")
-                        .primary()
-                        .label("Extract")
-                        .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
-                ),
-        )
+        modal::card("password-dialog", 420.0, title, cx)
+            .child(Input::new(&self.password))
+            .when(self.wrong, |dialog| {
+                dialog.child(modal::problem("That password is wrong: try again.", theme))
+            })
+            .child(
+                modal::buttons()
+                    .child(
+                        Button::new("password-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    )
+                    .child(
+                        Button::new("password-extract")
+                            .primary()
+                            .label("Extract")
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                    ),
+            )
     }
 }

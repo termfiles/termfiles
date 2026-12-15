@@ -210,14 +210,14 @@ fn esc_in_the_palette_closes_it_and_editing_goes_on(cx: &mut TestAppContext) {
         panic!("two groups");
     };
     click_control("rename", right, cx);
-    assert!(cx.update(|_, cx| workspace.read(cx).palette.is_some()));
+    assert!(cx.update(|_, cx| workspace.read(cx).palette().is_some()));
 
     cx.simulate_keystrokes("escape");
     redraw(cx);
 
     let (palette, editing) = cx.update(|_, cx| {
         let workspace = workspace.read(cx);
-        (workspace.palette.is_some(), workspace.is_editing())
+        (workspace.palette().is_some(), workspace.is_editing())
     });
     assert!(!palette, "the palette closed");
     assert!(editing, "and the window is still being edited");
@@ -240,7 +240,7 @@ fn the_palette_is_over_the_controls_and_keeps_its_clicks(cx: &mut TestAppContext
 
     let (open, chosen) = cx.update(|_, cx| {
         let workspace = workspace.read(cx);
-        (workspace.palette.is_some(), workspace.selection(cx))
+        (workspace.palette().is_some(), workspace.selection(cx))
     });
     assert!(open, "the click was the palette's: it stays open");
     assert!(chosen.is_empty(), "no group under it was chosen");
@@ -254,19 +254,16 @@ fn a_group_with_no_button_is_given_one_by_its_icon(cx: &mut TestAppContext) {
         panic!("two groups");
     };
     click_control("icon", right, cx);
-    let icons = cx.update(|_, cx| match &workspace.read(cx).pick {
-        Some(termfiles_ui::panels::prompts::Pick::BarIcon { icons, .. }) => icons.clone(),
-        _ => panic!("the icons are offered"),
+    let titles = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .palette()
+            .map(|palette| palette.titles(cx))
     });
-    let folder = icons
-        .iter()
-        .position(|icon| icon == "folder")
-        .expect("folder");
-    cx.update(|_, cx| {
-        workspace.update(cx, |workspace, cx| {
-            workspace.bar_icon_picked(right, &icons, folder, cx)
-        })
-    });
+    let titles = titles.expect("the icons are offered");
+    let folder = titles.iter().position(|icon| icon == "folder");
+    let folder = folder.expect("folder");
+    cx.update(|window, cx| workspace.update(cx, |w, cx| w.run_palette(folder, window, cx)));
     let icon = cx.update(|_, cx| {
         workspace
             .read(cx)

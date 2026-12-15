@@ -5,13 +5,14 @@
 //! a click outside cancels the whole operation.
 
 use gpui::prelude::*;
-use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Window, div, px};
+use gpui::{Context, Entity, EventEmitter, SharedString, Window, div, px};
 use gpui_kit::base::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputState};
 
-use super::super::modal;
+use super::super::modal::{self, Answered, Modal};
+use super::Clashes;
 
 /// A taken name, as the modal shows it.
 #[derive(Clone, Debug)]
@@ -37,45 +38,50 @@ pub enum Answer {
     Replace,
     /// Leave it out.
     Skip,
-    /// Do none of the operation.
-    Cancel,
-}
-
-pub enum DialogEvent {
-    /// The answer, and whether it goes for the rest too.
-    Answered(Answer, bool),
 }
 
 pub struct NameTakenDialog {
+    clashes: Clashes,
+    /// The one asked about, of those.
     clash: Clash,
     name: Entity<InputState>,
     for_rest: bool,
     problem: Option<SharedString>,
-    /// What had focus before, to give it back.
-    target: Option<FocusHandle>,
     _subscription: gpui::Subscription,
 }
 
-impl EventEmitter<DialogEvent> for NameTakenDialog {}
+impl EventEmitter<Answered<Clashes>> for NameTakenDialog {}
+
+impl Modal for NameTakenDialog {
+    /// The names, all settled.
+    type Answer = Clashes;
+
+    /// Give the name in the field.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_string();
+        self.answer(Answer::Rename(name), window, cx);
+    }
+}
 
 impl NameTakenDialog {
-    pub fn new(clash: Clash, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let target = window.focused(cx);
+    /// Ask about each of `clashes` in turn, of which there is one at least.
+    pub fn new(clashes: Clashes, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let clash = clashes.first(cx).expect("a name is taken");
         let name = cx.new(|cx| InputState::new(window, cx).default_value(clash.offered.clone()));
-        let subscription = cx.subscribe_in(&name, window, Self::on_input);
+        let subscription = modal::on_enter(&name, window, cx);
         name.update(cx, |name, cx| name.focus(window, cx));
         Self {
+            clashes,
             clash,
             name,
             for_rest: false,
             problem: None,
-            target,
             _subscription: subscription,
         }
     }
 
     /// Ask about the next taken name, as it is now.
-    pub fn show(&mut self, clash: Clash, window: &mut Window, cx: &mut Context<Self>) {
+    fn show(&mut self, clash: Clash, window: &mut Window, cx: &mut Context<Self>) {
         let offered = clash.offered.clone();
         self.clash = clash;
         self.problem = None;
@@ -86,47 +92,25 @@ impl NameTakenDialog {
         cx.notify();
     }
 
-    fn on_input(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let InputEvent::PressEnter { .. } = event {
-            self.rename(cx);
-        }
-    }
-
-    /// Give focus back to what had it before the modal opened.
-    pub fn restore_focus(&self, window: &mut Window, cx: &mut App) {
-        if let Some(target) = &self.target {
-            target.focus(window, cx);
-        }
-    }
-
-    pub fn set_problem(&mut self, problem: String, cx: &mut Context<Self>) {
-        self.problem = Some(problem.into());
-        cx.notify();
-    }
-
     pub fn set_for_rest(&mut self, for_rest: bool, cx: &mut Context<Self>) {
         self.for_rest = for_rest;
         cx.notify();
     }
 
-    /// Give the name in the field.
-    pub fn rename(&mut self, cx: &mut Context<Self>) {
-        let name = self.name.read(cx).value().trim().to_string();
-        self.answer(Answer::Rename(name), cx);
-    }
-
-    pub fn answer(&mut self, answer: Answer, cx: &mut Context<Self>) {
+    /// Settle the name asked about, and go on to the next taken; or say what
+    /// is wrong with the answer.
+    pub fn answer(&mut self, answer: Answer, window: &mut Window, cx: &mut Context<Self>) {
         if answer == Answer::Replace && !self.clash.can_replace {
             return;
         }
-        let for_rest = self.for_rest && self.clash.more > 0;
-        cx.emit(DialogEvent::Answered(answer, for_rest));
+        if let Err(problem) = self.clashes.settle(&answer, self.for_rest, cx) {
+            self.problem = Some(problem.into());
+            return cx.notify();
+        }
+        match self.clashes.first(cx) {
+            Some(next) => self.show(next, window, cx),
+            None => self.answered(self.clashes.clone(), cx),
+        }
     }
 
     /// Set the field, as typing would.
@@ -138,7 +122,7 @@ impl NameTakenDialog {
 
     /// The name in the field.
     #[cfg(feature = "testing")]
-    pub fn name_value(&self, cx: &App) -> String {
+    pub fn name_value(&self, cx: &gpui::App) -> String {
         self.name.read(cx).value().to_string()
     }
 
@@ -166,65 +150,59 @@ impl Render for NameTakenDialog {
             "What is there cannot be replaced: it is what is being worked on, or it has no trash to go to.".into()
         };
 
-        modal::card(
-            "name-taken-dialog",
-            480.0,
-            title,
-            |this, cx| this.answer(Answer::Cancel, cx),
-            cx,
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(modal::label("Give it the name", theme))
-                .child(Input::new(&self.name)),
-        )
-        .child(muted(replace_about))
-        .when(clash.more > 0, |dialog| {
-            let label = match clash.more {
-                1 => "Do the same for the 1 more taken".to_string(),
-                more => format!("Do the same for the {more} more taken"),
-            };
-            dialog.child(
-                Checkbox::new("name-taken-rest")
-                    .label(label)
-                    .checked(self.for_rest)
-                    .on_click(
-                        cx.listener(|this, checked: &bool, _, cx| this.set_for_rest(*checked, cx)),
+        modal::card("name-taken-dialog", 480.0, title, cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(modal::label("Give it the name", theme))
+                    .child(Input::new(&self.name)),
+            )
+            .child(muted(replace_about))
+            .when(clash.more > 0, |dialog| {
+                let label = match clash.more {
+                    1 => "Do the same for the 1 more taken".to_string(),
+                    more => format!("Do the same for the {more} more taken"),
+                };
+                dialog.child(
+                    Checkbox::new("name-taken-rest")
+                        .label(label)
+                        .checked(self.for_rest)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.set_for_rest(*checked, cx)
+                        })),
+                )
+            })
+            .children(
+                self.problem
+                    .clone()
+                    .map(|problem| modal::problem(problem, theme)),
+            )
+            .child(
+                modal::buttons()
+                    .child(
+                        Button::new("name-taken-cancel")
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                    )
+                    .child(Button::new("name-taken-skip").label("Skip").on_click(
+                        cx.listener(|this, _, window, cx| this.answer(Answer::Skip, window, cx)),
+                    ))
+                    .child(
+                        Button::new("name-taken-replace")
+                            .label("Replace")
+                            .disabled(!clash.can_replace)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.answer(Answer::Replace, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("name-taken-rename")
+                            .primary()
+                            .label("Rename")
+                            .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
                     ),
             )
-        })
-        .children(
-            self.problem
-                .clone()
-                .map(|problem| modal::problem(problem, theme)),
-        )
-        .child(
-            modal::buttons()
-                .child(
-                    Button::new("name-taken-cancel")
-                        .label("Cancel")
-                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Cancel, cx))),
-                )
-                .child(
-                    Button::new("name-taken-skip")
-                        .label("Skip")
-                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Skip, cx))),
-                )
-                .child(
-                    Button::new("name-taken-replace")
-                        .label("Replace")
-                        .disabled(!clash.can_replace)
-                        .on_click(cx.listener(|this, _, _, cx| this.answer(Answer::Replace, cx))),
-                )
-                .child(
-                    Button::new("name-taken-rename")
-                        .primary()
-                        .label("Rename")
-                        .on_click(cx.listener(|this, _, _, cx| this.rename(cx))),
-                ),
-        )
     }
 }

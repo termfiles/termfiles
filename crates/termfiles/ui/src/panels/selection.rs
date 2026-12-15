@@ -14,10 +14,7 @@
 use gpui::{App, Context, Pixels, Window};
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef};
 
-use crate::palette::Palette;
-
 use super::docking::tab_groups;
-use super::prompts::Pick;
 use super::shares::Shares;
 use super::workspace::Workspace;
 
@@ -245,29 +242,15 @@ impl Workspace {
             .iter()
             .filter_map(|node| self.tab_count(*node, cx))
             .sum();
-        let rows = vec![
-            format!("Close {panes} panes in {}", groups_word(chosen.len())),
-            "Cancel".to_string(),
-        ];
-        self.open_palette(
-            Palette::pick("Close the chosen groups?", rows, window, cx),
-            Some(Pick::CloseGroups(chosen)),
-            cx,
-        );
+        let row = format!("Close {panes} panes in {}", groups_word(chosen.len()));
+        let prompt = "Close the chosen groups?";
+        self.ask_confirm(prompt, row, window, cx, |this, window, cx| {
+            this.close_groups(chosen, window, cx)
+        });
     }
 
-    /// A row of the question about closing the groups `nodes` chosen: the
-    /// first closes every pane in them.
-    pub fn close_groups_answered(
-        &mut self,
-        nodes: Vec<NodeId>,
-        row: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if row != 0 {
-            return;
-        }
+    /// Close every pane in the groups `nodes`.
+    fn close_groups(&mut self, nodes: Vec<NodeId>, window: &mut Window, cx: &mut Context<Self>) {
         for node in nodes {
             let panels: Vec<_> = self
                 .group_contents(node, cx)

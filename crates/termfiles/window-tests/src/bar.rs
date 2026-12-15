@@ -154,8 +154,7 @@ fn a_buttons_menu_changes_its_icon_or_takes_it_out(cx: &mut TestAppContext) {
     let rows = cx.update(|_, cx| {
         workspace
             .read(cx)
-            .palette
-            .as_ref()
+            .palette()
             .map(|palette| palette.titles(cx))
     });
     let rows = rows.expect("the icons listed");

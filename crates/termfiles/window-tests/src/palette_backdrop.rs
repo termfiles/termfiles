@@ -44,12 +44,12 @@ fn the_wheel_over_the_palette_does_not_scroll_the_pane_beneath(cx: &mut TestAppC
     };
 
     cx.simulate_keystrokes("ctrl-shift-p");
-    assert!(cx.update(|_, cx| workspace.read(cx).palette.is_some()));
+    assert!(cx.update(|_, cx| workspace.read(cx).palette().is_some()));
     wheel(cx);
     assert_eq!(scrolled(&workspace, cx), 0.0, "the pane beneath kept still");
 
     cx.simulate_keystrokes("escape");
-    assert!(cx.update(|_, cx| workspace.read(cx).palette.is_none()));
+    assert!(cx.update(|_, cx| workspace.read(cx).palette().is_none()));
     wheel(cx);
     assert!(
         scrolled(&workspace, cx) > 0.0,

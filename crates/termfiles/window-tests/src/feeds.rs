@@ -110,8 +110,7 @@ fn feed_directory_to_asks_which_pane_and_then_how(cx: &mut TestAppContext) {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .palette
-                .as_ref()
+                .palette()
                 .map(|palette| palette.titles(cx))
                 .expect("the palette is open")
         })
@@ -427,14 +426,13 @@ fn the_panes_offered_are_those_that_take_what_is_fed(cx: &mut TestAppContext) {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .palette
-                .as_ref()
+                .palette()
                 .map(|palette| palette.titles(cx))
                 .unwrap_or_default()
         })
     };
     let close = |cx: &mut VisualTestContext| {
-        cx.update(|_window, cx| workspace.update(cx, |workspace, _| workspace.palette = None));
+        cx.update(|window, cx| workspace.update(cx, |w, cx| w.close_palette(window, cx)));
     };
 
     cx.dispatch_action(FeedDirectory(terminal.into()));

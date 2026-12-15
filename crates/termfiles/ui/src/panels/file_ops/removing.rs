@@ -29,7 +29,9 @@ impl Workspace {
             return self.run_trash(paths, cx);
         }
         let row = format!("Move {} to the trash", called(&paths));
-        self.ask_confirm("Trash?", row, ConfirmFor::Trash { paths }, window, cx);
+        self.ask_confirm("Trash?", row, window, cx, |this, _, cx| {
+            this.run_trash(paths, cx)
+        });
     }
 
     pub fn run_trash(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
@@ -63,8 +65,9 @@ impl Workspace {
             "Delete {} permanently: this cannot be undone",
             called(&paths)
         );
-        let what = ConfirmFor::DeletePermanently { paths };
-        self.ask_confirm("Delete permanently?", row, what, window, cx);
+        self.ask_confirm("Delete permanently?", row, window, cx, |this, _, cx| {
+            this.run_delete_permanently(paths, cx)
+        });
     }
 
     pub fn run_delete_permanently(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {

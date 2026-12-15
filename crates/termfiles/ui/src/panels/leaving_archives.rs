@@ -14,12 +14,9 @@ use gpui::{Context, Window};
 use termfiles_protocol::archives::Mount;
 use termfiles_protocol::work::Command;
 
-use crate::palette::Palette;
 use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
-use super::file_ops::ConfirmFor;
-use super::prompts::Pick;
 use super::workspace::Workspace;
 
 /// The rows of the question about a changed archive, in order; the last
@@ -109,10 +106,10 @@ impl Workspace {
         .detach();
     }
 
-    /// Ask what to do with `mount`, changed inside. With the palette open for
-    /// something else, it waits for that to close.
+    /// Ask what to do with `mount`, changed inside. With something else being
+    /// asked, it waits for that to be answered.
     fn ask_write_back(&mut self, mount: Mount, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.is_some() {
+        if self.is_asking() {
             self.stop_deciding(&mount);
             return;
         }
@@ -128,24 +125,22 @@ impl Workspace {
             "Keep it open, to decide later".to_string(),
         ];
         let prompt = "An archive was changed: write it back?";
-        self.open_palette(
-            Palette::pick(prompt, rows, window, cx),
-            Some(Pick::Confirm(ConfirmFor::WriteBack { mount })),
-            cx,
-        );
+        self.ask_pick(prompt, rows, window, cx, |this, row, _, cx| {
+            this.write_back_chosen(mount, row, cx)
+        });
     }
 
     /// The row chosen for a changed archive. Anything but writing back or
-    /// discarding, closing the palette included, keeps it open.
-    pub fn write_back_chosen(&mut self, mount: Mount, row: usize, cx: &mut Context<Self>) {
+    /// discarding, leaving it unanswered included, keeps it open.
+    fn write_back_chosen(&mut self, mount: Mount, row: Option<usize>, cx: &mut Context<Self>) {
         self.stop_deciding(&mount);
         // Gone back into while it was asked about: nothing to unmount.
         if !self.is_unused(&mount, cx) {
             return;
         }
         match row {
-            WRITE_BACK => self.close_mount(mount, false, cx),
-            DISCARD => self.close_mount(mount, true, cx),
+            Some(WRITE_BACK) => self.close_mount(mount, false, cx),
+            Some(DISCARD) => self.close_mount(mount, true, cx),
             _ => self.held_archives.kept.push(mount.at),
         }
     }

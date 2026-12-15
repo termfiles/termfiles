@@ -38,7 +38,7 @@ fn asking_everything() -> ConfirmSettings {
 /// The question the palette asks, if it is open: its rows.
 fn asked(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<Vec<String>> {
     cx.update(|_, cx| {
-        let palette = workspace.read(cx).palette.as_ref()?;
+        let palette = workspace.read(cx).palette()?;
         Some(palette.titles(cx))
     })
 }

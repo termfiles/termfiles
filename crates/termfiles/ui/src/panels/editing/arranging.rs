@@ -6,11 +6,9 @@ use gpui::{App, Axis, Context, EntityId, Pixels, SharedString, Window, px};
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef, PanelId};
 
 use crate::layout;
-use crate::palette::Palette;
 
 use super::super::docking::{DropLanding, active_panel_of, insert_panel};
 use super::super::panel::Panel;
-use super::super::prompts::Pick;
 use super::super::shares::Shares;
 use super::super::workspace::Workspace;
 use super::Direction;
@@ -191,21 +189,18 @@ impl Workspace {
             .at(node)
             .and_then(|group| group.name.clone())
             .unwrap_or_default();
-        let this = cx.entity().downgrade();
-        let redraw = move |cx: &mut App| {
-            let _ = this.update(cx, |_, cx| cx.notify());
-        };
-        self.open_palette(
-            Palette::ask_text(
-                "Name for the group: letters, digits and _",
-                "Name the group",
-                &now,
-                redraw,
-                window,
-                cx,
-            ),
-            Some(Pick::GroupName(node)),
+        let prompt = "Name for the group: letters, digits and _";
+        self.ask_text(
+            prompt,
+            "Name the group",
+            &now,
+            window,
             cx,
+            move |this, name, _, cx| {
+                if let Some(name) = name {
+                    this.group_named(node, name, cx);
+                }
+            },
         );
     }
 

@@ -83,8 +83,7 @@ fn attach_to_toggles_the_chosen_pane(cx: &mut TestAppContext) {
         cx.update(|_window, cx| {
             workspace
                 .read(cx)
-                .palette
-                .as_ref()
+                .palette()
                 .map(|palette| palette.titles(cx))
         })
     };

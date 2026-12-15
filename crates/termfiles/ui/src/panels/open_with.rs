@@ -21,22 +21,12 @@ use termfiles_protocol::OPENER;
 use termfiles_protocol::apps::{Choices, DesktopApp};
 use termfiles_protocol::work::{Answer, Command, Target};
 
-use crate::palette::{Palette, RowIcon};
+use crate::palette::RowIcon;
 use crate::work::Core;
 
 use super::panel::Panel;
-use super::prompts::Pick;
 use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
-
-/// The applications the palette is offering for a file, in its order.
-pub struct AppPick {
-    path: PathBuf,
-    /// The file pane asked from, beside which a terminal application's
-    /// pane opens.
-    from: EntityId,
-    apps: Vec<DesktopApp>,
-}
 
 impl Workspace {
     /// Find the applications for the file at `path`, shown in pane `from`,
@@ -95,26 +85,13 @@ impl Workspace {
             let _ = self.show_notice(Err("no application to open it with".into()), cx);
             return;
         }
-        let apps = choices.for_type.into_iter().chain(choices.others).collect();
-        self.open_palette(
-            Palette::pick_with_icons("Open with which application?", rows, window, cx),
-            Some(Pick::App(AppPick { path, from, apps })),
-            cx,
-        );
-    }
-
-    /// Open the file with the application of the row chosen (see
-    /// [`Self::open_in_app`]).
-    pub fn open_with_picked(
-        &mut self,
-        pick: AppPick,
-        row: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(app) = pick.apps.get(row) {
-            self.open_in_app(app, &pick.path, pick.from, window, cx);
-        }
+        let apps: Vec<DesktopApp> = choices.for_type.into_iter().chain(choices.others).collect();
+        let prompt = "Open with which application?";
+        self.ask_pick(prompt, rows, window, cx, move |this, row, window, cx| {
+            if let Some(app) = row.and_then(|row| apps.get(row)) {
+                this.open_in_app(app, &path, from, window, cx);
+            }
+        });
     }
 
     /// Open the file at `path`, shown in pane `from`, with `app`: on its

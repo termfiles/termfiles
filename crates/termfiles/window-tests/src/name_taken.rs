@@ -7,7 +7,9 @@ use std::fs;
 
 use super::file_drops::{Scratch, focus_pane, notice};
 use super::*;
+use termfiles_files_protocol::Transfer;
 use termfiles_ui::panels::file_ops::NameFor;
+use termfiles_ui::panels::modal::Modal;
 use termfiles_ui::panels::name_taken::{Answer, NameTakenDialog};
 use termfiles_ui::settings::{NameTakenSettings, Settings, WhenTaken};
 
@@ -40,10 +42,7 @@ pub fn asking(
     workspace: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> Option<Entity<NameTakenDialog>> {
-    cx.update(|_, cx| {
-        let settling = workspace.read(cx).settling.as_ref()?;
-        Some(settling.dialog.clone())
-    })
+    cx.update(|_, cx| workspace.read(cx).modals.open_as())
 }
 
 /// The name the dialog offers, in its field.
@@ -57,11 +56,17 @@ pub fn answer(dialog: &Entity<NameTakenDialog>, answer: Answer, cx: &mut VisualT
         dialog.update(cx, |dialog, cx| match answer {
             Answer::Rename(name) => {
                 dialog.type_name(&name, window, cx);
-                dialog.rename(cx);
+                dialog.submit(window, cx);
             }
-            answer => dialog.answer(answer, cx),
+            answer => dialog.answer(answer, window, cx),
         })
     });
+    cx.run_until_parked();
+}
+
+/// Cancel the dialog, as Escape does.
+pub fn cancel<M: Modal>(modal: &Entity<M>, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| modal.update(cx, |modal, cx| modal.cancel(cx)));
     cx.run_until_parked();
 }
 
@@ -121,7 +126,7 @@ fn asking_offers_a_new_name_that_can_be_changed(cx: &mut TestAppContext) {
 
     copy_paste(&workspace, &a, &b, false, cx);
     let asked = asking(&workspace, cx).expect("asked");
-    answer(&asked, Answer::Cancel, cx);
+    cancel(&asked, cx);
     assert!(asking(&workspace, cx).is_none());
     assert!(!dir.path("b/note (3)").exists(), "cancelled");
 }
@@ -279,4 +284,30 @@ fn rename_and_make_ask_too(cx: &mut TestAppContext) {
     assert!(dir.path("a/made.txt").is_file());
     assert_eq!(read(dir.path("a/other.txt")), "other");
     assert_eq!(cursor(cx).as_deref(), Some("made.txt"));
+}
+
+/// A second paste whose names are taken, while the first is being asked
+/// about, is asked about after it, with the names as they are by then.
+#[gpui::test]
+fn two_pastes_are_asked_about_one_after_the_other(cx: &mut TestAppContext) {
+    let dir = Scratch::new("taken-two");
+    fs::write(dir.path("b/note"), "old").unwrap();
+    let (workspace, cx) = with_taken(cx, &dir, WhenTaken::Ask, None);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            for _ in 0..2 {
+                let (from, into) = (vec![dir.path("a/note")], dir.path("b"));
+                workspace.run_transfer(from, into, Transfer::Copy, window, cx);
+            }
+        })
+    });
+    cx.run_until_parked();
+    let asked = asking(&workspace, cx).expect("the first");
+    answer(&asked, Answer::Rename("one".into()), cx);
+    let asked = asking(&workspace, cx).expect("the second");
+    answer(&asked, Answer::Rename("two".into()), cx);
+    assert!(asking(&workspace, cx).is_none());
+    assert_eq!(read(dir.path("b/one")), "hi");
+    assert_eq!(read(dir.path("b/two")), "hi");
+    assert_eq!(read(dir.path("b/note")), "old");
 }

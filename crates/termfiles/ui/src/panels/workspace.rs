@@ -29,16 +29,13 @@ use crate::actions::picker::{
 };
 use crate::actions::workspace::Step;
 use crate::layout;
-use crate::palette::Palette;
 
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, feeds_by_name, link_by_name};
 use super::chrome::dock_area;
-use super::compress::CompressDialog;
 use super::dock_shared::DockShared;
 use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
 use super::editing::{Editing, over_edit_controls};
-use super::extract::AskingPassword;
 use super::feeds::{Feed, Feeds};
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
@@ -46,11 +43,11 @@ use super::floating::{FloatingPanel, floating_panel};
 use super::groups::Groups;
 use super::handlers::WorkspaceActions as _;
 use super::leaving_archives::HeldArchives;
-use super::name_taken::Settling;
+use super::modal::Modals;
 use super::notice::Notice;
 use super::panel::{PaneKind, Panel};
 use super::picker::Picker;
-use super::prompts::Pick;
+use super::prompts::Prompt;
 use super::saving::Saving;
 use super::targets::PaneNames;
 use super::terminal::{TerminalMoved, TerminalPanel};
@@ -66,7 +63,7 @@ pub struct Workspace {
     /// Panes lifted out of the dock, drawn over it. This list owns them.
     pub floating: Vec<FloatingPanel>,
     /// The command palette, while it is open.
-    pub palette: Option<Palette>,
+    pub prompt: Option<Prompt>,
     pub saving: Saving,
     /// The message in the corner, while there is one.
     pub notice: Option<Notice>,
@@ -90,18 +87,10 @@ pub struct Workspace {
     /// What went wrong while the action of a `termfiles msg` ran, for its
     /// reply; `None` while no such action runs. See [`super::messages`].
     pub heard: Option<Vec<String>>,
-    /// What the palette is choosing, while it is.
-    pub pick: Option<Pick>,
     /// The files copied or cut, to paste. See [`super::file_ops`].
     pub clipboard: Option<FileClipboard>,
-    /// The Compress modal, while it is open. See [`super::compress`].
-    pub compress_dialog: Option<Entity<CompressDialog>>,
-    /// A taken name being asked about, while one is. See
-    /// [`super::name_taken`].
-    pub settling: Option<Settling>,
-    /// An archive's password being asked, while one is. See
-    /// [`super::extract`].
-    pub asking_password: Option<AskingPassword>,
+    /// The modal open, and those waiting for it. See [`super::modal`].
+    pub modals: Modals,
     /// Archives no pane is in that are not unmounted yet. See
     /// [`super::leaving_archives`].
     pub held_archives: HeldArchives,
@@ -159,7 +148,7 @@ impl Workspace {
         }
 
         let mut workspace = Self {
-            palette: None,
+            prompt: None,
             saving: Saving::default(),
             notice: None,
             dock,
@@ -175,11 +164,8 @@ impl Workspace {
             feeds: feeds_by_name(&built.names, &built.feeds),
             pane_names: PaneNames::new(&built.names),
             heard: None,
-            pick: None,
             clipboard: None,
-            compress_dialog: None,
-            settling: None,
-            asking_password: None,
+            modals: Modals::default(),
             held_archives: HeldArchives::default(),
             groups,
             picker: None,
@@ -220,10 +206,7 @@ impl Workspace {
     /// Whether the palette or a dialog is open over the window: each takes
     /// its own Esc, ahead of what the window would do with it.
     pub fn is_asking(&self) -> bool {
-        self.palette.is_some()
-            || self.compress_dialog.is_some()
-            || self.settling.is_some()
-            || self.asking_password.is_some()
+        self.prompt.is_some() || self.modals.is_open()
     }
 
     /// Every pane in the window, docked (each tab of each group, in reading
@@ -377,9 +360,7 @@ impl Render for Workspace {
             .map(|floating| floating_panel(floating, cx))
             .collect();
         let palette = self.render_palette(cx);
-        let compress = self.render_compress_dialog();
-        let name_taken = self.render_name_taken_dialog();
-        let password = self.render_password_dialog();
+        let modal = self.render_modal();
         let notice = self.render_notice(cx);
         let edit_bar = self.render_edit_bar(cx);
         let bar = self.render_bar(cx);
@@ -462,9 +443,7 @@ impl Render for Workspace {
             )
             .children(bar)
             .children(palette.map(over_edit_controls))
-            .children(compress.map(over_edit_controls))
-            .children(name_taken.map(over_edit_controls))
-            .children(password.map(over_edit_controls))
+            .children(modal.map(over_edit_controls))
     }
 }
 

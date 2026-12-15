@@ -14,14 +14,15 @@
 //! One with a password asks it in a modal ([`password`]), and again while
 //! the one given is wrong; bsdtar is given it at its own prompt, on a pty
 //! (`termfiles_core::bsdtar`), so it is in no command line. Cancelling stops
-//! there.
+//! there. One that cannot be extracted does not stop the rest: why is said
+//! once they are done.
 
 mod password;
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, Context, Entity, EntityId, Window};
+use gpui::{Context, EntityId, Window};
 use termfiles_protocol::extract::{Failed, Unpacked};
 use termfiles_protocol::work::Command;
 
@@ -33,16 +34,16 @@ use super::name_taken::{Outcome, Wanted, make_room};
 use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
-use password::Answered;
 pub use password::PasswordDialog;
 
-/// An archive whose password is being asked, and what waits on it.
-pub struct AskingPassword {
-    pub dialog: Entity<PasswordDialog>,
+/// Archives being extracted, one after another.
+struct Extraction {
+    /// The pane whose cursor goes on what each gave.
     panel: EntityId,
-    archive: PathBuf,
-    /// The archives to extract after it.
+    /// Those still to extract.
     rest: VecDeque<PathBuf>,
+    /// Why each that could not be extracted was not.
+    failed: Vec<String>,
 }
 
 impl Workspace {
@@ -69,31 +70,48 @@ impl Workspace {
             let _ = self.show_notice(Err("there is no archive here to extract".into()), cx);
             return;
         }
-        self.extract_next(panel, archives, window, cx);
+        let extraction = Extraction {
+            panel,
+            rest: archives,
+            failed: Vec::new(),
+        };
+        self.extract_next(extraction, window, cx);
     }
 
-    /// Extract the first of `archives`, then the rest.
+    /// Extract the first of the rest, and go on; or end with none left.
     fn extract_next(
         &mut self,
-        panel: EntityId,
-        mut archives: VecDeque<PathBuf>,
+        mut extraction: Extraction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(archive) = archives.pop_front() else {
-            return;
+        match extraction.rest.pop_front() {
+            Some(archive) => self.unpack_with(extraction, archive, None, window, cx),
+            None => self.end_extraction(extraction, cx),
+        }
+    }
+
+    /// Say what could not be extracted, the rest being done or given up.
+    fn end_extraction(&mut self, extraction: Extraction, cx: &mut Context<Self>) {
+        let said = match &extraction.failed[..] {
+            [] => return,
+            [why] => why.clone(),
+            many => format!(
+                "{} archives could not be extracted (see the file log): {}",
+                many.len(),
+                many[0]
+            ),
         };
-        self.unpack_with(panel, archive, None, archives, window, cx);
+        let _ = self.show_notice(Err(said), cx);
     }
 
     /// Extract `archive`, with `password` if it has one, then put it in
-    /// place and go on with `rest`; or ask its password.
+    /// place and go on with the rest; or ask its password.
     fn unpack_with(
         &mut self,
-        panel: EntityId,
+        mut extraction: Extraction,
         archive: PathBuf,
         password: Option<String>,
-        rest: VecDeque<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -121,21 +139,28 @@ impl Workspace {
             let _ = this.update_in(cx, |workspace, window, cx| {
                 workspace.end_waiting(&saying, cx);
                 match unpacked {
-                    Ok(unpacked) => workspace.put_unpacked(panel, unpacked, rest, window, cx),
+                    Ok(unpacked) => workspace.put_unpacked(extraction, unpacked, window, cx),
                     Err(Failed::NeedsPassword) => {
-                        workspace.ask_password(panel, archive, false, rest, window, cx);
+                        workspace.ask_password(extraction, archive, false, window, cx);
                     }
                     Err(Failed::WrongPassword) => {
-                        workspace.ask_password(panel, archive, true, rest, window, cx);
+                        workspace.ask_password(extraction, archive, true, window, cx);
                     }
                     Err(failed @ (Failed::Other(_) | Failed::Missing)) => {
+                        // Without bsdtar none of the rest would go either.
+                        let goes_on = !matches!(failed, Failed::Missing);
                         let why = match failed {
                             Failed::Other(why) => why,
                             _ => "bsdtar is not installed, so nothing can be extracted".into(),
                         };
                         let what = format!("Extract {}", super::file_log::shown(&archive, cx));
                         FileLog::record(cx, Logged::new(what), Some(why.clone()));
-                        let _ = workspace.show_notice(Err(why), cx);
+                        extraction.failed.push(why);
+                        if goes_on {
+                            workspace.extract_next(extraction, window, cx);
+                        } else {
+                            workspace.end_extraction(extraction, cx);
+                        }
                     }
                 }
             });
@@ -143,13 +168,14 @@ impl Workspace {
         .detach();
     }
 
-    /// Ask the password of `archive`, saying if the last one was `wrong`.
+    /// Ask the password of `archive`, saying if the last one was `wrong`,
+    /// and extract it with the one typed. None typed gives up on it, and on
+    /// the rest.
     fn ask_password(
         &mut self,
-        panel: EntityId,
+        extraction: Extraction,
         archive: PathBuf,
         wrong: bool,
-        rest: VecDeque<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -158,57 +184,23 @@ impl Workspace {
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let dialog = cx.new(|cx| PasswordDialog::new(name, wrong, window, cx));
-        cx.subscribe_in(&dialog, window, Self::on_password).detach();
-        self.asking_password = Some(AskingPassword {
-            dialog,
-            panel,
-            archive,
-            rest,
-        });
-        cx.notify();
-    }
-
-    /// The password typed, or none: given up, with the rest.
-    fn on_password(
-        &mut self,
-        dialog: &Entity<PasswordDialog>,
-        Answered(password): &Answered,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        dialog.update(cx, |dialog, cx| dialog.restore_focus(window, cx));
-        let Some(asking) = self.asking_password.take() else {
-            return;
-        };
-        cx.notify();
-        if let Some(password) = password {
-            let AskingPassword {
-                panel,
-                archive,
-                rest,
-                ..
-            } = asking;
-            self.unpack_with(panel, archive, Some(password.clone()), rest, window, cx);
-        }
-    }
-
-    /// The open password modal, a click outside giving up (see
-    /// [`super::modal`]).
-    pub fn render_password_dialog(&self) -> Option<impl gpui::IntoElement + use<>> {
-        let dialog = self.asking_password.as_ref()?.dialog.clone();
-        Some(super::modal::modal(dialog, 96.0, |dialog, cx| {
-            dialog.cancel(cx)
-        }))
+        self.ask_in_modal(
+            move |window, cx| PasswordDialog::new(name, wrong, window, cx),
+            window,
+            cx,
+            move |this, password, window, cx| match password {
+                Some(_) => this.unpack_with(extraction, archive, password, window, cx),
+                None => this.end_extraction(extraction, cx),
+            },
+        );
     }
 
     /// Put what `unpacked` holds where it wants to go, or under the name
-    /// settled for it; then go on with `rest`.
+    /// settled for it; then go on with the rest.
     fn put_unpacked(
         &mut self,
-        panel: EntityId,
+        extraction: Extraction,
         unpacked: Unpacked,
-        rest: VecDeque<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -229,10 +221,10 @@ impl Workspace {
                 cx.background_executor()
                     .spawn(async move { core.tell(Command::ThrowAway(unpacked)) })
                     .detach();
-                if settled.is_some() {
-                    workspace.extract_next(panel, rest, window, cx);
-                }
-                return;
+                return match settled {
+                    Some(_) => workspace.extract_next(extraction, window, cx),
+                    None => workspace.end_extraction(extraction, cx),
+                };
             };
             let changed = unpacked
                 .wants
@@ -249,7 +241,7 @@ impl Workspace {
                 what.push_str(", the one there to the trash");
             }
             let logged = super::file_log::Logged::new(what);
-            workspace.run_file_op(logged, changed, Some(panel), cx, move |core| {
+            workspace.run_file_op(logged, changed, Some(extraction.panel), cx, move |core| {
                 let placed = make_room(core, [&settled]).and_then(|room| {
                     let placed = core.ask(|answer| Command::Place {
                         unpacked: unpacked.clone(),
@@ -270,7 +262,7 @@ impl Workspace {
                     Done::made(Some(placed)).with_undo(undo)
                 })
             });
-            workspace.extract_next(panel, rest, window, cx);
+            workspace.extract_next(extraction, window, cx);
         };
         self.settle_names(vec![wanted], "extracted", window, cx, Box::new(then));
     }

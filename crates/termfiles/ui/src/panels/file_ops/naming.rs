@@ -23,33 +23,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.ask_name(
-            "Name to make (end it with / for a folder)",
+        let prompt = "Name to make (end it with / for a folder)";
+        self.ask_text(
+            prompt,
             "Make",
             "",
-            NameFor::Create { panel, dir },
             window,
             cx,
-        );
-    }
-
-    fn ask_name(
-        &mut self,
-        prompt: &'static str,
-        label: &'static str,
-        initial: &str,
-        what: NameFor,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let this = cx.entity().downgrade();
-        let redraw = move |cx: &mut gpui::App| {
-            let _ = this.update(cx, |_, cx| cx.notify());
-        };
-        self.open_palette(
-            Palette::ask_text(prompt, label, initial, redraw, window, cx),
-            Some(Pick::Name(what)),
-            cx,
+            move |this, name, window, cx| {
+                if let Some(name) = name {
+                    this.named(NameFor::Create { panel, dir }, name, window, cx);
+                }
+            },
         );
     }
 
@@ -67,8 +52,13 @@ impl Workspace {
                 let old = called(std::slice::from_ref(&path));
                 if crate::settings::get(cx).confirm.rename && old != name {
                     let row = format!("Rename {old} to {name}");
-                    let what = ConfirmFor::Rename { panel, path, name };
-                    return self.ask_confirm("Rename?", row, what, window, cx);
+                    return self.ask_confirm(
+                        "Rename?",
+                        row,
+                        window,
+                        cx,
+                        move |this, window, cx| this.run_rename(panel, path, name, window, cx),
+                    );
                 }
                 self.run_rename(panel, path, name, window, cx);
             }
