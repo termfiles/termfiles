@@ -1,0 +1,50 @@
+# Builds the flake's package and puts it in the Cachix binary cache, so that
+# installing termfiles need not compile it.
+#
+# The cache is CACHIX_CACHE; the repository's secret CACHIX_AUTH_TOKEN is a
+# token that can write to it.
+name: Cachix
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Only the newest commit's package is worth finishing.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CACHIX_CACHE: termfiles
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      # Pushing is left to the last step: by itself the action pushes all that
+      # was built, and the compiled dependencies bring the Rust toolchain and
+      # every crate's source with them, some 4 GiB, where the package is 120 MiB.
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
+        with:
+          name: ${{ env.CACHIX_CACHE }}
+          skipPush: true
+
+      - name: Build
+        run: nix build --print-build-logs
+
+      # What it needs at run time goes too, but for what cache.nixos.org has.
+      - name: Push to Cachix
+        env:
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        run: cachix push "$CACHIX_CACHE" "$(readlink -f result)"

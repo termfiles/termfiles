@@ -31,6 +31,23 @@ the flake's `ghostty` input (the commit its build script pins), with their
 Zig packages fetched ahead (Ghostty's `build.zig.zon.nix`), as a Nix build
 has no network. The tests are not run in it; run them in the dev shell.
 
+The package of `main`'s newest commit, for x86_64 Linux, is built by GitHub
+Actions (`.github/workflows/cachix.yml`) into a binary cache, so that it need
+not be compiled. `cachix use termfiles` adds the cache, or in a NixOS
+configuration:
+
+```nix
+nix.settings = {
+  substituters = ["https://termfiles.cachix.org"];
+  trusted-public-keys = [
+    "termfiles.cachix.org-1:T2YfGh9o/6IPr/O8DrOBmeKqawv/PGrd9lSlI4JR+AE="
+  ];
+};
+```
+
+A flake that has termfiles as an input must leave termfiles its own nixpkgs:
+with `inputs.nixpkgs.follows`, the package is another one, and is compiled.
+
 The package also installs `assets/termfiles.desktop` and the icon,
 `assets/termfiles.svg`, into `share/applications` and
 `share/icons/hicolor/scalable/apps`, by which a desktop lists termfiles
