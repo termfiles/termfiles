@@ -214,3 +214,16 @@ fn a_file_holds_an_archive_whatever_its_extension_says() {
     assert!(!holds_archive(&write("notes.txt", b"plain text")));
     assert!(!holds_archive(&dir), "a directory");
 }
+
+/// A named pipe waits to be opened until something writes to it, and a
+/// right click asks this of the file under it on the UI thread.
+#[test]
+fn a_named_pipe_is_not_opened_to_tell_its_kind() {
+    let dir = crate::scratch::TempDir::new("archives-fifo");
+    let pipe = dir.join("pipe");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tell.send((kind_of(&pipe), holds_archive(&pipe))));
+    let told = told.recv_timeout(std::time::Duration::from_secs(5));
+    assert_eq!(told, Ok((None, false)), "told without waiting");
+}

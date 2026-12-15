@@ -37,3 +37,5 @@ url = "2"
 [dev-dependencies]
 # Each shell started through a real pty (`shells::real_shells`).
 termfiles-terminal-core = { path = "../../panes/terminal/core" }
+# Making a named pipe, which opening would wait on.
+nix = { version = "0.28", default-features = false, features = ["fs"] }

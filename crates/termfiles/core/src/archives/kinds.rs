@@ -36,9 +36,7 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
     if path.extension().is_some() {
         return None;
     }
-    File::open(path)
-        .ok()
-        .and_then(|mut file| kind_inside(&mut file))
+    kind_by_content(path)
 }
 
 /// [`kind_of`] as a yes or no.
@@ -50,11 +48,17 @@ pub fn is_archive(path: &Path) -> bool {
 /// says: one [`is_archive`] takes, or one with an archive inside, as a
 /// `.docx`, an `.epub` or a `.jar` has (which reads its first bytes).
 pub fn holds_archive(path: &Path) -> bool {
-    is_archive(path)
-        || File::open(path)
-            .ok()
-            .and_then(|mut file| kind_inside(&mut file))
-            .is_some()
+    is_archive(path) || kind_by_content(path).is_some()
+}
+
+/// The kind of archive the file at `path` holds (see [`kind_inside`]). Only a
+/// regular file is opened: opening a named pipe waits until something writes
+/// to it, and a device may act on it.
+fn kind_by_content(path: &Path) -> Option<Kind> {
+    if !path.is_file() {
+        return None;
+    }
+    kind_inside(&mut File::open(path).ok()?)
 }
 
 /// The kind of archive `file` holds, by the signature of its format: zip,
