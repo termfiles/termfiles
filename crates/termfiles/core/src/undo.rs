@@ -54,7 +54,7 @@ pub fn run(undo: &Undo) -> Result<Undo, String> {
             UndoStep::Trash(paths) => back.push(UndoStep::Restore(files::trash(paths)?)),
             UndoStep::MoveBack(pairs) => {
                 for (now, back) in pairs {
-                    std::fs::rename(now, back)
+                    files::move_path(now, back)
                         .map_err(|err| format!("cannot move {} back: {err}", now.display()))?;
                 }
                 let pairs = pairs.iter().map(|(now, was)| (was.clone(), now.clone()));
@@ -148,6 +148,40 @@ mod tests {
         fs::remove_file(dir.join("away")).unwrap();
         fs::remove_file(dir.join("there")).unwrap();
         assert!(check(&undo).unwrap_err().contains("is no longer there"));
+    }
+
+    /// What was moved to another filesystem moves back from it, and, redone,
+    /// there again: no rename reaches across.
+    #[test]
+    fn a_move_across_filesystems_is_taken_back() {
+        use std::os::unix::fs::MetadataExt as _;
+        let here = TempDir::new("undo-across");
+        let memory = Path::new("/dev/shm");
+        let device = |path: &Path| fs::metadata(path).map(|meta| meta.dev()).ok();
+        if device(memory).is_none_or(|there| Some(there) == device(&here)) {
+            eprintln!("no other filesystem to try it with");
+            return;
+        }
+        let there = memory.join(here.file_name().unwrap());
+        let _ = fs::remove_dir_all(&there);
+        fs::create_dir_all(there.join("folder/sub")).unwrap();
+        fs::write(there.join("folder/sub/note"), "mine").unwrap();
+
+        let undo = Undo::default().then(UndoStep::MoveBack(vec![(
+            there.join("folder"),
+            here.join("folder"),
+        )]));
+        let back = run(&undo);
+        let moved = fs::read_to_string(here.join("folder/sub/note")).ok();
+        let left = there.join("folder").exists();
+        let redone = back.and_then(|back| run(&back));
+        let again = fs::read_to_string(there.join("folder/sub/note")).ok();
+        let _ = fs::remove_dir_all(&there);
+
+        redone.expect("both ways");
+        assert_eq!((moved.as_deref(), left), (Some("mine"), false));
+        assert_eq!(again.as_deref(), Some("mine"));
+        assert!(!here.join("folder").exists());
     }
 
     #[test]

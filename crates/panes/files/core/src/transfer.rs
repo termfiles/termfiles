@@ -50,8 +50,9 @@ pub fn transfer_each(pairs: &[(PathBuf, PathBuf)], how: Transfer) -> Result<(), 
 }
 
 /// Rename `from` to `to`; on another filesystem, where a rename cannot
-/// reach, copy it and remove the original.
-fn move_path(from: &Path, to: &Path) -> io::Result<()> {
+/// reach, copy it and remove the original. It checks nothing first: that
+/// `to` is free is for the caller to know.
+pub fn move_path(from: &Path, to: &Path) -> io::Result<()> {
     match fs::rename(from, to) {
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
             copy_path(from, to)?;
