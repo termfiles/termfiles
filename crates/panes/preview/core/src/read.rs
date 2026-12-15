@@ -3,10 +3,13 @@
 //! anything else, what kind of file it is.
 
 use std::fs;
-use std::io::Read as _;
+use std::io::{self, BufRead as _, BufReader, Read};
+use std::os::unix::fs::FileTypeExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use termfiles_preview_protocol::{Content, ENTRY_LIMIT, TEXT_LIMIT};
 
@@ -28,6 +31,12 @@ pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
     };
     if meta.is_dir() {
         return folder(path);
+    }
+    if !meta.is_file() {
+        return Content::Other {
+            kind: special(meta.file_type()).to_string(),
+            size: meta.len(),
+        };
     }
     let name = path
         .file_name()
@@ -60,6 +69,18 @@ pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
         text,
         language: language_of(&name, &extension),
         cut,
+    }
+}
+
+/// What a path that is neither a file nor a folder is. It is never opened:
+/// a named pipe would wait until something writes to it.
+fn special(kind: fs::FileType) -> &'static str {
+    if kind.is_fifo() {
+        "named pipe"
+    } else if kind.is_socket() {
+        "socket"
+    } else {
+        "device"
     }
 }
 
@@ -96,6 +117,9 @@ fn folder(path: &Path) -> Content {
 /// An archive's entries, as bsdtar lists them. bsdtar runs with nothing to
 /// read from and is stopped past [`LIST_TIMEOUT`], as one asking a password
 /// of a terminal would wait forever.
+///
+/// What it writes is read as it runs, as a full pipe would stop it: each of
+/// its two by a thread, which ends with bsdtar and tells only this call.
 fn archive(path: &Path) -> Content {
     let child = Command::new(BSDTAR)
         .arg("-tf")
@@ -108,38 +132,59 @@ fn archive(path: &Path) -> Content {
         Ok(child) => child,
         Err(err) => return Content::Unreadable(format!("cannot run bsdtar: {err}")),
     };
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if started.elapsed() > LIST_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Content::Unreadable("listing the archive took too long".to_string());
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(err) => return Content::Unreadable(err.to_string()),
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let (tell, listed) = mpsc::channel();
+    thread::spawn(move || tell.send(first_lines(stdout)));
+    let said = thread::spawn(move || first_said(stderr));
+
+    let listed = listed.recv_timeout(LIST_TIMEOUT);
+    let ended = match &listed {
+        // Listed to its end: how it ends says whether that is all.
+        Ok(Ok((_, false))) => child.wait(),
+        _ => {
+            let _ = child.kill();
+            child.wait()
         }
-    }
-    let output = match child.wait_with_output() {
-        Ok(output) => output,
-        Err(err) => return Content::Unreadable(err.to_string()),
     };
-    if !output.status.success() {
-        let said = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        return Content::Unreadable(if said.is_empty() {
-            "bsdtar could not list it".to_string()
-        } else {
-            said
-        });
+    let (entries, cut) = match listed {
+        Ok(Ok(listed)) => listed,
+        Ok(Err(err)) => return Content::Unreadable(err.to_string()),
+        Err(_) => return Content::Unreadable("listing the archive took too long".to_string()),
+    };
+    match ended {
+        Ok(status) if cut || status.success() => Content::Archive { entries, cut },
+        Ok(_) => {
+            let said = said.join().unwrap_or_default();
+            Content::Unreadable(if said.is_empty() {
+                "bsdtar could not list it".to_string()
+            } else {
+                said
+            })
+        }
+        Err(err) => Content::Unreadable(err.to_string()),
     }
-    let mut entries: Vec<String> = String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::to_string)
-        .collect();
-    let cut = entries.len() > ENTRY_LIMIT;
-    entries.truncate(ENTRY_LIMIT);
-    Content::Archive { entries, cut }
+}
+
+/// The first [`ENTRY_LIMIT`] lines of `from`, and whether there was more.
+fn first_lines(from: impl Read) -> io::Result<(Vec<String>, bool)> {
+    let mut lines = Vec::new();
+    for line in BufReader::new(from).split(b'\n') {
+        let line = line?;
+        if lines.len() == ENTRY_LIMIT {
+            return Ok((lines, true));
+        }
+        lines.push(String::from_utf8_lossy(&line).into_owned());
+    }
+    Ok((lines, false))
+}
+
+/// The start of what `from` says, the rest of it read and let go.
+fn first_said(mut from: impl Read) -> String {
+    let mut said = Vec::new();
+    let _ = from.by_ref().take(4096).read_to_end(&mut said);
+    let _ = io::copy(&mut from, &mut io::sink());
+    String::from_utf8_lossy(&said).trim().to_string()
 }
 
 /// The first [`TEXT_LIMIT`] bytes of the file, and whether there was more.
@@ -313,5 +358,55 @@ mod tests {
         };
         assert!(cut);
         assert_eq!(text.len(), TEXT_LIMIT);
+    }
+
+    /// More names than a pipe holds, and than are shown: bsdtar is read as
+    /// it lists them, and stopped once there are enough.
+    #[test]
+    fn a_long_archive_shows_its_start() {
+        let dir = TempDir::new("preview-long-archive");
+        fs::create_dir(dir.join("many")).unwrap();
+        for nth in 0..ENTRY_LIMIT + 500 {
+            let name = format!("many/a-name-long-enough-to-fill-a-pipe-with-{nth}");
+            fs::write(dir.join(name), "").unwrap();
+        }
+        let made = Command::new(BSDTAR)
+            .args(["-a", "-cf", "x.zip", "many"])
+            .current_dir(dir.join(""))
+            .status()
+            .expect("bsdtar runs");
+        assert!(made.success());
+        match load(&dir.join("x.zip"), by_name) {
+            Content::Archive { entries, cut } => {
+                assert_eq!(entries.len(), ENTRY_LIMIT);
+                assert!(cut);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn what_is_no_archive_says_why() {
+        let dir = TempDir::new("preview-no-archive");
+        fs::write(dir.join("x.zip"), "not a zip").unwrap();
+        let Content::Unreadable(why) = load(&dir.join("x.zip"), by_name) else {
+            panic!("not listed");
+        };
+        assert!(why.contains("bsdtar"), "{why}");
+    }
+
+    /// Opening a named pipe waits until something writes to it.
+    #[test]
+    fn a_named_pipe_is_told_without_opening_it() {
+        let dir = TempDir::new("preview-fifo");
+        for name in ["pipe", "pipe.png", "pipe.zip"] {
+            let pipe = dir.join(name);
+            nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRWXU).unwrap();
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || tell.send(load(&pipe, by_name)));
+            let told = told.recv_timeout(Duration::from_secs(5));
+            let kind = "named pipe".to_string();
+            assert_eq!(told, Ok(Content::Other { kind, size: 0 }), "{name}");
+        }
     }
 }

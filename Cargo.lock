@@ -6827,6 +6827,7 @@ dependencies = [
 name = "termfiles-preview-core"
 version = "0.1.0"
 dependencies = [
+ "nix",
  "termfiles-jobs-core",
  "termfiles-preview-protocol",
 ]

@@ -1449,7 +1449,8 @@ Markdown drawn as a document, or text, highlighted by what its name says
 it is (Rust, Python, TOML, shell and some thirty more). Of a long text, the
 first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
-its size only. A header names the path and what kind it is.
+its size only, as does a named pipe, a socket or a device, which is never
+opened. A header names the path and what kind it is.
 
 Text and Markdown can be selected: drag over it, or double-click a word
 and triple-click a line. Ctrl+C copies the selection, and Ctrl+A selects
