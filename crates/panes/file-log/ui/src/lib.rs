@@ -158,7 +158,7 @@ impl FileLogPane {
     /// that it has been.
     fn undo_control(&self, entry: &Entry, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let FileLogStyle { muted, hover, .. } = self.style;
-        if !entry.undoable || entry.failed.is_some() {
+        if !entry.undoable {
             return None;
         }
         // An undo's own is its redo.

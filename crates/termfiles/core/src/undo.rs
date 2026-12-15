@@ -44,32 +44,49 @@ pub fn check(undo: &Undo) -> Result<(), String> {
     Ok(())
 }
 
-/// Take the steps of `undo`, once [`check`] has said they can be, and
-/// hand back the steps that take them back in turn. Blocks.
-pub fn run(undo: &Undo) -> Result<Undo, String> {
-    check(undo)?;
+/// Take the steps of `undo`, once [`check`] has said they can be: the steps
+/// that take them back in turn, and why it stopped, if a step failed, with
+/// those before it taken. Blocks.
+pub fn run(undo: &Undo) -> (Undo, Result<(), String>) {
     let mut back = Vec::with_capacity(undo.0.len());
+    let mut outcome = check(undo);
     for step in &undo.0 {
-        match step {
-            UndoStep::Trash(paths) => back.push(UndoStep::Restore(files::trash(paths)?)),
-            UndoStep::MoveBack(pairs) => {
-                for (now, back) in pairs {
-                    files::move_path(now, back)
-                        .map_err(|err| format!("cannot move {} back: {err}", now.display()))?;
-                }
-                let pairs = pairs.iter().map(|(now, was)| (was.clone(), now.clone()));
-                back.push(UndoStep::MoveBack(pairs.collect()));
-            }
-            UndoStep::Restore(trashed) => {
-                files::restore(trashed)?;
-                let paths = trashed.iter().map(|item| item.from.clone()).collect();
-                back.push(UndoStep::Trash(paths));
-            }
+        if outcome.is_err() {
+            break;
         }
+        let (taken, done) = take(step);
+        back.push(taken);
+        outcome = done;
     }
     // Taken back last step first.
-    back.reverse();
-    Ok(Undo(back))
+    let back = back.into_iter().rev().fold(Undo::default(), Undo::then);
+    (back, outcome)
+}
+
+/// Take `step`: what takes back as much of it as was taken, and why not all.
+fn take(step: &UndoStep) -> (UndoStep, Result<(), String>) {
+    match step {
+        UndoStep::Trash(paths) => {
+            let (trashed, outcome) = files::trash(paths);
+            (UndoStep::Restore(trashed), outcome)
+        }
+        UndoStep::MoveBack(pairs) => {
+            let mut moved = Vec::with_capacity(pairs.len());
+            for (now, back) in pairs {
+                if let Err(err) = files::move_path(now, back) {
+                    let why = format!("cannot move {} back: {err}", now.display());
+                    return (UndoStep::MoveBack(moved), Err(why));
+                }
+                moved.push((back.clone(), now.clone()));
+            }
+            (UndoStep::MoveBack(moved), Ok(()))
+        }
+        UndoStep::Restore(trashed) => {
+            let (restored, outcome) = files::restore(trashed);
+            let paths = restored.into_iter().map(|item| item.from).collect();
+            (UndoStep::Trash(paths), outcome)
+        }
+    }
 }
 
 /// What the steps checked so far leave: paths they took away, and paths
@@ -139,7 +156,7 @@ mod tests {
                 dir.join("moved"),
                 dir.join("there"),
             )]));
-        run(&undo).unwrap();
+        run(&undo).1.unwrap();
         assert_eq!(fs::read_to_string(dir.join("there")).unwrap(), "mine");
         assert_eq!(fs::read_to_string(dir.join("away")).unwrap(), "other");
 
@@ -171,10 +188,10 @@ mod tests {
             there.join("folder"),
             here.join("folder"),
         )]));
-        let back = run(&undo);
+        let (back, undone) = run(&undo);
         let moved = fs::read_to_string(here.join("folder/sub/note")).ok();
         let left = there.join("folder").exists();
-        let redone = back.and_then(|back| run(&back));
+        let redone = undone.and_then(|()| run(&back).1);
         let again = fs::read_to_string(there.join("folder/sub/note")).ok();
         let _ = fs::remove_dir_all(&there);
 

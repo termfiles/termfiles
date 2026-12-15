@@ -10,7 +10,7 @@
 //! make room, or this one left out; and what is chosen can be done for
 //! the rest at once. Nothing is written over unasked, and what is put in
 //! the trash for room goes there only when the work starts
-//! ([`make_room`]).
+//! ([`replaced`]).
 
 mod dialog;
 
@@ -57,7 +57,7 @@ impl Wanted {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Settled {
     pub to: PathBuf,
-    /// What is at `to` goes to the trash first (see [`make_room`]).
+    /// What is at `to` goes to the trash first (see [`replaced`]).
     pub replace: bool,
 }
 
@@ -211,22 +211,14 @@ fn name_taken(wanted: &Wanted, to: &Path, settled: &[Option<Settled>]) -> bool {
     is_taken(to, settled) || wanted.also.is_some_and(|also| is_taken(&also(to), settled))
 }
 
-/// Move what is at each replacing [`Settled`]'s place to the trash, saying
-/// where each went, for an undo to put it back. Blocks; for the work to do
-/// first.
-pub fn make_room<'a>(
-    core: &crate::work::Core,
-    settled: impl IntoIterator<Item = &'a Settled>,
-) -> Result<Vec<termfiles_files_protocol::Trashed>, String> {
-    let room: Vec<PathBuf> = settled
+/// What is to go to the trash first, to make room: what is at each replacing
+/// [`Settled`]'s place. See [`super::file_ops::FileOp::replacing`].
+pub fn replaced<'a>(settled: impl IntoIterator<Item = &'a Settled>) -> Vec<PathBuf> {
+    settled
         .into_iter()
         .filter(|settled| settled.replace)
         .map(|settled| settled.to.clone())
-        .collect();
-    if room.is_empty() {
-        return Ok(Vec::new());
-    }
-    core.ask(|answer| termfiles_protocol::work::Command::Trash(room, answer))
+        .collect()
 }
 
 impl Workspace {

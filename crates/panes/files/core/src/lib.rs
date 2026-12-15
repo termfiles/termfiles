@@ -22,5 +22,5 @@ pub use ops::{
     Trashed, create, delete_permanently, is_makeable, is_name, rename, restore, trash,
     use_trash_on_this_thread,
 };
-pub use transfer::{Transfer, destinations, move_path, transfer, transfer_each};
+pub use transfer::{Transfer, destinations, move_path, rename_new, transfer_each};
 pub use watch::DirWatcher;

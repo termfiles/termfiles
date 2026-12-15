@@ -23,15 +23,15 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, EntityId, Window};
+use termfiles_protocol::change::Change;
 use termfiles_protocol::extract::{Failed, Unpacked};
 use termfiles_protocol::work::Command;
 
 use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
-use super::file_ops::Done;
-use super::name_taken::{Outcome, Wanted, make_room};
-use super::undo::{Undo, UndoStep};
+use super::file_ops::FileOp;
+use super::name_taken::{Outcome, Wanted};
 use super::workspace::Workspace;
 
 pub use password::PasswordDialog;
@@ -241,27 +241,14 @@ impl Workspace {
                 what.push_str(", the one there to the trash");
             }
             let logged = super::file_log::Logged::new(what);
-            workspace.run_file_op(logged, changed, Some(extraction.panel), cx, move |core| {
-                let placed = make_room(core, [&settled]).and_then(|room| {
-                    let placed = core.ask(|answer| Command::Place {
-                        unpacked: unpacked.clone(),
-                        to: settled.to.clone(),
-                        answer,
-                    });
-                    placed.map(|placed| (placed, room))
-                });
-                if placed.is_err() {
-                    core.tell(Command::ThrowAway(unpacked));
-                }
-                // Undone, what was taken out goes, and what was put in the
-                // trash to make room comes back.
-                placed.map(|(placed, room)| {
-                    let undo = Undo::default()
-                        .then(UndoStep::Trash(vec![placed.clone()]))
-                        .then(UndoStep::Restore(room));
-                    Done::made(Some(placed)).with_undo(undo)
-                })
-            });
+            let change = Change::Place {
+                unpacked,
+                to: settled.to.clone(),
+            };
+            let op = FileOp::new(logged, change, changed)
+                .replacing([&settled])
+                .cursor_in(extraction.panel);
+            workspace.run_file_op(op, cx);
             workspace.extract_next(extraction, window, cx);
         };
         self.settle_names(vec![wanted], "extracted", window, cx, Box::new(then));

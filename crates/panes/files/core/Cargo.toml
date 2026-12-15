@@ -15,5 +15,6 @@ notify = "8.2"
 # Times in the local time zone, for the trash's records. The version the
 # rest of the graph already has.
 jiff = "0.2.38"
-# The user's id, for a trash at a file system's top (`ops`).
-rustix = { version = "1", features = ["process"] }
+# The user's id, for a trash at a file system's top (`ops`), and a rename
+# that writes over nothing (`transfer`).
+rustix = { version = "1", features = ["fs", "process"] }

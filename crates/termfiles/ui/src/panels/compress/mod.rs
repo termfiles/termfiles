@@ -11,14 +11,13 @@ mod dialog;
 use std::path::{Path, PathBuf};
 
 use gpui::{Context, EntityId, Window};
+use termfiles_protocol::change::Change;
 use termfiles_protocol::compress::{Making, part_path};
-use termfiles_protocol::work::Command;
 
 pub use dialog::CompressDialog;
 
-use super::file_ops::Done;
-use super::name_taken::{Outcome, Settled, Wanted, make_room};
-use super::undo::{Undo, UndoStep};
+use super::file_ops::FileOp;
+use super::name_taken::{Outcome, Settled, Wanted};
 use super::workspace::Workspace;
 
 /// An archive to make, as the modal has it.
@@ -132,26 +131,14 @@ impl Workspace {
         logged
             .details
             .extend(super::file_log::made_room([&settled], cx));
-        self.run_file_op_saying(
-            Some(saying),
-            logged,
-            changed,
-            Some(panel),
-            cx,
-            move |core| {
-                let room = make_room(core, [&settled])?;
-                let (first, made) = core.ask(|answer| Command::Compress {
-                    making: request.making,
-                    to,
-                    answer,
-                })?;
-                // Undone, the archive goes, or each of its parts, and what was
-                // put in the trash to make room comes back.
-                let undo = Undo::default()
-                    .then(UndoStep::Trash(made))
-                    .then(UndoStep::Restore(room));
-                Ok(Done::made(Some(first)).with_undo(undo))
-            },
-        );
+        let change = Change::Compress {
+            making: request.making,
+            to,
+        };
+        let op = FileOp::new(logged, change, changed)
+            .replacing([&settled])
+            .cursor_in(panel)
+            .waiting(saying);
+        self.run_file_op(op, cx);
     }
 }

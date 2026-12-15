@@ -93,7 +93,7 @@ fn the_palette_command_opens_a_log_pane(cx: &mut TestAppContext) {
 /// it is undone.
 #[gpui::test]
 fn an_entrys_undo_undoes_it(cx: &mut TestAppContext) {
-    use termfiles_ui::panels::undo::{Undo, UndoStep};
+    use termfiles_protocol::undo::{Undo, UndoStep};
 
     let dir = crate::scratch::TempDir::new("log-undo");
     let made = dir.join("made");

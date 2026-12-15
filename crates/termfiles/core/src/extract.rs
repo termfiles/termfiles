@@ -7,6 +7,7 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use termfiles_files_core as files;
 use termfiles_protocol::archive_names::archive_stem;
 use termfiles_protocol::extract::Unpacked;
 
@@ -60,7 +61,7 @@ pub fn place(unpacked: &Unpacked, to: &Path) -> Result<PathBuf, String> {
         Some(one) => unpacked.work.join(one),
         None => unpacked.work.clone(),
     };
-    std::fs::rename(&from, to)
+    files::rename_new(&from, to)
         .map_err(|err| format!("{} → {}: {err}", from.display(), to.display()))?;
     if unpacked.single.is_some() {
         let _ = std::fs::remove_dir(&unpacked.work);

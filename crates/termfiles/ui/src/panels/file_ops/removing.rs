@@ -42,10 +42,7 @@ impl Workspace {
             |many| format!("Moved {many} to the trash"),
             cx,
         );
-        self.run_file_op(logged, changed, None, cx, move |core| {
-            let trashed = core.ask(|answer| Command::Trash(paths, answer))?;
-            Ok(Done::default().with_undo(Undo::default().then(UndoStep::Restore(trashed))))
-        });
+        self.run_file_op(FileOp::new(logged, Change::Trash(paths), changed), cx);
     }
 
     /// Delete `paths` permanently, asking first unless `[confirm]` says not to.
@@ -78,9 +75,7 @@ impl Workspace {
             |many| format!("Deleted {many} permanently"),
             cx,
         );
-        self.run_file_op(logged, changed, None, cx, move |core| {
-            core.ask(|answer| Command::DeletePermanently(paths, answer))
-                .map(|()| Done::default())
-        });
+        let change = Change::DeletePermanently(paths);
+        self.run_file_op(FileOp::new(logged, change, changed), cx);
     }
 }

@@ -8,6 +8,7 @@
 pub mod apps;
 pub mod archive_names;
 pub mod archives;
+pub mod change;
 pub mod compress;
 pub mod extract;
 pub mod keymap;

@@ -15,42 +15,55 @@ use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use crate::transfer::rename_new;
+
 pub use termfiles_files_protocol::{Trashed, is_makeable, is_name};
 
-/// Move each of `paths` to the trash, saying where each went. Each goes on
-/// its own: one that cannot stops there, with those before it trashed.
-pub fn trash(paths: &[PathBuf]) -> Result<Vec<Trashed>, String> {
-    let home_trash = home_trash().ok_or("there is no home directory to keep a trash in")?;
-    paths
-        .iter()
-        .map(|path| {
-            trash_one(path, &home_trash)
-                .map_err(|err| format!("cannot move {} to the trash: {err}", path.display()))
-        })
-        .collect()
+/// Move each of `paths` to the trash: where each that went is, and why it
+/// stopped, if one could not, with those before it trashed.
+pub fn trash(paths: &[PathBuf]) -> (Vec<Trashed>, Result<(), String>) {
+    let mut trashed = Vec::with_capacity(paths.len());
+    if paths.is_empty() {
+        return (trashed, Ok(()));
+    }
+    let Some(home_trash) = home_trash() else {
+        let why = "there is no home directory to keep a trash in";
+        return (trashed, Err(why.into()));
+    };
+    for path in paths {
+        match trash_one(path, &home_trash) {
+            Ok(item) => trashed.push(item),
+            Err(err) => {
+                let why = format!("cannot move {} to the trash: {err}", path.display());
+                return (trashed, Err(why));
+            }
+        }
+    }
+    (trashed, Ok(()))
 }
 
 /// Put each of `trashed` back where it was, if it is still in the trash and
 /// its place is free: all are checked before any goes, so it is all or
-/// nothing unless a move itself fails.
-pub fn restore(trashed: &[Trashed]) -> Result<(), String> {
+/// nothing unless a move itself fails. Those put back, and why not all.
+pub fn restore(trashed: &[Trashed]) -> (Vec<Trashed>, Result<(), String>) {
     for item in trashed {
-        if item.stored.symlink_metadata().is_err() {
-            return Err(format!("{} is no longer in the trash", item.from.display()));
-        }
-        if item.from.symlink_metadata().is_ok() {
-            return Err(format!(
-                "{} is there again; nothing was put back",
-                item.from.display()
-            ));
-        }
+        let why = if item.stored.symlink_metadata().is_err() {
+            "is no longer in the trash"
+        } else if item.from.symlink_metadata().is_ok() {
+            "is there again; nothing was put back"
+        } else {
+            continue;
+        };
+        return (Vec::new(), Err(format!("{} {why}", item.from.display())));
     }
-    for item in trashed {
-        fs::rename(&item.stored, &item.from)
-            .map_err(|err| format!("cannot put {} back: {err}", item.from.display()))?;
+    for (n, item) in trashed.iter().enumerate() {
+        if let Err(err) = rename_new(&item.stored, &item.from) {
+            let why = format!("cannot put {} back: {err}", item.from.display());
+            return (trashed[..n].to_vec(), Err(why));
+        }
         let _ = fs::remove_file(&item.info);
     }
-    Ok(())
+    (trashed.to_vec(), Ok(()))
 }
 
 /// Delete each of `paths`, a directory with everything in it. There is no
@@ -78,13 +91,15 @@ pub fn rename(path: &Path, name: &str) -> Result<PathBuf, String> {
     if to == path {
         return Ok(to);
     }
-    if to.symlink_metadata().is_ok() {
-        return Err(format!(
-            "{} already has {name}; nothing was renamed",
-            parent.display()
-        ));
-    }
-    fs::rename(path, &to).map_err(|err| format!("cannot rename {}: {err}", path.display()))?;
+    rename_new(path, &to).map_err(|err| match err.kind() {
+        io::ErrorKind::AlreadyExists => {
+            format!(
+                "{} already has {name}; nothing was renamed",
+                parent.display()
+            )
+        }
+        _ => format!("cannot rename {}: {err}", path.display()),
+    })?;
     Ok(to)
 }
 
@@ -105,13 +120,11 @@ pub fn create(dir: &Path, name: &str) -> Result<PathBuf, String> {
             dir.display()
         ));
     }
-    let made = if as_dir {
-        fs::create_dir_all(&path)
-    } else {
-        path.parent()
-            .map_or(Ok(()), fs::create_dir_all)
-            .and_then(|()| fs::File::create_new(&path).map(drop))
-    };
+    let on_the_way = path.parent().map_or(Ok(()), fs::create_dir_all);
+    let made = on_the_way.and_then(|()| match as_dir {
+        true => fs::create_dir(&path),
+        false => fs::File::create_new(&path).map(drop),
+    });
     made.map_err(|err| format!("cannot make {name}: {err}"))?;
     let first = name.split('/').next().unwrap_or(name);
     Ok(dir.join(first))
@@ -226,7 +239,7 @@ fn trash_into(path: &Path, trash: &Path) -> io::Result<Trashed> {
                     continue;
                 }
                 let to = files.join(&stored);
-                fs::rename(path, &to).inspect_err(|_| {
+                rename_new(path, &to).inspect_err(|_| {
                     let _ = fs::remove_file(&info_file);
                 })?;
                 return Ok(Trashed {
@@ -405,15 +418,15 @@ mod tests {
 
         fs::write(dir.join("note"), "new").unwrap();
         assert!(
-            restore(std::slice::from_ref(&trashed)).is_err(),
+            restore(std::slice::from_ref(&trashed)).1.is_err(),
             "its place is taken"
         );
         fs::remove_file(dir.join("note")).unwrap();
 
-        restore(std::slice::from_ref(&trashed)).unwrap();
+        restore(std::slice::from_ref(&trashed)).1.unwrap();
         assert_eq!(fs::read_to_string(dir.join("note")).unwrap(), "kept");
         assert!(!trashed.stored.exists() && !trashed.info.exists());
-        assert!(restore(&[trashed]).is_err(), "no longer in the trash");
+        assert!(restore(&[trashed]).1.is_err(), "no longer in the trash");
     }
 
     #[test]

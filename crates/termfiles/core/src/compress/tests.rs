@@ -114,8 +114,8 @@ fn a_split_archive_is_parts_that_join_back() {
     let to = dir.join("big.tar");
     make_archive(&asked, &to).unwrap();
     let whole = std::fs::read(&to).unwrap();
-    let first = split(&to, 4096).unwrap();
-    assert_eq!(first, dir.join("big.tar.001"));
+    let parts = split(&to, 4096).unwrap();
+    assert_eq!(parts[0], dir.join("big.tar.001"));
     assert!(!to.exists(), "the whole goes");
     let mut joined = Vec::new();
     let mut n = 1;
@@ -135,4 +135,30 @@ fn a_failed_archive_leaves_nothing() {
     let failed = make_archive(&request(&dir, &["not-there"], "out.zip"), &to);
     assert!(failed.is_err_and(|err| err.starts_with("cannot make")));
     assert!(!to.exists());
+}
+
+/// A name taken since it was settled fails the archive, and what is there
+/// stays: the whole's name, or one of its parts'.
+#[test]
+fn what_is_there_is_not_written_over() {
+    let dir = crate::scratch::TempDir::new("compress-taken");
+    std::fs::write(dir.join("note"), "x".repeat(30_000)).unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok();
+    let making = |part_size| Making {
+        base: dir.to_path_buf(),
+        names: vec!["note".into()],
+        file: "note.tar".into(),
+        level: termfiles_protocol::compress::Level::Normal,
+        password: None,
+        part_size,
+    };
+    std::fs::write(dir.join("note.tar"), "mine").unwrap();
+    assert!(compress(&making(None), &dir.join("note.tar")).is_err());
+    assert_eq!(read("note.tar").as_deref(), Some("mine"));
+
+    std::fs::remove_file(dir.join("note.tar")).unwrap();
+    std::fs::write(dir.join("note.tar.002"), "mine").unwrap();
+    assert!(compress(&making(Some(10_000)), &dir.join("note.tar")).is_err());
+    assert_eq!(read("note.tar.002").as_deref(), Some("mine"));
+    assert!(!dir.join("note.tar.001").exists() && !dir.join("note.tar").exists());
 }

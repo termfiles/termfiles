@@ -485,7 +485,9 @@ by the trash or to make room for a name taken, comes back from it.
 Deleting permanently, and an archive written back or its changes discarded,
 have no undo. The files are checked first: one no longer where the
 operation left it, or a place taken since, refuses the undo with nothing
-done. The undo goes in the log, and the entry says `undone`. Ctrl+Z in a
+done. An operation that failed partway has an Undo for the part it did, and
+what it had put in the trash to make room for the rest is put back by itself.
+The undo goes in the log, and the entry says `undone`. Ctrl+Z in a
 file pane, or Workspace: Undo Last File Operation
 (`workspace::UndoFileOperation`), undoes the newest entry not undone yet,
 and again the one before it.
@@ -1716,13 +1718,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - The file log is kept only while termfiles runs (nothing is written to
   disk), its latest 1000 entries, and only for what a file pane does: what
   a program in a terminal does to files is not in it.
-- **Undo is all or nothing at its start.** An operation that failed
-  partway offers no undo for the part it did, and one undone (or redone)
-  stops at the first step that fails if the files change while it runs
-  (it checks them all first). A file made with folders on the way to it
-  (`src/new.rs`) takes only the file when undone; the folders stay. In an
-  archive there is no trash, so what was copied or made there cannot be
-  undone.
+- **An undo can stop partway.** It checks all its steps first, but if the
+  files change while it runs (or a disk fills up), it stops at the first step
+  that fails. The part it did can be taken back, as an operation's.
+- A file made with folders on the way to it (`src/new.rs`) takes only the file
+  when undone; the folders stay. In an archive there is no trash, so what was
+  copied or made there cannot be undone. A folder moved to another filesystem
+  whose original could not be removed whole is left in both places, with no
+  undo: the copy is the whole one.
 - `[name-taken]`'s Replace is not offered in an archive (there is no trash
   there to put the one replaced in), nor for a split archive's name.
 - A file in an archive cannot go to the trash (the trash for another file

@@ -9,11 +9,11 @@
 use std::path::PathBuf;
 
 use termfiles_file_log_protocol::{Kind, Logged, Record, State};
-use termfiles_files_protocol::{Entry, Transfer, Trashed};
+use termfiles_files_protocol::Entry;
 
 use crate::apps::{Choices, DesktopApp};
 use crate::archives::{Mount, MountError};
-use crate::compress::Making;
+use crate::change::{Change, Changed};
 use crate::extract::{Failed, Unpacked};
 use crate::shells::Start;
 use crate::undo::Undo;
@@ -117,30 +117,12 @@ pub enum Command {
     NearestDir(PathBuf, Answer<Option<PathBuf>>),
 
     // ---- changing files ----
-    /// Move each path to the trash, saying where each went; one that cannot
-    /// stops there, with those before it trashed. Blocks.
-    Trash(Vec<PathBuf>, Answer<Result<Vec<Trashed>, String>>),
-    /// Delete each path, and what is in it, for good. Blocks.
-    DeletePermanently(Vec<PathBuf>, Answer<Result<(), String>>),
-    /// Rename `path` to `name` in its directory: where it is now. Blocks.
-    Rename {
-        path: PathBuf,
-        name: String,
-        answer: Answer<Result<PathBuf, String>>,
-    },
-    /// Make `name` in `dir`: a directory if it ends in `/`, else an empty
-    /// file, and the directories on the way. What it made. Blocks.
-    Create {
-        dir: PathBuf,
-        name: String,
-        answer: Answer<Result<PathBuf, String>>,
-    },
-    /// Move or copy each pair's first to its second, nothing written over.
+    /// Do `change`, once what is at each of `replacing` is in the trash.
     /// Blocks.
-    Transfer {
-        pairs: Vec<(PathBuf, PathBuf)>,
-        how: Transfer,
-        answer: Answer<Result<(), String>>,
+    Change {
+        change: Change,
+        replacing: Vec<PathBuf>,
+        answer: Answer<Changed>,
     },
 
     // ---- what a pick of many has added ----
@@ -171,9 +153,6 @@ pub enum Command {
     /// Whether every step can be taken, each after the ones before it, or
     /// why not. Reads the disk.
     CheckUndo(Undo, Answer<Result<(), String>>),
-    /// Take the steps, and answer the steps that take them back in turn.
-    /// Blocks.
-    RunUndo(Undo, Answer<Result<Undo, String>>),
 
     // ---- making and extracting archives ----
     /// What goes in an archive of these paths: the directory the names are
@@ -184,25 +163,12 @@ pub enum Command {
         smart: bool,
         answer: Answer<Option<(PathBuf, Vec<PathBuf>)>>,
     },
-    /// Make the archive `to` as `making` says: the file to put the cursor
-    /// on, and every file made (each part, split). Blocks.
-    Compress {
-        making: Making,
-        to: PathBuf,
-        answer: Answer<Result<(PathBuf, Vec<PathBuf>), String>>,
-    },
     /// Extract this archive into a hidden folder beside it, with the
     /// password if one is given. Blocks.
     Unpack {
         archive: PathBuf,
         password: Option<String>,
         answer: Answer<Result<Unpacked, Failed>>,
-    },
-    /// Put what was unpacked at `to`. Blocks.
-    Place {
-        unpacked: Unpacked,
-        to: PathBuf,
-        answer: Answer<Result<PathBuf, String>>,
     },
     /// Take away what was unpacked and is not to be put in place. Blocks.
     ThrowAway(Unpacked),

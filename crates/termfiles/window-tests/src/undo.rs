@@ -356,3 +356,62 @@ fn two_undos_are_both_redone(cx: &mut TestAppContext) {
     let said = notice(&workspace, cx).unwrap_or_default();
     assert!(said.contains("no undo to redo"), "{said}");
 }
+
+/// Put something in `at` that cannot be copied: a socket, left with nobody
+/// listening.
+fn uncopyable(at: &Path) {
+    std::os::unix::net::UnixListener::bind(at).unwrap();
+}
+
+/// Copy all of `a` into `b`.
+fn paste_all(workspace: &Entity<Workspace>, dir: &Scratch, cx: &mut VisualTestContext) {
+    focus_pane(workspace, &dir.path("a"), cx);
+    cx.simulate_keystrokes("ctrl-a ctrl-c");
+    focus_pane(workspace, &dir.path("b"), cx);
+    cx.simulate_keystrokes("ctrl-v");
+    cx.run_until_parked();
+}
+
+/// An operation that fails partway is undone for the part it did.
+#[gpui::test]
+fn a_copy_that_fails_partway_is_undone_for_what_it_copied(cx: &mut TestAppContext) {
+    let dir = Scratch::new("undo-partway");
+    uncopyable(&dir.path("a/zz"));
+    let (workspace, cx) = open(cx, &dir);
+    paste_all(&workspace, &dir, cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("zz"), "why it failed: {said}");
+    assert!(dir.path("b/note").exists(), "the one before it was copied");
+
+    focus_pane(&workspace, &dir.path("b"), cx);
+    cx.simulate_keystrokes("ctrl-z");
+    cx.run_until_parked();
+    assert!(!dir.path("b/note").exists(), "and goes");
+    assert!(dir.path("trash/files/note").exists(), "to the trash");
+    assert!(dir.path("a/note").exists());
+}
+
+/// What was put in the trash to make room for something comes back when
+/// that fails.
+#[gpui::test]
+fn what_was_to_be_replaced_comes_back_when_the_copy_fails(cx: &mut TestAppContext) {
+    use super::name_taken::{answer, asking};
+    use termfiles_ui::panels::name_taken::Answer;
+
+    let dir = Scratch::new("undo-replace");
+    fs::remove_file(dir.path("a/note")).unwrap();
+    uncopyable(&dir.path("a/zz"));
+    fs::write(dir.path("b/zz"), "mine").unwrap();
+    let (workspace, cx) = open(cx, &dir);
+    paste_all(&workspace, &dir, cx);
+    let asked = asking(&workspace, cx).expect("the name is taken");
+    answer(&asked, Answer::Replace, cx);
+    let said = notice(&workspace, cx).unwrap_or_default();
+    assert!(said.contains("zz"), "why it failed: {said}");
+    assert_eq!(
+        fs::read_to_string(dir.path("b/zz")).ok().as_deref(),
+        Some("mine"),
+        "put back"
+    );
+    assert!(!dir.path("trash/files/zz").exists());
+}

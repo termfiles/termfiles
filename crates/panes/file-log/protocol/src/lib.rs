@@ -72,7 +72,8 @@ pub struct Record<U> {
     pub logged: Logged,
     /// Why it failed, if it did (a part may have been done).
     pub failed: Option<String>,
-    /// What takes it back, for one that went through and can be undone.
+    /// What takes it back, for one that can be undone; of one that failed,
+    /// the part it did.
     pub undo: Option<U>,
     /// Undone already; for an undo, redone.
     pub undone: bool,

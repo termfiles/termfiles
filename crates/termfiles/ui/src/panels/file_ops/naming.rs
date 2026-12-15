@@ -86,10 +86,8 @@ impl Workspace {
         let Some(to) = to.filter(|_| a_name) else {
             // Nothing to settle: the rename says what is wrong.
             let logged = Logged::new(format!("Renamed {} to {name}", shown(&path, cx)));
-            return self.run_file_op(logged, changed, Some(panel), cx, move |core| {
-                core.ask(|answer| Command::Rename { path, name, answer })
-                    .map(|to| Done::made(Some(to)))
-            });
+            let change = Change::Rename { path, name };
+            return self.run_file_op(FileOp::new(logged, change, changed), cx);
         };
         let wanted = Wanted {
             sources: vec![path.clone()],
@@ -110,20 +108,12 @@ impl Workspace {
             if settled.replace {
                 what.push_str(", the one there to the trash");
             }
-            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move |core| {
-                let room = make_room(core, [&settled])?;
-                let name = settled.to.file_name().unwrap_or_default();
-                let name = name.to_string_lossy().into_owned();
-                let to = core.ask(|answer| Command::Rename {
-                    path: path.clone(),
-                    name,
-                    answer,
-                })?;
-                let undo = Undo::default()
-                    .then(UndoStep::MoveBack(vec![(to.clone(), path)]))
-                    .then(UndoStep::Restore(room));
-                Ok(Done::made(Some(to)).with_undo(undo))
-            });
+            let name = settled.to.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            let op = FileOp::new(Logged::new(what), Change::Rename { path, name }, changed)
+                .replacing([&settled])
+                .cursor_in(panel);
+            workspace.run_file_op(op, cx);
         };
         self.settle_names(vec![wanted], "renamed", window, cx, Box::new(then));
     }
@@ -144,10 +134,8 @@ impl Workspace {
         if !termfiles_files_protocol::is_makeable(path) {
             // `create` says what is wrong.
             let logged = Logged::new(format!("Made {name} in {}", shown(&dir, cx)));
-            return self.run_file_op(logged, changed, Some(panel), cx, move |core| {
-                core.ask(|answer| Command::Create { dir, name, answer })
-                    .map(|made| Done::made(Some(made)))
-            });
+            let change = Change::Create { dir, name };
+            return self.run_file_op(FileOp::new(logged, change, changed), cx);
         }
         let wanted = Wanted::new(dir.join(path), as_dir);
         let then = move |workspace: &mut Self,
@@ -172,16 +160,10 @@ impl Workspace {
             if settled.replace {
                 what.push_str(", the one there to the trash");
             }
-            workspace.run_file_op(Logged::new(what), changed, Some(panel), cx, move |core| {
-                let room = make_room(core, [&settled])?;
-                let made = core.ask(|answer| Command::Create { dir, name, answer })?;
-                // What the name names goes; folders made on the way to it
-                // stay.
-                let undo = Undo::default()
-                    .then(UndoStep::Trash(vec![settled.to.clone()]))
-                    .then(UndoStep::Restore(room));
-                Ok(Done::made(Some(made)).with_undo(undo))
-            });
+            let op = FileOp::new(Logged::new(what), Change::Create { dir, name }, changed)
+                .replacing([&settled])
+                .cursor_in(panel);
+            workspace.run_file_op(op, cx);
         };
         self.settle_names(vec![wanted], "made", window, cx, Box::new(then));
     }

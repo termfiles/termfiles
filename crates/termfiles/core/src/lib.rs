@@ -7,6 +7,7 @@
 pub mod apps;
 pub mod archives;
 pub mod bsdtar;
+pub mod change;
 pub mod compress;
 pub mod extract;
 pub mod file_manager;

@@ -41,17 +41,17 @@ pub fn compress(making: &Making, to: &Path) -> Result<(PathBuf, Vec<PathBuf>), S
     let Some(size) = making.part_size else {
         return Ok((to.to_path_buf(), vec![to.to_path_buf()]));
     };
-    let first = split(to, size)?;
-    let parts = (1..)
-        .map(|n| part_path(to, n))
-        .take_while(|part| part.exists())
-        .collect();
-    Ok((first, parts))
+    let parts = split(to, size).inspect_err(|_| {
+        let _ = std::fs::remove_file(to);
+    })?;
+    Ok((parts[0].clone(), parts))
 }
 
 /// Make the archive `to` as `making` says. Blocks. What it left of a
 /// failed one goes.
 fn make_archive(making: &Making, to: &Path) -> Result<(), String> {
+    // Claimed first: bsdtar would write over what is there.
+    std::fs::File::create_new(to).map_err(|err| format!("cannot make {}: {err}", to.display()))?;
     // The format the name ends as; the longest ending, should two fit.
     let format = FORMATS
         .iter()
@@ -90,6 +90,7 @@ fn make_archive(making: &Making, to: &Path) -> Result<(), String> {
     let failed = match crate::bsdtar::run(&args, &making.base, password) {
         Ok(()) => return Ok(()),
         Err(Failed::Missing) => {
+            let _ = std::fs::remove_file(to);
             return Err("bsdtar is not installed, so nothing can be compressed".into());
         }
         Err(Failed::Other(why)) => why,
@@ -102,9 +103,9 @@ fn make_archive(making: &Making, to: &Path) -> Result<(), String> {
 }
 
 /// Cut the file `whole` into parts of `size` bytes beside it, the last one
-/// what is left, and remove it; the first part's path. Blocks. A failure
+/// what is left, and remove it; the parts. Blocks. A failure
 /// takes away the parts made and leaves the whole.
-fn split(whole: &Path, size: u64) -> Result<PathBuf, String> {
+fn split(whole: &Path, size: u64) -> Result<Vec<PathBuf>, String> {
     let fail = |made: usize, err: std::io::Error| {
         for n in 1..=made {
             let _ = std::fs::remove_file(part_path(whole, n));
@@ -125,9 +126,9 @@ fn split(whole: &Path, size: u64) -> Result<PathBuf, String> {
                 break;
             }
             if part.is_none() {
+                let at = part_path(whole, n + 1);
+                part = Some(std::fs::File::create_new(at).map_err(|err| fail(n, err))?);
                 n += 1;
-                part =
-                    Some(std::fs::File::create(part_path(whole, n)).map_err(|err| fail(n, err))?);
             }
             if let Some(part) = &mut part {
                 part.write_all(&buf[..read]).map_err(|err| fail(n, err))?;
@@ -140,11 +141,11 @@ fn split(whole: &Path, size: u64) -> Result<PathBuf, String> {
     }
     if n == 0 {
         // Nothing in it: one empty part, so there is something to open.
+        std::fs::File::create_new(part_path(whole, 1)).map_err(|err| fail(0, err))?;
         n = 1;
-        std::fs::File::create(part_path(whole, 1)).map_err(|err| fail(1, err))?;
     }
     std::fs::remove_file(whole).map_err(|err| fail(n, err))?;
-    Ok(part_path(whole, 1))
+    Ok((1..=n).map(|n| part_path(whole, n)).collect())
 }
 
 #[cfg(test)]

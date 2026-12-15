@@ -16,7 +16,7 @@ use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
 use crate::picking::{self, PickRequest};
-use crate::{apps, compress, extract, ipc, layout, opener, shells, undo};
+use crate::{apps, change, compress, extract, ipc, layout, opener, shells, undo};
 
 /// The app's core.
 pub struct Core {
@@ -156,15 +156,11 @@ impl Core {
                 answer,
             } => answer.give(self.folders(dir, hidden)),
             Command::NearestDir(path, answer) => answer.give(archives::nearest_dir(&path)),
-            Command::Trash(paths, answer) => answer.give(files::trash(&paths)),
-            Command::DeletePermanently(paths, answer) => {
-                answer.give(files::delete_permanently(&paths));
-            }
-            Command::Rename { path, name, answer } => answer.give(files::rename(&path, &name)),
-            Command::Create { dir, name, answer } => answer.give(files::create(&dir, &name)),
-            Command::Transfer { pairs, how, answer } => {
-                answer.give(files::transfer_each(&pairs, how));
-            }
+            Command::Change {
+                change,
+                replacing,
+                answer,
+            } => answer.give(change::run(change, &replacing)),
             Command::AddChosen(paths) => self.chosen().add(paths),
             Command::ChosenWith(paths, answer) => answer.give(self.chosen().with(paths)),
             Command::RemoveChosen(path) => self.chosen().remove(&path),
@@ -179,25 +175,16 @@ impl Core {
             Command::LogEntries(answer) => answer.give(self.log().newest_first()),
             Command::LogState(answer) => answer.give(self.log().state()),
             Command::CheckUndo(steps, answer) => answer.give(undo::check(&steps)),
-            Command::RunUndo(steps, answer) => answer.give(undo::run(&steps)),
             Command::CompressContents {
                 paths,
                 smart,
                 answer,
             } => answer.give(compress::contents(&paths, smart)),
-            Command::Compress { making, to, answer } => {
-                answer.give(compress::compress(&making, &to));
-            }
             Command::Unpack {
                 archive,
                 password,
                 answer,
             } => answer.give(extract::unpack(&archive, password.as_deref())),
-            Command::Place {
-                unpacked,
-                to,
-                answer,
-            } => answer.give(extract::place(&unpacked, &to)),
             Command::ThrowAway(unpacked) => extract::throw_away(&unpacked),
             Command::AppsFor(path, answer) => {
                 answer.give(apps::choices_for(&path, &apps::Sources::from_env()));

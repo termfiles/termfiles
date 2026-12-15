@@ -1,6 +1,6 @@
 //! Undoing a file operation from the file log (see [`super::file_log`]):
 //! each operation that can be undone notes, as it is done, the steps that
-//! take it back, and a file log pane offers them on its entry.
+//! take it back (of one that failed partway, the part it did), and a file log pane offers them on its entry.
 //!
 //! - What an operation made (a file or folder made, a copy, an archive
 //!   made, one extracted) goes to the trash.
@@ -27,13 +27,15 @@
 //! An operation done after an undo ends what there is to redo before it.
 
 use gpui::Context;
+use termfiles_protocol::change::Change;
 use termfiles_protocol::work::Command;
 
 use crate::work::Core;
 
-pub use termfiles_protocol::undo::{Undo, UndoStep};
+pub use termfiles_protocol::undo::Undo;
 
 use super::file_log::{FileLog, Kind, Logged};
+use super::file_ops::FileOp;
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -43,10 +45,7 @@ impl Workspace {
     /// passed over.
     pub fn undo_last(&mut self, cx: &mut Context<Self>) {
         let last = FileLog::newest_first(cx).into_iter().find(|entry| {
-            !matches!(entry.kind, Kind::Undid(_))
-                && entry.undo.is_some()
-                && !entry.undone
-                && entry.failed.is_none()
+            !matches!(entry.kind, Kind::Undid(_)) && entry.undo.is_some() && !entry.undone
         });
         match last {
             Some(entry) => self.undo_logged(entry.seq, cx),
@@ -121,10 +120,8 @@ impl Workspace {
             (Logged::new(format!("Undid: {what}")), Kind::Undid(seq))
         };
         let changed = undo.dirs();
-        self.run_file_op(logged, changed, None, cx, move |core| {
-            core.ask(|answer| Command::RunUndo(undo, answer))
-                .map(|back| super::file_ops::Done::taking_back(kind, back))
-        });
+        let op = FileOp::new(logged, Change::TakeBack(undo), changed).kind(kind);
+        self.run_file_op(op, cx);
     }
 }
 

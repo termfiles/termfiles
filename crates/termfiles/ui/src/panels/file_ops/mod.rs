@@ -38,53 +38,69 @@ use std::path::{Path, PathBuf};
 use gpui::{App, ClipboardItem, Context, EntityId, Window};
 
 use termfiles_files_protocol::{Transfer, destinations};
+use termfiles_protocol::change::Change;
 use termfiles_protocol::work::Command;
 
 use crate::work::Core;
 
 use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
-use super::name_taken::{Outcome, Settled, Wanted, make_room, only};
+use super::name_taken::{Outcome, Settled, Wanted, only, replaced};
 use super::panel::{Panel, home_relative};
-use super::undo::{Undo, UndoStep};
 use super::workspace::Workspace;
 
 pub use clipboard::FileClipboard;
 
-/// What a file operation did, as its work off the UI thread hands back:
-/// what it made or renamed, for the cursor to go to, and what undoes it.
-#[derive(Default)]
-pub struct Done {
-    made: Option<PathBuf>,
-    undo: Option<Undo>,
+/// A file operation to run (see [`Workspace::run_file_op`]).
+pub struct FileOp {
+    logged: Logged,
+    change: Change,
+    /// The directories it changes, to read again.
+    dirs: Vec<PathBuf>,
+    /// What goes to the trash first, to make room.
+    replacing: Vec<PathBuf>,
+    /// The pane whose cursor goes on what it made or renamed.
+    cursor_in: Option<EntityId>,
+    /// What is said until it is done, for one that can take long enough to
+    /// wonder about, as compressing can.
+    waiting: Option<String>,
     /// What it is in the file log: an operation, or the undo or redo of
     /// the entry it names.
     kind: Kind,
 }
 
-impl Done {
-    /// Done, with `made` for the cursor if it says.
-    pub fn made(made: Option<PathBuf>) -> Self {
+impl FileOp {
+    /// `change`, in the directories `dirs`, logged as `logged`.
+    pub fn new(logged: Logged, change: Change, dirs: Vec<PathBuf>) -> Self {
         Self {
-            made,
-            ..Self::default()
+            logged,
+            change,
+            dirs,
+            replacing: Vec::new(),
+            cursor_in: None,
+            waiting: None,
+            kind: Kind::Done,
         }
     }
 
-    /// Undone by `undo`, if it has a step.
-    pub fn with_undo(mut self, undo: Undo) -> Self {
-        self.undo = undo.some();
+    pub fn replacing<'a>(mut self, settled: impl IntoIterator<Item = &'a Settled>) -> Self {
+        self.replacing = replaced(settled);
         self
     }
 
-    /// Taking back the file log's entry the way `kind` says, which
-    /// `undo` takes back in turn.
-    pub fn taking_back(kind: Kind, undo: Undo) -> Self {
-        Self {
-            kind,
-            ..Self::default()
-        }
-        .with_undo(undo)
+    pub fn cursor_in(mut self, panel: EntityId) -> Self {
+        self.cursor_in = Some(panel);
+        self
+    }
+
+    pub fn waiting(mut self, saying: String) -> Self {
+        self.waiting = Some(saying);
+        self
+    }
+
+    pub fn kind(mut self, kind: Kind) -> Self {
+        self.kind = kind;
+        self
     }
 }
 pub use naming::NameFor;
@@ -104,73 +120,71 @@ impl Workspace {
     }
 
     /// Do `op` off the UI thread (a copy can be large, and a move across
-    /// filesystems is one), then say why if it failed, read the panes
-    /// on `changed` again, and put the cursor of pane `cursor_in` on what
-    /// it made or renamed, if it says. It goes in the file log
-    /// ([`super::file_log`]) as `logged`, done or failed, with what undoes
-    /// it if it says (see [`super::undo`]). `op` asks the core
-    /// for the work, through the [`Core`] it is handed.
-    pub fn run_file_op(
-        &mut self,
-        logged: Logged,
-        changed: Vec<PathBuf>,
-        cursor_in: Option<EntityId>,
-        cx: &mut Context<Self>,
-        op: impl FnOnce(&Core) -> Result<Done, String> + Send + 'static,
-    ) {
-        self.run_file_op_saying(None, logged, changed, cursor_in, cx, op);
-    }
-
-    /// [`Self::run_file_op`], showing `waiting` until it is done: for one
-    /// that can take long enough to wonder about, as compressing can.
-    pub fn run_file_op_saying(
-        &mut self,
-        waiting: Option<String>,
-        logged: Logged,
-        changed: Vec<PathBuf>,
-        cursor_in: Option<EntityId>,
-        cx: &mut Context<Self>,
-        op: impl FnOnce(&Core) -> Result<Done, String> + Send + 'static,
-    ) {
+    /// filesystems is one), then say why if it failed, read the panes on its
+    /// directories again, and put the cursor on what it made or renamed. It
+    /// goes in the file log ([`super::file_log`]), done or failed, with what
+    /// undoes it, or the part of it that was done (see [`super::undo`]).
+    pub fn run_file_op(&mut self, op: FileOp, cx: &mut Context<Self>) {
+        let FileOp {
+            logged,
+            change,
+            dirs,
+            replacing,
+            cursor_in,
+            waiting,
+            kind,
+        } = op;
         if let Some(waiting) = &waiting {
             self.show_waiting(waiting.clone(), cx);
         }
         let core = Core::get(cx);
-        let done = cx.background_executor().spawn(async move { op(&core) });
+        let changing = cx.background_executor().spawn(async move {
+            core.ask(|answer| Command::Change {
+                change,
+                replacing,
+                answer,
+            })
+        });
         cx.spawn(async move |this, cx| {
-            let done = done.await;
+            let changed = changing.await;
             let _ = this.update(cx, |workspace, cx| {
                 if let Some(waiting) = &waiting {
                     workspace.end_waiting(waiting, cx);
                 }
-                let (failed, undo, kind) = match &done {
-                    Ok(done) => (None, done.undo.clone(), done.kind),
-                    Err(err) => (Some(err.clone()), None, Kind::Done),
-                };
-                FileLog::record_as(cx, logged, failed, undo, kind);
-                if let Kind::Undid(seq) | Kind::Redid(seq) = kind {
-                    FileLog::mark_undone(cx, seq);
-                }
-                let made = done.as_ref().ok().and_then(|done| done.made.as_ref());
-                match (&done, made) {
-                    (Err(err), _) => {
-                        let _ = workspace.show_notice(Err(err.clone()), cx);
+                let failed = changed.failed;
+                let undo = changed.undo.some();
+                match &failed {
+                    Some(why) => {
+                        let why = match undo {
+                            Some(_) => format!("{why}. What was done before that can be undone."),
+                            None => why.clone(),
+                        };
+                        let _ = workspace.show_notice(Err(why), cx);
                     }
-                    (Ok(_), Some(made)) => {
-                        let panel = cursor_in.and_then(|id| workspace.panel(id, cx));
-                        if let (Some(Panel::Files(files)), Some(name)) = (panel, made.file_name()) {
-                            let name = name.to_string_lossy().into_owned();
-                            files.update(cx, |files, cx| {
-                                files
-                                    .send(termfiles_files_protocol::Command::PutCursorOn(name), cx);
-                                cx.notify();
-                            });
+                    // Taken back, all of it: not to be again.
+                    None => {
+                        if let Kind::Undid(seq) | Kind::Redid(seq) = kind {
+                            FileLog::mark_undone(cx, seq);
                         }
                     }
-                    (Ok(_), None) => {}
+                }
+                // An undo that did nothing is none to redo.
+                let kind = match (&failed, &undo) {
+                    (Some(_), None) => Kind::Done,
+                    _ => kind,
+                };
+                FileLog::record_as(cx, logged, failed, undo, kind);
+                let name = changed.made.as_deref().and_then(Path::file_name);
+                let panel = cursor_in.and_then(|id| workspace.panel(id, cx));
+                if let (Some(Panel::Files(files)), Some(name)) = (panel, name) {
+                    let name = name.to_string_lossy().into_owned();
+                    files.update(cx, |files, cx| {
+                        files.send(termfiles_files_protocol::Command::PutCursorOn(name), cx);
+                        cx.notify();
+                    });
                 }
                 // Also after an error: one halfway has done part of it.
-                workspace.reload_listings(&changed, cx);
+                workspace.reload_listings(&dirs, cx);
             });
         })
         .detach();
