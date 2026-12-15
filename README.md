@@ -191,7 +191,7 @@ org.freedesktop.DBus ReloadConfig`.
 | × in the shown tab, or beside a lone pane's title | Close the pane (the last of its group: focus goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Click a tab | Show its pane |
-| Drag a tab, or a lone pane's title, onto a group's tabs | Move it there, before the tab a line shows, or past the last |
+| Drag a tab, a lone pane's title, or the top edge of a pane with no title bar, onto a group's tabs | Move it there, before the tab a line shows, or past the last |
 | Drag a tab to a group's edge | Split it off there; at the very edge (up to 48px in), beside the whole split the group is in |
 | Esc while dragging | Cancel the drag, dropping nothing (see [Dragging files](#dragging-files)) |
 | Ctrl+Shift+E | Edit the panes and groups on screen; Esc stops (see [Editing on screen](#editing-on-screen)) |
@@ -1651,9 +1651,10 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   the rest of its palette stays its own dark one. The terminal's
   256-color palette is the built-in one.
 - **A group of one pane with `title.hide-alone` has no title bar, and so
-  none of its controls.** Its pane cannot be dragged to another group, nor
-  another tab dropped on its bar; a tab dropped on its middle with Shift
-  joins it, and brings the bar back. It closes, floats, opens a tab beside it
+  none of its controls.** Its pane is dragged by a strip 8px tall along its
+  top, where a grip shows under the pointer, and which the pane takes no
+  press in (a terminal does not select text from it). No tab is dropped on a bar it does not have: one dropped on its
+  middle with Shift joins it, and brings the bar back. It closes, floats, opens a tab beside it
   and zooms from the command palette (**Workspace: Close Pane**, **Float
   Pane**, **New Terminal Tab**, **New File Pane Tab**, **Toggle Zoom**) or
   keys bound to those, and zooms and is made mutable again from its

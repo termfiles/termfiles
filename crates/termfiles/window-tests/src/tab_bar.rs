@@ -234,3 +234,87 @@ fn a_group_zooms_without_its_bar(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(zoomed(cx), Some(node));
 }
+
+/// A pane with no bar is dragged by the strip along its top, onto another
+/// group's tabs, as its title would be.
+#[gpui::test]
+fn a_pane_with_no_bar_drags_by_its_top(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_hide_alone = true;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    const TWO: &str = r#"
+        version = 1
+        [root]
+        split = "vertical"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { tabs = [{ log = {} }, { preview = {} }] },
+        ]
+    "#;
+    let (workspace, _, cx) = workspace_from(cx, TWO);
+    let grip = bounds("pane-grip", cx);
+    let lone = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        let node = tab_groups(workspace.dock.read(cx))[0];
+        workspace.dock_shared.bounds(node).expect("drawn")
+    });
+    assert!(lone.contains(&grip.center()) && grip.size.height < px(10.0));
+    let moved = tabs(&workspace, 0, cx)[0];
+    let before = tabs(&workspace, 1, cx);
+
+    let to = bounds("tab-1", cx).center();
+    drag_and_release(cx, grip.center(), to, Modifiers::none());
+    let groups = cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx)).len());
+    assert_eq!(groups, 1, "the group it left is gone");
+    assert_eq!(tabs(&workspace, 0, cx), [before[0], moved, before[1]]);
+}
+
+/// A terminal dragged by the strip along its top selects nothing: the press
+/// is the drag's alone.
+#[gpui::test]
+fn dragging_a_terminal_by_its_top_selects_nothing(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_hide_alone = true;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    const BESIDE: &str = r#"
+        version = 1
+        [root]
+        split = "vertical"
+        children = [
+          { tabs = [{ terminal = { shell = "@cat@" } }] },
+          { tabs = [{ log = {} }, { preview = {} }] },
+        ]
+    "#;
+    let (workspace, _, cx) = workspace_from(cx, BESIDE);
+    let terminal = terminals(&workspace, cx).remove(0);
+    cx.update(|_, cx| {
+        terminal.update(cx, |panel, cx| {
+            panel.pane.update(cx, |pane, cx| {
+                pane.send(
+                    termfiles_terminal_protocol::Command::Feed(
+                        b"one\r\ntwo\r\nthree\r\nfour".to_vec(),
+                    ),
+                    cx,
+                )
+            })
+        })
+    });
+    let grip = bounds("pane-grip", cx).center();
+    // Down over the text, as a selection would go, then back to drop it
+    // where it was.
+    let over = gpui::Point::new(px(4.0), grip.y + px(60.0));
+    cx.simulate_mouse_down(grip, MouseButton::Left, Modifiers::none());
+    // Twice: a terminal hears a drag from the frame after the press.
+    for _ in 0..2 {
+        cx.simulate_mouse_move(over, Some(MouseButton::Left), Modifiers::none());
+        cx.run_until_parked();
+    }
+    assert_eq!(selected_text(&terminal, cx), None);
+    cx.simulate_mouse_up(over, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(selected_text(&terminal, cx), None);
+}

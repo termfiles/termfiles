@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    Anchor, AnyElement, App, Context, Div, Empty, EntityId, IntoElement, Pixels, Point, Render,
-    ScrollHandle, Stateful, Window, div, px, rgb, rgba,
+    Anchor, AnyElement, App, Context, Div, Empty, EntityId, IntoElement, MouseButton, Pixels,
+    Point, Render, ScrollHandle, Stateful, Window, div, px, rgb, rgba,
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
@@ -45,6 +45,11 @@ const TAB_RADIUS: f32 = 6.0;
 const TAB_GAP: f32 = 4.0;
 const BORDER: f32 = 1.0;
 
+/// The strip that drags a pane with no bar (see [`grip`]), and the grip drawn
+/// on it.
+const GRIP_HEIGHT: f32 = 8.0;
+const GRIP_WIDTH: f32 = 32.0;
+
 /// The × in a tab, as far from the tab's end as from its top and bottom.
 const CLOSE_SIZE: f32 = 16.0;
 const CLOSE_INSET: f32 = (TAB_HEIGHT - CLOSE_SIZE) / 2.0 - BORDER;
@@ -65,14 +70,57 @@ const PREVIEW_AT: Point<Pixels> = Point {
 /// one pane. An empty group keeps its bar, whose `+` is what fills it, and so
 /// does a collapsed one, which is nothing else.
 pub fn hidden(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> bool {
+    alone(group, theme, cx).is_some()
+}
+
+/// The place among `group`'s panes of the one it shows with no bar.
+fn alone(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<usize> {
     if !theme.title_hide_alone || group.is_collapsed() {
-        return false;
+        return None;
     }
-    let mut visible = group.panels().iter().filter(|panel| panel.visible(cx));
-    match (visible.next(), visible.next()) {
-        (Some(only), None) => !matches!(Panel::of(only.view()), Some(Panel::Empty(_)) | None),
-        _ => false,
+    let mut visible = (0..group.panels().len()).filter(|ix| group.panels()[*ix].visible(cx));
+    let (only, None) = (visible.next()?, visible.next()) else {
+        return None;
+    };
+    match Panel::of(group.panels()[only].view())? {
+        Panel::Empty(_) => None,
+        _ => Some(only),
     }
+}
+
+/// Along the top of a group with no bar, a strip that drags its pane as its
+/// title would. A grip shows on it under the pointer; the rest of the time
+/// it is not seen, and the pane under it takes no click there.
+pub fn grip(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+    let ix = alone(group, theme, cx)?;
+    let mark = theme.files_border;
+    let strip = div()
+        .id("pane-grip")
+        .debug_selector(|| "pane-grip".to_string())
+        .group("pane-grip")
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(GRIP_HEIGHT))
+        .flex()
+        .justify_center()
+        .items_center()
+        .cursor_grab()
+        // Kept from the pane under it, which would take it as its own too:
+        // a terminal would select text as the pane is dragged. Not by
+        // occluding the pane, which would keep a drop here from the dock.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(
+            div()
+                .w(px(GRIP_WIDTH))
+                .h(px(MARK * 2.0))
+                .rounded_full()
+                .bg(rgb(mark))
+                .invisible()
+                .group_hover("pane-grip", |grip| grip.visible()),
+        );
+    Some(draggable(strip, group, ix, theme, cx).into_any_element())
 }
 
 /// What the window says of a group as its bar is drawn.

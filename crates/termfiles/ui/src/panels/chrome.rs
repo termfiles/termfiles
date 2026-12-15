@@ -134,6 +134,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
         let bare = tab_bar::hidden(group, &theme, cx);
+        let grip = tab_bar::grip(group, &theme, cx);
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::bar_room`).
         let below = gap + self.shared.room_under(node);
@@ -157,7 +158,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
                         .left(gap)
                         .right(gap)
                         .bottom(below)
-                        .child(corner_notches(bare, true, radius, backdrop)),
+                        .child(corner_notches(bare, true, radius, backdrop))
+                        .children(grip),
                 ))
             })
             // While the window is being edited, the group's controls, over
