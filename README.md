@@ -1698,6 +1698,10 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   works all the same.
 - **A block cursor hides the character under it**, or the half of a wide one
   that it is on. The other shapes (`[terminal.cursor]`) leave it to be read.
+- **What is typed after a paste waits behind it**, Ctrl+C included: if the
+  program is not reading, a large paste cannot be cut short but by closing
+  the pane. Once 16 MiB wait for the program, what is sent after that is
+  dropped, with a warning in the log.
 
 ### File pane
 

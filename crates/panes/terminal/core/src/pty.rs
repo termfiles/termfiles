@@ -4,14 +4,17 @@
 //! the child and a channel that [`crate::vt::Vt`] is fed from. The reading
 //! end runs on its own OS thread so a chatty child can never block the UI, and
 //! hands bytes over through `flume`, whose async receiver lets the UI pump await
-//! instead of polling.
+//! instead of polling. The writing end has a thread too: the kernel holds only
+//! so much for a child that is not reading, and then makes the writer wait.
 
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use anyhow::{Context as _, Result};
+use anyhow::{Context as _, Result, ensure};
 use flume::{Receiver, Sender};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use termfiles_terminal_protocol::Size;
@@ -21,7 +24,7 @@ pub struct Pty {
     master: Box<dyn MasterPty + Send>,
     /// `None` once it has been handed off to be reaped, on drop.
     child: Option<Box<dyn Child + Send + Sync>>,
-    writer: Box<dyn Write + Send>,
+    input: Input,
     /// Cloned into the reader thread, which drops its copy at EOF. The receiver
     /// therefore disconnects exactly when the child's output ends.
     output: Receiver<Vec<u8>>,
@@ -61,7 +64,7 @@ impl Pty {
         drop(pair.slave);
 
         let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
-        let writer = pair.master.take_writer().context("take pty writer")?;
+        let mut writer = pair.master.take_writer().context("take pty writer")?;
 
         let (output_tx, output) = flume::bounded::<Vec<u8>>(READER_QUEUE_DEPTH);
         thread::Builder::new()
@@ -69,10 +72,16 @@ impl Pty {
             .spawn(move || read_loop(&mut reader, output_tx))
             .context("spawn pty reader thread")?;
 
+        let (input, queued) = Input::new();
+        thread::Builder::new()
+            .name("termfiles-pty-writer".into())
+            .spawn(move || write_loop(&mut writer, queued))
+            .context("spawn pty writer thread")?;
+
         Ok(Self {
             master: pair.master,
             child: Some(child),
-            writer,
+            input,
             output,
         })
     }
@@ -85,9 +94,11 @@ impl Pty {
         self.output.clone()
     }
 
-    /// Send bytes to the child (keystrokes, paste, terminal responses).
-    pub fn write(&mut self, bytes: &[u8]) -> Result<()> {
-        self.writer.write_all(bytes).context("write to pty")
+    /// Send bytes to the child (keystrokes, paste, terminal responses),
+    /// after those sent before. Returns at once, whether or not the child is
+    /// reading; fails if too much already waits for it to (`INPUT_LIMIT`).
+    pub fn write(&self, bytes: &[u8]) -> Result<()> {
+        self.input.send(bytes)
     }
 
     /// Update the kernel window size and signal the child's process group.
@@ -190,6 +201,56 @@ impl Drop for Pty {
     }
 }
 
+/// How many bytes may wait for a child that is not reading before more are
+/// refused, so that a program asking for replies it never reads does not
+/// grow memory without end. Looked at before adding, so one paste goes
+/// whole, whatever its size, and none goes in part.
+const INPUT_LIMIT: usize = 16 * 1024 * 1024;
+
+/// What is to be written to the child, in order, by [`write_loop`].
+struct Input {
+    queue: Sender<Vec<u8>>,
+    /// How many bytes are queued or being written.
+    waiting: Arc<AtomicUsize>,
+}
+
+/// The other end of an [`Input`].
+struct Queued {
+    queue: Receiver<Vec<u8>>,
+    waiting: Arc<AtomicUsize>,
+}
+
+impl Input {
+    fn new() -> (Self, Queued) {
+        let (sender, receiver) = flume::unbounded();
+        let waiting = Arc::new(AtomicUsize::new(0));
+        let queued = Queued {
+            queue: receiver,
+            waiting: waiting.clone(),
+        };
+        let input = Self {
+            queue: sender,
+            waiting,
+        };
+        (input, queued)
+    }
+
+    fn send(&self, bytes: &[u8]) -> Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let waiting = self.waiting.load(Ordering::Relaxed);
+        ensure!(
+            waiting < INPUT_LIMIT,
+            "the program is not reading: {waiting} bytes already wait for it"
+        );
+        self.waiting.fetch_add(bytes.len(), Ordering::Relaxed);
+        self.queue
+            .send(bytes.to_vec())
+            .context("the program's input is closed")
+    }
+}
+
 /// How many read chunks may be queued before the reader thread applies
 /// backpressure. Bounded on purpose: an unbounded queue would let a program that
 /// spams output grow memory faster than the UI can draw it.
@@ -222,6 +283,18 @@ fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Vec<u8>>) {
     }
 }
 
+/// Write what is queued until the [`Input`] is dropped, or the child's end
+/// closes, as it does when the child exits.
+fn write_loop(writer: &mut (impl Write + ?Sized), input: Queued) {
+    for bytes in input.queue.iter() {
+        if let Err(err) = writer.write_all(&bytes) {
+            log::debug!("the pty takes no more input: {err}");
+            break;
+        }
+        input.waiting.fetch_sub(bytes.len(), Ordering::Relaxed);
+    }
+}
+
 // The programs the tests run, shared with the integration tests.
 #[cfg(test)]
 #[path = "../tests/programs/mod.rs"]
@@ -231,7 +304,7 @@ mod programs;
 mod tests {
     use super::programs;
 
-    use super::read_loop;
+    use super::{INPUT_LIMIT, Input, read_loop, write_loop};
 
     #[test]
     fn read_loop_forwards_then_stops_at_eof() {
@@ -247,6 +320,23 @@ mod tests {
         drop(rx);
         // Must return rather than spin: the sender has nobody to deliver to.
         read_loop(&mut b"x".to_vec().as_slice(), tx);
+    }
+
+    /// Input goes in order; past the limit more is refused, whole, until
+    /// what waits is written.
+    #[test]
+    fn input_waits_in_order_up_to_a_limit() {
+        let (input, queued) = Input::new();
+        input.send(b"first ").unwrap();
+        input.send(&vec![b'x'; INPUT_LIMIT]).unwrap();
+        assert!(input.send(b"refused").is_err());
+        let waiting = input.waiting.clone();
+        drop(input);
+        let mut written = Vec::new();
+        write_loop(&mut written, queued);
+        assert!(written.starts_with(b"first x") && written.ends_with(b"x"));
+        assert_eq!(written.len(), b"first ".len() + INPUT_LIMIT);
+        assert_eq!(waiting.load(std::sync::atomic::Ordering::Relaxed), 0);
     }
 
     /// Dropping a pty ends its child and reaps it — no zombie left behind —

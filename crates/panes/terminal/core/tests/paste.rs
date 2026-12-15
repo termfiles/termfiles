@@ -128,3 +128,51 @@ fn a_paste_reaches_a_child_that_asked_for_brackets_bracketed() {
         "the paste arrived wrapped in the start marker; screen:\n{text}"
     );
 }
+
+/// A child that reads nothing for `secs`, then counts the lines it is sent,
+/// up to one saying `last`.
+fn slow_reader(secs: u32) -> Terminal {
+    let script = format!(
+        r#"echo READY; {} {secs}; n=0
+        while read -r line; do n=$((n+1)); [ "$line" = last ] && break; done
+        echo "got $n""#,
+        programs::SLEEP
+    );
+    let mut pane = Terminal::new(programs::SH, &["-c".into(), script], None, Size::default())
+        .expect("spawn sh");
+    wait_for(&mut pane, "READY");
+    pane
+}
+
+/// More lines than the kernel holds for a child that is not reading.
+const MANY: usize = 20_000;
+
+/// A paste larger than the kernel takes returns at once, though the child is
+/// not reading, and all of it arrives, before what is typed after it.
+#[test]
+fn a_large_paste_does_not_wait_for_the_child_to_read() {
+    let mut pane = slow_reader(3);
+    let started = Instant::now();
+    pane.paste(&"some text\n".repeat(MANY));
+    pane.type_text("last\r");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "pasting waited {:?}",
+        started.elapsed()
+    );
+    wait_for(&mut pane, &format!("got {}", MANY + 1));
+}
+
+/// Nor does closing a terminal wait for what it has yet to be sent.
+#[test]
+fn a_terminal_closes_with_a_paste_unread() {
+    let mut pane = slow_reader(5);
+    let started = Instant::now();
+    pane.paste(&"some text\n".repeat(MANY));
+    drop(pane);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "closing waited {:?}",
+        started.elapsed()
+    );
+}

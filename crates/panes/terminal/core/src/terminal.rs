@@ -2,11 +2,11 @@
 //!
 //! The pane owns three pieces that must stay on the UI thread (the emulator, the
 //! key encoder, and the snapshot) plus one whose whole point is to get off it (the
-//! PTY's reader thread). Bytes flow:
+//! PTY, with a thread to read and one to write). Bytes flow:
 //!
 //! ```text
 //!   child --[reader thread]--> flume channel --> pump() --> Vt::feed --> Screen
-//!   child <------------------ Pty::write <--- keystrokes / terminal replies
+//!   child <--[writer thread]-- Pty::write <--- keystrokes / terminal replies
 //! ```
 //!
 //! Nothing here knows about the application or gpui: a [`Terminal`] is
@@ -78,9 +78,8 @@ impl Terminal {
 
         // Terminal replies (device attributes, status reports, cursor position)
         // have to reach the child or a program that queries the terminal waits
-        // forever. The callback runs inside `vt_write`, so it must not block:
-        // writing straight to the PTY there could apply backpressure mid-parse.
-        // Buffer instead, and let `pump` flush once parsing is done.
+        // forever. The callback runs inside `vt_write`, which has the emulator,
+        // so it only notes them, and `pump` writes them once parsing is done.
         let replies = Arc::new(Mutex::new(Vec::<u8>::new()));
         let replies_for_handler = replies.clone();
         vt.set_write_handler(move |bytes| match replies_for_handler.lock() {
@@ -225,7 +224,7 @@ impl Terminal {
         // they are alive, which `self.write` would conflict with.
         let Self { keys, vt, pty, .. } = self;
         let bytes = keys.encode(vt.terminal(), keystroke, action);
-        let Some(pty) = pty.as_mut() else {
+        let Some(pty) = pty.as_ref() else {
             return;
         };
         let typed = !bytes.is_empty();
@@ -310,7 +309,7 @@ impl Terminal {
     pub fn key_released(&mut self, keystroke: &Keystroke) {
         let Self { keys, vt, pty, .. } = self;
         let bytes = keys.key_released(vt.terminal(), keystroke);
-        let Some(pty) = pty.as_mut() else {
+        let Some(pty) = pty.as_ref() else {
             return;
         };
         if let Err(err) = pty.write(bytes) {
@@ -495,7 +494,7 @@ impl Terminal {
         if bytes.is_empty() {
             return;
         }
-        let Some(pty) = self.pty.as_mut() else {
+        let Some(pty) = self.pty.as_ref() else {
             return;
         };
         if let Err(err) = pty.write(bytes) {
