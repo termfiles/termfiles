@@ -1,7 +1,7 @@
 //! What every pane's right-click menu ends with, a terminal's and a file
 //! pane's alike: panes opened from it (linked, or a split), how it goes
-//! with others (its feeds, its attachments), and its group made immutable
-//! or mutable.
+//! with others (its feeds, its attachments), its group zoomed in or out,
+//! and made immutable or mutable.
 
 use gpui::prelude::*;
 use gpui::{Action, Context, EntityId, WeakEntity, Window};
@@ -10,7 +10,7 @@ use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
     AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, SplitPane,
-    ToggleImmutableGroup,
+    ToggleImmutableGroup, ToggleZoomGroup,
 };
 
 use super::feeds::Feed;
@@ -35,7 +35,8 @@ pub fn pane_items(
     let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
-        Some((node, workspace.is_immutable(node)))
+        let zoomed = workspace.dock.read(cx).zoomed_group() == Some(node);
+        Some((node, workspace.is_immutable(node), zoomed))
     });
     menu.separator()
         .menu(
@@ -65,11 +66,16 @@ pub fn pane_items(
             })
         })
         .menu("Attach To…", Box::new(AttachTo(pane.into())))
-        .when_some(group_lock, |menu, (node, immutable)| {
-            menu.separator().menu(
-                lock_label(immutable),
-                Box::new(ToggleImmutableGroup(node.into())),
-            )
+        .when_some(group_lock, |menu, (node, immutable, zoomed)| {
+            menu.separator()
+                .menu(
+                    if zoomed { "Zoom Out" } else { "Zoom In" },
+                    Box::new(ToggleZoomGroup(node.into())),
+                )
+                .menu(
+                    lock_label(immutable),
+                    Box::new(ToggleImmutableGroup(node.into())),
+                )
         })
 }
 

@@ -187,6 +187,7 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
 | `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it |
 | The box with an arrow on a pane's title bar | Float the pane |
+| **Zoom In** in a group's `…` menu or a pane's right-click menu, or **Workspace: Toggle Zoom** | Fill the dock with the group; **Zoom Out** puts it back |
 | × in the shown tab, or beside a lone pane's title | Close the pane (the last of its group: focus goes to the group that takes its space) |
 | Shift+drag a floating pane's title bar onto the dock | Dock it there |
 | Click a tab | Show its pane |
@@ -757,7 +758,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
@@ -824,7 +825,7 @@ empty group takes it too. What names nothing there now is reported in a notice
 and does nothing: no pane of that name open, a hidden group or one with no
 tab, a focused floating pane for a group's action.
 `workspace::ToggleImmutable` is `workspace::ToggleImmutableGroup` with no
-`args`.
+`args`, and `workspace::ToggleZoom` is `workspace::ToggleZoomGroup` with none.
 
 ### Conditions
 
@@ -1652,10 +1653,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **A group of one pane with `title.hide-alone` has no title bar, and so
   none of its controls.** Its pane cannot be dragged to another group, nor
   another tab dropped on its bar; a tab dropped on its middle with Shift
-  joins it, and brings the bar back. It cannot be zoomed. It closes, floats
-  and opens a tab beside it from the command palette (**Workspace: Close
-  Pane**, **Float Pane**, **New Terminal Tab**, **New File Pane Tab**) or
-  keys bound to those, and is made mutable again from its right-click menu.
+  joins it, and brings the bar back. It closes, floats, opens a tab beside it
+  and zooms from the command palette (**Workspace: Close Pane**, **Float
+  Pane**, **New Terminal Tab**, **New File Pane Tab**, **Toggle Zoom**) or
+  keys bound to those, and zooms and is made mutable again from its
+  right-click menu too.
   An empty group, and a collapsed one, keep their bar.
 
 ### Terminal

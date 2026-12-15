@@ -25,7 +25,7 @@ use crate::actions::workspace::{
     MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
     OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
     ShortenGroup, SplitPane, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
-    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, WidenGroup,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -284,6 +284,7 @@ pub fn build_action(
         "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
         "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),
         "workspace::ToggleImmutableGroup" => Ok(Box::new(ToggleImmutableGroup(whole_group()?))),
+        "workspace::ToggleZoomGroup" => Ok(Box::new(ToggleZoomGroup(whole_group()?))),
         "workspace::RenameGroup" => Ok(Box::new(RenameGroup(whole_group()?))),
         "workspace::HideGroup" => Ok(Box::new(HideGroup(whole_group()?))),
         "workspace::SwapGroupLeft" => Ok(Box::new(SwapGroupLeft(whole_group()?))),

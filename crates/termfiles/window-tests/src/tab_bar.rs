@@ -197,3 +197,40 @@ fn a_lone_pane_can_go_without_its_bar(cx: &mut TestAppContext) {
     assert!(lone.contains(&bounds("tab-1", cx).center()), "a bar again");
     assert!(cx.debug_bounds("title").is_none(), "none over the one left");
 }
+
+/// A group zooms in and out without its bar: by the palette's command, for
+/// the group with focus, and by its action for a group named.
+#[gpui::test]
+fn a_group_zooms_without_its_bar(cx: &mut TestAppContext) {
+    use termfiles_ui::actions::workspace::{ToggleZoom, ToggleZoomGroup};
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_hide_alone = true;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    let (workspace, _, cx) = workspace_from(cx, STACK);
+    let zoomed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| workspace.read(cx).dock.read(cx).zoomed_group())
+    };
+    let (node, focus) = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        let node = tab_groups(workspace.dock.read(cx))[0];
+        let pane = workspace.group_contents(node, cx).expect("the group")[0];
+        let pane = workspace.dock.read(cx).panel(pane).expect("its pane");
+        let pane = pane.view().entity_id();
+        (node, workspace.panel(pane, cx).expect("its pane").focus(cx))
+    });
+    cx.update(|window, cx| focus.focus(window, cx));
+    cx.run_until_parked();
+
+    cx.dispatch_action(ToggleZoom);
+    cx.run_until_parked();
+    assert_eq!(zoomed(cx), Some(node));
+    cx.dispatch_action(ToggleZoom);
+    cx.run_until_parked();
+    assert_eq!(zoomed(cx), None);
+
+    cx.dispatch_action(ToggleZoomGroup(node.into()));
+    cx.run_until_parked();
+    assert_eq!(zoomed(cx), Some(node));
+}

@@ -375,6 +375,19 @@ impl Workspace {
         }
     }
 
+    /// Fill the dock with the group `node`, or, if it does, put it back among
+    /// the others: what the zoom in its bar's menu does, for a group that has
+    /// no bar (`[theme.title] hide-alone`).
+    pub fn toggle_zoom(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
+        self.dock.update(cx, |dock, cx| {
+            if dock.zoomed_group() == Some(node) {
+                dock.set_zoomed_out(window, cx)
+            } else {
+                dock.set_zoomed_in(node, window, cx)
+            }
+        });
+    }
+
     /// Hide the group named `name` if it is shown, show it if it is hidden.
     /// A group that hides when empty is not shown while it is: there is
     /// nothing in it to show. A name no group has does nothing, and reports it

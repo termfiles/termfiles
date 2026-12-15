@@ -17,7 +17,7 @@ use crate::actions::workspace::{
     SaveLayout, SaveLayoutAs, ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft,
     SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup,
     ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable,
-    UndoFileOperation, WidenGroup,
+    ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
 
 use super::editing::Direction;
@@ -77,6 +77,11 @@ impl WorkspaceActions for Div {
                 workspace.toggle_immutable(node, cx);
             }
         }))
+        .on_action(cx.listener(|workspace, _: &ToggleZoom, window, cx| {
+            if let Some(node) = workspace.group_target(&GroupTarget::Focused, window, cx) {
+                workspace.toggle_zoom(node, window, cx);
+            }
+        }))
         .on_action(cx.listener(|workspace, _: &ShowFileLog, window, cx| {
             workspace.show_file_log(window, cx);
         }))
@@ -129,6 +134,11 @@ impl WorkspaceActions for Div {
         .on_group(
             |action: &ToggleImmutableGroup| &action.0,
             |workspace, node, _window, cx| workspace.toggle_immutable(node, cx),
+            cx,
+        )
+        .on_group(
+            |action: &ToggleZoomGroup| &action.0,
+            |workspace, node, window, cx| workspace.toggle_zoom(node, window, cx),
             cx,
         )
         .on_group(

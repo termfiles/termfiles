@@ -27,6 +27,9 @@ pub mod workspace {
             /// again (`panels::immutable`): [`ToggleImmutableGroup`] with no
             /// `args`, under the name the palette has always had for it.
             ToggleImmutable,
+            /// Fill the dock with the group of the focused pane, or put it back:
+            /// [`ToggleZoomGroup`] with no `args`.
+            ToggleZoom,
             /// List what has been done to files since termfiles started.
             ShowFileLog,
             /// Open a pane showing the file log, kept up to date
@@ -140,6 +143,11 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct ToggleImmutableGroup(pub GroupTarget);
+
+    /// Fill the dock with the group, or put it back among the others.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ToggleZoomGroup(pub GroupTarget);
 
     /// Take the group's button out of the bar.
     #[derive(Clone, PartialEq, Action)]
@@ -548,6 +556,7 @@ pub const COMMANDS: &[Command] = &[
         "workspace::ToggleImmutable",
         "Workspace: Toggle Immutable Group",
     ),
+    command("workspace::ToggleZoom", "Workspace: Toggle Zoom"),
     command("workspace::ClosePanel", "Workspace: Close Pane"),
     command("workspace::FloatPanel", "Workspace: Float Pane"),
     command("workspace::NewTerminalTab", "Workspace: New Terminal Tab"),
