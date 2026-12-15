@@ -239,6 +239,9 @@ fn theme(theme: &mut Reader) -> Theme {
                 ("text", &mut t.title_text),
             ],
         );
+        if let Some(on) = title.value("hide-alone") {
+            t.title_hide_alone = on;
+        }
     });
     theme.read_section("button", |button| {
         colors(button, [("text", &mut t.button_text)]);

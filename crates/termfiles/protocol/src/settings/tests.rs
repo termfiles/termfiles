@@ -252,10 +252,14 @@ fn the_panes_shape_is_a_length_of_zero_or_more() {
         spacing = 0
         radius = -2
         divider = true
+
+        [theme.title]
+        hide-alone = true
         "##,
     );
     assert_eq!(settings.theme.pane_spacing, 0.0, "zero is no space");
     assert!(settings.theme.pane_divider);
+    assert!(settings.theme.title_hide_alone);
     assert_eq!(settings.theme.pane_radius, Theme::default().pane_radius);
     assert!(
         problems.iter().any(|p| p.contains("theme.pane.radius")),

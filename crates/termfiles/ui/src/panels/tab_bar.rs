@@ -61,6 +61,20 @@ const PREVIEW_AT: Point<Pixels> = Point {
     y: px(18.0),
 };
 
+/// Whether `group` has no bar: `[theme.title] hide-alone` is on, and it shows
+/// one pane. An empty group keeps its bar, whose `+` is what fills it, and so
+/// does a collapsed one, which is nothing else.
+pub fn hidden(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> bool {
+    if !theme.title_hide_alone || group.is_collapsed() {
+        return false;
+    }
+    let mut visible = group.panels().iter().filter(|panel| panel.visible(cx));
+    match (visible.next(), visible.next()) {
+        (Some(only), None) => !matches!(Panel::of(only.view()), Some(Panel::Empty(_)) | None),
+        _ => false,
+    }
+}
+
 /// What the window says of a group as its bar is drawn.
 #[derive(Clone, Copy)]
 pub struct Now {

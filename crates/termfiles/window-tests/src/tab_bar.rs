@@ -157,3 +157,43 @@ fn a_lone_pane_has_its_close_button_unless_immutable(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("title-close").is_none());
     assert!(cx.debug_bounds("new-tab-button").is_none());
 }
+
+/// With `[theme.title] hide-alone`, a group of one pane has no bar, and has
+/// one again once a tab is dropped on it (with Shift, on its middle), while the
+/// group the tab left loses its own.
+#[gpui::test]
+fn a_lone_pane_can_go_without_its_bar(cx: &mut TestAppContext) {
+    const TWO: &str = r#"
+        version = 1
+        [root]
+        split = "vertical"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { tabs = [{ log = {} }, { preview = {} }] },
+        ]
+    "#;
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_hide_alone = true;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    let (workspace, _, cx) = workspace_from(cx, TWO);
+    redraw(cx);
+    assert!(
+        cx.debug_bounds("title").is_none(),
+        "no bar over the lone pane"
+    );
+    let lone = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        let node = tab_groups(workspace.dock.read(cx))[0];
+        workspace.dock_shared.bounds(node).expect("drawn")
+    });
+    assert!(!lone.contains(&bounds("tab-0", cx).center()));
+
+    let grab = bounds("tab-0", cx).center();
+    drag_and_release(cx, grab, lone.center(), Modifiers::shift());
+    assert_eq!(tabs(&workspace, 0, cx).len(), 2);
+    assert_eq!(tabs(&workspace, 1, cx).len(), 1);
+    assert!(lone.contains(&bounds("tab-1", cx).center()), "a bar again");
+    assert!(cx.debug_bounds("title").is_none(), "none over the one left");
+}

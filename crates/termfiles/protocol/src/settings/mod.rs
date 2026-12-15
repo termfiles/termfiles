@@ -479,6 +479,8 @@ pub struct Theme {
     pub pane_divider: bool,
     pub title_background: u32,
     pub title_text: u32,
+    /// No title bar over a group that shows one pane.
+    pub title_hide_alone: bool,
     pub button_text: u32,
     pub button_hover_background: u32,
     pub button_hover_text: u32,
@@ -518,6 +520,7 @@ impl Default for Theme {
             pane_divider: false,
             title_background: 0x000000,
             title_text: 0xbdbdbd,
+            title_hide_alone: false,
             button_text: 0x707070,
             button_hover_background: 0x1c1c1c,
             button_hover_text: 0xffffff,

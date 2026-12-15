@@ -716,6 +716,7 @@ divider = false                            # a line between docked panes, in pan
 [theme.title]
 background = "#000000"
 text = "#bdbdbd"                           # a lone pane's title, and the shown tab
+hide-alone = false                         # no title bar over a group of one pane
 
 [theme.button]
 text = "#707070"
@@ -1648,6 +1649,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   colors: they follow `[theme.pane]`, `[theme.title]` and `[theme.button]`,
   the rest of its palette stays its own dark one. The terminal's
   256-color palette is the built-in one.
+- **A group of one pane with `title.hide-alone` has no title bar, and so
+  none of its controls.** Its pane cannot be dragged to another group, nor
+  another tab dropped on its bar; a tab dropped on its middle with Shift
+  joins it, and brings the bar back. It cannot be zoomed. It closes, floats
+  and opens a tab beside it from the command palette (**Workspace: Close
+  Pane**, **Float Pane**, **New Terminal Tab**, **New File Pane Tab**) or
+  keys bound to those, and is made mutable again from its right-click menu.
+  An empty group, and a collapsed one, keep their bar.
 
 ### Terminal
 

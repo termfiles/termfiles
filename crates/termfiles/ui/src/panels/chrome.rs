@@ -24,7 +24,7 @@ use crate::settings::Theme;
 
 use super::dock_shared::DockShared;
 use super::editing::{CONTROLS_PRIORITY, edit_controls};
-use super::tab_bar::{Now, TabStrip};
+use super::tab_bar::{self, Now, TabStrip};
 
 /// The drag session a dock reports for a drag it does not own — what a
 /// floating panel's title bar drags. The dock numbers its own tab drags from 1.
@@ -133,6 +133,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let theme = crate::settings::get(cx).theme.clone();
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
+        let bare = tab_bar::hidden(group, &theme, cx);
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::bar_room`).
         let below = gap + self.shared.room_under(node);
@@ -156,7 +157,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
                         .left(gap)
                         .right(gap)
                         .bottom(below)
-                        .child(corner_notches(false, true, radius, backdrop)),
+                        .child(corner_notches(bare, true, radius, backdrop)),
                 ))
             })
             // While the window is being edited, the group's controls, over
@@ -189,8 +190,9 @@ impl TabGroupRenderer for ShiftGatedTabs {
         window: &mut Window,
         cx: &mut App,
     ) -> Stateful<Div> {
-        let theme = &crate::settings::get(cx).theme;
+        let theme = crate::settings::get(cx).theme.clone();
         let (fill, radius) = (rgb(theme.pane_background), theme.pane_radius);
+        let bare = tab_bar::hidden(group, &theme, cx);
         // The card's lower half. A collapsed group has no content, and its
         // tab bar rounds the card alone (below).
         self.inner
@@ -199,6 +201,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
             .pt_0()
             .bg(fill)
             .rounded_b(px(radius))
+            .when(bare, |frame| frame.rounded_t(px(radius)))
     }
 
     fn render_tab_bar(
@@ -208,6 +211,9 @@ impl TabGroupRenderer for ShiftGatedTabs {
         cx: &mut App,
     ) -> AnyElement {
         let theme = crate::settings::get(cx).theme.clone();
+        if tab_bar::hidden(group, &theme, cx) {
+            return gpui::Empty.into_any_element();
+        }
         let (fill, backdrop, radius) = (
             rgb(theme.title_background),
             theme.pane_gap,
