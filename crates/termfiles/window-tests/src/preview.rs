@@ -406,3 +406,49 @@ fn open_in_preview_shows_the_file_in_a_pane_of_its_own_beside(cx: &mut TestAppCo
         "{shown_now:?}"
     );
 }
+
+/// A PDF's page, drawn by the core, is made a texture once: shown again
+/// it keeps it, and showing something else lets it go.
+#[gpui::test]
+fn a_pdf_page_is_made_a_texture_once(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use termfiles_preview_protocol::{Bitmap, Shown, State};
+
+    let dir = Scratch::new("preview-pdf");
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    let preview = the_preview(&workspace, cx);
+    let red = Bitmap {
+        width: 2,
+        height: 1,
+        bgra: Arc::from([0, 0, 255, 255, 0, 0, 255, 255].as_slice()),
+    };
+    let showing = |content: Content| State {
+        shown: Some(Shown {
+            path: dir.path("a/doc.pdf"),
+            content: Some(content),
+        }),
+    };
+    let pdf = showing(Content::Pdf {
+        page: red,
+        pages: 3,
+    });
+    let apply = |state: State, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let pane = preview.read(cx).pane.clone();
+            pane.update(cx, |pane, cx| pane.apply(state, cx));
+        });
+        redraw(cx);
+        cx.update(|_, cx| preview.read(cx).pane.read(cx).page().cloned())
+    };
+
+    let first = apply(pdf.clone(), cx).expect("a texture of the page");
+    let again = apply(pdf, cx).expect("still one");
+    assert!(
+        Arc::ptr_eq(&first, &again),
+        "the same page keeps its texture"
+    );
+    assert!(
+        apply(showing(Content::Image), cx).is_none(),
+        "let go once something else is shown"
+    );
+}

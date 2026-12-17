@@ -1468,7 +1468,8 @@ have every pane follow every other. A layout keeps feeds with `name` and
 
 A preview pane shows what one file or folder holds: a folder's entries
 (folders first), an archive's entries (as bsdtar lists them), an image,
-Markdown drawn as a document, or text, highlighted by what its name says
+Markdown drawn as a document, a PDF's first page (told by what the file
+starts with, whatever its name), or text, highlighted by what its name says
 it is (Rust, Python, TOML, shell and some thirty more). Of a long text, the
 first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
@@ -1971,7 +1972,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Previews
 
-- **Video and PDF are not shown yet**: a video or a PDF shows its size only.
+- **Video is not shown yet**: a video shows its size only.
+- **A PDF shows its first page only**, as an image, so its text cannot be
+  selected. One over 64 MiB is not drawn, as it is read whole, and shows its
+  size. hayro, which draws it, is young: a page it cannot draw well may
+  differ from what a PDF reader shows.
 - **Text is highlighted by its name**, not by what it holds: a script with
   no extension is plain text. It is drawn as one Markdown code block, so a
   very long one takes a moment to lay out.
@@ -2279,6 +2284,15 @@ the limit may be gone, and the workaround with it.
   `/run/opengl-driver/share/vulkan/icd.d/radeon_icd.x86_64.json`) in
   termfiles' environment saves that. Measured on Mesa 26.2 with radv, with
   0.3.8.
+
+**hayro 0.10.0**
+
+- **A malformed PDF may panic it**, as it reads what any program wrote, so
+  `pdf` (`crates/panes/preview/core/src/read.rs`) catches a panic while it
+  draws, and the preview says the PDF could not be drawn.
+- **It draws on premultiplied pixels**, so a page is drawn on white, where
+  every pixel is opaque and premultiplied is the same as straight, before
+  its red and blue are swapped for gpui (`first_page`, the same file).
 
 **libghostty-vt 0.2.2**
 

@@ -1,12 +1,18 @@
 //! What a preview's UI and core share (see AGENTS.md, "How the crates are
 //! split"): the command to show a path, and what is shown of it.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The most of a text file read: past this, the start is shown.
 pub const TEXT_LIMIT: usize = 256 * 1024;
 /// The most entries of a folder or an archive listed.
 pub const ENTRY_LIMIT: usize = 2000;
+/// The largest PDF read to draw its first page: one is read whole.
+pub const PDF_LIMIT: u64 = 64 * 1024 * 1024;
+/// The most pixels on a drawn page's longer side.
+pub const PAGE_PIXELS: u32 = 1600;
 
 /// What a preview's UI asks of its core.
 #[derive(Clone, Debug, PartialEq)]
@@ -54,6 +60,8 @@ pub enum Content {
     Archive { entries: Vec<String>, cut: bool },
     /// An image, drawn from the file.
     Image,
+    /// A PDF: its first page, drawn, and how many pages it has.
+    Pdf { page: Bitmap, pages: usize },
     /// Markdown, drawn as a document.
     Markdown { text: String, cut: bool },
     /// Text, highlighted as `language` (a Markdown code block's name) when
@@ -67,4 +75,21 @@ pub enum Content {
     Other { kind: String, size: u64 },
     /// It could not be read.
     Unreadable(String),
+}
+
+/// An image the core drew, as the UI draws it: `width` × `height` pixels,
+/// four bytes each in the order blue, green, red, alpha, row by row.
+/// Shared, as a state is cloned to the UI each time it is asked.
+#[derive(Clone, PartialEq)]
+pub struct Bitmap {
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Arc<[u8]>,
+}
+
+impl fmt::Debug for Bitmap {
+    // Its pixels would fill a test's failure with numbers.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Bitmap({}×{})", self.width, self.height)
+    }
 }

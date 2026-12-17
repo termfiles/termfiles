@@ -7,6 +7,8 @@ edition.workspace = true
 termfiles-preview-protocol = { path = "../protocol" }
 # Reading off the UI thread.
 termfiles-jobs-core = { path = "../../../jobs/core" }
+# A PDF's first page, drawn (`read::pdf`): a rasterizer in Rust alone.
+hayro = "0.10"
 
 [dev-dependencies]
 # Making a named pipe, which opening would wait on.

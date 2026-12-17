@@ -9,5 +9,8 @@ gpui.workspace = true
 # Text highlighted by its grammars, and Markdown drawn as a document, both
 # through its TextView.
 gpui-kit.workspace = true
+# gpui makes a texture from an `image::Frame`, so a drawn PDF page is handed
+# to it as one, of the same version gpui uses.
+image = "0.25"
 # A size and a folder as a file pane writes them.
 termfiles-files-ui = { path = "../../files/ui" }

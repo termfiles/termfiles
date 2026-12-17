@@ -2,11 +2,12 @@
 //! it what it holds.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use gpui::prelude::*;
 use gpui::{
-    AnyElement, App, Entity, EntityId, IntoElement, ObjectFit, SharedString, Window, div, img, px,
-    rgb, svg,
+    AnyElement, App, Entity, EntityId, IntoElement, ObjectFit, RenderImage, SharedString, Window,
+    div, img, px, rgb, svg,
 };
 use gpui_kit::component::text::TextView;
 use termfiles_files_ui::{format_size, home_relative};
@@ -50,6 +51,7 @@ impl RenderOnce for PreviewView {
         } = self.style;
         let pane = self.pane.read(cx);
         let shown = pane.shown().map(|path| (path, pane.content()));
+        let page = pane.page().cloned();
         let inner = match shown {
             None => said(
                 "Drop a file here, or feed this pane the entry under a file pane's cursor \
@@ -73,7 +75,7 @@ impl RenderOnce for PreviewView {
                         .debug_selector(move || format!("preview-body {id:?}"))
                         .flex_1()
                         .min_h_0()
-                        .child(body(id, path, content, accent, muted)),
+                        .child(body(id, path, content, page, accent, muted)),
                 )
                 .into_any_element(),
         };
@@ -104,6 +106,7 @@ fn header(path: &Path, content: Option<&Content>, muted: u32) -> impl IntoElemen
             format!("archive, {}", count(entries.len(), "entry", "entries"))
         }
         Content::Image => "image".to_string(),
+        Content::Pdf { pages, .. } => format!("PDF, {}", count(*pages, "page", "pages")),
         Content::Markdown { .. } => "Markdown".to_string(),
         Content::Text { language, .. } => language.unwrap_or("text").to_string(),
         Content::Other { kind, size } => format!("{kind}, {}", format_size(*size)),
@@ -147,7 +150,15 @@ fn count(count: usize, one: &str, many: &str) -> String {
 }
 
 /// What is shown of `content`, filling the pane below the header.
-fn body(id: EntityId, path: &Path, content: &Content, accent: u32, muted: u32) -> AnyElement {
+/// `page` is the texture of a PDF's first page, made by the pane.
+fn body(
+    id: EntityId,
+    path: &Path,
+    content: &Content,
+    page: Option<Arc<RenderImage>>,
+    accent: u32,
+    muted: u32,
+) -> AnyElement {
     let scroll = |name: &'static str| {
         div()
             .id((name, id))
@@ -201,6 +212,14 @@ fn body(id: EntityId, path: &Path, content: &Content, accent: u32, muted: u32) -
                     .size_full(),
             )
             .into_any_element(),
+        Content::Pdf { .. } => match page {
+            Some(page) => div()
+                .size_full()
+                .p(px(8.0))
+                .child(img(page).object_fit(ObjectFit::Contain).size_full())
+                .into_any_element(),
+            None => said("Drawing…", muted),
+        },
         Content::Markdown { text, cut } => scroll("preview-markdown")
             .child(
                 TextView::markdown(

@@ -27,7 +27,7 @@ pub fn new_preview(is_archive: fn(&Path) -> bool, cx: &mut App) -> Entity<Previe
         let core = core.clone();
         Rc::new(move |command| core.borrow_mut().handle(command))
     };
-    let pane = cx.new(|_| PreviewPane::new(send));
+    let pane = cx.new(|cx| PreviewPane::new(send, cx));
     let (core, ui) = (Rc::downgrade(&core), pane.downgrade());
     run_jobs(
         reads,
