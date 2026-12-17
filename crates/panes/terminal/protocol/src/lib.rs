@@ -32,9 +32,11 @@ pub struct Size {
 }
 
 impl Default for Size {
+    /// 80x24 of 8x16 cells: for a terminal with nothing drawn to size it by,
+    /// as a test's. The window's terminals start at the grid the measured
+    /// cells make of the window (`grid_for` in the app's UI), and take their
+    /// pane's own once it is first drawn.
     fn default() -> Self {
-        // TODO: derive the initial geometry from the measured cell metrics and
-        // the window size instead of opening at a fixed 80x24.
         Self {
             cols: 80,
             rows: 24,
