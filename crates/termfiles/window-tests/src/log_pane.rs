@@ -4,8 +4,8 @@
 
 use super::*;
 use termfiles_ui::actions::workspace::NewFileLog;
+use termfiles_ui::panels::file_log::pane::FileLogPanel;
 use termfiles_ui::panels::file_log::{FileLog, Kind, Logged};
-use termfiles_ui::panels::log_pane::FileLogPanel;
 use termfiles_ui::panels::panel::Panel;
 
 /// A terminal beside a file log.

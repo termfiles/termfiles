@@ -10,7 +10,7 @@
 //!
 //! The dock has no hook for choosing a drop's target, so the workspace takes
 //! the release itself while a wide drop is shown (see `Workspace`'s mouse-up
-//! handling), and draws the zone itself; [`super::dock_shared::DockShared`]
+//! handling), and draws the zone itself; [`super::shared::DockShared`]
 //! tells the groups to keep their own, narrower one off the screen meanwhile.
 
 use gpui::{Axis, Bounds, Pixels, Point, px};

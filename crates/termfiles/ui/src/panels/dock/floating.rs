@@ -11,11 +11,11 @@ use gpui::{
 };
 use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 
+use super::super::panel::Panel;
+use super::super::workspace::Workspace;
 use super::chrome::floating_title_suffix;
-use super::docking::{DropLanding, insert_panel, remove_from_dock};
-use super::panel::Panel;
 use super::tab_bar;
-use super::workspace::Workspace;
+use super::{DropLanding, insert_panel, remove_from_dock};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
 ///

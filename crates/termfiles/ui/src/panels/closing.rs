@@ -3,8 +3,8 @@
 use gpui::{App, Context, EntityId, Window};
 use gpui_kit::component::dock::{DockPlacement, NodeId, PanelId};
 
-use super::docking::{active_panel_of, remove_from_dock, tab_groups};
-use super::shares::heir_of;
+use super::dock::shares::heir_of;
+use super::dock::{active_panel_of, remove_from_dock, tab_groups};
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -41,7 +41,7 @@ impl Workspace {
 
     /// Where focus goes when `panel` closes, if it has focus
     /// and is the last tab of its group: to the group that takes the space
-    /// the group leaves (see [`Shares`](super::shares::Shares)). `None` leaves it to the dock: the
+    /// the group leaves (see [`Shares`](super::dock::shares::Shares)). `None` leaves it to the dock: the
     /// group keeps other tabs, one of which it shows, or nothing else has
     /// focus to lose.
     fn heir_if_focused(&self, panel: PanelId, window: &Window, cx: &App) -> Option<NodeId> {

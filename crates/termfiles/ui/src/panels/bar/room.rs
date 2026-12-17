@@ -4,7 +4,7 @@
 //! dock keeps the window's height whether or not the bar is shown, and
 //! the groups along the bottom, those the bar is drawn against, leave its
 //! height empty under their cards (the dock's renderer pads them, see
-//! [`super::chrome`]). Every other group keeps its height.
+//! [`super::super::dock::chrome`]). Every other group keeps its height.
 //!
 //! The dock is never made shorter because a split that changes size has
 //! gpui-base's `ResizableState` rescale every slot in proportion, which
@@ -16,8 +16,8 @@
 use gpui::{Axis, px};
 use gpui_kit::component::dock::{DockPlacement, NodeId, PaneNode, PaneRef};
 
-use super::bar::BAR_HEIGHT;
-use super::workspace::Workspace;
+use super::super::workspace::Workspace;
+use super::BAR_HEIGHT;
 
 impl Workspace {
     /// Tell the dock's renderer which nodes reach the bottom, to leave the

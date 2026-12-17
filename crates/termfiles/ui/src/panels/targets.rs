@@ -15,7 +15,7 @@ use gpui_kit::component::dock::{NodeId, PanelId};
 
 use crate::actions::workspace::{GroupTarget, PaneTarget};
 
-use super::docking::active_panel_of;
+use super::dock::active_panel_of;
 use super::panel::Panel;
 use super::workspace::Workspace;
 

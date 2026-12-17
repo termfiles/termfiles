@@ -5,12 +5,14 @@
 //! lists them in the palette, newest first; choosing one lists what it
 //! did item by item. A file log pane (`log = {}` in a layout, or
 //! Workspace: Open File Log) shows them as they come; see
-//! [`super::log_pane`].
+//! [`pane`].
 //!
 //! The log itself is the app's core's, the process's, shared by its
 //! windows (see `termfiles_core::work`); what is here is how the app's
 //! operations are written in it, and how a file log pane hears that it
 //! changed.
+
+pub mod pane;
 
 use std::path::{Path, PathBuf};
 

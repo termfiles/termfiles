@@ -13,7 +13,7 @@
 //! renderer draws the buttons and has no handle on the workspace. So each
 //! can be bound to a key too, and run from the palette or `termfiles msg`,
 //! on the group or pane with focus. The renderer learns what each
-//! group's controls offer from [`super::dock_shared::DockShared`], which
+//! group's controls offer from [`super::dock::shared::DockShared`], which
 //! the workspace fills as it is drawn, ahead of the dock
 //! ([`Workspace::show_edit_controls`]).
 //!
@@ -32,7 +32,7 @@ use gpui::prelude::*;
 use gpui::{App, Axis, Bounds, Context, EntityId, Pixels, SharedString, div, px};
 use gpui_kit::component::dock::NodeId;
 
-use super::docking::{active_panel_of, tab_groups};
+use super::dock::{active_panel_of, tab_groups};
 use super::workspace::Workspace;
 
 pub use controls::edit_controls;

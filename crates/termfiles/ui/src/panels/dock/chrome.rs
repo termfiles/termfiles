@@ -22,8 +22,8 @@ use gpui_kit::component::{Icon, Sizable as _};
 use crate::actions::workspace::{ClosePanel, FloatPanel, ToggleImmutableGroup};
 use crate::settings::Theme;
 
-use super::dock_shared::DockShared;
-use super::editing::{CONTROLS_PRIORITY, edit_controls};
+use super::super::editing::{CONTROLS_PRIORITY, edit_controls};
+use super::shared::DockShared;
 use super::tab_bar::{self, Now, TabStrip};
 
 /// The drag session a dock reports for a drag it does not own — what a
@@ -136,7 +136,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let bare = tab_bar::hidden(group, &theme, cx);
         let grip = tab_bar::grip(group, &theme, cx);
         // Along the bottom while the bar is shown, the bar's height too,
-        // under the card (see `super::bar_room`).
+        // under the card (see `super::super::bar::room`).
         let below = gap + self.shared.room_under(node);
         // The group is the island's margin: transparent (the dock paints
         // its own black here by default), so the window's background shows
@@ -163,7 +163,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
                 ))
             })
             // While the window is being edited, the group's controls, over
-            // the whole card and over its notches (see `super::editing`).
+            // the whole card and over its notches (see `super::super::editing`).
             .when_some(self.shared.editing(node), |frame, edit| {
                 frame.child(
                     gpui::deferred(
@@ -375,7 +375,7 @@ pub fn docked_title_suffix(
 }
 
 /// The lock an immutable group's title bar shows: clicked, the group is
-/// mutable again (see [`super::immutable`]).
+/// mutable again (see [`super::super::immutable`]).
 fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
     title_button(
         "title-lock",
@@ -388,7 +388,7 @@ fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
 /// The node of `panel`'s group, if that group is immutable: for its title
 /// bar to show a lock.
 pub fn locked_group(
-    workspace: &gpui::WeakEntity<super::workspace::Workspace>,
+    workspace: &gpui::WeakEntity<super::super::workspace::Workspace>,
     panel: EntityId,
     cx: &App,
 ) -> Option<NodeId> {

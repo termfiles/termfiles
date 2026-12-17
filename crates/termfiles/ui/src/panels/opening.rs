@@ -10,7 +10,7 @@ use termfiles_files_protocol::home_dir;
 
 use crate::actions::workspace::PaneTarget;
 
-use super::docking::insert_panel;
+use super::dock::insert_panel;
 use super::files::FilesPanel;
 use super::link::join;
 use super::panel::{PaneKind, Panel};

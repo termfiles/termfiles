@@ -33,7 +33,7 @@ pub mod workspace {
             /// List what has been done to files since termfiles started.
             ShowFileLog,
             /// Open a pane showing the file log, kept up to date
-            /// (`panels::log_pane`).
+            /// (`panels::file_log::pane`).
             NewFileLog,
             /// Open a preview pane, showing what a file holds once one is
             /// dropped on it or a pane feeds it one (`panels::preview`).
@@ -344,7 +344,7 @@ pub mod picker {
             Add,
             /// With `--multiple`, take back everything added.
             ClearAdded,
-            /// Open a pane listing what was added (`panels::chosen_pane`).
+            /// Open a pane listing what was added (`panels::picker::chosen`).
             OpenChosen,
         ]
     );

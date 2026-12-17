@@ -8,7 +8,7 @@ use super::*;
 use termfiles_ui::actions::workspace::{
     ClosePanel, FloatPanel, GroupTarget, NewFilesTab, ToggleGroup, ToggleImmutableGroup,
 };
-use termfiles_ui::panels::docking::active_panel_of;
+use termfiles_ui::panels::dock::active_panel_of;
 
 /// A group "side" of a named file pane and a named terminal, beside a
 /// file pane of no name.

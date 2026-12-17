@@ -322,7 +322,7 @@ pub enum Pane {
     /// `panels::file_log`): `log = {}`.
     FileLog,
     /// What `termfiles pick --multiple` has added (see
-    /// `panels::chosen_pane`): `chosen = {}`.
+    /// `panels::picker::chosen`): `chosen = {}`.
     Chosen,
     /// What a file or folder holds, once one is dropped on it or a pane
     /// feeds it one (see `panels::preview`): `preview = {}`, with `path`

@@ -1,6 +1,6 @@
 //! The drags that move panels, as the workspace sees them: measuring the
 //! dock's slots before it acts on a drop, the wide drop beside a whole
-//! split (see [`super::wide_drop`]), a tab leaving a kept group, a
+//! split (see [`super::dock::wide_drop`]), a tab leaving a kept group, a
 //! floating panel docked by a release with Shift, and Esc cancelling
 //! any drag, a file's too, or else of editing the window
 //! ([`escape_lets_go`]).
@@ -15,10 +15,10 @@ use gpui_kit::component::dock::{
     AnyDrag, DockArea, DockEvent, DockPlacement, DragPanel, InsertTarget, PanelId,
 };
 
-use super::docking::DropLanding;
-use super::floating::FloatingDrag;
-use super::shares::Shares;
-use super::wide_drop::{WideDrop, wide_drop};
+use super::dock::DropLanding;
+use super::dock::floating::FloatingDrag;
+use super::dock::shares::Shares;
+use super::dock::wide_drop::{WideDrop, wide_drop};
 use super::workspace::Workspace;
 
 /// What the workspace follows of the drag under way, and of the drop just
@@ -31,7 +31,7 @@ pub struct Drags {
     /// with Shift it docks, which an immutable group refuses.
     pub floating: bool,
     /// The wide drop shown for the drag, if the pointer is in one's band.
-    /// See [`super::wide_drop`].
+    /// See [`super::dock::wide_drop`].
     pub wide: Option<(WideDrop, Dragged)>,
     /// The slots as drawn when the drag was released, until the dock has
     /// acted on the drop. See [`Workspace::measure_before_drop`].

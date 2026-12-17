@@ -11,9 +11,9 @@ use gpui_kit::component::dock::{DockLayout, panel_handle};
 use crate::layout;
 
 use super::attach::Attachments;
+use super::dock::groups::PlannedGroup;
 use super::feeds::{Feeds, Reach};
 use super::files::FilesPanel;
-use super::groups::PlannedGroup;
 use super::link::{Member, join};
 use super::panel::Panel;
 use super::workspace::Workspace;

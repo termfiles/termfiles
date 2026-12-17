@@ -39,7 +39,7 @@ use crate::layout;
 use crate::settings::Settings;
 use crate::work::Core;
 
-use super::chrome::docked_title_suffix;
+use super::dock::chrome::docked_title_suffix;
 use super::drops::drop_area;
 use super::link::{Link, Member, ShellCd};
 use super::pane_menu::pane_items;
@@ -453,7 +453,7 @@ impl ComponentPanel for TerminalPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        let locked = super::dock::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,

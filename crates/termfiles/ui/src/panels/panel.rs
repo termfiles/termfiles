@@ -25,11 +25,11 @@ use termfiles_files_protocol::home_dir;
 
 use crate::layout;
 
-use super::chosen_pane::ChosenPanel;
-use super::empty::EmptyPanel;
+use super::dock::empty::EmptyPanel;
+use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
 use super::link::{Link, Member};
-use super::log_pane::FileLogPanel;
+use super::picker::chosen::ChosenPanel;
 use super::preview::PreviewPanel;
 use super::terminal::TerminalPanel;
 
@@ -75,12 +75,12 @@ pub enum Panel {
     Terminal(Entity<TerminalPanel>),
     Files(Entity<FilesPanel>),
     FileLog(Entity<FileLogPanel>),
-    /// What a pick of many has added (see [`super::chosen_pane`]).
+    /// What a pick of many has added (see [`super::picker::chosen`]).
     Chosen(Entity<ChosenPanel>),
     /// What a file holds (see [`super::preview`]).
     Preview(Entity<PreviewPanel>),
     /// What a kept group holds while it has no tabs: a panel only to the
-    /// dock (see [`super::empty`]).
+    /// dock (see [`super::dock::empty`]).
     Empty(Entity<EmptyPanel>),
 }
 

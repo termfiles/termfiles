@@ -43,10 +43,15 @@ split" below):
     `termfiles-ui`.
   - `window-tests/`: `termfiles-tests`, the window's tests.
   - In the UI, `panels.rs` maps `panels/`, the window and everything in
-    it; `actions.rs`, `keymap.rs` hold actions, the palette's commands and
+    it: a module for each part, and a folder for each with parts of its
+    own (`dock/` the dock and its groups, `file_log/` the log and its pane,
+    `picker/` the file chooser and its pane of chosen files).
+    `actions.rs`, `keymap.rs` hold actions, the palette's commands and
     built-in keys.
-  - In the core, `settings/`, `layout/` read the config file and layout
-    files; `archives/` mounts archives as folders.
+  - The protocol's `settings/`, `layout/` are what the config file and a
+    layout file say, and read and check their text; the core's
+    `settings.rs`, `layout/` find those files, read them and write a
+    layout back. The core's `archives/` mounts archives as folders.
 - `crates/panes/terminal`: a terminal pane (pty, emulator, drawing).
 - `crates/panes/files`: a file pane (listing, selection, file operations,
   trash).

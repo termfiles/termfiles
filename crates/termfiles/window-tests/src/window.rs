@@ -18,17 +18,17 @@ use std::path::{Path, PathBuf};
 use termfiles_terminal_ui::CellMetrics;
 use termfiles_ui::actions::terminal::{Copy, SelectAll};
 use termfiles_ui::actions::workspace::{ClosePanel, FloatPanel, PaneTarget};
-use termfiles_ui::panels::chrome::{
+use termfiles_ui::panels::dock::chrome::{
     HOST_DRAG_SESSION, dock_area, docked_title_suffix, drop_indicator_visible,
     floating_title_suffix,
 };
-use termfiles_ui::panels::dock_shared::DockShared;
-use termfiles_ui::panels::docking::{DropLanding, active_panel_of, insert_panel, tab_groups};
+use termfiles_ui::panels::dock::floating::FloatingPanel;
+use termfiles_ui::panels::dock::shared::DockShared;
+use termfiles_ui::panels::dock::shares::Shares;
+use termfiles_ui::panels::dock::{DropLanding, active_panel_of, insert_panel, tab_groups};
 use termfiles_ui::panels::dragging::escape_lets_go;
 use termfiles_ui::panels::files::FilesPanel;
-use termfiles_ui::panels::floating::FloatingPanel;
 use termfiles_ui::panels::saving::Saving;
-use termfiles_ui::panels::shares::Shares;
 use termfiles_ui::panels::terminal::{TerminalMoved, TerminalPanel, grid_for, shell_label};
 use termfiles_ui::panels::workspace::Workspace;
 use termfiles_ui::settings::Theme;

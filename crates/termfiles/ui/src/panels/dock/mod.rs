@@ -1,6 +1,27 @@
 //! Putting panels into the dock and taking them out: where one lands
 //! ([`DropLanding`]), and the dock calls that place it, which take two
 //! where the dock's own take one (see [`insert_panel`]).
+//!
+//! Around it, the rest of what the window does with the dock:
+//!
+//! - [`chrome`] the dock's look and the panels' title-bar controls, and
+//!   [`tab_bar`] a group's tabs, or its one pane's title;
+//! - [`groups`] the tab groups a layout names or keeps, with [`empty`]
+//!   holding a kept one;
+//! - [`shares`] keeping the window's proportions (and who takes focus) when
+//!   a group goes;
+//! - [`wide_drop`] dropping a pane beside a whole split;
+//! - [`floating`] the panels floating over the dock;
+//! - [`shared`] what the workspace and the dock's renderer share.
+
+pub mod chrome;
+pub mod empty;
+pub mod floating;
+pub mod groups;
+pub mod shared;
+pub mod shares;
+pub mod tab_bar;
+pub mod wide_drop;
 
 use std::sync::Arc;
 
@@ -11,8 +32,8 @@ use gpui_kit::component::dock::{
 };
 
 use super::panel::Panel;
-use super::shares::Shares;
 use super::workspace::Workspace;
+use shares::Shares;
 
 /// Where a panel should go in the dock: a tab group, plus the edge of it to
 /// split off, or no edge to merge in as another tab.

@@ -14,10 +14,12 @@
 //!
 //! With `--multiple`, Add (Shift+Enter) keeps what the pane has and
 //! choosing goes on, in another folder say; what is chosen at the end comes
-//! with everything added.
+//! with everything added, which a pane of its own lists ([`chosen`]).
 //!
 //! Nothing inside an archive can be chosen: its mount goes when termfiles
 //! closes. Ctrl+Enter is Choose. Closing the window is Cancel.
+
+pub mod chosen;
 
 use std::path::{Path, PathBuf};
 
@@ -36,7 +38,7 @@ use termfiles_protocol::work::Command;
 use crate::shortcut;
 use crate::work::Core;
 
-use super::chrome::field_frame;
+use super::dock::chrome::field_frame;
 use super::files::FilesPanel;
 use super::panel::Panel;
 use super::workspace::Workspace;

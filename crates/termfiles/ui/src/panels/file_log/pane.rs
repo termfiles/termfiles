@@ -1,8 +1,8 @@
-//! A pane showing the file log (see [`super::file_log`]): what this
+//! A pane showing the file log (see [`super`]): what this
 //! termfiles has done to files, newest first, kept up to date as more is
 //! done. The pane itself is `termfiles-file-log-ui`'s; this makes it a dock
 //! panel, shows it the log again as it changes, and takes its Undo and Redo
-//! to the workspace (see [`super::undo`]).
+//! to the workspace (see [`super::super::undo`]).
 //!
 //! It is in no directory and follows none, so it takes no part in links or
 //! feeds; it can be named, attached and closed with others, and floated,
@@ -19,10 +19,10 @@ use termfiles_file_log_ui::{FileLogPane, FileLogStyle, UndoAsked};
 
 use crate::layout;
 
-use super::chrome::docked_title_suffix;
-use super::file_log::{FileLog, LogChanged};
-use super::panel::WindowPanel;
-use super::workspace::Workspace;
+use super::super::dock::chrome::docked_title_suffix;
+use super::super::panel::WindowPanel;
+use super::super::workspace::Workspace;
+use super::{FileLog, LogChanged};
 
 pub struct FileLogPanel {
     pub pane: Entity<FileLogPane>,
@@ -107,7 +107,7 @@ impl ComponentPanel for FileLogPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        let locked = super::super::dock::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,

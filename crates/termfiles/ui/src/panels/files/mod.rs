@@ -40,7 +40,7 @@ use crate::actions::files::{
 use crate::layout;
 use crate::settings::Theme;
 
-use super::chrome::docked_title_suffix;
+use super::dock::chrome::docked_title_suffix;
 use super::link::{Link, Member};
 use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
@@ -324,7 +324,7 @@ impl ComponentPanel for FilesPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        let locked = super::dock::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,

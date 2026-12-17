@@ -20,6 +20,8 @@
 //! The bar is drawn while a group has a button, and while a tab is being
 //! dragged, to be dropped on.
 
+pub mod room;
+
 use gpui::prelude::*;
 use gpui::{AssetSource as _, Axis, Context, SharedString, Window, div, px, rgb};
 use gpui_kit::base::{Disableable as _, Selectable as _};
@@ -31,11 +33,11 @@ use gpui_kit::component::{Icon, Sizable as _};
 use crate::actions::workspace::{ChangeBarIcon, RemoveFromBar, ToggleImmutableGroup};
 use crate::palette::RowIcon;
 
-use super::groups::GroupInfo;
+use super::dock::groups::GroupInfo;
 use super::workspace::Workspace;
 
 /// The bar's height, which the groups along the window's bottom leave
-/// empty under their cards while it is shown (see [`super::bar_room`]).
+/// empty under their cards while it is shown (see [`room`]).
 pub const BAR_HEIGHT: f32 = 30.0;
 
 /// Whether Lucide (as gpui-kit embeds it) has an icon of `name`.
@@ -246,7 +248,7 @@ impl Workspace {
     /// The bar, drawn straight on the window's background (it has none of its own):
     /// while a group has a button, or a tab is being dragged, to be
     /// dropped on it. It lies over the dock's bottom edge, in the room the
-    /// groups along the bottom leave it (see [`super::bar_room`]).
+    /// groups along the bottom leave it (see [`room`]).
     pub fn render_bar(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let buttons = self.bar_buttons(cx);
         if buttons.is_empty() && self.drag.tab.is_none() {

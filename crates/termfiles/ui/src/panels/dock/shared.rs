@@ -9,7 +9,7 @@ use std::rc::Rc;
 use gpui::{Bounds, Pixels, Point};
 use gpui_kit::component::dock::NodeId;
 
-use super::editing::GroupEdit;
+use super::super::editing::GroupEdit;
 
 /// What the dock's renderer and the workspace share: where each node was
 /// drawn, whether a wide drop is being shown, which groups are immutable,
@@ -26,14 +26,14 @@ struct Shared {
     bounds: RefCell<HashMap<NodeId, Bounds<Pixels>>>,
     wide: Cell<bool>,
     /// The immutable groups, over which no drop is shown (see
-    /// [`super::immutable`]).
+    /// [`super::super::immutable`]).
     locked: RefCell<Vec<NodeId>>,
     /// The nodes along the window's bottom while the bar is shown, and
-    /// the room each leaves under it for the bar (see [`super::bar_room`]).
+    /// the room each leaves under it for the bar (see [`super::super::bar::room`]).
     under_bar: RefCell<Vec<NodeId>>,
     bar_room: Cell<Pixels>,
     /// Each group's controls while the window is being edited; `None`
-    /// while it is not (see [`super::editing`]).
+    /// while it is not (see [`super::super::editing`]).
     editing: RefCell<Option<HashMap<NodeId, GroupEdit>>>,
 }
 

@@ -11,11 +11,11 @@ use termfiles_protocol::work::Command;
 
 use crate::work::Core;
 
-use super::chosen_pane::ChosenPanel;
+use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
 use super::link::Member;
-use super::log_pane::FileLogPanel;
 use super::panel::{PaneKind, Panel};
+use super::picker::chosen::ChosenPanel;
 use super::preview::PreviewPanel;
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use crate::pane_makers::PaneMakers;

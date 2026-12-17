@@ -26,7 +26,7 @@ use gpui_kit::component::{Icon, IconName, Sizable as _};
 use crate::actions::workspace::{ClosePanel, NewFilesTab, NewTerminalTab};
 use crate::settings::Theme;
 
-use super::panel::Panel;
+use super::super::panel::Panel;
 
 /// The height of the bar, and of a floating panel's title bar: a tab, with
 /// [`INSET`] above and below.

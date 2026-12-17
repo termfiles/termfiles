@@ -11,10 +11,10 @@ use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelI
 
 use crate::actions::context;
 
-use super::docking::{DropLanding, active_panel_of, insert_panel};
+use super::super::panel::{PaneKind, Panel};
+use super::super::workspace::Workspace;
 use super::empty::EmptyPanel;
-use super::panel::{PaneKind, Panel};
-use super::workspace::Workspace;
+use super::{DropLanding, active_panel_of, insert_panel};
 
 /// A tab group a layout named, or keeps when its tabs have all closed.
 #[derive(Clone, Debug, PartialEq)]
@@ -29,9 +29,9 @@ pub struct GroupInfo {
     /// Hidden whenever it holds only its [`EmptyPanel`]. See
     /// [`Workspace::hide_empty_groups`].
     pub hide_empty: bool,
-    /// Its button's icon in the bar (see [`super::bar`]).
+    /// Its button's icon in the bar (see [`super::super::bar`]).
     pub icon: Option<SharedString>,
-    /// Its tabs and its button kept as they are (see [`super::immutable`]).
+    /// Its tabs and its button kept as they are (see [`super::super::immutable`]).
     pub immutable: bool,
 }
 

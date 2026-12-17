@@ -13,8 +13,8 @@ use crate::layout;
 use crate::work::Core;
 
 use super::attach::Attachments;
+use super::dock::groups::Groups;
 use super::feeds::{Feeds, Reach};
-use super::groups::Groups;
 use super::link::Link;
 use super::panel::Panel;
 use super::workspace::Workspace;

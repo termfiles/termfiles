@@ -4,9 +4,9 @@
 //! What it does in parts of its own is in the modules beside this one:
 //! [`super::building`] builds it from a layout, [`super::spawn`] builds
 //! panels, [`super::opening`] opens them and [`super::closing`] closes
-//! them, [`super::docking`] puts them in the dock and takes them out,
+//! them, [`super::dock`] puts them in the dock and takes them out,
 //! [`super::dragging`] follows the drags that move them,
-//! [`super::floating`] floats them, [`super::prompts`] asks through the
+//! [`super::dock::floating`] floats them, [`super::prompts`] asks through the
 //! palette, and [`super::messages`] answers `termfiles msg`.
 
 use std::collections::VecDeque;
@@ -32,15 +32,15 @@ use crate::layout;
 
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, feeds_by_name, link_by_name};
-use super::chrome::dock_area;
-use super::dock_shared::DockShared;
+use super::dock::chrome::dock_area;
+use super::dock::floating::{FloatingPanel, floating_panel};
+use super::dock::groups::Groups;
+use super::dock::shared::DockShared;
 use super::dragging::{Drags, escape_lets_go, wide_drop_zone};
 use super::editing::{Editing, over_edit_controls};
 use super::feeds::{Feed, Feeds};
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
-use super::floating::{FloatingPanel, floating_panel};
-use super::groups::Groups;
 use super::handlers::WorkspaceActions as _;
 use super::leaving_archives::HeldArchives;
 use super::modal::Modals;
@@ -69,7 +69,7 @@ pub struct Workspace {
     pub notice: Option<Notice>,
     /// What the workspace and the dock's renderer share: where the dock's
     /// nodes are drawn, the drops and the room for the bar it should leave,
-    /// and the edit controls. See [`super::dock_shared`].
+    /// and the edit controls. See [`super::dock::shared`].
     pub dock_shared: DockShared,
     /// The drag under way, and the drop just made. See [`super::dragging`].
     pub drag: Drags,
@@ -94,7 +94,7 @@ pub struct Workspace {
     /// Archives no pane is in that are not unmounted yet. See
     /// [`super::leaving_archives`].
     pub held_archives: HeldArchives,
-    /// The tab groups a layout named or keeps. See [`super::groups`].
+    /// The tab groups a layout named or keeps. See [`super::dock::groups`].
     pub groups: Groups,
     /// What is being chosen, when termfiles runs as a file chooser
     /// (`termfiles pick`). See [`super::picker`].

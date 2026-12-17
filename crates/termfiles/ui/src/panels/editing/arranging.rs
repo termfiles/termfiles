@@ -7,9 +7,9 @@ use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, P
 
 use crate::layout;
 
-use super::super::docking::{DropLanding, active_panel_of, insert_panel};
+use super::super::dock::shares::Shares;
+use super::super::dock::{DropLanding, active_panel_of, insert_panel};
 use super::super::panel::Panel;
-use super::super::shares::Shares;
 use super::super::workspace::Workspace;
 use super::Direction;
 

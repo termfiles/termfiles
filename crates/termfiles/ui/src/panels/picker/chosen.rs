@@ -1,6 +1,6 @@
 //! A pane listing what has been added to be chosen, while termfiles is a
 //! file chooser of many (`termfiles pick --multiple`; see
-//! [`super::picker`]): each with Remove, and Clear for them all. A click on
+//! [`super`]): each with Remove, and Clear for them all. A click on
 //! one shows it in the file pane last used. The pane itself is
 //! `termfiles-chosen-ui`'s; this makes it a dock panel, asking the workspace's
 //! picker.
@@ -26,9 +26,9 @@ use crate::actions::picker::Add as PickerAdd;
 use crate::layout;
 use crate::shortcut;
 
-use super::chrome::docked_title_suffix;
-use super::panel::WindowPanel;
-use super::workspace::Workspace;
+use super::super::dock::chrome::docked_title_suffix;
+use super::super::panel::WindowPanel;
+use super::super::workspace::Workspace;
 
 pub struct ChosenPanel {
     pub pane: Entity<ChosenPane>,
@@ -131,7 +131,7 @@ impl ComponentPanel for ChosenPanel {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement> {
-        let locked = super::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
+        let locked = super::super::dock::chrome::locked_group(&self.workspace, cx.entity_id(), cx);
         Some(docked_title_suffix(
             cx.entity_id(),
             locked,

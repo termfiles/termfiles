@@ -2086,7 +2086,7 @@ the limit may be gone, and the workaround with it.
   rescaled to fill; a move that dissolves a split can leave the row's sizes
   adding up to less than the window. termfiles measures the slots before
   each close, float and drop and sets them right afterwards
-  (`crates/termfiles/ui/src/panels/shares.rs`). Since the dock reports a tab
+  (`crates/termfiles/ui/src/panels/dock/shares.rs`). Since the dock reports a tab
   drop only once it has moved the pane, the measuring happens on the mouse
   release (`Workspace::measure_before_drop`), and which neighbour a new group
   was split off has to be guessed. If the dock handed a vacated slot to a
@@ -2098,18 +2098,18 @@ the limit may be gone, and the workaround with it.
   one frame drawn that way, as the dock scales the sizes it is given to the
   height it had the frame before. So the dock keeps the window's height:
   the bar is drawn over its bottom, and the groups along the bottom leave
-  room for it under their cards (`crates/termfiles/ui/src/panels/bar_room.rs`).
+  room for it under their cards (`crates/termfiles/ui/src/panels/bar/room.rs`).
   A way to say which slot takes a change of size would let the bar sit
   under the dock.
 - **Adding a panel always lands it in the first tab group**, and shows it
-  there. `insert_panel` (`panels/docking.rs`) adds it and then moves it,
+  there. `insert_panel` (`panels/dock/mod.rs`) adds it and then moves it,
   and puts back the tab the first group was showing. An insert that takes a
   target would make that one call.
 - **Splits in the same direction merge** (see Layouts above): the dock
   flattens them whenever it tidies its tree.
 - **A tab group is removed the moment its last panel goes**, with no way to
   keep one. A kept group is given an empty panel of termfiles' own just
-  before its last tab leaves it (`crates/termfiles/ui/src/panels/empty.rs`,
+  before its last tab leaves it (`crates/termfiles/ui/src/panels/dock/empty.rs`,
   `Workspace::hold_group`), and loses it once a tab is back
   (`Workspace::tidy_kept`). Since the dock moves a dropped tab itself, the
   drag's release is where its group is held, as with the proportions above.
@@ -2133,9 +2133,9 @@ the limit may be gone, and the workaround with it.
   dock offers no way to choose a wider target. termfiles shows its own zone
   near a group's outer edge and takes the release itself, ahead of the
   group, moving the pane beside the whole split
-  (`crates/termfiles/ui/src/panels/wide_drop.rs`). It also learns where the
+  (`crates/termfiles/ui/src/panels/dock/wide_drop.rs`). It also learns where the
   dock drew each node by hooking the renderer's frames, since the dock keeps
-  that to itself (`crates/termfiles/ui/src/panels/dock_shared.rs`). A drop
+  that to itself (`crates/termfiles/ui/src/panels/dock/shared.rs`). A drop
   target the host could choose, or zones for the enclosing splits, would
   make all of it unnecessary.
 
@@ -2144,7 +2144,7 @@ the limit may be gone, and the workaround with it.
 - **The dock's tab bar has one look**, tabs divided by lines, with no way to
   choose another, and a drag preview that can show far from the pointer. So
   termfiles draws a group's bar itself, over what the dock's renderer hands it
-  (`crates/termfiles/ui/src/panels/tab_bar.rs`). A choice of the kit's own tab
+  (`crates/termfiles/ui/src/panels/dock/tab_bar.rs`). A choice of the kit's own tab
   styles (`TabVariant`) in the dock's skin would do.
 - **A context menu opens on the right button's press**, before the element
   it wraps sees the click, so it cannot be cancelled per click. That is why
@@ -2218,7 +2218,7 @@ the limit may be gone, and the workaround with it.
   `ScrollHandle` is to scroll to is let go as the strip first draws, before it
   learns that the strip scrolls, so a group with more tabs than fit would
   start with the shown one out of sight. termfiles asks again once it
-  is drawn (`crates/termfiles/ui/src/panels/tab_bar.rs`).
+  is drawn (`crates/termfiles/ui/src/panels/dock/tab_bar.rs`).
 - **It needs the system's shared libraries to draw and to read
   the keyboard**: libxcb and libxkbcommon (linked), and Wayland's client
   library, libGL/EGL, the Vulkan loader and the GPU's driver, and

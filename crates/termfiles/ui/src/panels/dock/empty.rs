@@ -17,9 +17,9 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 
 use crate::layout;
 
+use super::super::panel::WindowPanel;
+use super::super::workspace::Workspace;
 use super::chrome::empty_title_suffix;
-use super::panel::WindowPanel;
-use super::workspace::Workspace;
 
 pub struct EmptyPanel {
     focus: FocusHandle,

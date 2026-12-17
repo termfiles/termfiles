@@ -30,7 +30,7 @@ use crate::actions::files::{CloseSearch, FocusList, Search};
 use crate::settings::Theme;
 use crate::shortcut;
 
-use super::super::chrome::field_frame;
+use super::super::dock::chrome::field_frame;
 use super::FilesPanel;
 use termfiles_files_protocol::Command;
 

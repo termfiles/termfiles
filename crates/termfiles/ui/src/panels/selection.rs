@@ -14,8 +14,8 @@
 use gpui::{App, Context, Pixels, Window};
 use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef};
 
-use super::docking::tab_groups;
-use super::shares::Shares;
+use super::dock::shares::Shares;
+use super::dock::tab_groups;
 use super::workspace::Workspace;
 
 /// What the bar over the window shows of the groups chosen.

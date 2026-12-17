@@ -29,26 +29,20 @@
 //! - [`workspace`] the window holding them, with [`handlers`] the actions it
 //!   handles, [`building`] building it from a layout, [`spawn`] building the
 //!   panels, [`opening`] opening them and [`closing`] closing them,
-//!   [`docking`] putting them in the dock and taking them out, [`dragging`]
-//!   the drags that move them, [`floating`] the ones floating
-//!   over the dock, [`prompts`] what it asks through the palette, [`notice`]
-//!   the message in its corner, and [`messages`] its answers to `termfiles
-//!   msg`;
+//!   [`dragging`] the drags that move them, [`prompts`] what it asks
+//!   through the palette, [`notice`] the message in its corner, and
+//!   [`messages`] its answers to `termfiles msg`;
+//! - [`dock`] putting panels in the dock and taking them out, and with it
+//!   the dock's look, its groups, its proportions and the panels floating
+//!   over it (each in the part its module names);
 //! - [`bar`] the bar along the window's bottom, a button for each group
-//!   with an icon, and [`bar_room`] the room it takes from the groups along
-//!   the bottom; [`immutable`] groups whose tabs and button stay as they
-//!   are; [`editing`] the controls drawn over each group to edit the window
+//!   with an icon, and the room it takes from the groups along the bottom;
+//! - [`immutable`] groups whose tabs and button stay as they are;
+//!   [`editing`] the controls drawn over each group to edit the window
 //!   on screen, and [`selection`] the groups chosen there to act on
 //!   together;
-//! - [`chrome`] the dock's look and the panels' title-bar controls,
-//!   [`tab_bar`] a group's tabs, or its one pane's title,
-//!   [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
-//!   a dialog drawn over the window, one at a time,
-//!   [`groups`] the tab groups a layout names or keeps (with [`empty`]
-//!   holding a kept one), [`shares`] keeping the window's proportions (and
-//!   who takes focus) when a group goes, [`wide_drop`] dropping a
-//!   pane beside a whole split, and [`dock_shared`] what the workspace and
-//!   the dock's renderer share;
+//! - [`pane_menu`] what every pane's right-click menu ends with, [`modal`]
+//!   a dialog drawn over the window, one at a time;
 //! - [`drops`] what each kind of pane takes when it is dropped on it, and does
 //!   with it;
 //! - how panes go together: [`link`] following each other, [`feeds`]
@@ -59,15 +53,15 @@
 //!   making them), [`compress`] making an archive of them, [`extract`]
 //!   extracting one beside it, and [`open_with`] choosing the
 //!   application a file opens with; [`name_taken`] what they do when a
-//!   name they would give is taken; [`file_log`] the log of what they did, which
-//!   [`log_pane`] shows as a pane, and [`undo`] taking one back from it;
+//!   name they would give is taken; [`file_log`] the log of what they did,
+//!   and a pane showing it, and [`undo`] taking one back from it;
 //! - [`leaving_archives`] letting an archive go once no pane is in it,
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout;
 //! - [`preview`] a pane showing what a file holds, given it by a drop or a
 //!   file pane's cursor;
-//! - [`picker`] the window as a file chooser (`termfiles pick`), with
-//!   [`chosen_pane`] what it has added.
+//! - [`picker`] the window as a file chooser (`termfiles pick`), with a
+//!   pane of what it has added.
 //!
 //! Everything here is the window's business, so the parts share their
 //! internals freely: they are `pub`, which reaches no further than this crate
@@ -82,30 +76,22 @@
 
 pub mod attach;
 pub mod bar;
-pub mod bar_room;
 pub mod building;
-pub mod chosen_pane;
-pub mod chrome;
 pub mod closing;
 pub mod compress;
-pub mod dock_shared;
-pub mod docking;
+pub mod dock;
 pub mod dragging;
 pub mod drops;
 pub mod editing;
-pub mod empty;
 pub mod extract;
 pub mod feeds;
 pub mod file_log;
 pub mod file_ops;
 pub mod files;
-pub mod floating;
-pub mod groups;
 pub mod handlers;
 pub mod immutable;
 pub mod leaving_archives;
 pub mod link;
-pub mod log_pane;
 pub mod messages;
 pub mod modal;
 pub mod name_taken;
@@ -119,13 +105,10 @@ pub mod preview;
 pub mod prompts;
 pub mod saving;
 pub mod selection;
-pub mod shares;
 pub mod spawn;
-pub mod tab_bar;
 pub mod targets;
 pub mod terminal;
 pub mod undo;
-pub mod wide_drop;
 pub mod workspace;
 
 pub use bar::is_icon;
