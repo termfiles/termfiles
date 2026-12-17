@@ -91,6 +91,26 @@ fn is_executable(_meta: &Metadata) -> bool {
 pub use termfiles_files_protocol::expand_user_path;
 
 /// The user's home, by `HOME`; `None` for a process with none.
-pub fn home_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("HOME").map(std::path::PathBuf::from)
+pub fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// Where the user's config goes: `$XDG_CONFIG_HOME`, or `~/.config` when
+/// that is unset or not absolute (which the XDG spec says to ignore).
+pub fn config_home() -> Option<PathBuf> {
+    xdg_dir("XDG_CONFIG_HOME", ".config")
+}
+
+/// Where the user's data goes: `$XDG_DATA_HOME`, or `~/.local/share` when
+/// that is unset or not absolute.
+pub fn data_home() -> Option<PathBuf> {
+    xdg_dir("XDG_DATA_HOME", ".local/share")
+}
+
+/// The XDG base directory `var` names, or `under_home` in the home.
+fn xdg_dir(var: &str, under_home: &str) -> Option<PathBuf> {
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| home_dir().map(|home| home.join(under_home)))
 }

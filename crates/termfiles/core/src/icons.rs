@@ -83,11 +83,8 @@ impl IconFinder {
     /// As the environment says: the XDG data directories, `$HOME`, and the
     /// theme KDE or GTK is set to.
     pub fn from_env(data_dirs: &[PathBuf]) -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let config = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| home.as_ref().map(|home| home.join(".config")));
+        let home = termfiles_files_core::home_dir();
+        let config = termfiles_files_core::config_home();
         let theme = config.as_deref().and_then(configured_theme);
         Self::new(data_dirs, home.as_deref(), theme)
     }

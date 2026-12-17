@@ -157,11 +157,7 @@ fn home_trash() -> Option<PathBuf> {
     if let Some(trash) = THREAD_TRASH.with(|cell| cell.borrow().clone()) {
         return Some(trash);
     }
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .or_else(|| crate::fs::home_dir().map(|home| home.join(".local/share")))?;
-    Some(data.join("Trash"))
+    Some(crate::fs::data_home()?.join("Trash"))
 }
 
 /// Move `path` to the trash on its filesystem.

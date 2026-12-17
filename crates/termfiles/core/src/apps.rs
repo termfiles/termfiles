@@ -35,11 +35,7 @@ pub struct Sources {
 impl Sources {
     /// As the environment says.
     pub fn from_env() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let data_home = std::env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| home.map(|home| home.join(".local/share")));
+        let data_home = termfiles_files_core::data_home();
         let dirs = std::env::var("XDG_DATA_DIRS")
             .ok()
             .filter(|dirs| !dirs.is_empty())

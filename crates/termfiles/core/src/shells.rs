@@ -253,10 +253,7 @@ fn zsh_startup(ours: &Path, script: &Path, user: Option<&Path>) -> (String, Stri
 /// (home-manager's, into the Nix store) is followed to wherever it points at
 /// the time.
 fn nushell_user_config() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| termfiles_files_core::home_dir().map(|home| home.join(".config")))?;
+    let base = termfiles_files_core::config_home()?;
     Some(base.join("nushell").join("config.nu")).filter(|path| path.exists())
 }
 
