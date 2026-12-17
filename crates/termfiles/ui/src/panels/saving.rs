@@ -18,6 +18,7 @@ use super::feeds::{Feeds, Reach};
 use super::link::Link;
 use super::panel::Panel;
 use super::workspace::Workspace;
+use termfiles_files_ui::home_dir;
 
 /// What saving the layout needs.
 #[derive(Default)]
@@ -431,17 +432,21 @@ impl Workspace {
                 .source
                 .as_ref()
                 .map(|source| source.text.as_str());
+            let home = home_dir();
             let core = Core::get(cx);
             let on_disk = core.ask(|answer| Command::ReadText(path.clone(), answer));
             let text = on_disk
                 .as_deref()
-                .and_then(|base| layout::replace_root(base, &root, crate::panels::is_icon).ok())
+                .and_then(|base| {
+                    layout::replace_root(base, &root, crate::panels::is_icon, home.as_deref()).ok()
+                })
                 .map(Ok)
                 .unwrap_or_else(|| {
                     layout::replace_root(
                         started.unwrap_or(layout::BUILTIN),
                         &root,
                         crate::panels::is_icon,
+                        home.as_deref(),
                     )
                 })?;
             core.ask(|answer| Command::WriteLayout {
@@ -514,7 +519,7 @@ mod tests {
               { tabs = [{ files = { dir = "/", name = "r" } }] },
             ]
         "#;
-        let mut root = layout::Layout::parse(text, crate::panels::is_icon)
+        let mut root = layout::Layout::parse(text, crate::panels::is_icon, None)
             .expect("a layout")
             .root;
         name_tabs(&mut root, |id| (id == "r").then(|| "1".to_string()));

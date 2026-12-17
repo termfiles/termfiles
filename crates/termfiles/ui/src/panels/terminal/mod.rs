@@ -21,7 +21,7 @@ use gpui::{
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
-use termfiles_files_protocol::home_dir;
+use termfiles_files_ui::home_dir;
 use termfiles_files_ui::{DragPreview, Dragged, FilesStyle, Origin};
 use termfiles_protocol::shells::Start;
 use termfiles_protocol::work;
@@ -255,7 +255,7 @@ impl TerminalPanel {
             shell: program.to_string(),
             layout_shell: None,
             start_dir: cwd.map(Path::to_path_buf),
-            layout_dir: layout::PaneDir::default(),
+            layout_dir: layout::PaneDir::at_home(home_dir().as_deref()),
             grab: None,
             drag_at: None,
             edge_scroll: None,

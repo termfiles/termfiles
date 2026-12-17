@@ -225,9 +225,11 @@ fn a_save_keeps_a_kept_group(cx: &mut TestAppContext) {
     assert_eq!(group.name.as_deref(), Some("side"));
     assert!(group.keep);
     assert!(group.tabs.is_empty());
-    let text = layout::replace_root(layout::BUILTIN, &root, termfiles_ui::is_icon).unwrap();
+    let text = layout::replace_root(layout::BUILTIN, &root, termfiles_ui::is_icon, home()).unwrap();
     assert_eq!(
-        Layout::parse(&text, termfiles_ui::is_icon).unwrap().root,
+        Layout::parse(&text, termfiles_ui::is_icon, home())
+            .unwrap()
+            .root,
         root,
         "{text}"
     );

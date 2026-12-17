@@ -35,6 +35,7 @@ pub fn workspace_with_text<'a>(
         "#,
         ),
         termfiles_ui::is_icon,
+        home(),
     )
     .unwrap();
     let (workspace, cx) =
@@ -241,7 +242,7 @@ fn save_layout_as_writes_what_is_on_screen(cx: &mut TestAppContext) {
 
     assert_eq!(offered(&workspace, cx), None, "saving closes the palette");
     let text = std::fs::read_to_string(dir.join("mine.toml")).expect("the layout was saved");
-    let saved = Layout::parse(&text, termfiles_ui::is_icon).unwrap();
+    let saved = Layout::parse(&text, termfiles_ui::is_icon, home()).unwrap();
     assert_eq!(
         saved.app_id, "kept",
         "the rest of the layout it started from is kept"
@@ -322,7 +323,7 @@ fn save_layout_writes_over_the_file_it_started_from(cx: &mut TestAppContext) {
         text.starts_with("# mine\n"),
         "the file's own text is kept:\n{text}"
     );
-    let saved = Layout::parse(&text, termfiles_ui::is_icon).unwrap();
+    let saved = Layout::parse(&text, termfiles_ui::is_icon, home()).unwrap();
     let layout::Node::Split { children, .. } = saved.root else {
         panic!("a split:\n{text}");
     };

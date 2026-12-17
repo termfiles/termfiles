@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{App, Context, Entity, EntityId, Window};
 use gpui_kit::component::dock::PanelId;
 
-use termfiles_files_protocol::home_dir;
+use termfiles_files_ui::home_dir;
 
 use crate::actions::workspace::PaneTarget;
 

@@ -28,6 +28,7 @@ use gpui_kit::component::menu::PopupMenuItem;
 use gpui_kit::component::popover::Popover;
 use gpui_kit::component::{Icon, IconName, Sizable as _};
 use termfiles_files_protocol::expand_user_path;
+use termfiles_files_ui::home_dir;
 
 use crate::actions::files::{CancelEditPath, EditPath, GoToPath};
 
@@ -447,7 +448,7 @@ impl FilesPanel {
         if typed.is_empty() || Path::new(&typed) == shown {
             return self.stop_editing_path(window, cx);
         }
-        let path = plain(&shown.join(expand_user_path(&typed)));
+        let path = plain(&shown.join(expand_user_path(&typed, home_dir().as_deref())));
         // Into an archive, or a folder in one.
         let into = path.is_dir()
             || crate::work::Core::get(cx)

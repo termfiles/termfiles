@@ -11,7 +11,13 @@ use crate::IsIcon;
 ///
 /// The result is read back before it is handed out, an icon checked by
 /// `is_icon`, so a save can never write a file that would refuse to start.
-pub fn replace_root(base: &str, root: &Node, is_icon: IsIcon) -> Result<String, String> {
+/// A directory under `home` is written from `~`.
+pub fn replace_root(
+    base: &str,
+    root: &Node,
+    is_icon: IsIcon,
+    home: Option<&Path>,
+) -> Result<String, String> {
     let mut doc: toml_edit::DocumentMut = base
         .parse()
         .map_err(|err: toml_edit::TomlError| err.to_string())?;
@@ -23,15 +29,15 @@ pub fn replace_root(base: &str, root: &Node, is_icon: IsIcon) -> Result<String, 
         text.push_str("\n\n");
     }
     text.push_str("[root]\n");
-    text.push_str(&root_fields(root));
-    Layout::parse(&text, is_icon)?;
+    text.push_str(&root_fields(root, home));
+    Layout::parse(&text, is_icon, home)?;
     Ok(text)
 }
 
 /// The root's own keys, one per line, as `[root]` holds them.
-fn root_fields(root: &Node) -> String {
+fn root_fields(root: &Node, home: Option<&Path>) -> String {
     match root {
-        Node::Tabs(group) => group_fields(group)
+        Node::Tabs(group) => group_fields(group, home)
             .into_iter()
             .map(|field| format!("{field}\n"))
             .collect(),
@@ -39,14 +45,18 @@ fn root_fields(root: &Node) -> String {
             format!(
                 "split = {}\nchildren = {}\n",
                 axis_value(*axis),
-                children_value(children, "")
+                children_value(children, "", home)
             )
         }
     }
 }
 
 /// A split's children, one per line, nested splits indented under them.
-fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
+fn children_value(
+    children: &[(Option<Length>, Node)],
+    indent: &str,
+    home: Option<&Path>,
+) -> String {
     let inner = format!("{indent}  ");
     let mut text = String::from("[\n");
     for (size, node) in children {
@@ -55,10 +65,13 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
             fields.push(format!("size = {}", length_value(*size)));
         }
         match node {
-            Node::Tabs(group) => fields.extend(group_fields(group)),
+            Node::Tabs(group) => fields.extend(group_fields(group, home)),
             Node::Split { axis, children } => {
                 fields.push(format!("split = {}", axis_value(*axis)));
-                fields.push(format!("children = {}", children_value(children, &inner)));
+                fields.push(format!(
+                    "children = {}",
+                    children_value(children, &inner, home)
+                ));
             }
         }
         text.push_str(&format!("{inner}{{ {} }},\n", fields.join(", ")));
@@ -70,7 +83,7 @@ fn children_value(children: &[(Option<Length>, Node)], indent: &str) -> String {
 
 /// A tab group's keys: its name and whether it is kept, and the rest, when
 /// it has any, then its tabs.
-fn group_fields(group: &Group) -> Vec<String> {
+fn group_fields(group: &Group, home: Option<&Path>) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(name) = &group.name {
         fields.push(format!("name = {}", string_value(name)));
@@ -95,12 +108,12 @@ fn group_fields(group: &Group) -> Vec<String> {
     }
     // The first tab is shown unless another is marked shown.
     let shown = (group.shown != 0).then_some(group.shown);
-    fields.push(format!("tabs = {}", tabs_value(&group.tabs, shown)));
+    fields.push(format!("tabs = {}", tabs_value(&group.tabs, shown, home)));
     fields
 }
 
 /// The tabs, the one at `shown` saying it is the one shown.
-fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
+fn tabs_value(tabs: &[Tab], shown: Option<usize>, home: Option<&Path>) -> String {
     let tabs: Vec<String> = tabs
         .iter()
         .enumerate()
@@ -108,11 +121,11 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
             let mut fields = Vec::new();
             match &tab.pane {
                 Pane::Files { dir, view } => {
-                    fields.push(dir_field(dir));
+                    fields.push(dir_field(dir, home));
                     fields.extend(view_fields(view));
                 }
                 Pane::Terminal { dir, shell } => {
-                    fields.push(dir_field(dir));
+                    fields.push(dir_field(dir, home));
                     if let Some(shell) = shell {
                         fields.push(format!("shell = {}", string_value(shell)));
                     }
@@ -121,7 +134,7 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>) -> String {
                     "path = {}",
                     match start {
                         StartPath::Arg(arg) => arg_value(*arg),
-                        StartPath::Given(path) => dir_value(path),
+                        StartPath::Given(path) => dir_value(path, home),
                     }
                 )),
                 Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } => {}
@@ -224,18 +237,20 @@ fn format_number(value: f32) -> String {
 
 /// Where a pane starts, under the key it was given with: `dir`, or
 /// `default-dir`.
-fn dir_field(dir: &PaneDir) -> String {
+fn dir_field(dir: &PaneDir, home: Option<&Path>) -> String {
     let key = if dir.is_fixed() { "dir" } else { "default-dir" };
     match dir {
         // The command line's path, as written: a template still.
         PaneDir::Arg(arg) => {
             let mut field = format!("{key} = {}", arg_value(arg.arg));
             if let Some(fallback) = &arg.fallback {
-                field.push_str(&format!(", default-dir = {}", dir_value(fallback)));
+                field.push_str(&format!(", default-dir = {}", dir_value(fallback, home)));
             }
             field
         }
-        PaneDir::Fixed(path) | PaneDir::Default(path) => format!("{key} = {}", dir_value(path)),
+        PaneDir::Fixed(path) | PaneDir::Default(path) => {
+            format!("{key} = {}", dir_value(path, home))
+        }
     }
 }
 
@@ -246,14 +261,8 @@ fn arg_value(arg: usize) -> String {
 
 /// A directory as a layout spells it: under the home directory with `~`, so
 /// the file still works for another user or a moved home.
-fn dir_value(dir: &Path) -> String {
-    let spelled = match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned))
-    {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => dir.display().to_string(),
-    };
-    string_value(&spelled)
+fn dir_value(dir: &Path, home: Option<&Path>) -> String {
+    string_value(&termfiles_files_protocol::home_relative(dir, home))
 }
 
 fn string_value(text: &str) -> String {

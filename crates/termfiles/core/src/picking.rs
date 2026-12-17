@@ -119,16 +119,19 @@ mod tests {
             path: Some(dir.join("")),
             ..PickRequest::default()
         };
-        let layout =
-            termfiles_protocol::layout::Layout::parse(&layout_text(&request), crate::test_icons)
-                .unwrap();
+        let layout = termfiles_protocol::layout::Layout::parse(
+            &layout_text(&request),
+            crate::test_icons,
+            None,
+        )
+        .unwrap();
         assert_eq!(layout.app_id, "termfiles-picker");
         let termfiles_protocol::layout::Node::Tabs(group) = layout.root else {
             panic!("one group");
         };
         assert!(matches!(
             &group.tabs[0].pane,
-            termfiles_protocol::layout::Pane::Files { dir, .. } if dir.start(&[]) == start_dir(&request)
+            termfiles_protocol::layout::Pane::Files { dir, .. } if dir.start(&[], None) == start_dir(&request)
         ));
     }
 
@@ -138,9 +141,12 @@ mod tests {
             multiple: true,
             ..PickRequest::default()
         };
-        let layout =
-            termfiles_protocol::layout::Layout::parse(&layout_text(&request), crate::test_icons)
-                .unwrap();
+        let layout = termfiles_protocol::layout::Layout::parse(
+            &layout_text(&request),
+            crate::test_icons,
+            None,
+        )
+        .unwrap();
         let termfiles_protocol::layout::Node::Split { children, .. } = layout.root else {
             panic!("a split");
         };

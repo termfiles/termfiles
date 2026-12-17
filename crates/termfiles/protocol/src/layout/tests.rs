@@ -1,10 +1,17 @@
 use super::{Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, PaneDir, Tab};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use termfiles_files_protocol::{Arrangement, Columns, SortKey};
+
+/// The home the tests read `~` as, whoever runs them.
+const HOME: &str = "/home/tester";
+
+fn home() -> Option<&'static Path> {
+    Some(Path::new(HOME))
+}
 
 /// `text` read as a layout, with the icons the tests name.
 fn read_layout(text: &str) -> Result<Layout, String> {
-    Layout::parse(text, crate::test_icons)
+    Layout::parse(text, crate::test_icons, home())
 }
 
 fn parse(text: &str) -> Layout {
@@ -67,7 +74,7 @@ fn every_part_is_read() {
             Tab::terminal(PathBuf::from("/srv"), Some("/bin/bash")),
             Tab {
                 pane: Pane::Terminal {
-                    dir: PaneDir::Default(termfiles_files_protocol::home_dir().unwrap()),
+                    dir: PaneDir::Default(PathBuf::from(HOME)),
                     shell: None,
                 },
                 ..Tab::terminal("/", None)
@@ -109,7 +116,7 @@ fn a_group_is_named_and_kept() {
         .collect();
     assert_eq!(groups, [(Some("side"), true, 0), (Some("main"), false, 1)]);
 
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 }
 
@@ -145,16 +152,15 @@ fn dir_is_kept_and_default_dir_gives_way_to_a_start_folder() {
             })
             .collect()
     };
-    let home = termfiles_files_protocol::home_dir().expect("a home");
     assert_eq!(
         dirs(&layout.root),
         [
             PaneDir::Fixed("/usr".into()),
             PaneDir::Default("/usr".into()),
-            PaneDir::Default(home)
+            PaneDir::Default(HOME.into())
         ]
     );
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("dir = \"/usr\""), "{text}");
     assert!(text.contains("default-dir = \"/usr\""), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -264,7 +270,7 @@ fn a_group_with_an_icon_can_start_hidden_without_a_name() {
     assert_eq!(group.icon.as_deref(), Some("square-terminal"));
     assert!(group.immutable);
     assert!(group.hidden && group.name.is_none());
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("icon = \"square-terminal\""), "{text}");
     assert!(text.contains("immutable = true"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -302,7 +308,7 @@ fn a_group_says_which_tab_it_shows_and_one_takes_focus() {
         "the first, by default"
     );
     assert_eq!((groups[1].shown, groups[1].focus), (1, true));
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert_eq!(text.matches("shown = true").count(), 1, "{text}");
     assert!(text.contains("focus = true"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -331,7 +337,7 @@ fn a_file_log_tab_is_read_and_saved() {
     };
     assert!(group.tabs.iter().all(|tab| tab.pane == Pane::FileLog));
     assert_eq!(group.tabs[1].name.as_deref(), Some("log"));
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("{ log = {} }"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 
@@ -628,7 +634,7 @@ fn layer_shell_mistakes_are_refused() {
 use super::replace_root;
 
 fn nested_root() -> Node {
-    let home = termfiles_files_protocol::home_dir().unwrap();
+    let home = PathBuf::from(HOME);
     Node::Split {
         axis: Axis::Horizontal,
         children: vec![
@@ -659,7 +665,7 @@ fn nested_root() -> Node {
 /// What is saved reads back as the same arrangement.
 #[test]
 fn a_saved_root_reads_back_the_same() {
-    let text = replace_root(BUILTIN, &nested_root(), crate::test_icons).unwrap();
+    let text = replace_root(BUILTIN, &nested_root(), crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, nested_root(), "saved as:\n{text}");
     assert!(
         text.contains("dir = \"~/src\""),
@@ -667,7 +673,7 @@ fn a_saved_root_reads_back_the_same() {
     );
     let single = Node::Tabs(Group::of(vec![Tab::files("/")]));
     assert_eq!(
-        parse(&replace_root(BUILTIN, &single, crate::test_icons).unwrap()).root,
+        parse(&replace_root(BUILTIN, &single, crate::test_icons, home()).unwrap()).root,
         single
     );
 
@@ -681,7 +687,7 @@ fn a_saved_root_reads_back_the_same() {
             ..Tab::terminal("/", None)
         },
     ]));
-    let text = replace_root(BUILTIN, &linked, crate::test_icons).unwrap();
+    let text = replace_root(BUILTIN, &linked, crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, linked, "saved as:\n{text}");
 }
 
@@ -734,7 +740,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         },
         ..Tab::files("/")
     }]));
-    let text = replace_root(BUILTIN, &every, crate::test_icons).unwrap();
+    let text = replace_root(BUILTIN, &every, crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, every, "saved as:\n{text}");
     assert!(
         text.contains(r#"view = "grid", show-hidden = true, sort = { by = "size", reverse = true }, columns = []"#),
@@ -744,6 +750,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         BUILTIN,
         &Node::Tabs(Group::of(vec![Tab::files("/")])),
         crate::test_icons,
+        home(),
     )
     .unwrap();
     assert!(
@@ -903,7 +910,7 @@ fn attachments_and_feeds_name_other_panes() {
         r#"name = "t", feeds = [{ dir = ["f"] }]"#,
     ))
     .unwrap();
-    let text = replace_root(BUILTIN, &read.root, crate::test_icons).unwrap();
+    let text = replace_root(BUILTIN, &read.root, crate::test_icons, home()).unwrap();
     assert!(
         text.contains(r#"feeds = [{ dir = ["t"], only = "last-focused" }]"#),
         "{text}"
@@ -920,7 +927,7 @@ fn attachments_and_feeds_name_other_panes() {
             ..Tab::terminal("/", None)
         },
     ]));
-    let text = super::replace_root(BUILTIN, &root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &root, crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, root, "saved as:\n{text}");
 }
 
@@ -929,7 +936,7 @@ fn attachments_and_feeds_name_other_panes() {
 #[test]
 fn saving_keeps_the_rest_of_the_file() {
     let base = "# my dropdown\nversion = 1\napp-id = \"drop\" # its own app\n\n[root]\n# old arrangement\ntabs = [{ files = {} }]\n\n[window.layer-shell]\nlayer = \"overlay\"\n";
-    let text = replace_root(base, &nested_root(), crate::test_icons).unwrap();
+    let text = replace_root(base, &nested_root(), crate::test_icons, home()).unwrap();
     let layout = parse(&text);
     assert_eq!(layout.app_id, "drop");
     assert!(layout.layer_shell.is_some());
@@ -959,7 +966,7 @@ fn a_chosen_pane_is_written_and_saved_as_chosen() {
         panic!("a group");
     };
     assert_eq!(group.tabs[0].pane, Pane::Chosen);
-    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons).unwrap();
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("{ chosen = {} }"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
 

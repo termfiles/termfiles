@@ -6689,7 +6689,7 @@ dependencies = [
  "resvg 0.46.0",
  "termfiles-core",
  "termfiles-files",
- "termfiles-files-protocol",
+ "termfiles-files-core",
  "termfiles-preview",
  "termfiles-protocol",
  "termfiles-terminal",

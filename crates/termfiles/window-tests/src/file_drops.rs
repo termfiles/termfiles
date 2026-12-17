@@ -557,9 +557,12 @@ fn a_start_path_starts_every_pane_but_one_with_a_dir(cx: &mut TestAppContext) {
         "#,
         b = dir.path("b").display()
     );
-    let mut layout =
-        termfiles_protocol::layout::Layout::parse(&with_programs(&text), termfiles_ui::is_icon)
-            .expect("a layout");
+    let mut layout = termfiles_protocol::layout::Layout::parse(
+        &with_programs(&text),
+        termfiles_ui::is_icon,
+        home(),
+    )
+    .expect("a layout");
     let start = termfiles::app::Start {
         path: dir.path("a/note"),
         reveal: false,

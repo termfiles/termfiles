@@ -170,9 +170,11 @@ fn a_layout_starts_a_group_hidden_and_saves_it_so(cx: &mut TestAppContext) {
         panic!("a group");
     };
     assert!(group.hidden);
-    let text = layout::replace_root(layout::BUILTIN, &root, termfiles_ui::is_icon).unwrap();
+    let text = layout::replace_root(layout::BUILTIN, &root, termfiles_ui::is_icon, home()).unwrap();
     assert_eq!(
-        Layout::parse(&text, termfiles_ui::is_icon).unwrap().root,
+        Layout::parse(&text, termfiles_ui::is_icon, home())
+            .unwrap()
+            .root,
         root,
         "{text}"
     );

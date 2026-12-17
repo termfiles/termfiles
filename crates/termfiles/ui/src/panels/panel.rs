@@ -21,8 +21,6 @@ use std::sync::Arc;
 use gpui::{AnyView, App, Context, Entity, EntityId, FocusHandle, Focusable, Window};
 use gpui_kit::component::dock::{BasePanelView, DockArea, panel_handle};
 
-use termfiles_files_protocol::home_dir;
-
 use crate::layout;
 
 use super::dock::empty::EmptyPanel;
@@ -235,9 +233,5 @@ impl Panel {
 
 /// `dir`, with the home directory spelled `~`.
 pub fn home_relative(dir: &Path) -> String {
-    match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => dir.display().to_string(),
-    }
+    termfiles_files_ui::home_relative(dir)
 }

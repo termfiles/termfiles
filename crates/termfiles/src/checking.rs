@@ -17,7 +17,10 @@ use termfiles_ui::keymap::{self, Binding, RegisteredActions};
 
 /// What is wrong with the config file at `path`, each with where it is.
 pub fn config(path: &Path) -> Vec<String> {
-    let path = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
+    let path = termfiles_files_core::expand_user_path(
+        &path.to_string_lossy(),
+        termfiles_files_core::home_dir().as_deref(),
+    );
     if !path.is_file() {
         return vec![format!("there is no config file at {}", path.display())];
     }

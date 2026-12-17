@@ -7,8 +7,14 @@ use termfiles_protocol::layout::{BUILTIN, Layout, Node, Pane, PaneDir};
 
 use super::{check_args, list, path_for_name, resolve, write};
 
+/// The home `~` is read as: the one the layout files are read with.
+fn home() -> Option<&'static std::path::Path> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(termfiles_files_core::home_dir).as_deref()
+}
+
 fn parse(text: &str) -> Layout {
-    Layout::parse(text, crate::test_icons).unwrap_or_else(|err| panic!("{err}"))
+    Layout::parse(text, crate::test_icons, home()).unwrap_or_else(|err| panic!("{err}"))
 }
 
 fn scratch_dir(name: &str) -> crate::scratch::TempDir {
@@ -187,7 +193,8 @@ fn args_name_the_command_lines_paths() {
         "a path written out"
     );
     let saved =
-        termfiles_protocol::layout::replace_root(text, &layout.root, crate::test_icons).unwrap();
+        termfiles_protocol::layout::replace_root(text, &layout.root, crate::test_icons, home())
+            .unwrap();
     assert!(
         saved.contains(r#"dir = "$args.0", default-dir = "/tmp""#)
             && saved.contains(r#"path = "$args.2""#),
@@ -208,9 +215,9 @@ fn args_name_the_command_lines_paths() {
     let Pane::Terminal { dir: started, .. } = &panes[0] else {
         panic!("a terminal");
     };
-    assert_eq!(started.start(&given), *dir, "the path given");
+    assert_eq!(started.start(&given, home()), *dir, "the path given");
     assert_eq!(
-        started.start(&[]),
+        started.start(&[], home()),
         PathBuf::from("/tmp"),
         "or the default-dir beside"
     );
@@ -234,7 +241,8 @@ fn args_are_checked_in_the_layout_and_on_the_command_line() {
     let layout =
         |args: &str, pane: &str| format!("version = 1\n{args}\n[root]\ntabs = [{{ {pane} }}]");
     let refused = |args: &str, pane: &str, why: &str| {
-        let err = Layout::parse(&layout(args, pane), crate::test_icons).expect_err("refused");
+        let err =
+            Layout::parse(&layout(args, pane), crate::test_icons, home()).expect_err("refused");
         assert!(err.contains(why), "{pane}: {err}");
     };
     refused(
@@ -268,7 +276,7 @@ fn args_are_checked_in_the_layout_and_on_the_command_line() {
     std::fs::write(dir.join("note"), "").unwrap();
     let take = |args: &str, pane: &str, paths: &[std::path::PathBuf]| {
         check_args(
-            &Layout::parse(&layout(args, pane), crate::test_icons).unwrap(),
+            &Layout::parse(&layout(args, pane), crate::test_icons, home()).unwrap(),
             paths,
         )
     };

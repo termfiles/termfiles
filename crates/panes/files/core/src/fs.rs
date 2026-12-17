@@ -88,4 +88,9 @@ fn is_executable(_meta: &Metadata) -> bool {
     false
 }
 
-pub use termfiles_files_protocol::{expand_user_path, home_dir};
+pub use termfiles_files_protocol::expand_user_path;
+
+/// The user's home, by `HOME`; `None` for a process with none.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}

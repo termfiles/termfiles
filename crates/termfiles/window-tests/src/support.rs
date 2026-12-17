@@ -188,13 +188,22 @@ pub fn with_programs(text: &str) -> String {
         .replace("@sh@", crate::test_programs::SH)
 }
 
+/// The home `~` is read as: the user's, as the window reads it.
+pub fn home() -> Option<&'static Path> {
+    static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    HOME.get_or_init(termfiles_files_ui::home_dir).as_deref()
+}
+
 pub fn workspace_from<'a>(
     cx: &'a mut TestAppContext,
     text: &str,
 ) -> (Entity<Workspace>, (f32, f32), &'a mut VisualTestContext) {
-    let layout =
-        termfiles_protocol::layout::Layout::parse(&with_programs(text), termfiles_ui::is_icon)
-            .unwrap_or_else(|err| panic!("{err}"));
+    let layout = termfiles_protocol::layout::Layout::parse(
+        &with_programs(text),
+        termfiles_ui::is_icon,
+        home(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
     workspace_of(cx, layout)
 }
 

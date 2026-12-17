@@ -2,7 +2,9 @@
 //! naming where it is (see the module above).
 
 use serde::Deserialize;
-use termfiles_files_protocol::{expand_user_path, home_dir};
+use std::path::Path;
+
+use termfiles_files_protocol::{expand_user_path, home_or_root};
 
 use crate::IsIcon;
 use crate::keymap::{Binding, StepRow};
@@ -188,9 +190,10 @@ enum Only {
 }
 
 impl Layout {
-    /// Read a layout file's text, an icon checked by `is_icon`. The error
-    /// names the first mistake, and where it is.
-    pub fn parse(text: &str, is_icon: IsIcon) -> Result<Layout, String> {
+    /// Read a layout file's text, an icon checked by `is_icon`, and `~`
+    /// as `home`. The error names the first mistake, and where it is.
+    pub fn parse(text: &str, is_icon: IsIcon, home: Option<&Path>) -> Result<Layout, String> {
+        let reading = Reading { is_icon, home };
         let raw: RawLayout = toml::from_str(text).map_err(|err| err.to_string())?;
         if raw.version != VERSION {
             return Err(format!(
@@ -219,7 +222,7 @@ impl Layout {
         if raw.root.size.is_some() {
             return Err("`root.size`: the root has no split around it to take a size from".into());
         }
-        let root = node(raw.root, "root", is_icon)?;
+        let root = node(raw.root, "root", reading)?;
         check_tabs(&root)?;
         check_args(&root, &raw.args)?;
         let keymap = raw
@@ -412,14 +415,22 @@ fn length(raw: RawLength, at: &str) -> Result<Length, String> {
     })
 }
 
+/// What reading a layout is given besides its text: how to tell an icon,
+/// and the home `~` names.
+#[derive(Clone, Copy)]
+struct Reading<'a> {
+    is_icon: IsIcon,
+    home: Option<&'a Path>,
+}
+
 /// The node at `at`: a split of children, or a group of tabs.
-fn node(mut raw: RawNode, at: &str, is_icon: IsIcon) -> Result<Node, String> {
+fn node(mut raw: RawNode, at: &str, reading: Reading<'_>) -> Result<Node, String> {
     if raw.tabs.is_none() {
         refuse_group_keys(&raw, at)?;
     }
     match (raw.split.take(), raw.children.take(), raw.tabs.take()) {
-        (Some(axis), Some(children), None) => split(axis, children, at, is_icon),
-        (None, None, Some(tabs)) => group(raw, tabs, at, is_icon),
+        (Some(axis), Some(children), None) => split(axis, children, at, reading),
+        (None, None, Some(tabs)) => group(raw, tabs, at, reading),
         (None, None, None) => Err(format!(
             "`{at}` is empty: give it `tabs`, or `split` and `children`"
         )),
@@ -470,7 +481,12 @@ fn refuse_group_keys(raw: &RawNode, at: &str) -> Result<(), String> {
 
 /// The split at `at` along `axis`: each of its `children` with the size it
 /// asks for, the percentages adding up to the whole at most.
-fn split(axis: Axis, children: Vec<RawNode>, at: &str, is_icon: IsIcon) -> Result<Node, String> {
+fn split(
+    axis: Axis,
+    children: Vec<RawNode>,
+    at: &str,
+    reading: Reading<'_>,
+) -> Result<Node, String> {
     if children.is_empty() {
         return Err(format!("`{at}.children` is empty"));
     }
@@ -488,7 +504,7 @@ fn split(axis: Axis, children: Vec<RawNode>, at: &str, is_icon: IsIcon) -> Resul
         if let Some(Length::Percent(share)) = size {
             percent += share;
         }
-        built.push((size, node(child, &child_at, is_icon)?));
+        built.push((size, node(child, &child_at, reading)?));
     }
     if percent > 100.0 + f32::EPSILON {
         return Err(format!(
@@ -502,9 +518,9 @@ fn split(axis: Axis, children: Vec<RawNode>, at: &str, is_icon: IsIcon) -> Resul
 }
 
 /// The tab group at `at` holding `tabs`, the rest of it in `raw`.
-fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str, is_icon: IsIcon) -> Result<Node, String> {
+fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str, reading: Reading<'_>) -> Result<Node, String> {
     if let Some(icon) = &raw.icon {
-        crate::check_icon(icon, &format!("{at}.icon"), is_icon)?;
+        crate::check_icon(icon, &format!("{at}.icon"), reading.is_icon)?;
     }
     let name = tab_name(raw.name, &format!("{at}.name"))?;
     if let Some(name) = &name
@@ -526,7 +542,7 @@ fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str, is_icon: IsIcon) -> Result<N
     let mut built = Vec::with_capacity(tabs.len());
     for (ix, raw) in tabs.into_iter().enumerate() {
         let tab_at = format!("{at}.tabs[{ix}]");
-        let (tab, is_shown) = tab(raw, &tab_at)?;
+        let (tab, is_shown) = tab(raw, &tab_at, reading.home)?;
         if is_shown {
             if shown.is_some() {
                 return Err(format!(
@@ -650,7 +666,7 @@ fn no_dir(kind: &str) -> Option<&'static str> {
 }
 
 /// A tab, and whether it is the one its group shows at first.
-fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
+fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String> {
     let mut given: Vec<(&str, RawPane)> = [
         ("files", raw.files),
         ("terminal", raw.terminal),
@@ -708,7 +724,6 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
     // `~` expanded. With neither, home unless termfiles starts on a folder.
     // Either can be one of the command line's paths; `dir` that is one can
     // have a `default-dir` beside it, for when it is not given.
-    let home = || home_dir().unwrap_or_else(|| "/".into());
     let dir_arg = raw
         .dir
         .as_deref()
@@ -726,7 +741,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
             PaneDir::Arg(ArgDir {
                 arg: dir_arg.unwrap_or_default(),
                 fixed: true,
-                fallback: Some(expand_user_path(&fallback)),
+                fallback: Some(expand_user_path(&fallback, home)),
             })
         }
         (Some(_), Some(_)) => {
@@ -742,7 +757,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
                 fixed: true,
                 fallback: None,
             }),
-            None => PaneDir::Fixed(expand_user_path(&dir)),
+            None => PaneDir::Fixed(expand_user_path(&dir, home)),
         },
         (None, Some(dir)) => match default_arg {
             Some(arg) => PaneDir::Arg(ArgDir {
@@ -750,9 +765,9 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
                 fixed: false,
                 fallback: None,
             }),
-            None => PaneDir::Default(expand_user_path(&dir)),
+            None => PaneDir::Default(expand_user_path(&dir, home)),
         },
-        (None, None) => PaneDir::Default(home()),
+        (None, None) => PaneDir::Default(home_or_root(home)),
     };
     let start_path = match raw.path {
         Some(_) if kind != "preview" => {
@@ -762,7 +777,7 @@ fn tab(raw: RawTab, at: &str) -> Result<(Tab, bool), String> {
         }
         Some(path) => Some(match arg_of(&path, &format!("{at}.path"))? {
             Some(arg) => StartPath::Arg(arg),
-            None => StartPath::Given(expand_user_path(&path)),
+            None => StartPath::Given(expand_user_path(&path, home)),
         }),
         None => None,
     };

@@ -7,15 +7,15 @@ use std::time::SystemTime;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-pub use termfiles_files_protocol::home_dir;
+/// The user's home, by `HOME`; `None` for a process with none. The UI
+/// reads it itself to write a path from `~`, as the core does to read one.
+pub fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(std::path::PathBuf::from)
+}
 
 /// `dir` as a person reads it: under the home, from `~`.
 pub fn home_relative(dir: &Path) -> String {
-    match home_dir().and_then(|home| dir.strip_prefix(home).ok().map(Path::to_owned)) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
-        Some(rest) => format!("~/{}", rest.display()),
-        None => dir.display().to_string(),
-    }
+    termfiles_files_protocol::home_relative(dir, home_dir().as_deref())
 }
 
 /// Format a byte count the way a file manager does: one decimal, SI units.

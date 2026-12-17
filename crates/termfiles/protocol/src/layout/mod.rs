@@ -43,7 +43,7 @@
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-use termfiles_files_protocol::{Arrangement, Columns, SortKey, ViewOptions, home_dir};
+use termfiles_files_protocol::{Arrangement, Columns, SortKey, ViewOptions, home_or_root};
 
 use crate::keymap::Binding;
 
@@ -403,16 +403,16 @@ pub struct ArgDir {
 impl PaneDir {
     /// Where the pane starts, the command line having given `given`: its
     /// path, or for one naming a path not given, its `default-dir` beside,
-    /// or the home directory. The core's `check_args` has refused a `dir`
-    /// naming one not given with no `default-dir` beside.
-    pub fn start(&self, given: &[PathBuf]) -> PathBuf {
+    /// or `home` (`/` with none). The core's `check_args` has refused a
+    /// `dir` naming one not given with no `default-dir` beside.
+    pub fn start(&self, given: &[PathBuf], home: Option<&Path>) -> PathBuf {
         match self {
             Self::Fixed(path) | Self::Default(path) => path.clone(),
             Self::Arg(arg) => given
                 .get(arg.arg)
                 .or(arg.fallback.as_ref())
                 .cloned()
-                .unwrap_or_else(|| home_dir().unwrap_or_else(|| "/".into())),
+                .unwrap_or_else(|| home_or_root(home)),
         }
     }
 
@@ -436,10 +436,11 @@ impl PaneDir {
     }
 }
 
-impl Default for PaneDir {
-    /// A pane no layout started: saved with `default-dir`.
-    fn default() -> Self {
-        Self::Default(home_dir().unwrap_or_else(|| "/".into()))
+impl PaneDir {
+    /// For a pane no layout started: `home` (`/` with none), saved with
+    /// `default-dir`.
+    pub fn at_home(home: Option<&Path>) -> Self {
+        Self::Default(home_or_root(home))
     }
 }
 

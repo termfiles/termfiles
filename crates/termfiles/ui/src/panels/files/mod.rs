@@ -23,10 +23,8 @@ use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 use std::path::{Path, PathBuf};
 
-use termfiles_files_protocol::{
-    Arrangement, Command, Kind, Sort, SortKey, Step, ViewOptions, home_dir,
-};
-use termfiles_files_ui::{FilesPane, FilesPaneElement, FilesStyle};
+use termfiles_files_protocol::{Arrangement, Command, Kind, Sort, SortKey, Step, ViewOptions};
+use termfiles_files_ui::{FilesPane, FilesPaneElement, FilesStyle, home_dir};
 
 use crate::actions::context;
 use crate::actions::files::{
@@ -117,7 +115,7 @@ impl FilesPanel {
             focus: cx.focus_handle(),
             link: None,
             workspace: WeakEntity::new_invalid(),
-            layout_dir: layout::PaneDir::default(),
+            layout_dir: layout::PaneDir::at_home(home_dir().as_deref()),
             hidden: false,
             search: None,
             renaming: None,

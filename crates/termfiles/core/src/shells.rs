@@ -256,7 +256,7 @@ fn nushell_user_config() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
-        .or_else(|| termfiles_files_protocol::home_dir().map(|home| home.join(".config")))?;
+        .or_else(|| termfiles_files_core::home_dir().map(|home| home.join(".config")))?;
     Some(base.join("nushell").join("config.nu")).filter(|path| path.exists())
 }
 

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use termfiles_files_protocol::expand_user_path;
+use termfiles_files_core::{expand_user_path, home_dir};
 use termfiles_protocol::IsIcon;
 
 use super::*;
@@ -27,8 +27,8 @@ fn check_name(name: &str) -> Result<(), String> {
 fn read(path: &Path, is_icon: IsIcon) -> Result<(Layout, Source), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    let layout =
-        Layout::parse(&text, is_icon).map_err(|err| format!("{}: {err}", path.display()))?;
+    let layout = Layout::parse(&text, is_icon, home_dir().as_deref())
+        .map_err(|err| format!("{}: {err}", path.display()))?;
     let source = Source {
         path: Some(path.to_owned()),
         text,
@@ -52,7 +52,7 @@ pub fn resolve(
     match name {
         Some(path) if path.contains('/') => {
             // `~` for a path the shell did not expand, as when it was quoted.
-            let path = expand_user_path(path);
+            let path = expand_user_path(path, home_dir().as_deref());
             if !path.is_file() {
                 return Err(format!("there is no layout file at {}", path.display()));
             }
@@ -73,7 +73,8 @@ pub fn resolve(
         None => match dir.map(|dir| dir.join("default.toml")) {
             Some(path) if path.is_file() => read(&path, is_icon),
             path => Ok((
-                Layout::parse(BUILTIN, is_icon).expect("the built-in layout is valid"),
+                Layout::parse(BUILTIN, is_icon, home_dir().as_deref())
+                    .expect("the built-in layout is valid"),
                 Source {
                     path,
                     text: BUILTIN.trim_start().to_string(),

@@ -265,12 +265,14 @@ fn a_preview_is_kept_in_a_saved_layout() {
     let layout = termfiles_protocol::layout::Layout::parse(
         "version = 1\n[root]\ntabs = [{ preview = { name = \"pv\" } }]",
         termfiles_ui::is_icon,
+        home(),
     )
     .expect("a layout");
     let text = termfiles_protocol::layout::replace_root(
         termfiles_protocol::layout::BUILTIN,
         &layout.root,
         termfiles_ui::is_icon,
+        home(),
     )
     .unwrap();
     assert!(text.contains("preview = {"), "{text}");
@@ -285,6 +287,7 @@ fn a_preview_is_kept_in_a_saved_layout() {
         let err = termfiles_protocol::layout::Layout::parse(
             &format!("version = 1\n[root]\ntabs = [{{ preview = {{ {refused} }} }}]"),
             termfiles_ui::is_icon,
+            home(),
         )
         .expect_err("refused");
         assert!(err.contains(why), "{err}");
@@ -307,7 +310,8 @@ fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
           { tabs = [{ preview = { path = "$args.1" } }] },
         ]
     "#;
-    let layout = termfiles_protocol::layout::Layout::parse(text, termfiles_ui::is_icon).unwrap();
+    let layout =
+        termfiles_protocol::layout::Layout::parse(text, termfiles_ui::is_icon, home()).unwrap();
     let given = vec![dir.path("a/note"), dir.path("b/sub")];
     let (workspace, _, cx) = workspace_given(cx, layout, given);
     let previews: Vec<Entity<PreviewPanel>> = cx.update(|_, cx| {
@@ -333,7 +337,8 @@ fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
         .update(|_, cx| workspace.read(cx).layout_root(cx))
         .expect("a root");
     let saved =
-        termfiles_protocol::layout::replace_root(text, &root, termfiles_ui::is_icon).unwrap();
+        termfiles_protocol::layout::replace_root(text, &root, termfiles_ui::is_icon, home())
+            .unwrap();
     assert!(
         saved.contains(r#"path = "$args.0""#) && saved.contains(r#"path = "$args.1""#),
         "{saved}"

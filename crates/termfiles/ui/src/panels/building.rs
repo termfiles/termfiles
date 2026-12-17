@@ -17,6 +17,7 @@ use super::files::FilesPanel;
 use super::link::{Member, join};
 use super::panel::Panel;
 use super::workspace::Workspace;
+use termfiles_files_ui::home_dir;
 
 /// What building a layout collects on the way: the first file pane, in
 /// reading order (new panels start in its directory), and the panes the
@@ -134,7 +135,7 @@ impl Workspace {
             layout::Pane::Files { dir, view } => {
                 // A directory in an archive is opened once the archive is
                 // mounted, from where the archive is.
-                let at = dir.start(&built.given);
+                let at = dir.start(&built.given, home_dir().as_deref());
                 let start = start_dir(&at, cx);
                 let files = Self::spawn_files(start.clone(), window, cx);
                 let view = view.over(crate::settings::get(cx).files.view);
@@ -151,7 +152,7 @@ impl Workspace {
             layout::Pane::Terminal { dir, shell } => {
                 // In an archive, where the archive is: it is not mounted yet,
                 // and a shell cannot wait for it.
-                let start = start_dir(&dir.start(&built.given), cx);
+                let start = start_dir(&dir.start(&built.given, home_dir().as_deref()), cx);
                 let terminal = Self::spawn_terminal(&start, shell.as_deref(), window, cx);
                 terminal.update(cx, |terminal, _| terminal.layout_dir = dir.clone());
                 Panel::Terminal(terminal)

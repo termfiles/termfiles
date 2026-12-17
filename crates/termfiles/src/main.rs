@@ -160,7 +160,10 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
 /// `path`, given to start at, made absolute (`~` expanded, as a quoted one
 /// is not); a path that is not there ends the run.
 fn start_path(path: &Path) -> PathBuf {
-    let expanded = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
+    let expanded = termfiles_files_core::expand_user_path(
+        &path.to_string_lossy(),
+        termfiles_files_core::home_dir().as_deref(),
+    );
     let absolute = std::path::absolute(&expanded).unwrap_or(expanded);
     if !absolute.exists() {
         fail(&format!(
@@ -187,7 +190,10 @@ fn settings_and_layout(opening: &Opening) -> (Settings, Layout, Source) {
     } = opening;
     let config = config.as_ref().map(|path| {
         // `~` for a path the shell did not expand, as when it was quoted.
-        let path = termfiles_files_protocol::expand_user_path(&path.to_string_lossy());
+        let path = termfiles_files_core::expand_user_path(
+            &path.to_string_lossy(),
+            termfiles_files_core::home_dir().as_deref(),
+        );
         if !path.is_file() {
             fail(&format!("there is no config file at {}", path.display()));
         }
@@ -230,7 +236,12 @@ fn settings_and_layout(opening: &Opening) -> (Settings, Layout, Source) {
         )
         .unwrap_or_else(|err| fail(&format!("`layouts.default.{key}` in the config: {err}"))),
         (Some(request), None, None) => (
-            Layout::parse(&picking::layout_text(request), is_icon).unwrap_or_else(|err| fail(&err)),
+            Layout::parse(
+                &picking::layout_text(request),
+                is_icon,
+                termfiles_files_core::home_dir().as_deref(),
+            )
+            .unwrap_or_else(|err| fail(&err)),
             Source {
                 path: None,
                 text: picking::layout_text(request),
