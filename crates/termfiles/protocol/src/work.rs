@@ -174,10 +174,9 @@ pub enum Command {
     ThrowAway(Unpacked),
 
     // ---- applications ----
-    /// The applications to offer for this file. Runs `xdg-mime`; blocks.
+    /// The applications to offer for this file. Blocks.
     AppsFor(PathBuf, Answer<Choices>),
-    /// The desktop's default application for this file. Runs `xdg-mime`;
-    /// blocks.
+    /// The desktop's default application for this file. Blocks.
     DefaultApp(PathBuf, Answer<Option<DesktopApp>>),
     /// Start `argv`, an application with the file `name` among its
     /// arguments: whether it started.

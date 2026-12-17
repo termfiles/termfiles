@@ -14,6 +14,7 @@ pub mod file_manager;
 pub mod icons;
 pub mod ipc;
 pub mod layout;
+pub mod mime;
 pub mod opener;
 pub mod picking;
 pub mod settings;

@@ -1,6 +1,7 @@
 //! The applications a file can be opened with, as the desktop knows them:
 //! the `.desktop` entries in the XDG data directories' `applications`, and
-//! the file's type as `xdg-mime` tells it.
+//! the file's type and the desktop's default for it as [`crate::mime`]
+//! tells them.
 //!
 //! An application is offered for a file when its entry names the file's
 //! type, or a type that one is a kind of (shared-mime-info's `subclasses`:
@@ -16,18 +17,24 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use termfiles_protocol::apps::unescape;
 pub use termfiles_protocol::apps::{Choices, DesktopApp};
 
 use crate::icons::IconFinder;
 
-/// Where the applications and the type relations are read from.
+/// Where the applications, the type relations and the defaults are read
+/// from.
 pub struct Sources {
     /// The data directories, the most important first: `$XDG_DATA_HOME`,
     /// then each of `$XDG_DATA_DIRS`.
     pub data_dirs: Vec<PathBuf>,
+    /// The config directories, the most important first:
+    /// `$XDG_CONFIG_HOME`, then each of `$XDG_CONFIG_DIRS`.
+    pub config_dirs: Vec<PathBuf>,
+    /// The desktops running, from `$XDG_CURRENT_DESKTOP`, in lower case:
+    /// each may have a `mimeapps.list` of its own.
+    pub desktops: Vec<String>,
     /// The language the names are wanted in: `ja_JP.UTF-8`, or empty.
     pub locale: String,
 }
@@ -35,49 +42,82 @@ pub struct Sources {
 impl Sources {
     /// As the environment says.
     pub fn from_env() -> Self {
-        let data_home = termfiles_files_core::data_home();
-        let dirs = std::env::var("XDG_DATA_DIRS")
-            .ok()
-            .filter(|dirs| !dirs.is_empty())
-            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
-        let mut data_dirs: Vec<PathBuf> = data_home.into_iter().collect();
-        for dir in dirs.split(':').map(PathBuf::from) {
-            if dir.is_absolute() && !data_dirs.contains(&dir) {
-                data_dirs.push(dir);
-            }
-        }
+        let data_dirs = base_dirs(
+            termfiles_files_core::data_home(),
+            "XDG_DATA_DIRS",
+            "/usr/local/share:/usr/share",
+        );
+        let config_dirs = base_dirs(
+            termfiles_files_core::config_home(),
+            "XDG_CONFIG_DIRS",
+            "/etc/xdg",
+        );
+        let desktops = std::env::var("XDG_CURRENT_DESKTOP")
+            .unwrap_or_default()
+            .split(':')
+            .filter(|desktop| !desktop.is_empty())
+            .map(str::to_lowercase)
+            .collect();
         let locale = ["LC_ALL", "LC_MESSAGES", "LANG"]
             .iter()
             .find_map(|var| std::env::var(var).ok().filter(|value| !value.is_empty()))
             .unwrap_or_default();
-        Self { data_dirs, locale }
+        Self {
+            data_dirs,
+            config_dirs,
+            desktops,
+            locale,
+        }
+    }
+
+    /// The texts of the `mimeapps.list` files, the one that counts most
+    /// first.
+    fn mimeapps(&self) -> Vec<String> {
+        crate::mime::read_lists(&crate::mime::mimeapps_lists(
+            &self.config_dirs,
+            &self.data_dirs,
+            &self.desktops,
+        ))
     }
 }
 
-/// The applications to offer for `path`, asking `xdg-mime` its type and the
-/// default for that type. Reads the disk, and runs `xdg-mime`: not for the
-/// UI thread.
+/// `home`, then each absolute directory in `$var` (`default` when it is
+/// unset or empty), each once: an XDG base directory and the ones searched
+/// after it.
+fn base_dirs(home: Option<PathBuf>, var: &str, default: &str) -> Vec<PathBuf> {
+    let dirs = std::env::var(var)
+        .ok()
+        .filter(|dirs| !dirs.is_empty())
+        .unwrap_or_else(|| default.into());
+    let mut found: Vec<PathBuf> = home.into_iter().collect();
+    for dir in dirs.split(':').map(PathBuf::from) {
+        if dir.is_absolute() && !found.contains(&dir) {
+            found.push(dir);
+        }
+    }
+    found
+}
+
+/// The applications to offer for `path`, by its type and the default for
+/// that type. Reads the disk: not for the UI thread.
 pub fn choices_for(path: &Path, sources: &Sources) -> Choices {
-    let file_type = xdg_mime(&["query", "filetype"], path.as_os_str());
+    let apps = applications(sources);
+    let file_type = crate::mime::database().and_then(|db| crate::mime::file_type(path, &db));
     let default = file_type
         .as_deref()
-        .and_then(|kind| xdg_mime(&["query", "default"], kind.as_ref()));
-    let mut choices = choices(
-        &applications(sources),
-        file_type,
-        default.as_deref(),
-        &type_parents(sources),
-    );
+        .and_then(|kind| crate::mime::default_app(kind, &sources.mimeapps(), &apps));
+    let mut choices = choices(&apps, file_type, default.as_deref(), &type_parents(sources));
     find_icons(&mut choices, &IconFinder::from_env(&sources.data_dirs));
     choices
 }
 
-/// The desktop's default application for `path`, as `xdg-mime` has it, if
-/// its entry is installed. Runs `xdg-mime`: not for the UI thread.
+/// The desktop's default application for `path`, by its type, if one is
+/// installed. Reads the disk: not for the UI thread.
 pub fn default_for(path: &Path, sources: &Sources) -> Option<DesktopApp> {
-    let kind = xdg_mime(&["query", "filetype"], path.as_os_str())?;
-    let id = xdg_mime(&["query", "default"], kind.as_ref())?;
-    applications(sources).into_iter().find(|app| app.id == id)
+    let kind = crate::mime::file_type(path, &crate::mime::database()?)?;
+    let apps = applications(sources);
+    let id = crate::mime::default_app(&kind, &sources.mimeapps(), &apps)?;
+    apps.into_iter().find(|app| app.id == id)
 }
 
 /// Look up the icon of every application `choices` offers.
@@ -85,19 +125,6 @@ fn find_icons(choices: &mut Choices, finder: &IconFinder) {
     for app in choices.for_type.iter_mut().chain(&mut choices.others) {
         app.icon = app.icon_name.as_deref().and_then(|name| finder.find(name));
     }
-}
-
-/// What `xdg-mime <args> <last>` prints, trimmed, when it succeeds with
-/// something.
-fn xdg_mime(args: &[&str], last: &std::ffi::OsStr) -> Option<String> {
-    let output = Command::new("xdg-mime")
-        .args(args)
-        .arg(last)
-        .output()
-        .ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
-    let text = text.trim();
-    (output.status.success() && !text.is_empty()).then(|| text.to_owned())
 }
 
 /// Sort `apps` into those for `file_type` (the one with id `default` first)
@@ -461,6 +488,8 @@ Exec=other
         .unwrap();
         let sources = Sources {
             data_dirs: vec![root.join("home"), root.join("system")],
+            config_dirs: Vec::new(),
+            desktops: Vec::new(),
             locale: String::new(),
         };
 

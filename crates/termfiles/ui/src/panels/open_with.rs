@@ -11,7 +11,8 @@
 //! desktop's default marked and leading, then every other application that opens a file. The
 //! applications are drawn with their icons (see `termfiles_core::icons`). The
 //! list is found off the UI thread (it reads every `.desktop` entry, looks up
-//! their icons, and asks `xdg-mime`), so the palette opens once it is ready.
+//! their icons, and reads the file's type and the desktop's defaults), so
+//! the palette opens once it is ready.
 
 use std::path::{Path, PathBuf};
 
@@ -140,7 +141,7 @@ impl Workspace {
     /// click does: with the opener (`[files] opener`), or, where that is the
     /// desktop's own and the desktop's default for the file runs in a
     /// terminal, with that application in a terminal pane (see the module).
-    /// Asking for the default runs `xdg-mime`, so it is asked off the UI
+    /// Finding the default reads the disk, so it is asked off the UI
     /// thread, and the file opens once it has answered.
     pub fn open_file(
         &mut self,

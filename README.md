@@ -285,8 +285,9 @@ Entry Under Cursor To…) and Attach To….
 
 Open With… (also `files::OpenWith` in the palette) asks which application to
 open the row under the cursor with: those the desktop has for the file's type
-(its `.desktop` entries, and the type `xdg-mime` tells), the desktop's default
-first, then every other application that opens a file, marked "Other:".
+(its `.desktop` entries, and the type the shared-mime-info database tells),
+the desktop's default (by `mimeapps.list`) first, then every other
+application that opens a file, marked "Other:".
 Each is shown with its icon, from the icon theme KDE or GTK is set to (and
 the themes it inherits), then `hicolor`.
 An application that runs in a terminal (nvim, Helix), marked "(terminal)",
@@ -1797,8 +1798,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   (`.Trash-`); where that cannot be made (for example, a read-only top), it
   cannot be trashed, only permanently deleted.
 - Open With… does not remember the choice or make it the default. It reads
-  the desktop's entries and asks `xdg-mime`, so it works where those are
-  (Linux and the BSDs), not on macOS.
+  the desktop's entries, the shared-mime-info database and `mimeapps.list`,
+  so it works where those are (Linux and the BSDs), not on macOS.
 - A terminal pane an application runs in is saved in a layout as a
   terminal in that directory: the layout starts the shell there, not the
   application.
@@ -1806,11 +1807,6 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   desktop's default for it runs in a terminal only with the opener left at
   `xdg-open`: another opener (for example, `handlr open`) picks the application
   itself, and one that runs in a terminal gets none.
-- Asking `xdg-mime` a file's type and the default for that type each runs
-  its shell script through the desktop's settings, most of a second where
-  it has no shortcut for the desktop (for example, niri). So Open With… takes that
-  long to open, and Enter or a double click opens a file that long after
-  the key.
 - An application's icon is looked for only in the theme KDE (`kdeglobals`)
   or GTK (`settings.ini`) names, those it inherits, `hicolor` and
   `pixmaps`: a theme set some other way is not seen. An icon only in XPM
@@ -2038,12 +2034,12 @@ output is parsed; where there is one, it is named.
   [As the desktop's file chooser](#as-the-desktops-file-chooser)). A portal
   of termfiles' own, on D-Bus with the `zbus` crate, would take it and its
   wrapper away, and could pass an app's filters on.
-- **xdg-mime** tells a file's type and its default application
-  (`crates/termfiles/core/src/apps.rs`), and **xdg-open** opens it, or a link
-  (`crates/termfiles/core/src/opener.rs`). The `xdg-mime` crate reads the
-  shared-mime-info database and `mimeapps.list` itself, and
-  `freedesktop-desktop-entry` the `.desktop` files, which would leave only
-  the chosen application to run.
+- **xdg-open** opens a file, or a link
+  (`crates/termfiles/core/src/opener.rs`). termfiles already reads a file's
+  type and its default application itself (`crates/termfiles/core/src/mime.rs`)
+  and the `.desktop` files (`crates/termfiles/core/src/apps.rs`), which leaves
+  running the chosen application's `Exec` line, as `freedesktop-desktop-entry`
+  could, to take it away.
 - **libghostty-vt** is Ghostty's terminal engine, in Zig, built and linked
   in statically by its crate's build script; it is the emulator by design
   (see the Terminal notes), not a stand-in for a crate.
@@ -2295,7 +2291,7 @@ the limit may be gone, and the workaround with it.
   of the output itself (`crates/panes/terminal/core/src/cursor_blink.rs`).
 - **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
   they arrived in**, not as RGBA, so `render_image`
-  (`crates/panes/terminal/ui/src/view.rs`) converts each format itself.
+  (`crates/panes/terminal/ui/src/images.rs`) converts each format itself.
 - **libghostty-vt-sys builds the Zig code from cargo's `DEBUG`**, not from
   `opt-level`, and a debug build of it parses output some 700 times slower.
   The workspace `Cargo.toml` turns debug info off for that crate so it builds
@@ -2307,3 +2303,18 @@ the limit may be gone, and the workaround with it.
   to ~200 ms on the calling thread, sends SIGKILL, and never waits. A closed
   pane's shell is reaped on a thread of its own instead (the `Drop` of
   `Pty`, `crates/panes/terminal/core/src/pty.rs`).
+
+**xdg-mime 0.4.0**
+
+- **`get_parents` gives nothing for a type that is not an alias**: it looks
+  the type up among the aliases first and stops when it is not one. So the
+  types a type is a kind of are read from each data directory's
+  `mime/subclasses` by termfiles itself (`type_parents`,
+  `crates/termfiles/core/src/apps.rs`).
+- **A guess given a path opens it**, to read what the file begins with, and
+  opening a named pipe waits for a writer. So `file_type`
+  (`crates/termfiles/core/src/mime.rs`) reads only a regular file, itself,
+  and names a pipe, a socket or a device by its `inode/` type.
+- **`SharedMimeInfo::new` panics with no data directory** (no home), so
+  `database` (`crates/termfiles/core/src/mime.rs`) gives none there, and a
+  file then has no type.
