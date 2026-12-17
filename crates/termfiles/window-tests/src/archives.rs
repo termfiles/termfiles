@@ -573,21 +573,21 @@ fn an_archive_without_an_extension_is_told_by_what_is_in_it(cx: &mut TestAppCont
     assert_eq!(cwd_of(&files, cx), mount.at);
 }
 
-/// Right-click `name`'s row and pick the second item of the menu (the one
-/// after Open With…).
-fn second_menu_item_on(setup: &Setup, name: &str, cx: &mut VisualTestContext) {
+/// Right-click `name`'s file row and pick the third item of the menu (the
+/// one after Open With… and Open in Preview).
+fn third_menu_item_on(setup: &Setup, name: &str, cx: &mut VisualTestContext) {
     let row: &'static str = format!("file-row {}", setup.dir.join(name).display()).leak();
     let at = cx.debug_bounds(row).expect("its row").center();
     cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::none());
     cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::none());
     cx.run_until_parked();
-    cx.simulate_keystrokes("down down enter");
+    cx.simulate_keystrokes("down down down enter");
     cx.run_until_parked();
 }
 
 /// The menu offers Open as Folder for a file with an archive inside,
 /// whatever its extension, and it goes in; a plain file is not offered it
-/// (the second item is then Copy).
+/// (the third item is then Copy).
 #[gpui::test]
 fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppContext) {
     let (setup, cx) = set_up(cx, "open-as-folder", None);
@@ -600,10 +600,10 @@ fn open_as_folder_goes_into_an_archive_named_as_something_else(cx: &mut TestAppC
         cx.update(|_, cx| mount_of(archive, cx))
     };
 
-    second_menu_item_on(&setup, "notes", cx);
+    third_menu_item_on(&setup, "notes", cx);
     assert_eq!(cwd_of(&files, cx), setup.dir.to_path_buf(), "not offered");
 
-    second_menu_item_on(&setup, "book.epub", cx);
+    third_menu_item_on(&setup, "book.epub", cx);
     let mount = mounted_for("book.epub", cx).expect("entered");
     assert_eq!(cwd_of(&files, cx), mount.at);
 }

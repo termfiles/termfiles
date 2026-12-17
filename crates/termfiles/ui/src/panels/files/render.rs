@@ -140,6 +140,7 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::toggle_selected))
             .on_action(cx.listener(FilesPanel::open))
             .on_action(cx.listener(FilesPanel::open_with))
+            .on_action(cx.listener(FilesPanel::open_in_preview))
             .on_action(cx.listener(FilesPanel::open_as_folder))
             .on_action(cx.listener(FilesPanel::compress))
             .on_action(cx.listener(FilesPanel::extract))
@@ -218,9 +219,19 @@ impl Menu {
                     termfiles_protocol::work::Command::HoldsArchive(entry.path.clone(), answer)
                 })
             });
+        let on_file = pane
+            .read(cx)
+            .state()
+            .cursor_entry()
+            .is_some_and(|entry| !entry.kind.is_dir());
         let menu = menu
             .action_context(focus.clone())
             .menu("Open With…", Box::new(OpenWith));
+        let menu = if on_file {
+            menu.menu("Open in Preview", Box::new(OpenInPreview))
+        } else {
+            menu
+        };
         let menu = if archive_here {
             menu.menu("Open as Folder", Box::new(OpenAsFolder))
                 .menu("Extract Here", Box::new(Extract))

@@ -291,6 +291,33 @@ impl FilesPanel {
         });
     }
 
+    /// Open a preview pane beside this one, showing the entry under the
+    /// cursor (see [`Workspace::open_in_preview`](super::super::workspace::Workspace::open_in_preview)).
+    pub fn open_in_preview(
+        &mut self,
+        _: &OpenInPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.entity_id();
+        let Some(path) = self
+            .pane
+            .read(cx)
+            .state()
+            .cursor_entry()
+            .map(|entry| entry.path.clone())
+        else {
+            return;
+        };
+        // Opening beside this pane reads it, and it is being updated here.
+        let workspace = self.workspace.clone();
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.open_in_preview(path, me, window, cx);
+            });
+        });
+    }
+
     /// Go into the file under the cursor as an archive, whatever its name
     /// says it is. One that is not an archive reports an error when it fails to
     /// mount; a directory is entered as usual.

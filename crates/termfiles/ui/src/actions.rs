@@ -447,6 +447,9 @@ pub mod files {
             /// Choose the application to open the entry under the cursor
             /// with.
             OpenWith,
+            /// Open a preview pane beside this one, showing the entry under
+            /// the cursor.
+            OpenInPreview,
             /// Go into the file under the cursor as an archive, whatever its
             /// name: a `.docx`, an `.epub` or a `.jar` is a zip.
             OpenAsFolder,
@@ -677,6 +680,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::FocusList", "Files: Focus List"),
     command("files::Open", "Files: Open"),
     command("files::OpenWith", "Files: Open With…"),
+    command("files::OpenInPreview", "Files: Open in Preview"),
     command("files::OpenAsFolder", "Files: Open as Folder"),
     command("files::Compress", "Files: Compress…"),
     command("files::Extract", "Files: Extract Here"),

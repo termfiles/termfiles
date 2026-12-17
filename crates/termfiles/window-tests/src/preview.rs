@@ -344,3 +344,65 @@ fn each_preview_shows_the_command_line_path_it_names(cx: &mut TestAppContext) {
         "{saved}"
     );
 }
+
+/// Files: Open in Preview opens a preview pane of its own beside the file
+/// pane, showing the file under its cursor, and another each time: the one
+/// opened before keeps what it shows.
+#[gpui::test]
+fn open_in_preview_shows_the_file_in_a_pane_of_its_own_beside(cx: &mut TestAppContext) {
+    use termfiles_ui::actions::files::OpenInPreview;
+
+    let dir = Scratch::new("preview-open-in");
+    fs::write(dir.path("a/second.rs"), "fn f() {}\n").unwrap();
+    let text = format!(
+        r#"
+        version = 1
+        [root]
+        tabs = [{{ files = {{ dir = "{a}" }} }}]
+        "#,
+        a = dir.path("a").display()
+    );
+    let (workspace, _, cx) = workspace_from(cx, &text);
+    cx.update(|window, _| window.activate_window());
+    focus_pane(&workspace, &dir.path("a"), cx);
+
+    cx.dispatch_action(OpenInPreview);
+    redraw(cx);
+    let preview = the_preview(&workspace, cx);
+    assert_eq!(
+        shown(&preview, cx).0,
+        Some(dir.path("a/note")),
+        "the file under the cursor"
+    );
+    assert_eq!(
+        group_panels(&workspace, cx).len(),
+        2,
+        "split off beside the file pane, not a tab over it"
+    );
+
+    focus_pane(&workspace, &dir.path("a"), cx);
+    cx.simulate_keystrokes("down");
+    cx.dispatch_action(OpenInPreview);
+    redraw(cx);
+    let previews: Vec<_> = cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .all_panels(cx)
+            .into_iter()
+            .filter_map(|panel| match panel {
+                termfiles_ui::panels::panel::Panel::Preview(preview) => Some(preview),
+                _ => None,
+            })
+            .collect()
+    });
+    assert_eq!(previews.len(), 2, "a new pane each time");
+    let shown_now: Vec<_> = previews
+        .iter()
+        .map(|preview| shown(preview, cx).0)
+        .collect();
+    assert!(
+        shown_now.contains(&Some(dir.path("a/note")))
+            && shown_now.contains(&Some(dir.path("a/second.rs"))),
+        "{shown_now:?}"
+    );
+}

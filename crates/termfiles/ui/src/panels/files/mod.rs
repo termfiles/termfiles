@@ -31,8 +31,8 @@ use crate::actions::files::{
     ClearSelection, Compress, Copy, Create, Cut, DeletePermanently, EnterDirectory,
     ExtendSelectionDown, ExtendSelectionLeft, ExtendSelectionRight, ExtendSelectionUp, Extract,
     GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenAsFolder,
-    OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectLeft, SelectNext, SelectPrevious,
-    SelectRight, SortByModified, SortByName, SortBySize, ToggleGrid, ToggleHidden,
+    OpenInPreview, OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectLeft, SelectNext,
+    SelectPrevious, SelectRight, SortByModified, SortByName, SortBySize, ToggleGrid, ToggleHidden,
     ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::layout;

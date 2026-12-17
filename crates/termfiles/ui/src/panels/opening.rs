@@ -107,6 +107,22 @@ impl Workspace {
         }
     }
 
+    /// Open a preview pane showing `path`, split off to the right of
+    /// `beside` (the file pane it was asked from), as Files: Open in Preview
+    /// (`files::OpenInPreview`) does. A new pane every time, so what another
+    /// preview shows, or is fed, is left as it is.
+    pub fn open_in_preview(
+        &mut self,
+        path: PathBuf,
+        beside: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let preview = Self::spawn_preview(window, cx);
+        preview.update(cx, |preview, cx| preview.show(path, cx));
+        self.open_beside(Panel::Preview(preview).handle(), beside, window, cx);
+    }
+
     /// Open a pane of `kind` in `source`'s link group, in its directory,
     /// beside it.
     pub fn open_linked(
