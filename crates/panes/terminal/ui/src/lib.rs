@@ -15,6 +15,7 @@
 
 pub mod blink;
 mod composing;
+mod images;
 pub mod input_handler;
 pub mod metrics;
 pub mod pane;
