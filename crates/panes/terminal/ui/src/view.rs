@@ -224,6 +224,164 @@ impl TerminalElement {
         self
     }
 
+    /// Drops what is being composed once the pane or the window loses focus:
+    /// an input method does not say that it has given it up.
+    fn end_composing_unless_focused(&self, window: &Window, cx: &mut App) {
+        if let Some(input) = &self.input
+            && !(input.focus.is_focused(window) && window.is_window_active())
+        {
+            input.pane.update(cx, |pane, cx| pane.set_composing("", cx));
+        }
+    }
+
+    /// Each visible row's text, shaped in runs of one style, and the
+    /// backgrounds behind it, one quad per run of cells that share one.
+    fn lay_rows(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (visible_cols, visible_rows): (u16, u16),
+        window: &Window,
+    ) -> (Vec<(Bounds<Pixels>, Hsla)>, Vec<ShapedRow>) {
+        let metrics = self.metrics;
+        let text_system = window.text_system().clone();
+        let mut backgrounds = Vec::new();
+        let mut lines = Vec::with_capacity(visible_rows as usize);
+        let mut runs = RunBuilder::new(&self.style);
+        let mut line_text = String::with_capacity(visible_cols as usize * 2);
+
+        for row in 0..visible_rows {
+            runs.clear();
+            line_text.clear();
+            let row_cells = screen.row(row);
+            // Background span being accumulated in this row.
+            let mut span: Option<(u16, u32)> = None;
+
+            for col in 0..visible_cols {
+                let Some(cell) = row_cells.get(col as usize) else {
+                    break;
+                };
+                // A wide glyph is one grapheme spanning two columns; its trailing
+                // spacer cell must contribute neither text nor a column.
+                if cell.is_wide_spacer() {
+                    continue;
+                }
+                line_text.push_str(cell.text_or_space());
+                let linked = self.hyperlink.iter().any(|span| span.contains(row, col));
+                runs.push(cell, linked, screen);
+
+                // One quad per run of identical backgrounds, not one per cell.
+                let key = painted_background(cell, screen).map(Rgb8::to_hex);
+                match (span, key) {
+                    (None, Some(key)) => span = Some((col, key)),
+                    (Some((start, key)), next) if next != Some(key) => {
+                        backgrounds.push(background_quad(bounds, metrics, row, start, col, key));
+                        span = next.map(|next| (col, next));
+                    }
+                    _ => {}
+                }
+            }
+
+            if let Some((start, key)) = span {
+                backgrounds.push(background_quad(
+                    bounds,
+                    metrics,
+                    row,
+                    start,
+                    visible_cols,
+                    key,
+                ));
+            }
+
+            if line_text.is_empty() {
+                continue;
+            }
+            lines.push(ShapedRow {
+                line: text_system.shape_line(
+                    // `new` copies; `from` would need a `&'static str` and the
+                    // row buffer is reused for the next row.
+                    SharedString::new(line_text.as_str()),
+                    self.style.font_size,
+                    &runs.runs,
+                    None,
+                ),
+                origin: point(
+                    bounds.origin.x,
+                    bounds.origin.y + metrics.line_height * f32::from(row),
+                ),
+            });
+        }
+
+        (backgrounds, lines)
+    }
+
+    /// The terminal's cursor, if it is shown and on screen.
+    fn lay_cursor(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (visible_cols, visible_rows): (u16, u16),
+        window: &Window,
+    ) -> Option<PaintedCursor> {
+        let cursor = screen.cursor?;
+        if cursor.row >= visible_rows || cursor.col >= visible_cols {
+            return None;
+        }
+        Some(PaintedCursor {
+            quad: cursor_quad(
+                bounds,
+                self.metrics,
+                self.style.font_size,
+                cursor,
+                screen,
+                |length| window.pixel_snap(length),
+            ),
+            color: hsla(screen.cursor_color),
+            blinking: (cursor.blinking && !self.style.cursor_blink.is_zero())
+                .then_some(((cursor.col, cursor.row), self.style.cursor_blink)),
+        })
+    }
+
+    /// The cell for the IME to put its candidates by while nothing is being
+    /// composed: the cursor's, whatever its shape, and even if it is hidden.
+    fn caret(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (visible_cols, visible_rows): (u16, u16),
+    ) -> Option<Bounds<Pixels>> {
+        let (col, row) = screen
+            .cursor_cell
+            .filter(|(col, row)| *col < visible_cols && *row < visible_rows)?;
+        Some(span_quad(bounds, self.metrics, row, col, col + 1))
+    }
+
+    /// The selection's shapes, cut to the visible grid.
+    fn lay_selection(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (visible_cols, visible_rows): (u16, u16),
+        window: &Window,
+    ) -> Vec<gpui::Path<Pixels>> {
+        let selected: Vec<_> = screen
+            .selection
+            .iter()
+            .filter(|span| span.row < visible_rows && span.start < visible_cols)
+            .map(|span| SelectedSpan {
+                end: span.end.min(visible_cols),
+                ..*span
+            })
+            .collect();
+        crate::selection::shapes(
+            &selected,
+            bounds,
+            self.metrics,
+            self.style.selection_radius,
+            |length| window.pixel_snap(length),
+        )
+    }
+
     /// The text being composed, laid out from the cursor on, and the cell
     /// for the IME to put its candidates by: where its last row starts, so
     /// that they cover none of it.
@@ -348,148 +506,26 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> PrepaintState {
-        // An input method does not say that it has given up what was being
-        // composed when the pane or the window loses focus.
-        if let Some(input) = &self.input
-            && !(input.focus.is_focused(window) && window.is_window_active())
-        {
-            input.pane.update(cx, |pane, cx| pane.set_composing("", cx));
-        }
+        self.end_composing_unless_focused(window, cx);
 
         // Held only for this pass; the pane writes the screen between frames, so
         // there is no contention on the UI thread.
         let screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
-        let metrics = self.metrics;
-        let text_system = window.text_system().clone();
+        let visible = visible_grid(bounds, self.metrics, &screen);
 
-        // Rows and columns that fit the painted area. The pane resizes the
-        // emulator to match, so a short grid here just means fewer rows are drawn
-        // until that resize lands.
-        let visible_rows = ((bounds.size.height / metrics.line_height).floor() as u32)
-            .min(u32::from(screen.rows)) as u16;
-        let visible_cols = ((bounds.size.width / metrics.advance).floor() as u32)
-            .min(u32::from(screen.cols)) as u16;
-
-        let mut backgrounds = Vec::new();
-        let mut lines = Vec::with_capacity(visible_rows as usize);
-        let mut runs = RunBuilder::new(&self.style);
-        let mut line_text = String::with_capacity(visible_cols as usize * 2);
-
-        for row in 0..visible_rows {
-            runs.clear();
-            line_text.clear();
-            let row_cells = screen.row(row);
-            // Background span being accumulated in this row.
-            let mut span: Option<(u16, u32)> = None;
-
-            for col in 0..visible_cols {
-                let Some(cell) = row_cells.get(col as usize) else {
-                    break;
-                };
-                // A wide glyph is one grapheme spanning two columns; its trailing
-                // spacer cell must contribute neither text nor a column.
-                if cell.is_wide_spacer() {
-                    continue;
-                }
-                line_text.push_str(cell.text_or_space());
-                let linked = self.hyperlink.iter().any(|span| span.contains(row, col));
-                runs.push(cell, linked, &screen);
-
-                // One quad per run of identical backgrounds, not one per cell.
-                let key = painted_background(cell, &screen).map(Rgb8::to_hex);
-                match (span, key) {
-                    (None, Some(key)) => span = Some((col, key)),
-                    (Some((start, key)), next) if next != Some(key) => {
-                        backgrounds.push(background_quad(bounds, metrics, row, start, col, key));
-                        span = next.map(|next| (col, next));
-                    }
-                    _ => {}
-                }
-            }
-
-            if let Some((start, key)) = span {
-                backgrounds.push(background_quad(
-                    bounds,
-                    metrics,
-                    row,
-                    start,
-                    visible_cols,
-                    key,
-                ));
-            }
-
-            if line_text.is_empty() {
-                continue;
-            }
-            lines.push(ShapedRow {
-                line: text_system.shape_line(
-                    // `new` copies; `from` would need a `&'static str` and the
-                    // row buffer is reused for the next row.
-                    SharedString::new(line_text.as_str()),
-                    self.style.font_size,
-                    &runs.runs,
-                    None,
-                ),
-                origin: point(
-                    bounds.origin.x,
-                    bounds.origin.y + metrics.line_height * f32::from(row),
-                ),
-            });
-        }
-
-        let cursor = screen.cursor.and_then(|cursor| {
-            if cursor.row >= visible_rows || cursor.col >= visible_cols {
-                return None;
-            }
-            Some(PaintedCursor {
-                quad: cursor_quad(
-                    bounds,
-                    metrics,
-                    self.style.font_size,
-                    cursor,
-                    &screen,
-                    |length| window.pixel_snap(length),
-                ),
-                color: hsla(screen.cursor_color),
-                blinking: (cursor.blinking && !self.style.cursor_blink.is_zero())
-                    .then_some(((cursor.col, cursor.row), self.style.cursor_blink)),
-            })
-        });
-
-        let visible = (visible_cols, visible_rows);
+        let (backgrounds, lines) = self.lay_rows(bounds, &screen, visible, window);
+        let cursor = self.lay_cursor(bounds, &screen, visible, window);
         let (composing, caret) = match self.lay_composing(bounds, &screen, visible, window, cx) {
             Some((composing, caret)) => (Some(composing), Some(caret)),
-            None => {
-                let cell = screen
-                    .cursor_cell
-                    .filter(|(col, row)| *col < visible_cols && *row < visible_rows);
-                let quad = |(col, row)| span_quad(bounds, metrics, row, col, col + 1);
-                (None, cell.map(quad))
-            }
+            None => (None, self.caret(bounds, &screen, visible)),
         };
-
-        let selected: Vec<_> = screen
-            .selection
-            .iter()
-            .filter(|span| span.row < visible_rows && span.start < visible_cols)
-            .map(|span| SelectedSpan {
-                end: span.end.min(visible_cols),
-                ..*span
-            })
-            .collect();
-        let selection = crate::selection::shapes(
-            &selected,
-            bounds,
-            metrics,
-            self.style.selection_radius,
-            |length| window.pixel_snap(length),
-        );
+        let selection = self.lay_selection(bounds, &screen, visible, window);
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
         // element state across frames and rebuilt only when the emulator's
         // content stamp changes. Placements are already sorted by z, so drawing
         // them in this order gives the right layering.
-        let images = images::upload(bounds, metrics, &screen, _id, window);
+        let images = images::upload(bounds, self.metrics, &screen, _id, window);
 
         PrepaintState {
             background: hsla(screen.background),
@@ -605,6 +641,17 @@ impl Element for TerminalElement {
             }
         }
     }
+}
+
+/// The columns and rows that fit the painted area. The pane resizes the
+/// emulator to match, so a short grid here just means fewer rows are drawn
+/// until that resize lands.
+fn visible_grid(bounds: Bounds<Pixels>, metrics: CellMetrics, screen: &Screen) -> (u16, u16) {
+    let rows = ((bounds.size.height / metrics.line_height).floor() as u32)
+        .min(u32::from(screen.rows)) as u16;
+    let cols =
+        ((bounds.size.width / metrics.advance).floor() as u32).min(u32::from(screen.cols)) as u16;
+    (cols, rows)
 }
 
 /// The background a cell will actually paint, taking inverse video into account.
