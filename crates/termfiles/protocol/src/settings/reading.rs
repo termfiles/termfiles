@@ -62,6 +62,7 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
         }),
         padding: terminal.sides("padding").unwrap_or_default(),
         cd_up_to_archive_dir: terminal.value("cd-up-to-archive-dir").unwrap_or_default(),
+        scroll: terminal.value("scroll").unwrap_or_default(),
     }
 }
 

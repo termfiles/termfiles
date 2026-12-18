@@ -335,3 +335,83 @@ fn select_all_then_copy_copies_everything(cx: &mut TestAppContext) {
         Some("first\nsecond".to_string()),
     );
 }
+
+/// A terminal showing numbered lines, with `[terminal] scroll` set to
+/// `scroll`, swiped up by `quarters` touchpad events of a quarter row each.
+fn swiped(
+    cx: &mut TestAppContext,
+    scroll: termfiles_ui::settings::Scrolling,
+    quarters: usize,
+) -> Swiped {
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    let (panel, cx) = terminal_showing(cx, lines.leak().as_bytes());
+    cx.update(|_, cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.terminal.scroll = scroll;
+        termfiles_ui::settings::install(cx, settings);
+    });
+    let at = cell_point(&panel, 0.5, cx);
+    let number = |row: &[termfiles_terminal_protocol::Cell]| -> Option<usize> {
+        let text: String = row.iter().map(|cell| cell.text_or_space()).collect();
+        text.trim_end().strip_prefix("line ")?.parse().ok()
+    };
+    let read = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let screen = panel.read(cx).pane.read(cx).screen();
+            let screen = screen.lock().expect("screen lock");
+            (number(screen.row(0)), !screen.below.is_empty())
+        })
+    };
+    let quarter = cx.update(|_, cx| panel.read(cx).metrics.line_height) / 4.0;
+    let (before, _) = read(cx);
+    for _ in 0..quarters {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), quarter)),
+            ..Default::default()
+        });
+    }
+    cx.run_until_parked();
+    let (top, below) = read(cx);
+    Swiped {
+        before: before.expect("a numbered top row"),
+        top: top.expect("a numbered top row"),
+        below_read: below,
+    }
+}
+
+/// The line number at the top before and after the swipe, and whether the
+/// row below the view was read for drawing.
+struct Swiped {
+    before: usize,
+    top: usize,
+    below_read: bool,
+}
+
+/// Scrolling one row at a time, small touchpad deltas add up to one row per
+/// line height swiped instead of each rounding to nothing. Less than a row
+/// scrolls nothing.
+#[gpui::test]
+fn rows_a_slow_swipe_scrolls_one_row_per_line_height(cx: &mut TestAppContext) {
+    use termfiles_ui::settings::Scrolling;
+    let swiped = swiped(cx, Scrolling::Rows, 3);
+    assert_eq!(swiped.top, swiped.before, "three quarters of a row");
+}
+
+#[gpui::test]
+fn rows_eight_quarter_rows_scroll_two_rows(cx: &mut TestAppContext) {
+    use termfiles_ui::settings::Scrolling;
+    let swiped = swiped(cx, Scrolling::Rows, 8);
+    assert_eq!(swiped.top, swiped.before - 2);
+}
+
+/// Smooth scrolling: a quarter row already brings the row above into view.
+/// The emulator scrolls back a row, drawn three quarters of a row higher,
+/// and the row below the view is read to fill the bottom.
+#[gpui::test]
+fn smooth_a_quarter_row_brings_the_row_above_into_view(cx: &mut TestAppContext) {
+    use termfiles_ui::settings::Scrolling;
+    let swiped = swiped(cx, Scrolling::Smooth, 1);
+    assert_eq!(swiped.top, swiped.before - 1);
+    assert!(swiped.below_read, "the row below is there to draw");
+}

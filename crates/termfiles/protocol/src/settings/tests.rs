@@ -3,7 +3,7 @@
 use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey};
 use termfiles_terminal_protocol::CursorShape;
 
-use super::{Settings, Theme, WhenTaken};
+use super::{Scrolling, Settings, Theme, WhenTaken};
 
 /// `text` read as a config file, with the icons the tests name.
 fn parse(text: &str) -> (Settings, Vec<String>) {
@@ -22,6 +22,7 @@ fn every_section_is_read() {
         [terminal]
         shell = "/bin/fish"
         cd-up-to-archive-dir = true
+        scroll = "rows"
         padding = [4, 8.5, 0, 8]
 
         [terminal.font]
@@ -84,6 +85,7 @@ fn every_section_is_read() {
     assert_eq!(settings.terminal.cursor.blink, 500);
     assert_eq!(settings.terminal.padding, [4.0, 8.5, 0.0, 8.0]);
     assert!(settings.terminal.cd_up_to_archive_dir);
+    assert_eq!(settings.terminal.scroll, Scrolling::Rows);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
     assert_eq!(settings.files.view.arrangement, Arrangement::List);

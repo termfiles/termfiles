@@ -197,6 +197,13 @@ pub struct Screen {
     pub images: Vec<Image>,
     /// Where those images go on the grid.
     pub placements: Vec<Placement>,
+    /// The row just below the view, which smooth scrolling draws partly.
+    /// Empty at the bottom of the scrollback, where there is no such row.
+    pub below: Vec<Cell>,
+    /// How many rows there are above the view and below it: how far it
+    /// can scroll up and down.
+    pub scroll_above: usize,
+    pub scroll_below: usize,
 }
 
 impl Default for Screen {
@@ -257,6 +264,9 @@ impl Screen {
             selection: Vec::new(),
             images: Vec::new(),
             placements: Vec::new(),
+            below: Vec::new(),
+            scroll_above: 0,
+            scroll_below: 0,
         }
     }
 
@@ -272,5 +282,14 @@ impl Screen {
         let start = row as usize * self.cols as usize;
         let end = (start + self.cols as usize).min(self.cells.len());
         self.cells.get(start..end).unwrap_or(&[])
+    }
+
+    /// A row of the view, or [`Self::below`] for the row after the last.
+    pub fn drawn_row(&self, row: u16) -> &[Cell] {
+        if row == self.rows {
+            &self.below
+        } else {
+            self.row(row)
+        }
     }
 }

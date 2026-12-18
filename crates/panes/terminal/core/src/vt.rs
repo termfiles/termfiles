@@ -481,6 +481,22 @@ impl Vt {
         if let Err(err) = rebuild(&snapshot, terminal, text_buf, screen) {
             log::warn!("failed to rebuild terminal screen: {err}");
         }
+        // Read only on a rebuild (every scroll causes one): libghostty warns
+        // that the scrollbar can be slow to compute when scrolled back.
+        let (above, below) = match terminal.scrollbar() {
+            Ok(bar) => {
+                let after = bar.offset.saturating_add(bar.len);
+                (
+                    bar.offset as usize,
+                    bar.total.saturating_sub(after) as usize,
+                )
+            }
+            Err(_) => (0, 0),
+        };
+        screen.scroll_above = above;
+        screen.scroll_below = below;
+        let palette = terminal.color_palette().ok();
+        fill_below(terminal, palette.as_ref().map(|palette| &palette.0), screen);
         if let Some(cursor) = &mut screen.cursor {
             cursor.blinking = cursor_blink.is_on(*blinks_by_default);
         }
@@ -743,12 +759,60 @@ fn fill_cell(
     slot.text.push_str(text_buf);
     slot.fg = fg;
     slot.bg = bg;
-    slot.width = match wide {
+    slot.width = width_of(wide);
+    slot.attrs = attrs_of(&style);
+    Ok(())
+}
+
+/// Fill `screen.below` with the row just below the view, which smooth
+/// scrolling draws partly. It stays empty at the bottom of the scrollback,
+/// where there is no such row.
+///
+/// The render state only covers the visible rows, so this row is read cell
+/// by cell through grid references. libghostty warns that this is too slow
+/// for a whole screen, but one row per rebuild is fine.
+fn fill_below(terminal: &Terminal<'_, '_>, palette: Option<&[RgbColor; 256]>, screen: &mut Screen) {
+    screen.below.clear();
+    if screen.scroll_below == 0 {
+        return;
+    }
+    let y = (screen.scroll_above + usize::from(screen.rows)) as u32;
+    let (fg_default, bg_default) = (screen.foreground, screen.background);
+    let mut chars = ['\0'; 16];
+    for x in 0..screen.cols {
+        let mut slot = Cell::default();
+        let grid = terminal.grid_ref(Point::Screen(PointCoordinate { x, y }));
+        let filled = grid.and_then(|grid| {
+            let wide = grid.cell()?.wide()?;
+            let style = grid.style().unwrap_or_default();
+            // A cluster longer than the buffer keeps its first codepoints.
+            let len = grid.graphemes(&mut chars).unwrap_or(chars.len());
+            slot.text = chars[..len].iter().collect();
+            slot.fg = resolve(style.fg_color, palette).or(Some(fg_default));
+            slot.bg = resolve(style.bg_color, palette).filter(|bg| *bg != bg_default);
+            slot.width = width_of(wide);
+            slot.attrs = attrs_of(&style);
+            Ok(())
+        });
+        if let Err(err) = filled {
+            log::warn!("read cell ({y},{x}) below the view failed: {err}");
+            slot = Cell::default();
+        }
+        screen.below.push(slot);
+    }
+}
+
+/// The columns a cell takes: a wide character's spacer takes none.
+fn width_of(wide: CellWide) -> u8 {
+    match wide {
         CellWide::Wide => 2,
         CellWide::SpacerTail | CellWide::SpacerHead => 0,
         CellWide::Narrow => 1,
-    };
-    slot.attrs = Attrs {
+    }
+}
+
+fn attrs_of(style: &libghostty_vt::style::Style) -> Attrs {
+    Attrs {
         bold: style.bold,
         italic: style.italic,
         faint: style.faint,
@@ -757,8 +821,7 @@ fn fill_cell(
         invisible: style.invisible,
         strikethrough: style.strikethrough,
         underline: style.underline != Underline::None,
-    };
-    Ok(())
+    }
 }
 
 /// Resolve an emulator style color to concrete RGB.

@@ -186,6 +186,9 @@ pub struct TerminalElement {
     input: Option<InputTarget>,
     /// The cells of the link to underline, if one is pointed out.
     hyperlink: Vec<HyperlinkSpan>,
+    /// How far up the rows are drawn, for smooth scrolling. The row below
+    /// the view fills the gap this leaves at the bottom.
+    offset: Pixels,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -204,6 +207,7 @@ impl TerminalElement {
             metrics,
             input: None,
             hyperlink: Vec::new(),
+            offset: px(0.0),
         }
     }
 
@@ -215,6 +219,14 @@ impl TerminalElement {
         focus: gpui::FocusHandle,
     ) -> Self {
         self.input = Some(InputTarget { pane, focus });
+        self
+    }
+
+    /// Draw the rows `offset` higher (less than a row), for smooth
+    /// scrolling. Ignored when there is no row below the view to fill the
+    /// gap at the bottom.
+    pub fn with_offset(mut self, offset: Pixels) -> Self {
+        self.offset = offset;
         self
     }
 
@@ -241,6 +253,7 @@ impl TerminalElement {
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
+        below: bool,
         window: &Window,
     ) -> (Vec<(Bounds<Pixels>, Hsla)>, Vec<ShapedRow>) {
         let metrics = self.metrics;
@@ -250,10 +263,11 @@ impl TerminalElement {
         let mut runs = RunBuilder::new(&self.style);
         let mut line_text = String::with_capacity(visible_cols as usize * 2);
 
-        for row in 0..visible_rows {
+        // With an offset, the row below the view is drawn too, partly.
+        for row in 0..visible_rows + u16::from(below) {
             runs.clear();
             line_text.clear();
-            let row_cells = screen.row(row);
+            let row_cells = screen.drawn_row(row);
             // Background span being accumulated in this row.
             let mut span: Option<(u16, u32)> = None;
 
@@ -512,20 +526,29 @@ impl Element for TerminalElement {
         // there is no contention on the UI thread.
         let screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
         let visible = visible_grid(bounds, self.metrics, &screen);
-
-        let (backgrounds, lines) = self.lay_rows(bounds, &screen, visible, window);
-        let cursor = self.lay_cursor(bounds, &screen, visible, window);
-        let (composing, caret) = match self.lay_composing(bounds, &screen, visible, window, cx) {
-            Some((composing, caret)) => (Some(composing), Some(caret)),
-            None => (None, self.caret(bounds, &screen, visible)),
+        // Everything is laid out from the grid's top left corner, moved up
+        // by the offset. Without a row below the view there is no offset.
+        let below = !screen.below.is_empty() && self.offset > px(0.0);
+        let shift = if below {
+            self.offset.min(self.metrics.line_height)
+        } else {
+            px(0.0)
         };
-        let selection = self.lay_selection(bounds, &screen, visible, window);
+        let grid = Bounds::new(point(bounds.origin.x, bounds.origin.y - shift), bounds.size);
+
+        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible, below, window);
+        let cursor = self.lay_cursor(grid, &screen, visible, window);
+        let (composing, caret) = match self.lay_composing(grid, &screen, visible, window, cx) {
+            Some((composing, caret)) => (Some(composing), Some(caret)),
+            None => (None, self.caret(grid, &screen, visible)),
+        };
+        let selection = self.lay_selection(grid, &screen, visible, window);
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
         // element state across frames and rebuilt only when the emulator's
         // content stamp changes. Placements are already sorted by z, so drawing
         // them in this order gives the right layering.
-        let images = images::upload(bounds, self.metrics, &screen, _id, window);
+        let images = images::upload(grid, self.metrics, &screen, _id, window);
 
         PrepaintState {
             background: hsla(screen.background),
@@ -553,19 +576,24 @@ impl Element for TerminalElement {
         // when the width is not an exact number of cells still looks right.
         window.paint_quad(fill(bounds, prepaint.background));
 
-        for (quad, color) in prepaint.backgrounds.drain(..) {
-            window.paint_quad(fill(quad, color));
-        }
+        // Clipped to the element: with smooth scrolling, the top row and the
+        // row below the view stick out past its top and bottom edges.
+        let mask = Some(gpui::ContentMask { bounds });
+        window.with_content_mask(mask, |window| {
+            for (quad, color) in prepaint.backgrounds.drain(..) {
+                window.paint_quad(fill(quad, color));
+            }
 
-        // Over the backgrounds, so that it is seen on one a program set, and
-        // under the text, which keeps its own color.
-        for shape in prepaint.selection.drain(..) {
-            window.paint_path(shape, self.style.selection);
-        }
+            // Over the backgrounds, so that it is seen on one a program set,
+            // and under the text, which keeps its own color.
+            for shape in prepaint.selection.drain(..) {
+                window.paint_path(shape, self.style.selection);
+            }
 
-        for row in prepaint.lines.drain(..) {
-            row.paint(self.metrics, window, cx);
-        }
+            for row in prepaint.lines.drain(..) {
+                row.paint(self.metrics, window, cx);
+            }
+        });
 
         // Images last: they are above-text placements, and the below-text case
         // (z < 0) is rare enough that the one ordering keeps the paintable
@@ -575,7 +603,7 @@ impl Element for TerminalElement {
         // drawn at its true (possibly negative) origin, so the visible part stays
         // aligned with the text; anything past the pane edge is masked away
         // rather than shrinking the image to the visible slice.
-        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+        window.with_content_mask(mask, |window| {
             for (quad, image) in prepaint.images.drain(..) {
                 // `bounds` and `image_bounds` are both `quad`: gpui-pre's
                 // `paint_image` takes the source rectangle as `bounds` (the part
@@ -601,16 +629,18 @@ impl Element for TerminalElement {
                 pane.draws_cursor(blinking.filter(|_| focused), cx)
             })
         });
-        if let Some(composing) = prepaint.composing.take() {
-            for (quad, row) in composing.rows {
-                window.paint_quad(fill(quad, composing.background));
-                row.paint(self.metrics, window, cx);
+        window.with_content_mask(mask, |window| {
+            if let Some(composing) = prepaint.composing.take() {
+                for (quad, row) in composing.rows {
+                    window.paint_quad(fill(quad, composing.background));
+                    row.paint(self.metrics, window, cx);
+                }
+                let (quad, color) = composing.cursor;
+                window.paint_quad(fill(quad, color));
+            } else if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
+                window.paint_quad(fill(cursor.quad, cursor.color));
             }
-            let (quad, color) = composing.cursor;
-            window.paint_quad(fill(quad, color));
-        } else if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
-            window.paint_quad(fill(cursor.quad, cursor.color));
-        }
+        });
 
         // Registering here is what turns text input on: gpui routes IME commits
         // and typed characters to whatever the frame's input handler is, and the

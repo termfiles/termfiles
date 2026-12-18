@@ -168,6 +168,9 @@ pub struct TerminalPanel {
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
+    /// Wheel and touchpad scrolling not yet applied: the remainder of a
+    /// row, or the pixel offset for smooth scrolling.
+    wheel: mouse::Wheel,
     /// The links in the text, as the pointer is on them.
     pub hyperlinks: Hyperlinks,
     /// Asking the shell to change directory, for a linked pane.
@@ -259,6 +262,7 @@ impl TerminalPanel {
             grab: None,
             drag_at: None,
             edge_scroll: None,
+            wheel: mouse::Wheel::default(),
             hyperlinks: Hyperlinks::default(),
             shell_cd,
             link: None,
@@ -467,15 +471,20 @@ impl Render for TerminalPanel {
         self.sync_size(cx);
 
         let screen = self.pane.read(cx).screen();
-        let background = screen
-            .lock()
-            .unwrap_or_else(|err| err.into_inner())
-            .background
-            .to_hex();
+        let (background, at_live_end) = {
+            let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
+            (screen.background.to_hex(), screen.below.is_empty())
+        };
+        // Typing or output scrolled the view to the bottom, where there is
+        // no row below to draw, so drop any pixel offset.
+        if at_live_end {
+            self.wheel.stop();
+        }
         let link = self.hyperlinks.shown.as_ref();
         let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.pane.clone(), self.focus.clone())
-            .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()));
+            .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
+            .with_offset(self.wheel.offset());
 
         let panel = div()
             .id(("terminal-pane", cx.entity_id()))

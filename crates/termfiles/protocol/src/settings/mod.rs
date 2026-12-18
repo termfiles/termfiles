@@ -7,6 +7,7 @@
 //! [terminal]
 //! shell = "/run/current-system/sw/bin/fish"
 //! cd-up-to-archive-dir = true
+//! scroll = "rows"
 //!
 //! [terminal.font]
 //! family = "JetBrains Mono"
@@ -106,6 +107,19 @@ pub struct TerminalSettings {
     /// is; unset, it stays in the directory the mounts are in, where it
     /// lands (see [`crate::archives`]).
     pub cd_up_to_archive_dir: bool,
+    /// How the wheel and a touchpad move through the scrollback.
+    pub scroll: Scrolling,
+}
+
+/// `scroll`, in `[terminal]`: `"smooth"` or `"rows"`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Scrolling {
+    /// Pixel by pixel; a row scrolled partly into view is drawn partly.
+    #[default]
+    Smooth,
+    /// One row at a time.
+    Rows,
 }
 
 /// `[terminal.font]`

@@ -237,7 +237,9 @@ In a terminal:
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
   Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To…
   (see [Attached panes](#attached-panes)).
-- The wheel scrolls the scrollback.
+- The wheel scrolls the scrollback, three rows per notch. A touchpad
+  scrolls smoothly, pixel by pixel; with `[terminal] scroll = "rows"` it
+  scrolls one row per line height swiped instead.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.
@@ -637,6 +639,8 @@ window is up), and says each mistake; it exits 1 if there are any.
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
                                            # the archive is in; default: false
+scroll = "rows"                            # scroll one row at a time instead of
+                                           # smoothly; default: "smooth"
 padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
                                            # or one number for them all; default: 0
 
@@ -1693,6 +1697,10 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Terminal
 
+- **A mouse wheel notch jumps three rows**, even with smooth scrolling.
+  Only a touchpad scrolls smoothly.
+- **Programs that use the mouse get whole wheel notches**, so in vim or
+  less a touchpad scrolls by rows, as those programs do.
 - **Shift+click never reaches the program.** While a program tracks the
   mouse, Shift always makes the terminal select text instead, as in xterm.
   Programs that bind Shift+click themselves (a Neovim `<S-LeftMouse>`

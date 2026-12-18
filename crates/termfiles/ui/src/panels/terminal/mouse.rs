@@ -84,7 +84,8 @@ impl TerminalPanel {
         // Just short of the far edge, so it still falls in the last cell.
         let within = |value: f32, cells: u16| value.clamp(0.0, (f32::from(cells) - 0.01).max(0.0));
         let area = self.area.get()?;
-        let local = position - area.origin;
+        // The rows are drawn higher by the offset, so add it back.
+        let local = position - area.origin + gpui::point(px(0.0), self.wheel.offset());
         let col = within(local.x / self.metrics.advance, self.pty_size.cols);
         let row = within(local.y / self.metrics.line_height, self.pty_size.rows);
         Some(PointerPos {
@@ -290,25 +291,30 @@ impl TerminalPanel {
         }
     }
 
-    /// The wheel: notches for a child that tracks the mouse, the scrollback
-    /// otherwise.
+    /// The wheel: sent as notches to a program that tracks the mouse;
+    /// otherwise it scrolls the scrollback, smoothly or one row at a time
+    /// depending on `[terminal] scroll`.
     pub fn on_scroll_wheel(
         &mut self,
         event: &ScrollWheelEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Positive is the wheel turned up, away from the user.
-        let lines = match event.delta {
-            ScrollDelta::Lines(point) => point.y.round() as isize,
-            ScrollDelta::Pixels(point) => (point.y / px(16.0)).round() as isize,
-        };
+        let reporting = self.reports_mouse(event.modifiers, cx);
+        let line_height = self.metrics.line_height;
+        if !reporting
+            && crate::settings::get(cx).terminal.scroll == crate::settings::Scrolling::Smooth
+        {
+            self.glide(event, cx);
+            return;
+        }
+        let lines = self
+            .wheel
+            .take(event.delta, event.touch_phase, line_height, reporting);
         if lines == 0 {
             return;
         }
-        if self.reports_mouse(event.modifiers, cx)
-            && let Some(pos) = self.pointer_at(event.position)
-        {
+        if reporting && let Some(pos) = self.pointer_at(event.position) {
             let notch = if lines > 0 {
                 TermMouseButton::WheelUp
             } else {
@@ -322,9 +328,184 @@ impl TerminalPanel {
         // Wheel-down moves toward the live end, which is the sign the pane's
         // own scroll expects.
         self.pane.update(cx, |terminal, cx| {
-            terminal.send(Command::Scroll(-lines * 3), cx)
+            terminal.send(Command::Scroll(-lines), cx)
         });
         self.find_hyperlink(cx);
         cx.notify();
+    }
+
+    /// Smooth scrolling: the emulator scrolls by whole rows, and the
+    /// remaining fraction of a row is drawn as a pixel offset. If the
+    /// emulator could not scroll as far as asked (the top or bottom of the
+    /// scrollback), the offset is dropped.
+    fn glide(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+        let screen = self.pane.read(cx).screen();
+        let extent = |screen: &std::sync::Mutex<termfiles_terminal_protocol::Screen>| {
+            let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
+            (screen.scroll_above, screen.scroll_below)
+        };
+        let (before, _) = extent(&screen);
+        let rows = self.wheel.glide(event.delta, self.metrics.line_height);
+        if rows != 0 {
+            self.pane
+                .update(cx, |terminal, cx| terminal.send(Command::Scroll(rows), cx));
+        }
+        let (after, below) = extent(&screen);
+        let moved = after as isize - before as isize;
+        if moved != rows || below == 0 {
+            self.wheel.stop();
+        }
+        self.find_hyperlink(cx);
+        cx.notify();
+    }
+}
+
+/// Rows of scrollback per mouse wheel notch.
+const ROWS_PER_NOTCH: f32 = 3.0;
+
+/// Turns wheel and touchpad deltas into whole steps: rows of scrollback,
+/// or notches sent to a program. A touchpad sends a few pixels per event,
+/// less than a row, so the remainder is carried over to the next event
+/// instead of being rounded away; a slow swipe then scrolls as far as a
+/// fast one.
+///
+/// With smooth scrolling, the remainder is drawn instead, as a pixel offset.
+#[derive(Debug, Default)]
+pub struct Wheel {
+    /// The remainder of a step, not yet scrolled. Positive is up.
+    carried: f32,
+    /// The pixel offset the view is drawn at, less than a row.
+    offset: Pixels,
+}
+
+impl Wheel {
+    /// The pixel offset the view is drawn at.
+    pub fn offset(&self) -> Pixels {
+        self.offset
+    }
+
+    /// Smooth scrolling: moves the view by `delta` and returns the whole
+    /// rows to scroll the emulator by, with the sign [`Command::Scroll`]
+    /// uses (negative is back into the scrollback). The rest becomes the
+    /// pixel offset. A mouse wheel notch is [`ROWS_PER_NOTCH`] rows.
+    pub fn glide(&mut self, delta: ScrollDelta, line_height: Pixels) -> isize {
+        let line_height = line_height.max(px(1.0));
+        // Positive is up, which scrolls back into the scrollback.
+        let turned = match delta {
+            ScrollDelta::Lines(point) => line_height * (point.y * ROWS_PER_NOTCH),
+            ScrollDelta::Pixels(point) => point.y,
+        };
+        let at = self.offset - turned;
+        let rows = (at / line_height).floor();
+        self.offset = at - line_height * rows;
+        rows as isize
+    }
+
+    /// Drop the pixel offset: the view reached the top or the bottom of the
+    /// scrollback and cannot move further.
+    pub fn stop(&mut self) {
+        self.offset = px(0.0);
+    }
+    /// Scrolling one row at a time, or sending notches to a program: the
+    /// whole steps `delta` adds up to with the carried remainder. Positive
+    /// is up. A mouse wheel notch is [`ROWS_PER_NOTCH`] rows, or one notch
+    /// sent; a touchpad scrolls one row, or one notch, per `line_height`
+    /// swiped, so the text keeps up with the fingers.
+    pub fn take(
+        &mut self,
+        delta: ScrollDelta,
+        phase: gpui::TouchPhase,
+        line_height: Pixels,
+        reporting: bool,
+    ) -> isize {
+        let turned = match delta {
+            ScrollDelta::Lines(point) if reporting => point.y,
+            ScrollDelta::Lines(point) => point.y * ROWS_PER_NOTCH,
+            ScrollDelta::Pixels(point) => point.y / line_height.max(px(1.0)),
+        };
+        // A new swipe, or a change of direction, starts from zero: the old
+        // remainder would scroll a row the user did not ask for.
+        if phase == gpui::TouchPhase::Started || turned * self.carried < 0.0 {
+            self.carried = 0.0;
+        }
+        self.carried += turned;
+        let whole = self.carried.trunc();
+        self.carried -= whole;
+        whole as isize
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TouchPhase, point};
+
+    const LINE: Pixels = px(20.0);
+
+    fn pixels(y: f32) -> ScrollDelta {
+        ScrollDelta::Pixels(point(px(0.0), px(y)))
+    }
+
+    #[test]
+    fn a_touchpad_moves_a_row_a_line_height_however_slowly() {
+        let mut wheel = Wheel::default();
+        let rows: Vec<isize> = (0..8)
+            .map(|_| wheel.take(pixels(5.0), TouchPhase::Moved, LINE, false))
+            .collect();
+        assert_eq!(rows, [0, 0, 0, 1, 0, 0, 0, 1], "four turns of 5 px, a row");
+        assert_eq!(
+            wheel.take(pixels(-45.0), TouchPhase::Moved, LINE, false),
+            -2
+        );
+    }
+
+    #[test]
+    fn turning_back_or_a_new_swipe_drops_what_was_carried() {
+        let mut wheel = Wheel::default();
+        wheel.take(pixels(15.0), TouchPhase::Moved, LINE, false);
+        assert_eq!(wheel.take(pixels(-15.0), TouchPhase::Moved, LINE, false), 0);
+        assert_eq!(wheel.take(pixels(-5.0), TouchPhase::Moved, LINE, false), -1);
+        wheel.take(pixels(15.0), TouchPhase::Moved, LINE, false);
+        assert_eq!(
+            wheel.take(pixels(15.0), TouchPhase::Started, LINE, false),
+            0
+        );
+    }
+
+    #[test]
+    fn a_wheel_notch_is_three_rows_or_one_report() {
+        let notch = ScrollDelta::Lines(point(0.0, -1.0));
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.take(notch, TouchPhase::Moved, LINE, false), -3);
+        assert_eq!(wheel.take(notch, TouchPhase::Moved, LINE, true), -1);
+        // A wheel that sends thirds of a notch adds up too.
+        let third = ScrollDelta::Lines(point(0.0, 1.0 / 3.0));
+        let rows: Vec<isize> = (0..3)
+            .map(|_| wheel.take(third, TouchPhase::Moved, LINE, true))
+            .collect();
+        assert_eq!(rows.iter().sum::<isize>(), 1);
+    }
+
+    /// Smooth scrolling: a swipe up scrolls the emulator back a row as soon
+    /// as it starts, and the offset covers the part of that row not yet
+    /// swiped; a swipe down scrolls a row only once a whole row is passed.
+    #[test]
+    fn gliding_keeps_what_is_left_of_a_row_as_the_offset() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.glide(pixels(5.0), LINE), -1, "into the row above");
+        assert_eq!(wheel.offset(), px(15.0));
+        assert_eq!(wheel.glide(pixels(5.0), LINE), 0);
+        assert_eq!(wheel.offset(), px(10.0));
+        assert_eq!(wheel.glide(pixels(-25.0), LINE), 1, "back past it");
+        assert_eq!(wheel.offset(), px(15.0));
+        assert_eq!(wheel.glide(pixels(15.0), LINE), 0);
+        assert_eq!(wheel.offset(), px(0.0), "a whole row, drawn in place");
+
+        let notch = ScrollDelta::Lines(point(0.0, 1.0));
+        assert_eq!(wheel.glide(notch, LINE), -3, "a notch is three rows");
+        assert_eq!(wheel.offset(), px(0.0));
+        wheel.glide(pixels(5.0), LINE);
+        wheel.stop();
+        assert_eq!(wheel.offset(), px(0.0));
     }
 }
