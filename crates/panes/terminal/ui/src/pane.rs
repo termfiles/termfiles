@@ -175,6 +175,15 @@ impl TerminalPane {
         }
     }
 
+    /// The output of the last command, ready for the clipboard; `None`
+    /// when it printed nothing or the shell does not mark its prompts.
+    pub fn last_output(&self) -> Option<String> {
+        match self.ask(Command::LastOutput) {
+            Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
     /// The link in this cell of the screen, if there is one.
     pub fn hyperlink_at(&self, col: u16, row: u16) -> Option<Hyperlink> {
         match self.ask(Command::HyperlinkAt { col, row }) {

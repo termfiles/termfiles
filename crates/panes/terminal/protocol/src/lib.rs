@@ -93,6 +93,8 @@ pub enum Command {
     Feed(Vec<u8>),
     /// Answer `Reply::Text` with the selected text.
     SelectedText,
+    /// Answer `Reply::Text` with the output of the last command.
+    LastOutput,
     /// Answer `Reply::Hyperlink` with the link in this cell of the viewport.
     HyperlinkAt { col: u16, row: u16 },
     /// Answer `Reply::Path` with the working directory of the program

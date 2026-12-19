@@ -35,7 +35,8 @@ use termfiles_terminal_ui::{
 
 use crate::actions::context;
 use crate::actions::terminal::{
-    Copy, CopyLink, OpenLink, Paste, ScrollToNextPrompt, ScrollToPreviousPrompt, SelectAll,
+    Copy, CopyLastOutput, CopyLink, OpenLink, Paste, ScrollToNextPrompt, ScrollToPreviousPrompt,
+    SelectAll,
 };
 use crate::layout;
 use crate::settings::Settings;
@@ -533,6 +534,7 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::copy_last_output))
             .on_action(cx.listener(Self::scroll_to_previous_prompt))
             .on_action(cx.listener(Self::scroll_to_next_prompt))
             .on_action(cx.listener(Self::open_link))
@@ -611,15 +613,20 @@ impl Render for TerminalPanel {
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
                 let menu = menu.action_context(focus.clone());
-                let menu = match opened_on.upgrade() {
+                let (menu, has_output) = match opened_on.upgrade() {
                     Some(panel) => {
                         let position = window.mouse_position();
-                        panel.read(cx).hyperlink_items(menu, position, cx)
+                        let panel = panel.read(cx);
+                        (
+                            panel.hyperlink_items(menu, position, cx),
+                            panel.pane.read(cx).last_output().is_some(),
+                        )
                     }
-                    None => menu,
+                    None => (menu, false),
                 };
                 let menu = menu
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
+                    .menu_with_disabled("Copy Last Output", Box::new(CopyLastOutput), !has_output)
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll));

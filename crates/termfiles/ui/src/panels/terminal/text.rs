@@ -1,5 +1,6 @@
-//! Text in and out of a terminal: copying its selection, selecting it all,
-//! pasting, and typing the paths of files dropped on it.
+//! Text in and out of a terminal: copying its selection or the last
+//! command's output, selecting it all, pasting, and typing the paths of
+//! files dropped on it.
 
 use super::*;
 
@@ -8,6 +9,20 @@ impl TerminalPanel {
     /// copied: the clipboard keeps what it had.
     pub fn copy(&mut self, _: &Copy, _window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = self.pane.read(cx).selected_text() {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Put the output of the last command on the clipboard: the one
+    /// running, or else the one before the prompt. With no output to copy,
+    /// the clipboard keeps what it had.
+    pub fn copy_last_output(
+        &mut self,
+        _: &CopyLastOutput,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = self.pane.read(cx).last_output() {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }

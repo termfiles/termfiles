@@ -621,6 +621,15 @@ mod real_shells {
             screen(&pane)
         );
 
+        // The marks also set the command's output apart from the prompt
+        // and what was typed at it.
+        let lines: Vec<String> = (0..60).map(|i| format!("line{i}")).collect();
+        assert_eq!(
+            pane.last_output(),
+            Some(lines.join("\n")),
+            "{program}: the long command's output"
+        );
+
         // The shell goes before its directory does.
         drop(pane);
     }

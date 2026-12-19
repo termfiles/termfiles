@@ -265,6 +265,11 @@ impl Terminal {
         self.vt.selected_text()
     }
 
+    /// The output of the last command; see [`Vt::last_output`].
+    pub fn last_output(&self) -> Option<String> {
+        self.vt.last_output()
+    }
+
     /// Whether anything is selected; cheap, unlike [`Self::selected_text`].
     pub fn has_selection(&self) -> bool {
         self.vt.has_selection()
@@ -453,6 +458,7 @@ impl Terminal {
                 None
             }
             Command::SelectedText => Some(Reply::Text(self.selected_text())),
+            Command::LastOutput => Some(Reply::Text(self.last_output())),
             Command::HyperlinkAt { col, row } => {
                 Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))
             }

@@ -360,6 +360,7 @@ pub mod terminal {
             Copy,
             Paste,
             SelectAll,
+            CopyLastOutput,
             ScrollToPreviousPrompt,
             ScrollToNextPrompt
         ]
@@ -651,6 +652,7 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),
+    command("terminal::CopyLastOutput", "Terminal: Copy Last Output"),
     command(
         "terminal::ScrollToPreviousPrompt",
         "Terminal: Scroll to Previous Prompt",

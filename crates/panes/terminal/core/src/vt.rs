@@ -23,9 +23,9 @@ use libghostty_vt::render::{
     CellIteration, CellIterator, CursorVisualStyle, Dirty, RowIterator, Snapshot,
 };
 use libghostty_vt::screen::GridRef;
-use libghostty_vt::screen::{CellWide, RowSemanticPrompt};
-use libghostty_vt::selection::FormatOptions;
+use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt};
 use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
+use libghostty_vt::selection::{FormatOptions, Selection};
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
 use libghostty_vt::terminal::{CursorStyle, Mode, ScrollViewport};
 use libghostty_vt::terminal::{Point, PointCoordinate};
@@ -302,19 +302,56 @@ impl Vt {
     /// back together and trailing blanks trimmed. `None` when nothing is
     /// selected.
     pub fn selected_text(&self) -> Option<String> {
-        let options = FormatOptions::new()
+        self.text_of(None)
+    }
+
+    /// The text of `selection`, or of the selection made when `None`,
+    /// copied as [`Self::selected_text`] copies.
+    fn text_of(&self, selection: Option<&Selection<'_>>) -> Option<String> {
+        let mut options = FormatOptions::new()
             .with_emit_format(Format::Plain)
             .with_unwrap(true)
             .with_trim(true);
+        if let Some(selection) = selection {
+            options = options.with_selection(selection);
+        }
         match self.terminal.format_selection_alloc(None, options) {
             Ok(bytes) => bytes
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .filter(|text| !text.is_empty()),
             Err(err) => {
-                log::warn!("failed to read the selection: {err}");
+                log::warn!("failed to read the text: {err}");
                 None
             }
         }
+    }
+
+    /// The output of the last command: the one running at the prompt at
+    /// the bottom, or else the one before it. `None` when that printed
+    /// nothing, or the shell does not mark its prompts (OSC 133), without
+    /// which nothing tells a command's output from the rest.
+    pub fn last_output(&self) -> Option<String> {
+        let total = self.terminal.scrollbar().ok()?.total as usize;
+        let text = |rows: std::ops::Range<usize>| {
+            let selection = rows.rev().find_map(|y| self.output_at(y))?;
+            self.text_of(Some(&selection))
+        };
+        let last = (0..total).rev().find(|&y| self.starts_prompt(y))?;
+        if let Some(running) = text(last + 1..total) {
+            return Some(running);
+        }
+        let before = (0..last).rev().find(|&y| self.starts_prompt(y))?;
+        text(before + 1..last)
+    }
+
+    /// The whole output of the command whose output row `y` is in.
+    fn output_at(&self, y: usize) -> Option<Selection<'_>> {
+        let y = u32::try_from(y).ok()?;
+        let grid = self
+            .terminal
+            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+            .ok()?;
+        self.terminal.select_output(grid).ok().flatten()
     }
 
     /// The link in this cell of the viewport: one the child marked with OSC
@@ -440,18 +477,49 @@ impl Vt {
     }
 
     /// Whether row `y`, counted from the top of the scrollback, is where a
-    /// prompt starts. Each row is looked up from the top, which is slow for
-    /// a whole screen but fine for a search on a key.
+    /// prompt starts: marked as one, and not going on with the prompt
+    /// above. A prompt of several rows can have more than one row marked:
+    /// nushell marks its right prompt (`OSC 133;P;k=r`), drawn on the row
+    /// typed at, as a prompt of its own. A marked row goes on with the
+    /// prompt above when the row above is one of that prompt's rows and
+    /// nothing was typed on it; once something was, a command ran there,
+    /// and this is the next prompt.
+    ///
+    /// Each row is looked up from the top, which is slow for a whole screen
+    /// but fine for a search on a key.
     fn starts_prompt(&self, y: usize) -> bool {
-        let Ok(y) = u32::try_from(y) else {
+        if self.prompt_row(y) != Some(RowSemanticPrompt::Prompt) {
+            return false;
+        }
+        let Some(above) = y.checked_sub(1) else {
+            return true;
+        };
+        self.prompt_row(above) == Some(RowSemanticPrompt::None) || self.typed_on(above)
+    }
+
+    /// Whether anything was typed on row `y`, as the shell marks it.
+    fn typed_on(&self, y: usize) -> bool {
+        let (Ok(y), Ok(cols)) = (u32::try_from(y), self.terminal.cols()) else {
             return false;
         };
-        let row = self
-            .terminal
+        (0..cols).any(|x| {
+            self.terminal
+                .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                .and_then(|grid| grid.cell())
+                .and_then(|cell| cell.semantic_content())
+                .is_ok_and(|content| content == CellSemanticContent::Input)
+        })
+    }
+
+    /// How row `y` is marked: as where a prompt starts, as a further row of
+    /// one, or as neither.
+    fn prompt_row(&self, y: usize) -> Option<RowSemanticPrompt> {
+        let y = u32::try_from(y).ok()?;
+        self.terminal
             .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
             .and_then(|grid| grid.row())
-            .and_then(|row| row.semantic_prompt());
-        matches!(row, Ok(RowSemanticPrompt::Prompt))
+            .and_then(|row| row.semantic_prompt())
+            .ok()
     }
 
     /// Jump back to the live end of the buffer.

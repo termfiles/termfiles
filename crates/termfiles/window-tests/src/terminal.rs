@@ -422,7 +422,7 @@ fn smooth_a_quarter_row_brings_the_row_above_into_view(cx: &mut TestAppContext) 
 fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
     let mut text = String::new();
     for n in 0..3 {
-        text += &format!("\x1b]133;A\x07$ cmd {n}\r\n");
+        text += &format!("\x1b]133;A\x07$ \x1b]133;B\x07cmd {n}\r\n\x1b]133;C\x07");
         text += &(0..100)
             .map(|line| format!("out {line}\r\n"))
             .collect::<String>();
@@ -452,4 +452,26 @@ fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
     assert_eq!(top(cx).0, "$ cmd 2");
     cx.simulate_keystrokes("ctrl-shift-down");
     assert_eq!(top(cx).1, 0, "past the last prompt, back at the bottom");
+}
+
+/// Copy Last Output copies what the last command printed, set apart from
+/// its prompt by the shell's marks (OSC 133).
+#[gpui::test]
+fn copy_last_output_copies_what_the_last_command_printed(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(
+        cx,
+        b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\nb\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+    );
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(termfiles_ui::actions::terminal::CopyLastOutput);
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("a\nb".to_string()),
+    );
 }
