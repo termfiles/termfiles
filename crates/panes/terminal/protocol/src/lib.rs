@@ -73,6 +73,10 @@ pub enum Command {
     /// above the top row when negative, below it when positive. Past the
     /// last prompt, back to the bottom.
     ScrollToPrompt(isize),
+    /// Answer `Reply::Rows` with how far `ScrollToPrompt` with this count
+    /// would scroll, in rows of the view, with the sign `Scroll` takes; for
+    /// a UI that moves there itself, smoothly.
+    RowsToPrompt(isize),
     /// Fold the output of the command at this row of the view, or unfold
     /// the fold shown there.
     ToggleFold { row: u16 },
@@ -128,6 +132,7 @@ pub enum Reply {
     Path(Option<PathBuf>),
     Yes(bool),
     Foldable(Option<Foldable>),
+    Rows(isize),
 }
 
 /// What `Command::ToggleFold` does at a row.

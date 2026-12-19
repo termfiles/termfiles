@@ -427,6 +427,7 @@ impl Terminal {
                 self.scroll(lines);
                 None
             }
+            Command::RowsToPrompt(count) => Some(Reply::Rows(self.vt.rows_to_prompt(count))),
             Command::ScrollToPrompt(count) => {
                 self.scroll_to_prompt(count);
                 None

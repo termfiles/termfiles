@@ -173,6 +173,9 @@ pub struct TerminalPanel {
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
+    /// Moves the view a frame at a time while the wheel glides; see
+    /// [`Self::glide_by`].
+    glider: Option<Task<()>>,
     /// Wheel and touchpad scrolling not yet applied: the remainder of a
     /// row, or the pixel offset for smooth scrolling.
     wheel: mouse::Wheel,
@@ -267,6 +270,7 @@ impl TerminalPanel {
             grab: None,
             drag_at: None,
             edge_scroll: None,
+            glider: None,
             wheel: mouse::Wheel::default(),
             hyperlinks: Hyperlinks::default(),
             shell_cd,
@@ -447,9 +451,24 @@ impl TerminalPanel {
         self.scroll_to_prompt(1, cx);
     }
 
-    /// Put a prompt at the top of the view, whole: a smooth scroll's part
-    /// of a row is dropped.
+    /// The pixel offset the view is drawn at, for a smooth scroll.
+    #[cfg(feature = "testing")]
+    pub fn wheel_offset(&self) -> Pixels {
+        self.wheel.offset()
+    }
+
+    /// Put a prompt at the top of the view, whole. With smooth scrolling
+    /// the view glides there, from where a glide under way was going: a
+    /// second press while the first glides goes on to the next prompt.
     fn scroll_to_prompt(&mut self, count: isize, cx: &mut Context<Self>) {
+        if crate::settings::get(cx).terminal.scroll == crate::settings::Scrolling::Smooth {
+            self.finish_glide(cx);
+            let rows = self.pane.read(cx).rows_to_prompt(count);
+            // Up by the part of a row drawn above, down by the rows.
+            let distance = self.wheel.offset() - self.metrics.line_height * rows as f32;
+            self.glide_by(distance, cx);
+            return;
+        }
         self.wheel.stop();
         self.pane.update(cx, |terminal, cx| {
             terminal.send(Command::ScrollToPrompt(count), cx)
@@ -510,8 +529,9 @@ impl Render for TerminalPanel {
             (screen.background.to_hex(), screen.below.is_empty())
         };
         // Typing or output scrolled the view to the bottom, where there is
-        // no row below to draw, so drop any pixel offset.
-        if at_live_end {
+        // no row below to draw, so drop any pixel offset; but not a glide
+        // back up from there, which has yet to move.
+        if at_live_end && !self.wheel.gliding_up() {
             self.wheel.stop();
         }
         let link = self.hyperlinks.shown.as_ref();

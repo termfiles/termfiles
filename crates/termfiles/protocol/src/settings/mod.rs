@@ -115,10 +115,11 @@ pub struct TerminalSettings {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Scrolling {
-    /// Pixel by pixel; a row scrolled partly into view is drawn partly.
+    /// Pixel by pixel; a row scrolled partly into view is drawn partly, and
+    /// a wheel notch or a jump to a prompt glides there.
     #[default]
     Smooth,
-    /// One row at a time.
+    /// One row at a time, jumping there.
     Rows,
 }
 

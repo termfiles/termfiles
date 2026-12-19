@@ -702,9 +702,27 @@ impl Vt {
     /// which termfiles' shell integration does. Without the marks there are
     /// none, and going back does nothing.
     pub fn scroll_to_prompt(&mut self, count: isize) {
-        let Some((_, viewport_top, total)) = self.viewport() else {
-            return;
+        if let Some((_, to, _)) = self.prompt_jump(count) {
+            self.go(to);
+        }
+    }
+
+    /// How many rows of the view [`Self::scroll_to_prompt`] would scroll,
+    /// with the sign [`Self::scroll`] takes: a folded output counts as one.
+    pub fn rows_to_prompt(&self, count: isize) -> isize {
+        let Some((from, to, total)) = self.prompt_jump(count) else {
+            return 0;
         };
+        let folds = self.spans();
+        let rows = self.rows();
+        let above = |top| folds.view(total, rows, top).above as isize;
+        above(to) - above(from)
+    }
+
+    /// Where the view is, where scrolling to a prompt would put it, and how
+    /// many rows the screen has with its scrollback.
+    fn prompt_jump(&self, count: isize) -> Option<(Top, Top, usize)> {
+        let (from, viewport_top, total) = self.viewport()?;
         // The view's top row, which with folds is not always the viewport's.
         let mut top = match self.pointed().rows.first() {
             Some(Shown::Row(y)) => *y,
@@ -719,10 +737,7 @@ impl Vt {
             };
             match found {
                 Some(y) => top = y,
-                None if count > 0 => {
-                    self.scroll_to_bottom();
-                    return;
-                }
+                None if count > 0 => return Some((from, Top::Bottom, total)),
                 None => break,
             }
         }
@@ -730,11 +745,12 @@ impl Vt {
         // bottom, and follows the output from there.
         let folds = self.spans();
         let view = folds.view(total, self.rows(), Top::Row(top));
-        self.go(if view.below == 0 {
+        let to = if view.below == 0 {
             Top::Bottom
         } else {
             Top::Row(top)
-        });
+        };
+        Some((from, to, total))
     }
 
     /// Whether row `y`, counted from the top of the scrollback, is where a

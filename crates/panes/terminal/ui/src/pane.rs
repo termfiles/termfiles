@@ -185,6 +185,15 @@ impl TerminalPane {
         }
     }
 
+    /// How many rows scrolling to a prompt would move the view; see
+    /// [`Command::RowsToPrompt`].
+    pub fn rows_to_prompt(&self, count: isize) -> isize {
+        match self.ask(Command::RowsToPrompt(count)) {
+            Some(Reply::Rows(rows)) => rows,
+            _ => 0,
+        }
+    }
+
     /// The output of the command at this row of the screen, ready for the
     /// clipboard; `None` on a row of no command's output.
     pub fn output_at(&self, row: u16) -> Option<String> {

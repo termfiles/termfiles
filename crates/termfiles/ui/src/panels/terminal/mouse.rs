@@ -316,7 +316,14 @@ impl TerminalPanel {
         if !reporting
             && crate::settings::get(cx).terminal.scroll == crate::settings::Scrolling::Smooth
         {
-            self.glide(event, cx);
+            match event.delta {
+                // A notch is a step of its own, which glides there.
+                ScrollDelta::Lines(point) => {
+                    self.glide_by(line_height * (point.y * ROWS_PER_NOTCH), cx)
+                }
+                // A touchpad already moves bit by bit.
+                ScrollDelta::Pixels(_) => self.glide(event.delta, cx),
+            }
             return;
         }
         let lines = self
@@ -345,18 +352,69 @@ impl TerminalPanel {
         cx.notify();
     }
 
+    /// Move the view `distance` (positive is up, back into the scrollback)
+    /// over the next few frames, slowing to a stop. Added to what is left
+    /// of a glide under way. Beyond a screenful, the rest is jumped at
+    /// once, so a long way takes no longer to show than a short one.
+    pub fn glide_by(&mut self, distance: Pixels, cx: &mut Context<Self>) {
+        let line_height = self.metrics.line_height;
+        let screenful = line_height * f32::from(self.pty_size.rows.max(1));
+        let was_gliding = self.wheel.gliding();
+        let jump = self.wheel.aim(distance, screenful, line_height);
+        if jump != 0 {
+            self.pane
+                .update(cx, |terminal, cx| terminal.send(Command::Scroll(jump), cx));
+            cx.notify();
+        }
+        if was_gliding || !self.wheel.gliding() {
+            return;
+        }
+        self.glider = Some(cx.spawn(async move |this, cx| {
+            let mut last = cx.background_executor().now();
+            loop {
+                cx.background_executor().timer(GLIDE_FRAME).await;
+                let now = cx.background_executor().now();
+                let elapsed = now - last;
+                last = now;
+                let going = this.update(cx, |panel, cx| panel.glide_frame(elapsed, cx));
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Finish a glide under way at once, to start the next step from where
+    /// it was going.
+    pub fn finish_glide(&mut self, cx: &mut Context<Self>) {
+        let rest = self.wheel.finish();
+        if rest != px(0.0) {
+            self.glide(ScrollDelta::Pixels(gpui::point(px(0.0), rest)), cx);
+        }
+    }
+
+    /// A frame of a glide, `elapsed` after the last; whether it goes on.
+    fn glide_frame(&mut self, elapsed: std::time::Duration, cx: &mut Context<Self>) -> bool {
+        if !self.wheel.gliding() {
+            return false;
+        }
+        let step = self.wheel.ease(elapsed);
+        self.glide(ScrollDelta::Pixels(gpui::point(px(0.0), step)), cx);
+        self.wheel.gliding()
+    }
+
     /// Smooth scrolling: the emulator scrolls by whole rows, and the
     /// remaining fraction of a row is drawn as a pixel offset. If the
     /// emulator could not scroll as far as asked (the top or bottom of the
-    /// scrollback), the offset is dropped.
-    fn glide(&mut self, event: &ScrollWheelEvent, cx: &mut Context<Self>) {
+    /// scrollback), the offset, and any glide, is dropped.
+    fn glide(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
         let screen = self.pane.read(cx).screen();
         let extent = |screen: &std::sync::Mutex<termfiles_terminal_protocol::Screen>| {
             let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
             (screen.scroll_above, screen.scroll_below)
         };
         let (before, _) = extent(&screen);
-        let rows = self.wheel.glide(event.delta, self.metrics.line_height);
+        let rows = self.wheel.glide(delta, self.metrics.line_height);
         if rows != 0 {
             self.pane
                 .update(cx, |terminal, cx| terminal.send(Command::Scroll(rows), cx));
@@ -374,6 +432,13 @@ impl TerminalPanel {
 /// Rows of scrollback per mouse wheel notch.
 const ROWS_PER_NOTCH: f32 = 3.0;
 
+/// How quickly a glide slows: in this time it covers all but a third
+/// (1/e) of what it had left, so nearly all of its way in three times it.
+const GLIDE_PACE: std::time::Duration = std::time::Duration::from_millis(35);
+
+/// How often a glide moves the view.
+const GLIDE_FRAME: std::time::Duration = std::time::Duration::from_millis(8);
+
 /// Turns wheel and touchpad deltas into whole steps: rows of scrollback,
 /// or notches sent to a program. A touchpad sends a few pixels per event,
 /// less than a row, so the remainder is carried over to the next event
@@ -387,6 +452,9 @@ pub struct Wheel {
     carried: f32,
     /// The pixel offset the view is drawn at, less than a row.
     offset: Pixels,
+    /// How far a glide has still to move the view (a wheel notch, a jump
+    /// to a prompt), over the frames to come. Positive is up.
+    pending: Pixels,
 }
 
 impl Wheel {
@@ -407,15 +475,73 @@ impl Wheel {
             ScrollDelta::Pixels(point) => point.y,
         };
         let at = self.offset - turned;
-        let rows = (at / line_height).floor();
+        let mut rows = (at / line_height).floor();
         self.offset = at - line_height * rows;
+        // Steps that add up to whole rows can land a hair short of one, in
+        // rounding; that is the row itself, drawn in place.
+        if self.offset > line_height - px(0.01) {
+            rows += 1.0;
+        }
+        if self.offset < px(0.01) || self.offset > line_height - px(0.01) {
+            self.offset = px(0.0);
+        }
         rows as isize
     }
 
-    /// Drop the pixel offset: the view reached the top or the bottom of the
-    /// scrollback and cannot move further.
+    /// Drop the pixel offset, and any glide: the view reached the top or
+    /// the bottom of the scrollback and cannot move further.
     pub fn stop(&mut self) {
         self.offset = px(0.0);
+        self.pending = px(0.0);
+    }
+
+    /// Whether a glide is under way.
+    pub fn gliding(&self) -> bool {
+        self.pending != px(0.0)
+    }
+
+    /// Whether a glide is under way back into the scrollback, which leaves
+    /// the bottom before its first frame has moved the view.
+    pub fn gliding_up(&self) -> bool {
+        self.pending > px(0.0)
+    }
+
+    /// Add `distance` to the glide. What would leave more than `screenful`
+    /// to glide is jumped at once instead: the whole rows returned, to
+    /// scroll the emulator by now, with the sign [`Command::Scroll`] uses.
+    pub fn aim(&mut self, distance: Pixels, screenful: Pixels, line_height: Pixels) -> isize {
+        let line_height = line_height.max(px(1.0));
+        self.pending += distance;
+        let over = self.pending.abs() - screenful;
+        if over <= px(0.0) {
+            return 0;
+        }
+        let rows = (over / line_height).ceil();
+        if self.pending > px(0.0) {
+            self.pending -= line_height * rows;
+            -(rows as isize)
+        } else {
+            self.pending += line_height * rows;
+            rows as isize
+        }
+    }
+
+    /// The part of the glide to move now, `elapsed` after the last frame:
+    /// most of what is left early on, less and less after, so the view
+    /// slows to a stop. The last half pixel goes at once.
+    pub fn ease(&mut self, elapsed: std::time::Duration) -> Pixels {
+        let part = 1.0 - (-elapsed.as_secs_f32() / GLIDE_PACE.as_secs_f32()).exp();
+        let step = self.pending * part;
+        if (self.pending - step).abs() < px(0.5) {
+            return self.finish();
+        }
+        self.pending -= step;
+        step
+    }
+
+    /// End the glide: all that was left of it, to move now.
+    pub fn finish(&mut self) -> Pixels {
+        std::mem::replace(&mut self.pending, px(0.0))
     }
     /// Scrolling one row at a time, or sending notches to a program: the
     /// whole steps `delta` adds up to with the carried remainder. Positive
@@ -518,5 +644,35 @@ mod tests {
         wheel.glide(pixels(5.0), LINE);
         wheel.stop();
         assert_eq!(wheel.offset(), px(0.0));
+    }
+
+    /// A glide moves most of its way early and slows to a stop, covering
+    /// all of it in about a tenth of a second.
+    #[test]
+    fn a_glide_slows_to_a_stop() {
+        let frame = std::time::Duration::from_millis(8);
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.aim(px(60.0), px(200.0), LINE), 0);
+        let steps: Vec<f32> =
+            std::iter::from_fn(|| wheel.gliding().then(|| f32::from(wheel.ease(frame)))).collect();
+        assert!((steps.iter().sum::<f32>() - 60.0).abs() < 0.001);
+        // Each step shorter than the one before, but for the last, which
+        // takes what is left at once.
+        let slowing = &steps[..steps.len() - 1];
+        assert!(slowing.windows(2).all(|pair| pair[0] >= pair[1]));
+        assert!(steps.len() * 8 < 200, "{} frames", steps.len());
+    }
+
+    /// More than a screenful to go is jumped, in whole rows, but for the
+    /// last screenful; down as up.
+    #[test]
+    fn a_long_glide_jumps_all_but_a_screenful() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.aim(px(-500.0), px(200.0), LINE), 15);
+        assert_eq!(wheel.finish(), px(-200.0));
+        assert_eq!(wheel.aim(px(150.0), px(200.0), LINE), 0);
+        assert_eq!(wheel.aim(px(65.0), px(200.0), LINE), -1, "added up");
+        assert_eq!(wheel.finish(), px(195.0));
+        assert!(!wheel.gliding());
     }
 }

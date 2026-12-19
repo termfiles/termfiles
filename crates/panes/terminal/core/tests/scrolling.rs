@@ -97,3 +97,41 @@ fn without_marks_going_back_stays_put() {
     vt.scroll_to_prompt(-1);
     assert_eq!(top_row(&mut vt).1, 0);
 }
+
+/// Scrolling by the rows a jump to a prompt is said to take lands where the
+/// jump does, which a UI moving there smoothly counts on.
+#[test]
+fn the_rows_to_a_prompt_scroll_to_it() {
+    let mut vt = commands();
+    for count in [-1, -2, 1, -3, 5] {
+        let rows = vt.rows_to_prompt(count);
+        let mut jumped = commands_at(&mut vt);
+        jumped.scroll_to_prompt(count);
+        vt.scroll(rows);
+        assert_eq!(top_row(&mut vt), top_row(&mut jumped), "count {count}");
+    }
+    assert_eq!(vt.rows_to_prompt(1), 0, "at the bottom already");
+}
+
+/// A fold is one row of the way.
+#[test]
+fn a_fold_is_one_row_to_a_prompt() {
+    let mut vt = commands();
+    vt.scroll_to_prompt(-2);
+    vt.toggle_fold(1);
+    vt.update_screen(&mut Screen::new(20, 5));
+    // The prompt, the folded line, then the next prompt.
+    assert_eq!(vt.rows_to_prompt(1), 2);
+    vt.scroll(2);
+    assert_eq!(top_row(&mut vt).0, "$ cmd 4");
+}
+
+/// A copy of `commands()` scrolled to where `vt` is.
+fn commands_at(vt: &mut Vt) -> Vt {
+    let mut copy = commands();
+    let mut screen = Screen::new(20, 5);
+    vt.update_screen(&mut screen);
+    copy.scroll(-(screen.scroll_above as isize) - 100);
+    copy.scroll(screen.scroll_above as isize);
+    copy
+}

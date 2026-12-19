@@ -446,12 +446,75 @@ fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
         })
     };
 
-    cx.simulate_keystrokes("ctrl-shift-up ctrl-shift-up");
+    cx.simulate_keystrokes("ctrl-shift-up");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    let (row, below) = top(cx);
+    assert!(below > 0 && row != "$ cmd 2", "on its way: {row}");
+    // A second press while the first glides goes on from where it was going.
+    cx.simulate_keystrokes("ctrl-shift-up");
+    settle(cx);
     assert_eq!(top(cx).0, "$ cmd 1");
     cx.simulate_keystrokes("ctrl-shift-down");
+    settle(cx);
     assert_eq!(top(cx).0, "$ cmd 2");
     cx.simulate_keystrokes("ctrl-shift-down");
+    settle(cx);
     assert_eq!(top(cx).1, 0, "past the last prompt, back at the bottom");
+}
+
+/// Let a glide play out.
+fn settle(cx: &mut VisualTestContext) {
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+}
+
+/// With smooth scrolling a mouse wheel notch glides its three rows over a
+/// few frames, and leaves the view on a whole row.
+#[gpui::test]
+fn a_wheel_notch_glides_three_rows(cx: &mut TestAppContext) {
+    let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+    let (panel, cx) = terminal_showing(cx, lines.leak().as_bytes());
+    let at = cell_point(&panel, 0.5, cx);
+    let top = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let screen = panel.read(cx).pane.read(cx).screen();
+            let screen = screen.lock().expect("screen lock");
+            screen.scroll_above
+        })
+    };
+    let before = top(cx);
+    let notch = |cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            ..Default::default()
+        });
+    };
+    notch(cx);
+    cx.run_until_parked();
+    assert_eq!(top(cx), before, "not moved before its first frame");
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    cx.run_until_parked();
+    let partway = top(cx);
+    assert!(partway < before && partway > before - 3, "{partway}");
+    settle(cx);
+    assert_eq!(top(cx), before - 3);
+    assert_eq!(
+        cx.update(|_, cx| panel.read(cx).wheel_offset()),
+        px(0.0),
+        "on a whole row"
+    );
+    // A second notch partway through adds to the first.
+    notch(cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(16));
+    notch(cx);
+    settle(cx);
+    assert_eq!(top(cx), before - 9);
 }
 
 /// Copy Last Output copies what the last command printed, set apart from

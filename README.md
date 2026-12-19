@@ -239,16 +239,18 @@ In a terminal:
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
   Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To… (see
   [Attached panes](#attached-panes)).
-- The wheel scrolls the scrollback, three rows per notch. A touchpad
-  scrolls smoothly, pixel by pixel; with `[terminal] scroll = "rows"` it
-  scrolls one row per line height swiped instead. Typing or pasting jumps
-  back to the bottom.
+- The wheel scrolls the scrollback, three rows per notch, gliding there
+  over a few frames. A touchpad scrolls smoothly, pixel by pixel. With
+  `[terminal] scroll = "rows"` a notch jumps its three rows, and a touchpad
+  scrolls one row per line height swiped. Typing or pasting jumps back to
+  the bottom.
 - Ctrl+Shift+Up scrolls back to the prompt before the top of the view,
   putting it at the top, and Ctrl+Shift+Down forward to the one after; past
-  the last, back to the bottom. It needs a shell that marks where its
-  prompts start (OSC 133): the scripts termfiles runs in bash and zsh add
-  the marks (see [Linked panes](#linked-panes)), and fish and nushell make
-  them themselves.
+  the last, back to the bottom. The view glides there, unless `scroll =
+  "rows"`; from more than a screenful away it jumps to the last screenful
+  first. It needs a shell that marks where its prompts start (OSC 133): the
+  scripts termfiles runs in bash and zsh add the marks (see [Linked
+  panes](#linked-panes)), and fish and nushell make them themselves.
 - Copy Output, in the right-click menu over what a command printed, or
   over its folded line, copies all of it. Copy Last Output, in the
   palette, copies what the last command printed: the one running, or else
@@ -661,8 +663,8 @@ window is up), and says each mistake; it exits 1 if there are any.
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
                                            # the archive is in; default: false
-scroll = "rows"                            # scroll one row at a time instead of
-                                           # smoothly; default: "smooth"
+scroll = "rows"                            # scroll one row at a time, with no
+                                           # glide; default: "smooth"
 padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
                                            # or one number for them all; default: 0
 
@@ -1737,8 +1739,6 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   (the last screenful, at the bottom) is left out.
 - **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
   some editors bind, and the keymap has no way to give them back.
-- **A mouse wheel notch jumps three rows**, even with smooth scrolling.
-  Only a touchpad scrolls smoothly.
 - **Programs that use the mouse get whole wheel notches**, so in vim or
   less a touchpad scrolls by rows, as those programs do.
 - **Shift+click never reaches the program.** While a program tracks the
