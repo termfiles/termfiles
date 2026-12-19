@@ -197,9 +197,11 @@ pub struct Screen {
     pub images: Vec<Image>,
     /// Where those images go on the grid.
     pub placements: Vec<Placement>,
-    /// The row just below the view, which smooth scrolling draws partly.
-    /// Empty at the bottom of the scrollback, where there is no such row.
-    pub below: Vec<Cell>,
+    /// The rows just below the view, which are drawn partly: a smooth
+    /// scroll draws the view up to a row higher, and the pane's height may
+    /// leave part of a row below the last whole one. Two at most; empty at
+    /// the bottom of the scrollback, where there are none.
+    pub below: Vec<Vec<Cell>>,
     /// How many rows there are above the view and below it: how far it
     /// can scroll up and down. Rows hidden in folds are not counted.
     pub scroll_above: usize,
@@ -293,12 +295,12 @@ impl Screen {
         self.cells.get(start..end).unwrap_or(&[])
     }
 
-    /// A row of the view, or [`Self::below`] for the row after the last.
+    /// A row of the view, or one of [`Self::below`] for a row after the
+    /// last.
     pub fn drawn_row(&self, row: u16) -> &[Cell] {
-        if row == self.rows {
-            &self.below
-        } else {
-            self.row(row)
+        match usize::from(row).checked_sub(usize::from(self.rows)) {
+            Some(below) => self.below.get(below).map_or(&[], Vec::as_slice),
+            None => self.row(row),
         }
     }
 }

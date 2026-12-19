@@ -233,8 +233,8 @@ impl TerminalElement {
     }
 
     /// Draw the rows `offset` higher (less than a row), for smooth
-    /// scrolling. Ignored when there is no row below the view to fill the
-    /// gap at the bottom.
+    /// scrolling. Ignored when there are no rows below the view to fill
+    /// the gap at the bottom.
     pub fn with_offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
         self
@@ -289,14 +289,15 @@ impl TerminalElement {
         }
     }
 
-    /// Each visible row's text, shaped in runs of one style, and the
-    /// backgrounds behind it, one quad per run of cells that share one.
+    /// Each of the first `drawn` rows' text, shaped in runs of one style,
+    /// and the backgrounds behind it, one quad per run of cells that share
+    /// one.
     fn lay_rows(
         &self,
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
-        below: bool,
+        drawn: u16,
         window: &Window,
     ) -> (Vec<(Bounds<Pixels>, Hsla)>, Vec<ShapedRow>) {
         let metrics = self.metrics;
@@ -306,8 +307,7 @@ impl TerminalElement {
         let mut runs = RunBuilder::new(&self.style);
         let mut line_text = String::with_capacity(visible_cols as usize * 2);
 
-        // With an offset, the row below the view is drawn too, partly.
-        for row in 0..visible_rows + u16::from(below) {
+        for row in 0..drawn {
             if self.only_moving && self.row_move(row).is_none() {
                 continue;
             }
@@ -617,16 +617,16 @@ impl Element for TerminalElement {
         let screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
         let visible = visible_grid(bounds, self.metrics, &screen);
         // Everything is laid out from the grid's top left corner, moved up
-        // by the offset. Without a row below the view there is no offset.
-        let below = !screen.below.is_empty() && self.offset > px(0.0);
-        let shift = if below {
-            self.offset.min(self.metrics.line_height)
-        } else {
+        // by the offset. Without rows below the view there is no offset.
+        let shift = if screen.below.is_empty() {
             px(0.0)
+        } else {
+            self.offset.clamp(px(0.0), self.metrics.line_height)
         };
         let grid = Bounds::new(point(bounds.origin.x, bounds.origin.y - shift), bounds.size);
+        let drawn = drawn_rows(bounds, self.metrics, shift, &screen);
 
-        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible, below, window);
+        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible, drawn, window);
         let cursor = self.lay_cursor(grid, &screen, visible, window);
         let (composing, caret) = match self.lay_composing(grid, &screen, visible, window, cx) {
             Some((composing, caret)) => (Some(composing), Some(caret)),
@@ -780,6 +780,17 @@ fn visible_grid(bounds: Bounds<Pixels>, metrics: CellMetrics, screen: &Screen) -
     (cols, rows)
 }
 
+/// How many rows are drawn: every one with a part in `bounds` when the view
+/// is drawn `shift` higher, the rows below the view included, as far as
+/// there are any. Without them the view stops at its last row, leaving the
+/// part of a row below it empty.
+fn drawn_rows(bounds: Bounds<Pixels>, metrics: CellMetrics, shift: Pixels, screen: &Screen) -> u16 {
+    let line_height = metrics.line_height.max(px(1.0));
+    let reached = ((bounds.size.height + shift) / line_height).ceil().max(0.0) as usize;
+    let rows = usize::from(screen.rows) + screen.below.len();
+    reached.min(rows) as u16
+}
+
 /// The background a cell will actually paint, taking inverse video into account.
 fn painted_background(cell: &Cell, screen: &Screen) -> Option<Rgb8> {
     if cell.attrs.inverse {
@@ -881,6 +892,30 @@ mod tests {
 
     /// What a cursor of `shape` fills in a column of the row `あa`: its
     /// left edge, its right edge and its top.
+    /// A pane five and a half rows high shows part of a sixth row, and of
+    /// a seventh once the view is drawn higher by more than half a row;
+    /// but no row past the end.
+    #[test]
+    fn every_row_with_a_part_in_the_pane_is_drawn() {
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(20.0),
+        };
+        let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(80.0), px(110.0)));
+        let mut screen = Screen::new(10, 5);
+        assert_eq!(
+            drawn_rows(bounds, metrics, px(0.0), &screen),
+            5,
+            "no rows below"
+        );
+        screen.below = vec![Vec::new(), Vec::new()];
+        assert_eq!(drawn_rows(bounds, metrics, px(0.0), &screen), 6);
+        assert_eq!(drawn_rows(bounds, metrics, px(10.0), &screen), 6);
+        assert_eq!(drawn_rows(bounds, metrics, px(11.0), &screen), 7);
+        screen.below.pop();
+        assert_eq!(drawn_rows(bounds, metrics, px(11.0), &screen), 6);
+    }
+
     fn filled(shape: CursorShape, col: u16) -> (f32, f32, f32) {
         let mut screen = Screen::new(3, 1);
         for (cell, (text, width)) in screen.cells.iter_mut().zip([("あ", 2), ("", 0), ("a", 1)]) {

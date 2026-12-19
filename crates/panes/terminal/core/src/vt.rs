@@ -902,14 +902,14 @@ impl Vt {
             .collect();
         let palette = self.terminal.color_palette().ok();
         let palette = palette.as_ref().map(|palette| &palette.0);
-        match view.next {
-            Some(Shown::Row(y)) => fill_row(&self.terminal, palette, screen, y),
-            Some(Shown::Folded(span)) => {
-                let (foreground, background) = (screen.foreground, screen.background);
-                screen.below = folded_line(span, usize::from(screen.cols), foreground, background);
-            }
-            Some(Shown::Blank) | None => screen.below.clear(),
-        }
+        let (foreground, background) = (screen.foreground, screen.background);
+        let cols = usize::from(screen.cols);
+        let below = view.next.iter().map_while(|shown| match shown {
+            Shown::Row(y) => Some(read_row(&self.terminal, palette, screen, *y)),
+            Shown::Folded(span) => Some(folded_line(*span, cols, foreground, background)),
+            Shown::Blank => None,
+        });
+        screen.below = below.collect();
         if let Some(cursor) = &mut screen.cursor {
             cursor.blinking = self.cursor_blink.is_on(self.blinks_by_default);
         }
@@ -1307,21 +1307,21 @@ fn fill_cell(
     Ok(())
 }
 
-/// Fill `screen.below` with row `y` of the screen, the one just below the
-/// view, which smooth scrolling draws partly.
+/// Row `y` of the screen, one of those just below the view, which are
+/// drawn partly.
 ///
 /// The render state only covers the visible rows, so this row is read cell
 /// by cell through grid references. libghostty warns that this is too slow
-/// for a whole screen, but one row per rebuild is fine.
-fn fill_row(
+/// for a whole screen, but two rows per rebuild are fine.
+fn read_row(
     terminal: &Terminal<'_, '_>,
     palette: Option<&[RgbColor; 256]>,
-    screen: &mut Screen,
+    screen: &Screen,
     y: usize,
-) {
-    screen.below.clear();
+) -> Vec<Cell> {
+    let mut row = Vec::with_capacity(usize::from(screen.cols));
     let Ok(y) = u32::try_from(y) else {
-        return;
+        return row;
     };
     let (fg_default, bg_default) = (screen.foreground, screen.background);
     let mut chars = ['\0'; 16];
@@ -1344,8 +1344,9 @@ fn fill_row(
             log::warn!("read cell ({y},{x}) below the view failed: {err}");
             slot = Cell::default();
         }
-        screen.below.push(slot);
+        row.push(slot);
     }
+    row
 }
 
 /// The columns a cell takes: a wide character's spacer takes none.

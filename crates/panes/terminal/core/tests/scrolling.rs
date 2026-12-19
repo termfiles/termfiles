@@ -31,18 +31,27 @@ fn at_the_live_end_there_is_nothing_below() {
     assert!(screen.below.is_empty());
 }
 
+/// The two rows below the view are read, for a view drawn higher or a
+/// pane with part of a row left below its last.
 #[test]
-fn scrolled_back_the_row_below_the_view_is_read() {
+fn scrolled_back_the_rows_below_the_view_are_read() {
     let screen = scrolled_back(-3);
     assert_eq!((screen.scroll_above, screen.scroll_below), (13, 3));
     assert_eq!(text(screen.row(0)), "line 13");
     assert_eq!(text(screen.row(4)), "line 17");
-    assert_eq!(text(&screen.below), "line 18");
-    assert_eq!(screen.drawn_row(5), screen.below.as_slice());
+    let below: Vec<String> = screen.below.iter().map(|row| text(row)).collect();
+    assert_eq!(below, ["line 18", "line 19"]);
+    assert_eq!(screen.drawn_row(5), screen.below[0].as_slice());
+    assert_eq!(screen.drawn_row(6), screen.below[1].as_slice());
+    assert!(screen.drawn_row(7).is_empty());
 
     let top = scrolled_back(-100);
     assert_eq!((top.scroll_above, top.scroll_below), (0, 16));
-    assert_eq!(text(&top.below), "line 5");
+    assert_eq!(text(&top.below[0]), "line 5");
+
+    // One row from the bottom there is one row below.
+    let near = scrolled_back(-1);
+    assert_eq!(near.below.len(), 1);
 }
 
 /// Five commands, each a marked prompt (`$ cmd N`) and ten lines of output,

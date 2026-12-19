@@ -60,6 +60,11 @@ impl Shown {
     }
 }
 
+/// How many rows below the view are drawn: a smooth scroll draws the view
+/// up to a row higher, and the pane's height may leave part of a row
+/// below the last whole one, so two at most are seen.
+pub const ROWS_BELOW: usize = 2;
+
 /// The view: the rows shown, and how far it can scroll.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct View {
@@ -68,8 +73,9 @@ pub struct View {
     /// not counted.
     pub above: usize,
     pub below: usize,
-    /// The row shown after the last, which smooth scrolling draws partly.
-    pub next: Option<Shown>,
+    /// The rows shown after the last, up to [`ROWS_BELOW`], which are
+    /// drawn partly.
+    pub next: Vec<Shown>,
 }
 
 impl View {
@@ -210,7 +216,9 @@ impl Folds {
             .chain(std::iter::repeat(Shown::Blank))
             .take(rows)
             .collect();
-        let next = (first + rows < counted).then(|| self.shown(self.row_counted(first + rows)));
+        let next = (first + rows..(first + rows + ROWS_BELOW).min(counted))
+            .map(|n| self.shown(self.row_counted(n)))
+            .collect();
         View {
             rows: shown,
             above: first,
@@ -256,7 +264,7 @@ mod tests {
         let view = Folds::default().view(20, 5, Top::Row(3));
         assert!(view.is_viewport(3));
         assert_eq!((view.above, view.below), (3, 12));
-        assert_eq!(view.next, Some(Shown::Row(8)));
+        assert_eq!(view.next, [Shown::Row(8), Shown::Row(9)]);
         assert_eq!(view.runs(), vec![(3, 5, 0)]);
     }
 
@@ -301,7 +309,8 @@ mod tests {
                 Shown::Row(19)
             ]
         );
-        assert_eq!((view.above, view.below, view.next), (13, 0, None));
+        assert_eq!((view.above, view.below), (13, 0));
+        assert!(view.next.is_empty());
     }
 
     /// The viewport's top hidden in a fold: the view starts at its line.
