@@ -12,6 +12,10 @@
 # is typed on the line alone, or, while a program runs, before the next prompt,
 # when the file TERMFILES_CD_WAITING is there to say a move waits. Where to go
 # is never written to disk.
+#
+# nushell marks its prompts for the terminal (OSC 133) itself, so this script
+# does not. termfiles uses the marks to go from prompt to prompt; turning off
+# `$env.config.shell_integration.osc133` turns them off.
 
 def --env termfiles-cd [] {
   if ($env.TERMFILES_TERMINAL? | is-empty) { return }

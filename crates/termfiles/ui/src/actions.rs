@@ -354,7 +354,16 @@ pub mod picker {
 pub mod terminal {
     use gpui::{Action, SharedString, actions};
 
-    actions!(terminal, [Copy, Paste, SelectAll]);
+    actions!(
+        terminal,
+        [
+            Copy,
+            Paste,
+            SelectAll,
+            ScrollToPreviousPrompt,
+            ScrollToNextPrompt
+        ]
+    );
 
     /// Open the address of the link right-clicked.
     #[derive(Clone, PartialEq, Action)]
@@ -642,6 +651,14 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::Copy", "Terminal: Copy"),
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),
+    command(
+        "terminal::ScrollToPreviousPrompt",
+        "Terminal: Scroll to Previous Prompt",
+    ),
+    command(
+        "terminal::ScrollToNextPrompt",
+        "Terminal: Scroll to Next Prompt",
+    ),
     command("files::SelectPrevious", "Files: Select Previous"),
     command("files::SelectNext", "Files: Select Next"),
     command("files::SelectLeft", "Files: Select Left"),

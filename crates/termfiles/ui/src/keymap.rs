@@ -77,6 +77,16 @@ pub const DEFAULT: &[Binding] = &[
     bind("ctrl-shift-c", "terminal::Copy", context::TERMINAL),
     bind("ctrl-shift-v", "terminal::Paste", context::TERMINAL),
     bind("ctrl-shift-a", "terminal::SelectAll", context::TERMINAL),
+    bind(
+        "ctrl-shift-up",
+        "terminal::ScrollToPreviousPrompt",
+        context::TERMINAL,
+    ),
+    bind(
+        "ctrl-shift-down",
+        "terminal::ScrollToNextPrompt",
+        context::TERMINAL,
+    ),
     // In a file pane.
     bind("up", "files::SelectPrevious", context::FILES),
     bind("down", "files::SelectNext", context::FILES),

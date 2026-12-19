@@ -9,6 +9,9 @@
 # asks termfiles where to go and changes there on F17 (which termfiles sends
 # while the shell is at its prompt), leaving what is typed on the line alone,
 # or before a prompt, when the file TERMFILES_CD_WAITING says a move waits.
+#
+# fish marks its prompts for the terminal (OSC 133) itself, so this script
+# does not. termfiles uses the marks to go from prompt to prompt.
 
 function termfiles_take_cd
     set -q TERMFILES_TERMINAL; or return

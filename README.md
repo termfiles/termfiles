@@ -202,6 +202,7 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+C | Copy the terminal's selection |
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
+| Ctrl+Shift+Up, Ctrl+Shift+Down | Scroll the terminal to the prompt before or after the top of the view |
 | `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it |
 | The box with an arrow on a pane's title bar | Float the pane |
 | **Zoom In** in a group's `…` menu or a pane's right-click menu, or **Workspace: Toggle Zoom** | Fill the dock with the group; **Zoom Out** puts it back |
@@ -241,6 +242,12 @@ In a terminal:
   scrolls smoothly, pixel by pixel; with `[terminal] scroll = "rows"` it
   scrolls one row per line height swiped instead. Typing or pasting jumps
   back to the bottom.
+- Ctrl+Shift+Up scrolls back to the prompt before the top of the view,
+  putting it at the top, and Ctrl+Shift+Down forward to the one after; past
+  the last, back to the bottom. It needs a shell that marks where its
+  prompts start (OSC 133): the scripts termfiles runs in bash and zsh add
+  the marks (see [Linked panes](#linked-panes)), and fish and nushell make
+  them themselves.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.
@@ -787,7 +794,7 @@ The actions a keymap row can name:
 | Context | Actions |
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
-| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -1380,7 +1387,10 @@ them so that it runs, with your own config left as it is:
 | fish | `--init-command 'source <script>'` | your config, then the script |
 
 The script runs last, so what your config does at startup cannot undo its key
-binding.
+binding. In bash and zsh it also marks where each prompt starts, where what
+is typed starts, and where a command's output starts and ends (OSC 133);
+the terminal uses the marks to go from prompt to prompt. fish and nushell
+make them themselves.
 
 termfiles writes those files under `$XDG_RUNTIME_DIR/termfiles/shells/` when
 it first starts each shell. A terminal runs nushell unless `[terminal] shell`
@@ -1698,6 +1708,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Terminal
 
+- **Going from prompt to prompt needs the shell's marks** (OSC 133). A shell
+  other than nushell, bash, zsh and fish has none unless it makes them
+  itself, and neither has a bash without readline (which does not run the
+  script) or a nushell with `shell_integration.osc133` turned off:
+  Ctrl+Shift+Up then does nothing. Neither does it in a program with a
+  screen of its own (vim, less), which has no scrollback.
+- **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
+  some editors bind, and the keymap has no way to give them back.
 - **A mouse wheel notch jumps three rows**, even with smooth scrolling.
   Only a touchpad scrolls smoothly.
 - **Programs that use the mouse get whole wheel notches**, so in vim or

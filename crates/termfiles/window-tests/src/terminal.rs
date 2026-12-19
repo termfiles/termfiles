@@ -415,3 +415,41 @@ fn smooth_a_quarter_row_brings_the_row_above_into_view(cx: &mut TestAppContext) 
     assert_eq!(swiped.top, swiped.before - 1);
     assert!(swiped.below_read, "the row below is there to draw");
 }
+
+/// Ctrl+Shift+Up and Down go from prompt to prompt, by the marks a shell
+/// puts where each starts (OSC 133).
+#[gpui::test]
+fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
+    let mut text = String::new();
+    for n in 0..3 {
+        text += &format!("\x1b]133;A\x07$ cmd {n}\r\n");
+        text += &(0..100)
+            .map(|line| format!("out {line}\r\n"))
+            .collect::<String>();
+    }
+    text += "\x1b]133;A\x07$ ";
+    let (panel, cx) = terminal_showing(cx, text.leak().as_bytes());
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let top = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let screen = panel.read(cx).pane.read(cx).screen();
+            let screen = screen.lock().expect("screen lock");
+            let row: String = screen
+                .row(0)
+                .iter()
+                .map(|cell| cell.text_or_space())
+                .collect();
+            (row.trim_end().to_owned(), screen.scroll_below)
+        })
+    };
+
+    cx.simulate_keystrokes("ctrl-shift-up ctrl-shift-up");
+    assert_eq!(top(cx).0, "$ cmd 1");
+    cx.simulate_keystrokes("ctrl-shift-down");
+    assert_eq!(top(cx).0, "$ cmd 2");
+    cx.simulate_keystrokes("ctrl-shift-down");
+    assert_eq!(top(cx).1, 0, "past the last prompt, back at the bottom");
+}

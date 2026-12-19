@@ -22,8 +22,8 @@ use libghostty_vt::paste;
 use libghostty_vt::render::{
     CellIteration, CellIterator, CursorVisualStyle, Dirty, RowIterator, Snapshot,
 };
-use libghostty_vt::screen::CellWide;
 use libghostty_vt::screen::GridRef;
+use libghostty_vt::screen::{CellWide, RowSemanticPrompt};
 use libghostty_vt::selection::FormatOptions;
 use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
@@ -405,6 +405,53 @@ impl Vt {
         }
         self.blinks_by_default = blinking;
         self.redraw = true;
+    }
+
+    /// Scroll so that a prompt is at the top of the view: the `count`th one
+    /// above the top row when negative, below it when positive. Going
+    /// forward past the last prompt scrolls back to the bottom; going back
+    /// past the first stays at the first.
+    ///
+    /// A prompt is a row where the shell marked one starting (OSC 133),
+    /// which termfiles' shell integration does. Without the marks there are
+    /// none, and going back does nothing.
+    pub fn scroll_to_prompt(&mut self, count: isize) {
+        let Ok(bar) = self.terminal.scrollbar() else {
+            return;
+        };
+        let total = bar.total as usize;
+        let mut top = bar.offset as usize;
+        for _ in 0..count.unsigned_abs() {
+            let found = if count < 0 {
+                (0..top).rev().find(|&y| self.starts_prompt(y))
+            } else {
+                (top + 1..total).find(|&y| self.starts_prompt(y))
+            };
+            match found {
+                Some(y) => top = y,
+                None if count > 0 => {
+                    self.scroll_to_bottom();
+                    return;
+                }
+                None => break,
+            }
+        }
+        self.terminal.scroll_viewport(ScrollViewport::Row(top));
+    }
+
+    /// Whether row `y`, counted from the top of the scrollback, is where a
+    /// prompt starts. Each row is looked up from the top, which is slow for
+    /// a whole screen but fine for a search on a key.
+    fn starts_prompt(&self, y: usize) -> bool {
+        let Ok(y) = u32::try_from(y) else {
+            return false;
+        };
+        let row = self
+            .terminal
+            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+            .and_then(|grid| grid.row())
+            .and_then(|row| row.semantic_prompt());
+        matches!(row, Ok(RowSemanticPrompt::Prompt))
     }
 
     /// Jump back to the live end of the buffer.

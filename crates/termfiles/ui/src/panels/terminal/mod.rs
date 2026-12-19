@@ -34,7 +34,9 @@ use termfiles_terminal_ui::{
 };
 
 use crate::actions::context;
-use crate::actions::terminal::{Copy, CopyLink, OpenLink, Paste, SelectAll};
+use crate::actions::terminal::{
+    Copy, CopyLink, OpenLink, Paste, ScrollToNextPrompt, ScrollToPreviousPrompt, SelectAll,
+};
 use crate::layout;
 use crate::settings::Settings;
 use crate::work::Core;
@@ -423,6 +425,35 @@ impl TerminalPanel {
             terminal.key_released(&event.keystroke, cx)
         });
     }
+
+    pub fn scroll_to_previous_prompt(
+        &mut self,
+        _: &ScrollToPreviousPrompt,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scroll_to_prompt(-1, cx);
+    }
+
+    pub fn scroll_to_next_prompt(
+        &mut self,
+        _: &ScrollToNextPrompt,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.scroll_to_prompt(1, cx);
+    }
+
+    /// Put a prompt at the top of the view, whole: a smooth scroll's part
+    /// of a row is dropped.
+    fn scroll_to_prompt(&mut self, count: isize, cx: &mut Context<Self>) {
+        self.wheel.stop();
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::ScrollToPrompt(count), cx)
+        });
+        self.find_hyperlink(cx);
+        cx.notify();
+    }
 }
 
 impl BasePanel for TerminalPanel {
@@ -502,6 +533,8 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
+            .on_action(cx.listener(Self::scroll_to_previous_prompt))
+            .on_action(cx.listener(Self::scroll_to_next_prompt))
             .on_action(cx.listener(Self::open_link))
             .on_action(cx.listener(Self::copy_link))
             // gpui notes a press, to begin a drag from it, only where a drag or

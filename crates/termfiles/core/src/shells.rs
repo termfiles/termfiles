@@ -599,6 +599,28 @@ mod real_shells {
             screen(&pane)
         );
 
+        // The shell marks where its prompts start (OSC 133): back from the
+        // end of an output longer than the screen is the prompt it ran from.
+        let long = format!(
+            "{external}{} -c 'i=0; while [ $i -lt 60 ]; do echo line$i; i=$((i+1)); done'",
+            crate::test_programs::SH
+        );
+        pane.type_text(&format!("{long}\r"));
+        assert!(
+            until(&mut pane, |pane| pane.at_prompt()
+                && screen(pane).contains("\nline59")),
+            "{program}: ran the long command:\n{}",
+            screen(&pane)
+        );
+        pane.scroll_to_prompt(-1);
+        // The command is long enough to wrap onto the rows after the prompt.
+        let top: String = screen(&pane).lines().take(3).map(str::trim_end).collect();
+        assert!(
+            top.contains("while"),
+            "{program}: the prompt the long command ran from is at the top:\n{}",
+            screen(&pane)
+        );
+
         // The shell goes before its directory does.
         drop(pane);
     }

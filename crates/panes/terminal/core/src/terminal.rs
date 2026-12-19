@@ -368,6 +368,12 @@ impl Terminal {
         self.refresh();
     }
 
+    /// Scroll to a prompt; see [`Vt::scroll_to_prompt`].
+    pub fn scroll_to_prompt(&mut self, count: isize) {
+        self.vt.scroll_to_prompt(count);
+        self.refresh();
+    }
+
     /// Do `command`, returning what it changed and, for one asking
     /// something, the answer.
     ///
@@ -414,6 +420,10 @@ impl Terminal {
             }
             Command::Scroll(lines) => {
                 self.scroll(lines);
+                None
+            }
+            Command::ScrollToPrompt(count) => {
+                self.scroll_to_prompt(count);
                 None
             }
             Command::Resize(size) => {

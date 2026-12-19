@@ -69,6 +69,10 @@ pub enum Command {
     SelectAll,
     /// Scroll the viewport; negative moves back into history.
     Scroll(isize),
+    /// Scroll so that a prompt is at the top of the view: the `n`th one
+    /// above the top row when negative, below it when positive. Past the
+    /// last prompt, back to the bottom.
+    ScrollToPrompt(isize),
     /// Size the grid and the child's window.
     Resize(Size),
     /// The default text, background and cursor colors.
