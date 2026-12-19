@@ -208,3 +208,60 @@ fn a_release_reaches_the_child_that_asked_for_events() {
         "the press should be there too:\n{text}"
     );
 }
+
+/// A terminal with `cat` running, and forty lines of output fed to it, so
+/// most of them are in the scrollback, viewed from three rows back.
+fn scrolled_back_with_cat() -> Terminal {
+    let size = Size {
+        cols: 20,
+        rows: 5,
+        cell_width: 8,
+        cell_height: 16,
+    };
+    let mut pane =
+        Terminal::new(programs::SH, &["-c".into(), "cat".into()], None, size).expect("spawn cat");
+    let lines: String = (0..40).map(|n| format!("line {n}\r\n")).collect();
+    pane.feed(lines.as_bytes());
+    pane.scroll(-3);
+    assert_eq!(scrolled_back_by(&pane), 3);
+    pane
+}
+
+fn scrolled_back_by(pane: &Terminal) -> usize {
+    pane.screen().lock().expect("screen lock").scroll_below
+}
+
+/// Typing while looking at the scrollback jumps back to the live end, where
+/// what is typed shows up.
+#[test]
+fn a_key_typed_while_scrolled_back_jumps_to_the_live_end() {
+    let mut pane = scrolled_back_with_cat();
+    type_keystroke(&mut pane, "a", Some("a"));
+    assert_eq!(scrolled_back_by(&pane), 0);
+}
+
+#[test]
+fn text_typed_while_scrolled_back_jumps_to_the_live_end() {
+    let mut pane = scrolled_back_with_cat();
+    pane.type_text("あ");
+    assert_eq!(scrolled_back_by(&pane), 0);
+}
+
+/// A lone modifier sends nothing, so it leaves the view where it is: Shift
+/// held for a Shift+wheel, say.
+#[test]
+fn a_lone_modifier_leaves_the_view_scrolled_back() {
+    let mut pane = scrolled_back_with_cat();
+    pane.key(
+        &Keystroke {
+            modifiers: Mods {
+                shift: true,
+                ..Mods::default()
+            },
+            key: "shift".to_owned(),
+            key_char: None,
+        },
+        KeyAction::Press,
+    );
+    assert_eq!(scrolled_back_by(&pane), 3);
+}

@@ -239,7 +239,8 @@ In a terminal:
   (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback, three rows per notch. A touchpad
   scrolls smoothly, pixel by pixel; with `[terminal] scroll = "rows"` it
-  scrolls one row per line height swiped instead.
+  scrolls one row per line height swiped instead. Typing or pasting jumps
+  back to the bottom.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.

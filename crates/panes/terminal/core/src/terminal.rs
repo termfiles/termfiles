@@ -231,12 +231,10 @@ impl Terminal {
         if let Err(err) = pty.write(bytes) {
             log::warn!("failed to write keystroke to pty: {err}");
         }
-        // Typing replaces what was on screen, so a selection made before it
-        // would point at text that is about to move. A key that sent nothing
-        // (a bare release in legacy mode) leaves it alone.
-        if typed && vt.has_selection() {
-            vt.clear_selection();
-            self.refresh();
+        // A key that sent nothing (a bare release in legacy mode, a lone
+        // modifier) leaves the view and the selection alone.
+        if typed {
+            self.typed();
         }
     }
 
@@ -320,6 +318,18 @@ impl Terminal {
     /// Send text the user typed, such as an IME commit, to the child as is.
     pub fn type_text(&mut self, text: &str) {
         self.write(text.as_bytes());
+        if !text.is_empty() {
+            self.typed();
+        }
+    }
+
+    /// After the user typed something: jump back to the live end, where it
+    /// is echoed, and drop the selection, which would point at text that is
+    /// about to move.
+    fn typed(&mut self) {
+        self.vt.scroll_to_bottom();
+        self.vt.clear_selection();
+        self.refresh();
     }
 
     /// Paste text into the child.
