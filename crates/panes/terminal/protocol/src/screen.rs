@@ -206,6 +206,11 @@ pub struct Screen {
     pub scroll_below: usize,
     /// The rows showing a folded command's output as one line.
     pub folded: Vec<u16>,
+    /// Which rows of the screen with its scrollback, counted from its top,
+    /// each row of the view shows: the one row, or a folded output's first
+    /// and last. `None` for a row past the end. A UI tells by it where each
+    /// row went when a fold changes the view.
+    pub shows: Vec<Option<(usize, usize)>>,
 }
 
 impl Default for Screen {
@@ -270,6 +275,7 @@ impl Screen {
             scroll_above: 0,
             scroll_below: 0,
             folded: Vec::new(),
+            shows: Vec::new(),
         }
     }
 

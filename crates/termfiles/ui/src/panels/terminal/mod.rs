@@ -176,6 +176,10 @@ pub struct TerminalPanel {
     /// Moves the view a frame at a time while the wheel glides; see
     /// [`Self::glide_by`].
     glider: Option<Task<()>>,
+    /// Rows moving after a fold; see [`Self::send_fold`].
+    moving: Option<folding::Move>,
+    /// Draws moving rows frame by frame.
+    mover: Option<Task<()>>,
     /// Wheel and touchpad scrolling not yet applied: the remainder of a
     /// row, or the pixel offset for smooth scrolling.
     wheel: mouse::Wheel,
@@ -271,6 +275,8 @@ impl TerminalPanel {
             drag_at: None,
             edge_scroll: None,
             glider: None,
+            moving: None,
+            mover: None,
             wheel: mouse::Wheel::default(),
             hyperlinks: Hyperlinks::default(),
             shell_cd,
@@ -535,10 +541,13 @@ impl Render for TerminalPanel {
             self.wheel.stop();
         }
         let link = self.hyperlinks.shown.as_ref();
-        let element = TerminalElement::new(screen, self.style.clone(), self.metrics)
+        let mut element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.pane.clone(), self.focus.clone())
             .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
             .with_offset(self.wheel.offset());
+        if let Some(rows) = self.coming_rows(cx) {
+            element = element.with_moving(rows);
+        }
 
         let panel = div()
             .id(("terminal-pane", cx.entity_id()))
@@ -615,6 +624,7 @@ impl Render for TerminalPanel {
                     })
                     .child(element),
             )
+            .children(self.going_rows(cx))
             .children(self.hyperlink_address(cx))
             .child(drop_area(cx))
             .when(self.grab.is_some(), |panel| {

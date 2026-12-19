@@ -263,7 +263,8 @@ In a terminal:
   and Unfold All Output in the palette shows every one. Scrolling counts
   the folded line as one row. Copying takes what is folded too, and so
   does Copy Last Output. It goes by the same marks, and folds only output
-  of more than one row.
+  of more than one row. Folding closes the output up into its line as the
+  rows below come up, and unfolding spreads it out again, in a moment.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.

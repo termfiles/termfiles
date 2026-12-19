@@ -125,11 +125,7 @@ impl TerminalPanel {
                 if event.modifiers == gpui::Modifiers::none()
                     && self.is_folded_line(pos.row, cx) =>
             {
-                self.pane.update(cx, |terminal, cx| {
-                    terminal.send(Command::ToggleFold { row: pos.row }, cx)
-                });
-                self.wheel.stop();
-                cx.notify();
+                self.send_fold(Command::ToggleFold { row: pos.row }, cx);
             }
             TermMouseButton::Left => {
                 self.grab = Some(MouseGrab::Selecting);

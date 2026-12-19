@@ -891,6 +891,15 @@ impl Vt {
             .filter(|(_, shown)| matches!(shown, Shown::Folded(_)))
             .map(|(row, _)| row as u16)
             .collect();
+        screen.shows = view
+            .rows
+            .iter()
+            .map(|shown| match shown {
+                Shown::Row(y) => Some((*y, *y)),
+                Shown::Folded(span) => Some((span.first, span.last)),
+                Shown::Blank => None,
+            })
+            .collect();
         let palette = self.terminal.color_palette().ok();
         let palette = palette.as_ref().map(|palette| &palette.0);
         match view.next {

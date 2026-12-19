@@ -18,6 +18,7 @@ use gpui::{
 use crate::composing::Composed;
 use crate::images;
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
+use crate::motion::RowMove;
 use termfiles_terminal_protocol::{
     Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, Rgb8, Screen, SelectedSpan,
 };
@@ -189,6 +190,13 @@ pub struct TerminalElement {
     /// How far up the rows are drawn, for smooth scrolling. The row below
     /// the view fills the gap this leaves at the bottom.
     offset: Pixels,
+    /// Rows drawn away from their places, while a fold moves them: each
+    /// row's move, if it has one.
+    moving: Vec<Option<RowMove>>,
+    /// Whether only the rows that move are drawn, each over its own strip
+    /// of background, and nothing else: the rows a fold takes away, over
+    /// the view as it is now.
+    only_moving: bool,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -208,6 +216,8 @@ impl TerminalElement {
             input: None,
             hyperlink: Vec::new(),
             offset: px(0.0),
+            moving: Vec::new(),
+            only_moving: false,
         }
     }
 
@@ -228,6 +238,39 @@ impl TerminalElement {
     pub fn with_offset(mut self, offset: Pixels) -> Self {
         self.offset = offset;
         self
+    }
+
+    /// Draw each row where its move puts it, as opaque as it says: the
+    /// view as it is while a fold moves its rows there. A row past the end
+    /// of `rows` is drawn in place.
+    pub fn with_moving(mut self, rows: Vec<RowMove>) -> Self {
+        self.moving = rows.into_iter().map(Some).collect();
+        self.only_moving = false;
+        self
+    }
+
+    /// Draw only the rows with a move, where it puts them, each over a
+    /// strip of the background; nothing else (no cursor, no selection, no
+    /// image). The rows of a view going, over the view coming.
+    pub fn with_going(mut self, rows: Vec<Option<RowMove>>) -> Self {
+        self.moving = rows;
+        self.only_moving = true;
+        self
+    }
+
+    /// The move of `row`, if it is drawn away from its place.
+    fn row_move(&self, row: u16) -> Option<RowMove> {
+        self.moving.get(usize::from(row)).copied().flatten()
+    }
+
+    /// How far `row` is drawn from its place, and how opaque.
+    fn row_shift(&self, row: u16) -> (Pixels, f32) {
+        self.row_move(row).map_or((px(0.0), 1.0), |moved| {
+            (
+                self.metrics.line_height * (moved.at - f32::from(row)),
+                moved.alpha,
+            )
+        })
     }
 
     /// Underline these cells: the link the pointer is on.
@@ -265,6 +308,16 @@ impl TerminalElement {
 
         // With an offset, the row below the view is drawn too, partly.
         for row in 0..visible_rows + u16::from(below) {
+            if self.only_moving && self.row_move(row).is_none() {
+                continue;
+            }
+            let (shift, alpha) = self.row_shift(row);
+            if self.only_moving {
+                let mut strip = span_quad(bounds, metrics, row, 0, visible_cols);
+                strip.origin.y += shift;
+                backgrounds.push((strip, hsla(screen.background).opacity(alpha)));
+            }
+            let row_backgrounds = backgrounds.len();
             runs.clear();
             line_text.clear();
             let row_cells = screen.drawn_row(row);
@@ -307,8 +360,24 @@ impl TerminalElement {
                 ));
             }
 
+            for (quad, color) in &mut backgrounds[row_backgrounds..] {
+                quad.origin.y += shift;
+                *color = color.opacity(alpha);
+            }
             if line_text.is_empty() {
                 continue;
+            }
+            if alpha < 1.0 {
+                for run in &mut runs.runs {
+                    run.color = run.color.opacity(alpha);
+                    run.background_color = run.background_color.map(|color| color.opacity(alpha));
+                    if let Some(underline) = &mut run.underline {
+                        underline.color = underline.color.map(|color| color.opacity(alpha));
+                    }
+                    if let Some(strikethrough) = &mut run.strikethrough {
+                        strikethrough.color = strikethrough.color.map(|color| color.opacity(alpha));
+                    }
+                }
             }
             lines.push(ShapedRow {
                 line: text_system.shape_line(
@@ -321,7 +390,7 @@ impl TerminalElement {
                 ),
                 origin: point(
                     bounds.origin.x,
-                    bounds.origin.y + metrics.line_height * f32::from(row),
+                    bounds.origin.y + metrics.line_height * f32::from(row) + shift,
                 ),
             });
         }
@@ -338,19 +407,22 @@ impl TerminalElement {
         window: &Window,
     ) -> Option<PaintedCursor> {
         let cursor = screen.cursor?;
-        if cursor.row >= visible_rows || cursor.col >= visible_cols {
+        if self.only_moving || cursor.row >= visible_rows || cursor.col >= visible_cols {
             return None;
         }
+        let (shift, alpha) = self.row_shift(cursor.row);
+        let mut quad = cursor_quad(
+            bounds,
+            self.metrics,
+            self.style.font_size,
+            cursor,
+            screen,
+            |length| window.pixel_snap(length),
+        );
+        quad.origin.y += shift;
         Some(PaintedCursor {
-            quad: cursor_quad(
-                bounds,
-                self.metrics,
-                self.style.font_size,
-                cursor,
-                screen,
-                |length| window.pixel_snap(length),
-            ),
-            color: hsla(screen.cursor_color),
+            quad,
+            color: hsla(screen.cursor_color).opacity(alpha),
             blinking: (cursor.blinking && !self.style.cursor_blink.is_zero())
                 .then_some(((cursor.col, cursor.row), self.style.cursor_blink)),
         })
@@ -378,6 +450,9 @@ impl TerminalElement {
         (visible_cols, visible_rows): (u16, u16),
         window: &Window,
     ) -> Vec<gpui::Path<Pixels>> {
+        if self.only_moving {
+            return Vec::new();
+        }
         let selected: Vec<_> = screen
             .selection
             .iter()
@@ -387,13 +462,28 @@ impl TerminalElement {
                 ..*span
             })
             .collect();
-        crate::selection::shapes(
-            &selected,
-            bounds,
-            self.metrics,
-            self.style.selection_radius,
-            |length| window.pixel_snap(length),
-        )
+        let shapes = |spans: &[SelectedSpan], bounds: Bounds<Pixels>| {
+            crate::selection::shapes(
+                spans,
+                bounds,
+                self.metrics,
+                self.style.selection_radius,
+                |length| window.pixel_snap(length),
+            )
+        };
+        if self.moving.is_empty() {
+            return shapes(&selected, bounds);
+        }
+        // Rows moving apart: each row's part on its own, where it is drawn.
+        selected
+            .iter()
+            .flat_map(|span| {
+                let (shift, _) = self.row_shift(span.row);
+                let mut moved = bounds;
+                moved.origin.y += shift;
+                shapes(std::slice::from_ref(span), moved)
+            })
+            .collect()
     }
 
     /// The text being composed, laid out from the cursor on, and the cell
@@ -548,7 +638,11 @@ impl Element for TerminalElement {
         // element state across frames and rebuilt only when the emulator's
         // content stamp changes. Placements are already sorted by z, so drawing
         // them in this order gives the right layering.
-        let images = images::upload(grid, self.metrics, &screen, _id, window);
+        let images = if self.only_moving {
+            Vec::new()
+        } else {
+            images::upload(grid, self.metrics, &screen, _id, window)
+        };
 
         PrepaintState {
             background: hsla(screen.background),
@@ -574,7 +668,9 @@ impl Element for TerminalElement {
     ) {
         // Painted first and covering the whole element, so the strip left over
         // when the width is not an exact number of cells still looks right.
-        window.paint_quad(fill(bounds, prepaint.background));
+        if !self.only_moving {
+            window.paint_quad(fill(bounds, prepaint.background));
+        }
 
         // Clipped to the element: with smooth scrolling, the top row and the
         // row below the view stick out past its top and bottom edges.

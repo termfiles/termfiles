@@ -18,6 +18,7 @@ mod composing;
 mod images;
 pub mod input_handler;
 pub mod metrics;
+pub mod motion;
 pub mod pane;
 mod selection;
 pub mod view;

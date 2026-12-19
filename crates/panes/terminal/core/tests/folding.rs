@@ -217,3 +217,22 @@ fn the_output_at_a_row_is_all_of_it() {
         Some("short 0\nshort 1\nshort 2")
     );
 }
+
+/// Each row of the view says which rows of the screen it shows, so that a
+/// UI can tell where each went.
+#[test]
+fn the_view_says_which_rows_it_shows() {
+    let mut vt = two_commands();
+    let before = drawn(&mut vt).shows;
+    vt.fold_last_output();
+    let after = drawn(&mut vt);
+    // The long output's last rows were in view; its prompt, above it, is
+    // in view now, above the folded line that stands for all of it.
+    let folded = usize::from(after.folded[0]);
+    let (first, last) = after.shows[folded].expect("the folded line");
+    assert_eq!(last - first, 19);
+    assert_eq!(after.shows[folded - 1], Some((first - 1, first - 1)));
+    assert!(before.contains(&Some((last, last))));
+    assert!(!before.contains(&Some((first - 1, first - 1))));
+    assert_eq!(after.shows[7], None, "nothing below the last prompt");
+}

@@ -559,10 +559,14 @@ fn a_folded_output_unfolds_at_a_click_on_its_line(cx: &mut TestAppContext) {
         })
     };
 
+    let moving = |cx: &mut VisualTestContext| cx.update(|_, cx| panel.read(cx).is_moving(cx));
     cx.dispatch_action(termfiles_ui::actions::terminal::FoldLastOutput);
     cx.run_until_parked();
     // The prompt, the folded line, and the prompt after it.
     assert_eq!(folded(cx), [1]);
+    assert!(moving(cx), "the rows move to where the fold put them");
+    settle(cx);
+    assert!(!moving(cx), "and are there in a moment");
 
     let line = cx.update(|_, cx| {
         let panel = panel.read(cx);
@@ -572,6 +576,13 @@ fn a_folded_output_unfolds_at_a_click_on_its_line(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert!(folded(cx).is_empty());
+    assert!(moving(cx), "unfolding moves them too");
+
+    // Nothing left to unfold: the view stays, and nothing moves.
+    settle(cx);
+    cx.dispatch_action(termfiles_ui::actions::terminal::UnfoldAll);
+    cx.run_until_parked();
+    assert!(!moving(cx));
 }
 
 /// Copy Output, from the menu over a command's output, copies that output
