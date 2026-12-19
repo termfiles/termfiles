@@ -36,8 +36,8 @@ use termfiles_terminal_ui::{
 
 use crate::actions::context;
 use crate::actions::terminal::{
-    Copy, CopyLastOutput, CopyLink, OpenLink, Paste, ScrollToNextPrompt, ScrollToPreviousPrompt,
-    SelectAll,
+    Copy, CopyLastOutput, CopyLink, CopyOutput, OpenLink, Paste, ScrollToNextPrompt,
+    ScrollToPreviousPrompt, SelectAll,
 };
 use crate::layout;
 use crate::settings::Settings;
@@ -537,6 +537,7 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::copy_last_output))
+            .on_action(cx.listener(Self::copy_output))
             .on_action(cx.listener(Self::toggle_fold))
             .on_action(cx.listener(Self::fold_last_output))
             .on_action(cx.listener(Self::unfold_all))
@@ -619,20 +620,22 @@ impl Render for TerminalPanel {
                 // key bindings show beside them.
                 let menu = menu.action_context(focus.clone());
                 let position = window.mouse_position();
-                let (menu, has_output, fold) = match opened_on.upgrade() {
+                let (menu, output, fold) = match opened_on.upgrade() {
                     Some(panel) => {
                         let panel = panel.read(cx);
                         (
                             panel.hyperlink_items(menu, position, cx),
-                            panel.pane.read(cx).last_output().is_some(),
+                            panel.output_item(position, cx),
                             panel.fold_item(position, cx),
                         )
                     }
-                    None => (menu, false, None),
+                    None => (menu, None, None),
                 };
                 let menu = menu
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
-                    .menu_with_disabled("Copy Last Output", Box::new(CopyLastOutput), !has_output)
+                    .when_some(output, |menu, action| {
+                        menu.menu("Copy Output", Box::new(action))
+                    })
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll))

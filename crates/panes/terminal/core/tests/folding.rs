@@ -196,3 +196,24 @@ fn a_word_below_a_fold_is_selected_where_it_is_shown() {
     let screen = drawn(&mut vt);
     assert_eq!(screen.selection.first().map(|span| span.row), Some(2));
 }
+
+/// A row's output is copied whole, from any row of it, or from its folded
+/// line; a prompt has none.
+#[test]
+fn the_output_at_a_row_is_all_of_it() {
+    let mut vt = two_commands();
+    vt.scroll(-30);
+    let screen = drawn(&mut vt);
+    assert_eq!(text(&screen)[2], "short 1");
+    assert_eq!(
+        vt.output_at_row(2).as_deref(),
+        Some("short 0\nshort 1\nshort 2")
+    );
+    assert_eq!(vt.output_at_row(0), None, "the prompt");
+    vt.toggle_fold(2);
+    drawn(&mut vt);
+    assert_eq!(
+        vt.output_at_row(1).as_deref(),
+        Some("short 0\nshort 1\nshort 2")
+    );
+}

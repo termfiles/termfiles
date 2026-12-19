@@ -510,3 +510,26 @@ fn a_folded_output_unfolds_at_a_click_on_its_line(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(folded(cx).is_empty());
 }
+
+/// Copy Output, from the menu over a command's output, copies that output
+/// whole, whichever row of it the menu opened on.
+#[gpui::test]
+fn copy_output_copies_the_output_it_was_asked_on(cx: &mut TestAppContext) {
+    let (panel, cx) = terminal_showing(
+        cx,
+        b"\x1b]133;A\x07$ \x1b]133;B\x07ls\r\n\x1b]133;C\x07a\r\nb\r\n\x1b]133;D;0\x07\
+          \x1b]133;A\x07$ \x1b]133;B\x07pwd\r\n\x1b]133;C\x07/home\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ",
+    );
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    cx.dispatch_action(termfiles_ui::actions::terminal::CopyOutput(2));
+    cx.run_until_parked();
+
+    assert_eq!(
+        cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("a\nb".to_string()),
+    );
+}

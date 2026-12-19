@@ -185,6 +185,15 @@ impl TerminalPane {
         }
     }
 
+    /// The output of the command at this row of the screen, ready for the
+    /// clipboard; `None` on a row of no command's output.
+    pub fn output_at(&self, row: u16) -> Option<String> {
+        match self.ask(Command::OutputAt { row }) {
+            Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
     /// What toggling a fold at this row of the screen would do, if anything.
     pub fn foldable_at(&self, row: u16) -> Option<Foldable> {
         match self.ask(Command::FoldableAt { row }) {

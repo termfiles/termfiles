@@ -27,6 +27,26 @@ impl TerminalPanel {
         }
     }
 
+    /// Put the output of the command at a row on the clipboard, all of it.
+    pub fn copy_output(
+        &mut self,
+        action: &CopyOutput,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(text) = self.pane.read(cx).output_at(action.0) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    /// Copy Output, for the menu opened at `position`: the action for the
+    /// row there, if a command's output is in it.
+    pub fn output_item(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<CopyOutput> {
+        let row = self.pointer_at(position)?.row;
+        self.pane.read(cx).output_at(row)?;
+        Some(CopyOutput(row))
+    }
+
     /// Select the scrollback and the screen. Like a selection made with the
     /// mouse, it also becomes the primary selection.
     pub fn select_all(&mut self, _: &SelectAll, _window: &mut Window, cx: &mut Context<Self>) {

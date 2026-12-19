@@ -373,6 +373,11 @@ pub mod terminal {
     #[action(namespace = terminal, no_json)]
     pub struct OpenLink(pub SharedString);
 
+    /// Copy the output of the command at this row of the terminal.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct CopyOutput(pub u16);
+
     /// Fold the output of the command at this row of the terminal, or
     /// unfold the fold shown there.
     #[derive(Clone, PartialEq, Action)]

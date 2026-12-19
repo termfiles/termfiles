@@ -398,6 +398,19 @@ impl Vt {
         self.text_of(Some(&selection))
     }
 
+    /// The output of the command at this row of the view: the output the
+    /// row is in, or the one folded there; all of it either way. `None` on
+    /// a row of no command's output.
+    pub fn output_at_row(&self, row: u16) -> Option<String> {
+        let y = match self.pointed().rows.get(usize::from(row))? {
+            Shown::Row(y) => *y,
+            Shown::Folded(span) => span.first,
+            Shown::Blank => return None,
+        };
+        let selection = self.output_at(y)?;
+        self.text_of(Some(&selection))
+    }
+
     /// A row of the screen in the last command's output; see
     /// [`Self::last_output`].
     fn last_output_row(&self) -> Option<usize> {

@@ -102,6 +102,9 @@ pub enum Command {
     SelectedText,
     /// Answer `Reply::Text` with the output of the last command.
     LastOutput,
+    /// Answer `Reply::Text` with the output of the command at this row of
+    /// the view: the output the row is in, or the one folded there.
+    OutputAt { row: u16 },
     /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
     /// of the view.
     FoldableAt { row: u16 },

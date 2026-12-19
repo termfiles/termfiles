@@ -234,8 +234,8 @@ In a terminal:
   [Dragging links](#dragging-links)).
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
-- Right click opens a menu with Copy, Copy Last Output, Paste and Select
-  All, Fold Output or Unfold Output over a command's output, Open Linked
+- Right click opens a menu with Copy, Copy Output over a command's output,
+  Paste and Select All, Fold Output or Unfold Output there, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
   Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To… (see
   [Attached panes](#attached-panes)).
@@ -249,11 +249,12 @@ In a terminal:
   prompts start (OSC 133): the scripts termfiles runs in bash and zsh add
   the marks (see [Linked panes](#linked-panes)), and fish and nushell make
   them themselves.
-- Copy Last Output, in the right-click menu and the palette, copies what
-  the last command printed: the one running, or else the one before the
-  prompt; if that printed nothing, nothing is copied. It goes by the same
-  marks, which set the output apart from the prompt and the command typed
-  at it.
+- Copy Output, in the right-click menu over what a command printed, or
+  over its folded line, copies all of it. Copy Last Output, in the
+  palette, copies what the last command printed: the one running, or else
+  the one before the prompt; if that printed nothing, nothing is copied.
+  Both go by the same marks, which set the output apart from the prompt
+  and the command typed at it.
 - A command's output folds into one line, `▸ 120 lines folded`: from Fold
   Output in the right-click menu over it, or Fold Last Output in the
   palette. A click on the line, or Unfold Output, shows the output again,
@@ -1726,7 +1727,7 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   bash, zsh and fish has none unless it makes them itself, and neither has a
   bash without readline (which does not run the script) or a nushell with
   `shell_integration.osc133` turned off: Ctrl+Shift+Up then does nothing,
-  and Copy Last Output is greyed out. None of them works in a program with
+  and the menu has no Copy Output. None of them works in a program with
   a screen of its own (vim, less), which has no scrollback, and folds are
   not shown while one runs.
 - **A fold holds the rows there were when it was made**: a command still
