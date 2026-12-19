@@ -120,6 +120,17 @@ impl TerminalPanel {
             return;
         }
         match button {
+            // A click on a folded line unfolds it.
+            TermMouseButton::Left
+                if event.modifiers == gpui::Modifiers::none()
+                    && self.is_folded_line(pos.row, cx) =>
+            {
+                self.pane.update(cx, |terminal, cx| {
+                    terminal.send(Command::ToggleFold { row: pos.row }, cx)
+                });
+                self.wheel.stop();
+                cx.notify();
+            }
             TermMouseButton::Left => {
                 self.grab = Some(MouseGrab::Selecting);
                 self.press_hyperlink(event, cx);

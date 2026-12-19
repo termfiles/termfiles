@@ -14,7 +14,7 @@ use std::ops::Range;
 use libghostty_vt::Terminal;
 use libghostty_vt::error::Error;
 use libghostty_vt::screen::{CellWide, GridRef};
-use libghostty_vt::terminal::{Point, PointCoordinate, PointSpace};
+use libghostty_vt::terminal::{Point, PointCoordinate};
 use termfiles_terminal_protocol::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 
 /// How many cells of a wrapped line are read on either side of the row
@@ -42,25 +42,36 @@ struct Place {
     width: u16,
 }
 
-/// The link in this cell of the viewport, if there is one.
-pub(crate) fn at(terminal: &Terminal<'_, '_>, col: u16, row: u16) -> Option<Hyperlink> {
+/// The link in this cell of the view, if there is one. `view` is the row
+/// of the screen, with its scrollback, that each row of the view shows,
+/// or `None` for one that shows none as it is (a folded line).
+pub(crate) fn at(
+    terminal: &Terminal<'_, '_>,
+    view: &[Option<u32>],
+    col: u16,
+    row: u16,
+) -> Option<Hyperlink> {
     let cols = terminal.cols().ok()?;
-    let rows = terminal.rows().ok()?;
+    let rows = u16::try_from(view.len()).ok()?;
     if col >= cols || row >= rows {
         return None;
     }
-    if let Some(address) = marked(&viewport_cell(terminal, col, row)?) {
-        return Some(marked_link(terminal, &address, (cols, rows), (col, row)));
+    if let Some(address) = marked(&view_cell(terminal, view, col, row)?) {
+        return Some(marked_link(terminal, view, &address, cols, (col, row)));
     }
-    written_link(terminal, (cols, rows), (col, row))
+    written_link(terminal, view, cols, (col, row))
 }
 
-fn viewport_cell<'t>(terminal: &'t Terminal<'_, '_>, col: u16, row: u16) -> Option<GridRef<'t>> {
-    let at = PointCoordinate {
-        x: col,
-        y: u32::from(row),
-    };
-    terminal.grid_ref(Point::Viewport(at)).ok()
+fn view_cell<'t>(
+    terminal: &'t Terminal<'_, '_>,
+    view: &[Option<u32>],
+    col: u16,
+    row: u16,
+) -> Option<GridRef<'t>> {
+    let y = (*view.get(usize::from(row))?)?;
+    terminal
+        .grid_ref(Point::Screen(PointCoordinate { x: col, y }))
+        .ok()
 }
 
 /// Where OSC 8 says this cell goes, as the child sent it.
@@ -84,8 +95,9 @@ fn marked(cell: &GridRef<'_>) -> Option<Vec<u8>> {
 /// it that go there too, on over the end of a row to the next.
 fn marked_link(
     terminal: &Terminal<'_, '_>,
+    view: &[Option<u32>],
     address: &[u8],
-    (cols, rows): (u16, u16),
+    cols: u16,
     (col, row): (u16, u16),
 ) -> Hyperlink {
     let index = |col: u16, row: u16| usize::from(row) * usize::from(cols) + usize::from(col);
@@ -95,13 +107,15 @@ fn marked_link(
     };
     let goes_there = |index: &usize| {
         let (col, row) = place(*index);
-        viewport_cell(terminal, col, row)
+        view_cell(terminal, view, col, row)
             .and_then(|cell| marked(&cell))
             .is_some_and(|other| other == address)
     };
     let here = index(col, row);
     let start = (0..here).rev().take_while(goes_there).last();
-    let end = (here + 1..index(0, rows)).take_while(goes_there).last();
+    let end = (here + 1..view.len() * usize::from(cols))
+        .take_while(goes_there)
+        .last();
     let (start, end) = (start.unwrap_or(here), end.unwrap_or(here));
 
     let mut text = String::new();
@@ -109,7 +123,7 @@ fn marked_link(
     for index in start..=end {
         let (col, row) = place(index);
         extend(&mut spans, row, col, col + 1);
-        if let Some(cell) = viewport_cell(terminal, col, row)
+        if let Some(cell) = view_cell(terminal, view, col, row)
             && let Some(char) = char_of(&cell)
         {
             text.push(char);
@@ -127,14 +141,11 @@ fn marked_link(
 /// The address written out in the text over this cell.
 fn written_link(
     terminal: &Terminal<'_, '_>,
-    (cols, rows): (u16, u16),
+    view: &[Option<u32>],
+    cols: u16,
     (col, row): (u16, u16),
 ) -> Option<Hyperlink> {
-    let top = terminal
-        .point_from_grid_ref(&viewport_cell(terminal, 0, 0)?, PointSpace::Screen)
-        .ok()??
-        .y;
-    let here = top + u32::from(row);
+    let here = (*view.get(usize::from(row))?)?;
     let (text, places) = line_around(terminal, cols, here);
     let at = places.iter().position(|place| {
         place.row == here && (place.col..place.col + place.width).contains(&col)
@@ -143,10 +154,9 @@ fn written_link(
 
     let mut spans = Vec::new();
     for place in &places[found.clone()] {
-        // A line can go on past the top and the bottom of the viewport.
-        if (top..top + u32::from(rows)).contains(&place.row) {
-            let row = (place.row - top) as u16;
-            extend(&mut spans, row, place.col, place.col + place.width);
+        // A line can go on past the top and the bottom of the view.
+        if let Some(row) = view.iter().position(|shown| *shown == Some(place.row)) {
+            extend(&mut spans, row as u16, place.col, place.col + place.width);
         }
     }
     let address: String = text[found].iter().collect();

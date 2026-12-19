@@ -7,7 +7,8 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
 use termfiles_terminal_protocol::{
-    Command, Hyperlink, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State, Update,
+    Command, Foldable, Hyperlink, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State,
+    Update,
 };
 
 use crate::blink::Blink;
@@ -180,6 +181,14 @@ impl TerminalPane {
     pub fn last_output(&self) -> Option<String> {
         match self.ask(Command::LastOutput) {
             Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
+    /// What toggling a fold at this row of the screen would do, if anything.
+    pub fn foldable_at(&self, row: u16) -> Option<Foldable> {
+        match self.ask(Command::FoldableAt { row }) {
+            Some(Reply::Foldable(foldable)) => foldable,
             _ => None,
         }
     }

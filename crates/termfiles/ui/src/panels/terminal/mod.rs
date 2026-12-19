@@ -4,7 +4,8 @@
 //! This module is the panel itself: building it, reading the output, keys,
 //! and drawing it. [`mouse`] is the mouse on it, [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
-//! (copying, pasting, dropped paths), and [`moves`] its shell's moves.
+//! (copying, pasting, dropped paths), [`folding`] folding a command's
+//! output, and [`moves`] its shell's moves.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -49,6 +50,7 @@ use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 
+mod folding;
 pub mod hyperlinks;
 mod mouse;
 mod moves;
@@ -535,6 +537,9 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::copy_last_output))
+            .on_action(cx.listener(Self::toggle_fold))
+            .on_action(cx.listener(Self::fold_last_output))
+            .on_action(cx.listener(Self::unfold_all))
             .on_action(cx.listener(Self::scroll_to_previous_prompt))
             .on_action(cx.listener(Self::scroll_to_next_prompt))
             .on_action(cx.listener(Self::open_link))
@@ -613,23 +618,27 @@ impl Render for TerminalPanel {
                 // The actions go to the terminal the menu was opened on, and its
                 // key bindings show beside them.
                 let menu = menu.action_context(focus.clone());
-                let (menu, has_output) = match opened_on.upgrade() {
+                let position = window.mouse_position();
+                let (menu, has_output, fold) = match opened_on.upgrade() {
                     Some(panel) => {
-                        let position = window.mouse_position();
                         let panel = panel.read(cx);
                         (
                             panel.hyperlink_items(menu, position, cx),
                             panel.pane.read(cx).last_output().is_some(),
+                            panel.fold_item(position, cx),
                         )
                     }
-                    None => (menu, false),
+                    None => (menu, false, None),
                 };
                 let menu = menu
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
                     .menu_with_disabled("Copy Last Output", Box::new(CopyLastOutput), !has_output)
                     .menu("Paste", Box::new(Paste))
                     .separator()
-                    .menu("Select All", Box::new(SelectAll));
+                    .menu("Select All", Box::new(SelectAll))
+                    .when_some(fold, |menu, (label, action)| {
+                        menu.separator().menu(label, Box::new(action))
+                    });
                 pane_items(menu, this, PaneKind::Terminal, &workspace, window, cx)
             })
             .into_any_element()

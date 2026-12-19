@@ -201,9 +201,11 @@ pub struct Screen {
     /// Empty at the bottom of the scrollback, where there is no such row.
     pub below: Vec<Cell>,
     /// How many rows there are above the view and below it: how far it
-    /// can scroll up and down.
+    /// can scroll up and down. Rows hidden in folds are not counted.
     pub scroll_above: usize,
     pub scroll_below: usize,
+    /// The rows showing a folded command's output as one line.
+    pub folded: Vec<u16>,
 }
 
 impl Default for Screen {
@@ -267,6 +269,7 @@ impl Screen {
             below: Vec::new(),
             scroll_above: 0,
             scroll_below: 0,
+            folded: Vec::new(),
         }
     }
 

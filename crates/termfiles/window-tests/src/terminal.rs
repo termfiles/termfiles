@@ -475,3 +475,38 @@ fn copy_last_output_copies_what_the_last_command_printed(cx: &mut TestAppContext
         Some("a\nb".to_string()),
     );
 }
+
+/// Fold Last Output folds the last command's output into one line, and a
+/// click on that line unfolds it.
+#[gpui::test]
+fn a_folded_output_unfolds_at_a_click_on_its_line(cx: &mut TestAppContext) {
+    let mut text = String::from("\x1b]133;A\x07$ \x1b]133;B\x07seq\r\n\x1b]133;C\x07");
+    text += &(0..100).map(|n| format!("{n}\r\n")).collect::<String>();
+    text += "\x1b]133;D;0\x07\x1b]133;A\x07$ ";
+    let (panel, cx) = terminal_showing(cx, text.leak().as_bytes());
+    let at = cell_point(&panel, 0.5, cx);
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let folded = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let screen = panel.read(cx).pane.read(cx).screen();
+            let screen = screen.lock().expect("screen lock");
+            screen.folded.clone()
+        })
+    };
+
+    cx.dispatch_action(termfiles_ui::actions::terminal::FoldLastOutput);
+    cx.run_until_parked();
+    // The prompt, the folded line, and the prompt after it.
+    assert_eq!(folded(cx), [1]);
+
+    let line = cx.update(|_, cx| {
+        let panel = panel.read(cx);
+        at + gpui::point(gpui::px(0.0), panel.metrics.line_height)
+    });
+    cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert!(folded(cx).is_empty());
+}

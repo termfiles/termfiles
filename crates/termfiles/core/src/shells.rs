@@ -630,6 +630,14 @@ mod real_shells {
             "{program}: the long command's output"
         );
 
+        // And fold it into one line.
+        pane.handle(termfiles_terminal_protocol::Command::FoldLastOutput);
+        assert!(
+            screen(&pane).contains("▸ 60 lines folded"),
+            "{program}: the long command's output folded:\n{}",
+            screen(&pane)
+        );
+
         // The shell goes before its directory does.
         drop(pane);
     }

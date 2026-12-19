@@ -361,6 +361,8 @@ pub mod terminal {
             Paste,
             SelectAll,
             CopyLastOutput,
+            FoldLastOutput,
+            UnfoldAll,
             ScrollToPreviousPrompt,
             ScrollToNextPrompt
         ]
@@ -370,6 +372,12 @@ pub mod terminal {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = terminal, no_json)]
     pub struct OpenLink(pub SharedString);
+
+    /// Fold the output of the command at this row of the terminal, or
+    /// unfold the fold shown there.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct ToggleFold(pub u16);
 
     /// Copy the address of the link right-clicked.
     #[derive(Clone, PartialEq, Action)]
@@ -653,6 +661,8 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),
     command("terminal::CopyLastOutput", "Terminal: Copy Last Output"),
+    command("terminal::FoldLastOutput", "Terminal: Fold Last Output"),
+    command("terminal::UnfoldAll", "Terminal: Unfold All Output"),
     command(
         "terminal::ScrollToPreviousPrompt",
         "Terminal: Scroll to Previous Prompt",

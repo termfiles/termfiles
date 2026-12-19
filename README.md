@@ -235,9 +235,10 @@ In a terminal:
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
 - Right click opens a menu with Copy, Copy Last Output, Paste and Select
-  All, Open Linked Terminal and Open Linked File Pane (see
-  [Linked panes](#linked-panes)), Split, Feed ▸ Directory To… (see
-  [Feeding](#feeding)) and Attach To… (see [Attached panes](#attached-panes)).
+  All, Fold Output or Unfold Output over a command's output, Open Linked
+  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
+  Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To… (see
+  [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback, three rows per notch. A touchpad
   scrolls smoothly, pixel by pixel; with `[terminal] scroll = "rows"` it
   scrolls one row per line height swiped instead. Typing or pasting jumps
@@ -253,6 +254,13 @@ In a terminal:
   prompt; if that printed nothing, nothing is copied. It goes by the same
   marks, which set the output apart from the prompt and the command typed
   at it.
+- A command's output folds into one line, `▸ 120 lines folded`: from Fold
+  Output in the right-click menu over it, or Fold Last Output in the
+  palette. A click on the line, or Unfold Output, shows the output again,
+  and Unfold All Output in the palette shows every one. Scrolling counts
+  the folded line as one row. Copying takes what is folded too, and so
+  does Copy Last Output. It goes by the same marks, and folds only output
+  of more than one row.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.
@@ -799,7 +807,7 @@ The actions a keymap row can name:
 | Context | Actions |
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
-| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
@@ -1713,13 +1721,19 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Terminal
 
-- **Going from prompt to prompt, and copying the last output, need the
-  shell's marks** (OSC 133). A shell other than nushell, bash, zsh and fish
-  has none unless it makes them itself, and neither has a bash without
-  readline (which does not run the script) or a nushell with
+- **Going from prompt to prompt, copying the last output and folding
+  output need the shell's marks** (OSC 133). A shell other than nushell,
+  bash, zsh and fish has none unless it makes them itself, and neither has a
+  bash without readline (which does not run the script) or a nushell with
   `shell_integration.osc133` turned off: Ctrl+Shift+Up then does nothing,
-  and Copy Last Output is greyed out. Neither works in a program with a
-  screen of its own (vim, less), which has no scrollback.
+  and Copy Last Output is greyed out. None of them works in a program with
+  a screen of its own (vim, less), which has no scrollback, and folds are
+  not shown while one runs.
+- **A fold holds the rows there were when it was made**: a command still
+  running goes on printing below its folded line.
+- **An image near a fold may not be drawn**: while a fold is in view, an
+  image whose rows are all outside the rows the emulator itself has in view
+  (the last screenful, at the bottom) is left out.
 - **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
   some editors bind, and the keymap has no way to give them back.
 - **A mouse wheel notch jumps three rows**, even with smooth scrolling.

@@ -431,6 +431,21 @@ impl Terminal {
                 self.scroll_to_prompt(count);
                 None
             }
+            Command::ToggleFold { row } => {
+                self.vt.toggle_fold(row);
+                self.refresh();
+                None
+            }
+            Command::FoldLastOutput => {
+                self.vt.fold_last_output();
+                self.refresh();
+                None
+            }
+            Command::UnfoldAll => {
+                self.vt.unfold_all();
+                self.refresh();
+                None
+            }
             Command::Resize(size) => {
                 self.resize(size);
                 None
@@ -459,6 +474,7 @@ impl Terminal {
             }
             Command::SelectedText => Some(Reply::Text(self.selected_text())),
             Command::LastOutput => Some(Reply::Text(self.last_output())),
+            Command::FoldableAt { row } => Some(Reply::Foldable(self.vt.foldable_at(row))),
             Command::HyperlinkAt { col, row } => {
                 Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))
             }

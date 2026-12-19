@@ -23,21 +23,24 @@ use libghostty_vt::render::{
     CellIteration, CellIterator, CursorVisualStyle, Dirty, RowIterator, Snapshot,
 };
 use libghostty_vt::screen::GridRef;
-use libghostty_vt::screen::{CellSemanticContent, CellWide, RowSemanticPrompt};
+use libghostty_vt::screen::{
+    CellSemanticContent, CellWide, RowSemanticPrompt, Screen as ActiveScreen, TrackedGridRef,
+};
 use libghostty_vt::selection::gesture::{DragEvent, Geometry, Gesture, PressEvent, ReleaseEvent};
 use libghostty_vt::selection::{FormatOptions, Selection};
 use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
 use libghostty_vt::terminal::{CursorStyle, Mode, ScrollViewport};
-use libghostty_vt::terminal::{Point, PointCoordinate};
+use libghostty_vt::terminal::{Point, PointCoordinate, PointSpace};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
 use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, CursorShape, Hyperlink, Image, MouseInput, PixelFormat, Placement,
-    PointerPos, Rgb8, Screen, SelectedSpan, Size,
+    Attrs, Cell, Cursor, CursorShape, Foldable, Hyperlink, Image, MouseInput, PixelFormat,
+    Placement, PointerPos, Rgb8, Screen, SelectedSpan, Size,
 };
 
 use crate::cursor_blink::CursorBlink;
+use crate::fold::{Folds, Shown, Span, Top, View};
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
 
@@ -67,6 +70,11 @@ pub struct Vt {
     /// Declared before `terminal` so it is dropped first: the gesture holds
     /// tracked references into the terminal's grid.
     selection: SelectionGesture,
+    /// The folds made, each kept by the cells at its ends, which the
+    /// emulator moves as rows rewrap and lets go of as the scrollback is
+    /// trimmed. Declared before `terminal` for the same reason as
+    /// `selection`.
+    folds: Vec<Fold>,
     mouse: MouseReporter,
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
@@ -79,6 +87,18 @@ pub struct Vt {
     /// Set when something the snapshot's dirty tracking does not cover has
     /// changed — the default colors, the default cursor — so the next one is rebuilt anyway.
     redraw: bool,
+    /// The view last drawn: which row of the screen each of its rows shows.
+    /// What the pointer is over is found through it.
+    view: View,
+    /// The row of the screen at the top of the emulator's viewport when the
+    /// view was last drawn.
+    viewport_top: usize,
+}
+
+/// A command's output folded away, kept by its first cell and its last.
+struct Fold {
+    first: TrackedGridRef,
+    last: TrackedGridRef,
 }
 
 /// Ghostty's selection gesture state machine and the reusable events fed to it.
@@ -150,20 +170,34 @@ impl Vt {
             blinks_by_default: false,
             text_buf: String::new(),
             redraw: false,
+            view: View::unfolded(0, usize::from(rows), usize::from(rows)),
+            viewport_top: 0,
+            folds: Vec::new(),
         })
     }
 
-    /// The grid reference for a cell of the viewport, clamped onto the grid.
+    /// The grid reference for a cell of the view, clamped onto the grid. A
+    /// folded line stands for its first row, and a blank row past the end
+    /// for the last row shown.
     fn grid_ref_at<'t>(
         terminal: &'t Terminal<'static, 'static>,
+        view: &View,
         pos: PointerPos,
     ) -> Option<GridRef<'t>> {
         let cols = terminal.cols().unwrap_or(1).max(1);
-        let rows = terminal.rows().unwrap_or(1).max(1);
+        let row = |shown: &Shown| match shown {
+            Shown::Row(y) => Some(*y),
+            Shown::Folded(span) => Some(span.first),
+            Shown::Blank => None,
+        };
+        let shown = view.rows.get(usize::from(pos.row));
+        let y = shown
+            .and_then(row)
+            .or_else(|| view.rows.iter().rev().find_map(row))?;
         terminal
-            .grid_ref(Point::Viewport(PointCoordinate {
+            .grid_ref(Point::Screen(PointCoordinate {
                 x: pos.col.min(cols - 1),
-                y: u32::from(pos.row.min(rows - 1)),
+                y: u32::try_from(y).ok()?,
             }))
             .ok()
     }
@@ -173,12 +207,13 @@ impl Vt {
     /// A single click clears any selection; a quick second or third click in
     /// the same place selects the word or line under it.
     pub fn select_press(&mut self, pos: PointerPos) {
+        let view = self.pointed();
         let Self {
             selection,
             terminal,
             ..
         } = self;
-        let Some(grid_ref) = Self::grid_ref_at(terminal, pos) else {
+        let Some(grid_ref) = Self::grid_ref_at(terminal, &view, pos) else {
             return;
         };
         let result = selection
@@ -202,12 +237,13 @@ impl Vt {
     /// `cell_width` and `height` describe the grid in pixels, which the gesture
     /// needs to decide which side of a cell the pointer is on.
     pub fn select_drag(&mut self, pos: PointerPos, cell_width: u16, height: f32) {
+        let view = self.pointed();
         let Self {
             selection,
             terminal,
             ..
         } = self;
-        let Some(grid_ref) = Self::grid_ref_at(terminal, pos) else {
+        let Some(grid_ref) = Self::grid_ref_at(terminal, &view, pos) else {
             return;
         };
         let geometry = Geometry {
@@ -234,12 +270,13 @@ impl Vt {
 
     /// The button came up: finish the gesture, keeping what it selected.
     pub fn select_release(&mut self, pos: PointerPos) {
+        let view = self.pointed();
         let Self {
             selection,
             terminal,
             ..
         } = self;
-        let grid_ref = Self::grid_ref_at(terminal, pos);
+        let grid_ref = Self::grid_ref_at(terminal, &view, pos);
         if let Err(err) = selection
             .release
             .apply(&mut selection.gesture, terminal, grid_ref)
@@ -286,10 +323,34 @@ impl Vt {
 
     /// The bytes a mouse event should send the child, in whatever protocol
     /// it asked for; empty when its tracking mode does not report this event.
-    pub fn encode_mouse(&mut self, input: MouseInput, size: Size) -> Vec<u8> {
+    ///
+    /// `input` is over a row of the view, which the child knows as the row
+    /// of the viewport it shows; nothing is sent over one it does not know,
+    /// a folded line or one outside the viewport.
+    pub fn encode_mouse(&mut self, mut input: MouseInput, size: Size) -> Vec<u8> {
         let Self {
-            mouse, terminal, ..
+            mouse,
+            terminal,
+            view,
+            viewport_top,
+            folds,
+            ..
         } = self;
+        if !folds.is_empty() && !view.is_viewport(*viewport_top) {
+            let rows = usize::from(size.rows);
+            let Some(row) = view
+                .rows
+                .get(usize::from(input.pos.row))
+                .and_then(|shown| shown.row())
+                .and_then(|y| y.checked_sub(*viewport_top))
+                .filter(|&row| row < rows)
+            else {
+                return Vec::new();
+            };
+            let moved = row as f32 - f32::from(input.pos.row);
+            input.pos.y += moved * f32::from(size.cell_height);
+            input.pos.row = row as u16;
+        }
         mouse.encode(terminal, input, size)
     }
 
@@ -330,18 +391,178 @@ impl Vt {
     /// the bottom, or else the one before it. `None` when that printed
     /// nothing, or the shell does not mark its prompts (OSC 133), without
     /// which nothing tells a command's output from the rest.
+    ///
+    /// Folded or not, all of it.
     pub fn last_output(&self) -> Option<String> {
+        let selection = self.output_at(self.last_output_row()?)?;
+        self.text_of(Some(&selection))
+    }
+
+    /// A row of the screen in the last command's output; see
+    /// [`Self::last_output`].
+    fn last_output_row(&self) -> Option<usize> {
         let total = self.terminal.scrollbar().ok()?.total as usize;
-        let text = |rows: std::ops::Range<usize>| {
-            let selection = rows.rev().find_map(|y| self.output_at(y))?;
-            self.text_of(Some(&selection))
-        };
+        let find = |rows: std::ops::Range<usize>| rows.rev().find(|&y| self.output_at(y).is_some());
         let last = (0..total).rev().find(|&y| self.starts_prompt(y))?;
-        if let Some(running) = text(last + 1..total) {
+        if let Some(running) = find(last + 1..total) {
             return Some(running);
         }
         let before = (0..last).rev().find(|&y| self.starts_prompt(y))?;
-        text(before + 1..last)
+        find(before + 1..last)
+    }
+
+    /// What [`Self::toggle_fold`] would do at this row of the view.
+    pub fn foldable_at(&self, row: u16) -> Option<Foldable> {
+        match self.pointed().rows.get(usize::from(row))? {
+            Shown::Folded(_) => Some(Foldable::Unfold),
+            Shown::Row(y) => self.output_span(*y).map(|_| Foldable::Fold),
+            Shown::Blank => None,
+        }
+    }
+
+    /// Fold the output of the command at this row of the view, or unfold
+    /// the fold shown there.
+    pub fn toggle_fold(&mut self, row: u16) {
+        match self.pointed().rows.get(usize::from(row)).copied() {
+            Some(Shown::Folded(span)) => self.unfold(span),
+            Some(Shown::Row(y)) => self.fold_output_at(y),
+            Some(Shown::Blank) | None => {}
+        }
+    }
+
+    /// Fold the output of the last command; see [`Self::last_output`].
+    pub fn fold_last_output(&mut self) {
+        if let Some(y) = self.last_output_row() {
+            self.fold_output_at(y);
+        }
+    }
+
+    /// Unfold every fold.
+    pub fn unfold_all(&mut self) {
+        self.redraw |= !self.folds.is_empty();
+        self.folds.clear();
+    }
+
+    /// The rows of the output that row `y` of the screen is in, if it can
+    /// be folded: it takes more than one row, and is not folded already.
+    fn output_span(&self, y: usize) -> Option<Span> {
+        let selection = self.output_at(y)?;
+        let row = |grid| {
+            self.terminal
+                .point_from_grid_ref(&grid, PointSpace::Screen)
+                .ok()
+                .flatten()
+                .map(|point| point.y as usize)
+        };
+        let span = Span {
+            first: row(selection.start())?,
+            last: row(selection.end())?,
+        };
+        let folds = self.spans();
+        let overlaps =
+            (span.first..=span.last).any(|y| folds.starting_at(y).is_some() || !folds.shows(y));
+        (span.last > span.first && !overlaps).then_some(span)
+    }
+
+    fn fold_output_at(&mut self, y: usize) {
+        let Some(span) = self.output_span(y) else {
+            return;
+        };
+        let track = |y: usize, x: u16| {
+            let y = u32::try_from(y).ok()?;
+            self.terminal
+                .track_grid_ref(Point::Screen(PointCoordinate { x, y }))
+                .ok()
+        };
+        let last_col = self.terminal.cols().unwrap_or(1).max(1) - 1;
+        if let (Some(first), Some(last)) = (track(span.first, 0), track(span.last, last_col)) {
+            self.folds.push(Fold { first, last });
+            self.redraw = true;
+        }
+    }
+
+    fn unfold(&mut self, span: Span) {
+        self.folds
+            .retain(|fold| fold_rows(fold).is_none_or(|(first, _)| first != span.first));
+        self.redraw = true;
+    }
+
+    /// The folds as rows of the screen. Those whose rows the emulator has
+    /// let go of are dropped. On the alternate screen, which a full-screen
+    /// program draws on and which has no scrollback, nothing is folded.
+    fn spans(&self) -> Folds {
+        if self.folds.is_empty()
+            || !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
+        {
+            return Folds::default();
+        }
+        let spans = self
+            .folds
+            .iter()
+            .filter_map(fold_rows)
+            .map(|(first, last)| Span { first, last })
+            .collect();
+        Folds::new(spans)
+    }
+
+    /// Drop the folds the emulator has let go of the rows of, as it trims
+    /// the scrollback or clears it.
+    fn drop_lost_folds(&mut self) {
+        let before = self.folds.len();
+        self.folds
+            .retain(|fold| fold_rows(fold).is_some_and(|(first, last)| last > first));
+        self.redraw |= self.folds.len() != before;
+    }
+
+    /// The view the pointer is over: the one last drawn while anything is
+    /// folded, and otherwise the viewport as it is now, which is cheaper to
+    /// find than the whole view and right even before anything is drawn.
+    fn pointed(&self) -> View {
+        if !self.folds.is_empty() {
+            return self.view.clone();
+        }
+        let top = self.viewport_row();
+        let rows = self.rows();
+        View::unfolded(top, rows, top + rows)
+    }
+
+    /// The row of the screen at the top of the emulator's viewport; cheap,
+    /// unlike [`Self::viewport`].
+    fn viewport_row(&self) -> usize {
+        self.terminal
+            .grid_ref(Point::Viewport(PointCoordinate { x: 0, y: 0 }))
+            .ok()
+            .and_then(|grid| {
+                self.terminal
+                    .point_from_grid_ref(&grid, PointSpace::Screen)
+                    .ok()
+                    .flatten()
+            })
+            .map_or(0, |point| point.y as usize)
+    }
+
+    /// Where the emulator's viewport is, the row of the screen at its top,
+    /// and how many rows the screen has with its scrollback.
+    fn viewport(&self) -> Option<(Top, usize, usize)> {
+        let bar = self.terminal.scrollbar().ok()?;
+        let top = if bar.offset.saturating_add(bar.len) >= bar.total {
+            Top::Bottom
+        } else {
+            Top::Row(bar.offset as usize)
+        };
+        Some((top, bar.offset as usize, bar.total as usize))
+    }
+
+    fn rows(&self) -> usize {
+        usize::from(self.terminal.rows().unwrap_or(1).max(1))
+    }
+
+    /// Put the emulator's viewport at `top`.
+    fn go(&mut self, top: Top) {
+        self.terminal.scroll_viewport(match top {
+            Top::Bottom => ScrollViewport::Bottom,
+            Top::Row(y) => ScrollViewport::Row(y),
+        });
     }
 
     /// The whole output of the command whose output row `y` is in.
@@ -357,7 +578,13 @@ impl Vt {
     /// The link in this cell of the viewport: one the child marked with OSC
     /// 8, or an address in the text.
     pub fn hyperlink_at(&self, col: u16, row: u16) -> Option<Hyperlink> {
-        crate::hyperlink::at(&self.terminal, col, row)
+        let view: Vec<Option<u32>> = self
+            .pointed()
+            .rows
+            .iter()
+            .map(|shown| shown.row().and_then(|y| u32::try_from(y).ok()))
+            .collect();
+        crate::hyperlink::at(&self.terminal, &view, col, row)
     }
 
     /// The emulator handle, for things that need terminal modes rather than
@@ -406,9 +633,18 @@ impl Vt {
         self.terminal.scrollback_rows().unwrap_or(0)
     }
 
-    /// Scroll the viewport by `lines`, negative moving back into history.
+    /// Scroll the view by `lines`, negative moving back into history. Rows
+    /// hidden in folds are not counted.
     pub fn scroll(&mut self, lines: isize) {
-        self.terminal.scroll_viewport(ScrollViewport::Delta(lines));
+        let folds = self.spans();
+        if folds.is_empty() {
+            self.terminal.scroll_viewport(ScrollViewport::Delta(lines));
+            return;
+        }
+        if let Some((top, _, total)) = self.viewport() {
+            let top = folds.scrolled(total, self.rows(), top, lines);
+            self.go(top);
+        }
     }
 
     /// Set the colors the terminal uses where the program has not set its
@@ -453,11 +689,15 @@ impl Vt {
     /// which termfiles' shell integration does. Without the marks there are
     /// none, and going back does nothing.
     pub fn scroll_to_prompt(&mut self, count: isize) {
-        let Ok(bar) = self.terminal.scrollbar() else {
+        let Some((_, viewport_top, total)) = self.viewport() else {
             return;
         };
-        let total = bar.total as usize;
-        let mut top = bar.offset as usize;
+        // The view's top row, which with folds is not always the viewport's.
+        let mut top = match self.pointed().rows.first() {
+            Some(Shown::Row(y)) => *y,
+            Some(Shown::Folded(span)) => span.first,
+            _ => viewport_top,
+        };
         for _ in 0..count.unsigned_abs() {
             let found = if count < 0 {
                 (0..top).rev().find(|&y| self.starts_prompt(y))
@@ -473,7 +713,15 @@ impl Vt {
                 None => break,
             }
         }
-        self.terminal.scroll_viewport(ScrollViewport::Row(top));
+        // Too near the end for a whole view below it, the view is at the
+        // bottom, and follows the output from there.
+        let folds = self.spans();
+        let view = folds.view(total, self.rows(), Top::Row(top));
+        self.go(if view.below == 0 {
+            Top::Bottom
+        } else {
+            Top::Row(top)
+        });
     }
 
     /// Whether row `y`, counted from the top of the scrollback, is where a
@@ -567,55 +815,171 @@ impl Vt {
     /// borrow checker needs to see that `terminal`, `render_state`, and the
     /// scratch buffer are disjoint.
     pub fn update_screen(&mut self, screen: &mut Screen) {
-        let Self {
-            selection,
-            terminal,
-            render_state,
-            text_buf,
-            redraw,
-            cursor_blink,
-            blinks_by_default,
-            ..
-        } = self;
-        let selection_changed = std::mem::take(&mut selection.changed) | std::mem::take(redraw);
+        self.drop_lost_folds();
+        let changed =
+            std::mem::take(&mut self.selection.changed) | std::mem::take(&mut self.redraw);
+        {
+            let Self {
+                terminal,
+                render_state,
+                text_buf,
+                ..
+            } = self;
+            let snapshot = match render_state.update(terminal) {
+                Ok(snapshot) => snapshot,
+                Err(err) => {
+                    log::warn!("render state update failed: {err}");
+                    return;
+                }
+            };
 
-        let snapshot = match render_state.update(terminal) {
-            Ok(snapshot) => snapshot,
-            Err(err) => {
-                log::warn!("render state update failed: {err}");
+            // `Full` on a failed dirty query is the safe direction: redraw rather
+            // than leave a stale screen on display.
+            if !changed && snapshot.dirty().unwrap_or(Dirty::Full) == Dirty::Clean {
                 return;
             }
-        };
 
-        // `Full` on a failed dirty query is the safe direction: redraw rather
-        // than leave a stale screen on display.
-        if !selection_changed && snapshot.dirty().unwrap_or(Dirty::Full) == Dirty::Clean {
-            return;
-        }
-
-        if let Err(err) = rebuild(&snapshot, terminal, text_buf, screen) {
-            log::warn!("failed to rebuild terminal screen: {err}");
+            if let Err(err) = rebuild(&snapshot, terminal, text_buf, screen) {
+                log::warn!("failed to rebuild terminal screen: {err}");
+            }
         }
         // Read only on a rebuild (every scroll causes one): libghostty warns
         // that the scrollbar can be slow to compute when scrolled back.
-        let (above, below) = match terminal.scrollbar() {
-            Ok(bar) => {
-                let after = bar.offset.saturating_add(bar.len);
-                (
-                    bar.offset as usize,
-                    bar.total.saturating_sub(after) as usize,
-                )
-            }
-            Err(_) => (0, 0),
+        let Some((top, viewport_top, total)) = self.viewport() else {
+            return;
         };
-        screen.scroll_above = above;
-        screen.scroll_below = below;
-        let palette = terminal.color_palette().ok();
-        fill_below(terminal, palette.as_ref().map(|palette| &palette.0), screen);
+        let folds = self.spans();
+        let view = folds.view(total, usize::from(screen.rows), top);
+        if !view.is_viewport(viewport_top) {
+            self.draw_folded(&folds, &view, top, viewport_top, screen);
+        }
+        screen.scroll_above = view.above;
+        screen.scroll_below = view.below;
+        screen.folded = view
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, shown)| matches!(shown, Shown::Folded(_)))
+            .map(|(row, _)| row as u16)
+            .collect();
+        let palette = self.terminal.color_palette().ok();
+        let palette = palette.as_ref().map(|palette| &palette.0);
+        match view.next {
+            Some(Shown::Row(y)) => fill_row(&self.terminal, palette, screen, y),
+            Some(Shown::Folded(span)) => {
+                let (foreground, background) = (screen.foreground, screen.background);
+                screen.below = folded_line(span, usize::from(screen.cols), foreground, background);
+            }
+            Some(Shown::Blank) | None => screen.below.clear(),
+        }
         if let Some(cursor) = &mut screen.cursor {
-            cursor.blinking = cursor_blink.is_on(*blinks_by_default);
+            cursor.blinking = self.cursor_blink.is_on(self.blinks_by_default);
+        }
+        self.view = view;
+        self.viewport_top = viewport_top;
+    }
+
+    /// Fill `screen` with `view` where it is not the viewport, which
+    /// `screen` was filled with: the rows it shows are read a run at a
+    /// time, scrolling the viewport to each and back to `top` after.
+    ///
+    /// Each scroll costs the emulator a whole new snapshot, so this is only
+    /// done while a fold is in view or near it.
+    fn draw_folded(
+        &mut self,
+        folds: &Folds,
+        view: &View,
+        top: Top,
+        viewport_top: usize,
+        screen: &mut Screen,
+    ) {
+        let rows = usize::from(screen.rows);
+        // The cursor and the images were placed as the viewport has them.
+        let place = |row: usize| view.index_of(viewport_top + row).map(|index| index as u16);
+        screen.cursor_cell = screen
+            .cursor_cell
+            .and_then(|(col, row)| Some((col, place(usize::from(row))?)));
+        screen.cursor = screen.cursor.and_then(|mut cursor| {
+            cursor.row = place(usize::from(cursor.row))?;
+            Some(cursor)
+        });
+        screen.placements.retain_mut(|placement| {
+            let y = viewport_top as i64 + i64::from(placement.row);
+            let Some(counted) = usize::try_from(y)
+                .map(|y| folds.counted_if_shown(y))
+                .unwrap_or(Some(0))
+            else {
+                return false;
+            };
+            let counted = if y < 0 { y } else { counted as i64 };
+            placement.row = (counted - view.above as i64) as i32;
+            placement.row < rows as i32 && placement.row + placement.rows as i32 > 0
+        });
+
+        screen.selection.clear();
+        for (first, count, at) in view.runs() {
+            // Near the end the viewport stops short of `first`.
+            self.terminal.scroll_viewport(ScrollViewport::Row(first));
+            let shown_top = self.viewport_row().min(first);
+            let Self {
+                terminal,
+                render_state,
+                text_buf,
+                ..
+            } = self;
+            let copied = render_state.update(terminal).and_then(|snapshot| {
+                copy_rows(&snapshot, text_buf, screen, first - shown_top, count, at)
+            });
+            if let Err(err) = copied {
+                log::warn!("failed to read rows {first}.. for a folded view: {err}");
+            }
+        }
+        let (foreground, background) = (screen.foreground, screen.background);
+        let cols = usize::from(screen.cols);
+        for (index, shown) in view.rows.iter().enumerate() {
+            let line = match shown {
+                Shown::Row(_) => continue,
+                Shown::Folded(span) => folded_line(*span, cols, foreground, background),
+                Shown::Blank => vec![Cell::default(); cols],
+            };
+            let start = index * cols;
+            screen.cells[start..start + cols].clone_from_slice(&line);
+        }
+        self.go(top);
+        // Taken in now, so the next update finds the viewport as it was.
+        if let Err(err) = self.render_state.update(&self.terminal) {
+            log::warn!("render state update failed: {err}");
         }
     }
+}
+
+/// A fold's line: how many rows it holds, dimmed.
+fn folded_line(span: Span, cols: usize, foreground: Rgb8, background: Rgb8) -> Vec<Cell> {
+    let dim = foreground.blend(background, 0.4);
+    let text = format!("▸ {} lines folded", span.lines());
+    let mut line: Vec<Cell> = text
+        .chars()
+        .map(|char| Cell {
+            text: char.to_string(),
+            fg: Some(dim),
+            width: 1,
+            ..Cell::default()
+        })
+        .collect();
+    line.resize(cols, Cell::default());
+    line
+}
+
+/// The rows a fold covers, as the emulator has its ends now; `None` once
+/// it has let go of either.
+fn fold_rows(fold: &Fold) -> Option<(usize, usize)> {
+    let row = |end: &TrackedGridRef| {
+        end.point(PointSpace::Screen)
+            .ok()
+            .flatten()
+            .map(|point| point.y as usize)
+    };
+    Some((row(&fold.first)?, row(&fold.last)?))
 }
 
 /// Copy the snapshot's visible grid into `screen`.
@@ -640,8 +1004,6 @@ fn rebuild(
         ),
         None => (DEFAULT_FG, DEFAULT_BG, DEFAULT_CURSOR),
     };
-    let palette = colors.as_ref().map(|colors| &colors.palette);
-
     screen.background = bg_default;
     screen.foreground = fg_default;
     screen.cursor_color = cursor_default;
@@ -656,6 +1018,51 @@ fn rebuild(
             .resize(cols as usize * rows as usize, Cell::default());
     }
 
+    screen.selection.clear();
+    copy_rows(snapshot, text_buf, screen, 0, usize::from(rows), 0)?;
+
+    screen.cursor_cell = snapshot
+        .cursor_viewport()
+        .ok()
+        .flatten()
+        .map(|cursor| (cursor.x, cursor.y));
+    screen.cursor = screen
+        .cursor_cell
+        .filter(|_| snapshot.cursor_visible().unwrap_or(false))
+        .map(|(col, row)| Cursor {
+            col,
+            row,
+            shape: cursor_shape(snapshot),
+            // Not for the snapshot to say; see `Vt::update_screen`.
+            blinking: false,
+        });
+
+    if let Err(err) = collect_images(terminal, screen) {
+        // A malformed image should not blank the text that shares the frame.
+        log::warn!("failed to read kitty graphics: {err}");
+        screen.images.clear();
+        screen.placements.clear();
+    }
+
+    Ok(())
+}
+
+/// Copy `count` rows of the snapshot's grid, from its row `from`, into
+/// `screen` from its row `at`, with what is selected in them.
+fn copy_rows(
+    snapshot: &Snapshot<'_, '_>,
+    text_buf: &mut String,
+    screen: &mut Screen,
+    from: usize,
+    count: usize,
+    at: usize,
+) -> VtResult<()> {
+    let colors = snapshot.colors().ok();
+    let palette = colors.as_ref().map(|colors| &colors.palette);
+    let (fg_default, bg_default) = (screen.foreground, screen.background);
+    let cols = screen.cols;
+    let rows = usize::from(screen.rows);
+
     // Allocated per snapshot rather than kept on `Vt`: they are only needed while
     // a frame is being rebuilt, and holding them on the struct would keep a
     // second mutable borrow of the render state alive across the snapshot's.
@@ -663,10 +1070,18 @@ fn rebuild(
     let mut cells_iter = CellIterator::new()?;
     let mut row_iter = rows_iter.update(snapshot)?;
 
-    screen.selection.clear();
-    let mut row_index = 0usize;
+    let mut read = 0usize;
     'rows: while let Some(row) = row_iter.next() {
-        if row_index >= rows as usize {
+        let index = read;
+        read += 1;
+        if index < from {
+            continue;
+        }
+        if index >= from + count {
+            break;
+        }
+        let row_index = at + index - from;
+        if row_index >= rows {
             break;
         }
         let row_start = row_index * cols as usize;
@@ -697,32 +1112,7 @@ fn rebuild(
                 end: (last + 1).min(cols),
             });
         }
-        row_index += 1;
     }
-
-    screen.cursor_cell = snapshot
-        .cursor_viewport()
-        .ok()
-        .flatten()
-        .map(|cursor| (cursor.x, cursor.y));
-    screen.cursor = screen
-        .cursor_cell
-        .filter(|_| snapshot.cursor_visible().unwrap_or(false))
-        .map(|(col, row)| Cursor {
-            col,
-            row,
-            shape: cursor_shape(snapshot),
-            // Not for the snapshot to say; see `Vt::update_screen`.
-            blinking: false,
-        });
-
-    if let Err(err) = collect_images(terminal, screen) {
-        // A malformed image should not blank the text that shares the frame.
-        log::warn!("failed to read kitty graphics: {err}");
-        screen.images.clear();
-        screen.placements.clear();
-    }
-
     Ok(())
 }
 
@@ -879,19 +1269,22 @@ fn fill_cell(
     Ok(())
 }
 
-/// Fill `screen.below` with the row just below the view, which smooth
-/// scrolling draws partly. It stays empty at the bottom of the scrollback,
-/// where there is no such row.
+/// Fill `screen.below` with row `y` of the screen, the one just below the
+/// view, which smooth scrolling draws partly.
 ///
 /// The render state only covers the visible rows, so this row is read cell
 /// by cell through grid references. libghostty warns that this is too slow
 /// for a whole screen, but one row per rebuild is fine.
-fn fill_below(terminal: &Terminal<'_, '_>, palette: Option<&[RgbColor; 256]>, screen: &mut Screen) {
+fn fill_row(
+    terminal: &Terminal<'_, '_>,
+    palette: Option<&[RgbColor; 256]>,
+    screen: &mut Screen,
+    y: usize,
+) {
     screen.below.clear();
-    if screen.scroll_below == 0 {
+    let Ok(y) = u32::try_from(y) else {
         return;
-    }
-    let y = (screen.scroll_above + usize::from(screen.rows)) as u32;
+    };
     let (fg_default, bg_default) = (screen.foreground, screen.background);
     let mut chars = ['\0'; 16];
     for x in 0..screen.cols {

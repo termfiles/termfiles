@@ -73,6 +73,13 @@ pub enum Command {
     /// above the top row when negative, below it when positive. Past the
     /// last prompt, back to the bottom.
     ScrollToPrompt(isize),
+    /// Fold the output of the command at this row of the view, or unfold
+    /// the fold shown there.
+    ToggleFold { row: u16 },
+    /// Fold the output of the last command; see `LastOutput`.
+    FoldLastOutput,
+    /// Unfold every fold.
+    UnfoldAll,
     /// Size the grid and the child's window.
     Resize(Size),
     /// The default text, background and cursor colors.
@@ -95,6 +102,9 @@ pub enum Command {
     SelectedText,
     /// Answer `Reply::Text` with the output of the last command.
     LastOutput,
+    /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
+    /// of the view.
+    FoldableAt { row: u16 },
     /// Answer `Reply::Hyperlink` with the link in this cell of the viewport.
     HyperlinkAt { col: u16, row: u16 },
     /// Answer `Reply::Path` with the working directory of the program
@@ -114,6 +124,16 @@ pub enum Reply {
     Hyperlink(Option<Hyperlink>),
     Path(Option<PathBuf>),
     Yes(bool),
+    Foldable(Option<Foldable>),
+}
+
+/// What `Command::ToggleFold` does at a row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Foldable {
+    /// Fold the output the row is in.
+    Fold,
+    /// Unfold the fold the row shows.
+    Unfold,
 }
 
 /// What a terminal shows besides its screen.
