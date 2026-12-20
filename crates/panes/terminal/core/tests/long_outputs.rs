@@ -1,0 +1,442 @@
+//! Dropping the oldest rows of an output that has grown long, so that it does
+//! not push the commands before it out of the scrollback.
+
+use libghostty_vt::screen::CellContentTag;
+use libghostty_vt::terminal::{Mode, Point, PointCoordinate};
+use std::fmt::Write as _;
+use termfiles_terminal_core::Vt;
+use termfiles_terminal_protocol::{Blocks, Screen};
+
+const COLS: u16 = 60;
+const ROWS: u16 = 24;
+
+/// The rows kept of one output, and the most it has before some go.
+const KEPT: usize = 10_000;
+const MOST: usize = KEPT + 1_100;
+
+fn vt() -> Vt {
+    let mut vt = Vt::new(COLS, ROWS).expect("vt");
+    vt.resize(COLS, ROWS, 8, 16);
+    vt.set_blocks(Some(Blocks { output_rows: 10 }));
+    vt
+}
+
+/// A short command, then one whose output goes on.
+fn started() -> Vt {
+    let mut vt = vt();
+    vt.feed(
+        b"\x1b]133;A\x07$ \x1b]133;B\x07short\r\n\x1b]133;C\x07kept\r\n\x1b]133;D;0\x07\
+          \x1b]133;A\x07$ \x1b]133;B\x07long\r\n\x1b]133;C\x07",
+    );
+    vt
+}
+
+/// The rows before the long output: the short command's two, and its own.
+const BEFORE: usize = 3;
+
+fn total(vt: &Vt) -> usize {
+    vt.terminal().total_rows().unwrap()
+}
+
+/// Everything there is to a row: what is in it, how it is drawn, and how it
+/// is marked.
+fn row(vt: &Vt, y: usize) -> String {
+    let grid = |x| {
+        let y = u32::try_from(y).unwrap();
+        let point = Point::Screen(PointCoordinate { x, y });
+        vt.terminal().grid_ref(point).unwrap()
+    };
+    let mut text = String::new();
+    let row = grid(0).row().unwrap();
+    write!(
+        text,
+        "{:?} {:?} {:?}|",
+        row.is_wrapped().unwrap(),
+        row.is_wrap_continuation().unwrap(),
+        row.semantic_prompt().unwrap()
+    )
+    .unwrap();
+    for x in 0..COLS {
+        let grid = grid(x);
+        let cell = grid.cell().unwrap();
+        let mut chars = ['\0'; 16];
+        let count = grid.graphemes(&mut chars).unwrap();
+        text.extend(&chars[..count]);
+        if count == 0 {
+            text.push('.');
+        }
+        if cell.has_styling().unwrap() || cell.content_tag().unwrap() != CellContentTag::Codepoint {
+            write!(text, "{:?}", grid.style().unwrap()).unwrap();
+        }
+        if cell.has_hyperlink().unwrap() {
+            text.push('@');
+        }
+    }
+    text
+}
+
+fn drawn(vt: &mut Vt) -> Screen {
+    let mut screen = Screen::new(COLS, ROWS);
+    vt.update_screen(&mut screen);
+    screen
+}
+
+fn lines(screen: &Screen) -> Vec<String> {
+    (0..screen.rows)
+        .map(|row| {
+            let cells = screen.row(row).iter();
+            let text: String = cells.map(|cell| cell.text_or_space()).collect();
+            text.trim_end().to_owned()
+        })
+        .collect()
+}
+
+/// Lines of all the kinds an output has, but links.
+fn mixed(n: usize) -> String {
+    match n % 9 {
+        0 => format!("\x1b[31mred {n}\x1b[0m plain"),
+        1 => format!("{n} {}", "wraps to more rows ".repeat(8)),
+        2 => format!(
+            "日本語 {n} é {}",
+            if n.is_multiple_of(20) {
+                "👩‍👩‍👧 e\u{301}"
+            } else {
+                ""
+            }
+        ),
+        3 => String::new(),
+        4 => format!("\x1b[44;1m{n} {}\x1b[0m", "全角".repeat(20)),
+        5 => format!("\x1b[38;5;{}mcolour {n}\x1b[m", n / 9 % 16),
+        _ => format!("{n}"),
+    }
+}
+
+/// The same output with nothing to mark it as one, which nothing is dropped
+/// of.
+fn compare(with: &mut Vt, whole: &Vt, what: &str) {
+    let (left, all) = (total(with), total(whole));
+    let gone = all - left;
+    for y in 0..left {
+        let was = if y < BEFORE { y } else { y + gone };
+        assert_eq!(
+            row(with, y),
+            row(whole, was),
+            "{what}: row {y}, {was} before"
+        );
+    }
+    let cursor = |vt: &Vt| {
+        let terminal = vt.terminal();
+        let modes = [
+            Mode::ORIGIN,
+            Mode::SYNC_OUTPUT,
+            Mode::IN_BAND_RESIZE,
+            Mode::LEFT_RIGHT_MARGIN,
+        ];
+        (
+            terminal.cursor_x().unwrap(),
+            terminal.cursor_y().unwrap(),
+            terminal.cursor_style().unwrap(),
+            modes.map(|mode| terminal.mode(mode).unwrap()),
+        )
+    };
+    assert_eq!(cursor(with), cursor(whole), "{what}");
+}
+
+/// Two terminals given the same output. In one of them something is selected,
+/// with which nothing is dropped.
+struct Pair {
+    with: Vt,
+    whole: Vt,
+}
+
+impl Pair {
+    fn new() -> Self {
+        let (with, mut whole) = (started(), started());
+        whole.select_all();
+        assert!(whole.has_selection());
+        Self { with, whole }
+    }
+
+    fn feed(&mut self, bytes: &[u8]) {
+        self.with.feed(bytes);
+        self.whole.feed(bytes);
+    }
+
+    fn dropped(&self) -> usize {
+        total(&self.whole) - total(&self.with)
+    }
+
+    /// Feed until rows have just been dropped.
+    fn feed_until_dropped(&mut self, line: impl Fn(usize) -> String) {
+        let before = self.dropped();
+        for n in 0..40_000 {
+            self.feed(format!("{}\r\n", line(n)).as_bytes());
+            if self.dropped() > before {
+                return;
+            }
+        }
+        panic!("nothing was dropped");
+    }
+}
+
+#[test]
+fn a_long_output_leaves_the_commands_before_it() {
+    let mut vt = started();
+    for n in 0..200_000 {
+        vt.feed(format!("line {n}\r\n").as_bytes());
+    }
+    let rows = total(&vt);
+    assert!((KEPT..MOST + BEFORE).contains(&rows), "{rows} rows");
+    vt.scroll(-1_000_000);
+    let screen = drawn(&mut vt);
+    let lines = lines(&screen);
+    assert_eq!(lines[..4], ["", "$ short", "kept", ""]);
+    assert_eq!(lines[4], "$ long");
+    let dropped = 200_000 + BEFORE + 1 - rows;
+    let digits = format!("{},{:03}", dropped / 1_000, dropped % 1_000);
+    assert_eq!(lines[5], format!("… {digits} lines dropped"));
+    assert_eq!(lines[6], "line 199991");
+}
+
+/// In one feed as in many.
+#[test]
+fn it_does_not_matter_how_the_output_arrives() {
+    let mut vt = started();
+    let output: String = (0..100_000).map(|n| format!("line {n}\r\n")).collect();
+    vt.feed(output.as_bytes());
+    assert!(total(&vt) < MOST + BEFORE);
+    assert!(row(&vt, 1).contains("kept"));
+}
+
+/// The rows left are as they would be, and so is what comes after, whatever
+/// state the program has put the terminal in.
+#[test]
+fn the_rows_left_are_the_same_as_if_none_were_dropped() {
+    for (what, state, after) in [
+        ("plain", "", ""),
+        ("a style", "\x1b[1;32;45m", "\x1b[K"),
+        ("a region", "\x1b[5;20r\x1b[20;1H", "\x1b[r\x1b[24;1H"),
+        (
+            "the origin mode",
+            "\x1b[3;22r\x1b[?6h\x1b[20;1H",
+            "\x1b[1;1Htop\x1b[20;1H",
+        ),
+        (
+            "margins",
+            "\x1b[?69h\x1b[2;50s\x1b[24;1H",
+            "\x1b[?69l\x1b[24;1H",
+        ),
+        (
+            "a saved cursor",
+            "\x1b[5;9H\x1b[33m\x1b7\x1b[0m\x1b[24;1H",
+            "\x1b8here\x1b[24;1H",
+        ),
+        ("line drawing", "\x1b(0", "qqq\x1b(B"),
+        (
+            "a saved cursor drawing lines",
+            "\x1b(0\x1b7\x1b(B",
+            "\x1b8qqq",
+        ),
+        ("synchronized output", "\x1b[?2026h", "\x1b[?2026l"),
+        ("size reports", "\x1b[?2048h", "\x1b[?2048l"),
+        (
+            "a link",
+            "\x1b]8;;https://example.com\x1b\\",
+            "linked\x1b]8;;\x1b\\",
+        ),
+    ] {
+        let mut pair = Pair::new();
+        for n in 0..9_000 {
+            pair.feed(format!("{}\r\n", mixed(n)).as_bytes());
+        }
+        // Scrolling within a region leaves the marks of a row that wrapped on
+        // some of the empty ones, by where libghostty's pages end: none wraps on
+        // the screen.
+        pair.feed("short\r\n".repeat(usize::from(ROWS)).as_bytes());
+        pair.feed(state.as_bytes());
+        // Only line ends, which a region or a link cannot spoil the count of.
+        if pair.dropped() == 0 {
+            pair.feed_until_dropped(|_| String::new());
+        } else {
+            for _ in 0..4_000 {
+                pair.feed(b"\r\n");
+            }
+        }
+        compare(&mut pair.with, &pair.whole, what);
+        pair.feed(after.as_bytes());
+        pair.feed("still 全角 going\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ".as_bytes());
+        compare(&mut pair.with, &pair.whole, &format!("after {what}"));
+    }
+}
+
+/// On and on, a batch after another.
+#[test]
+fn output_goes_on_the_same_after_rows_were_dropped() {
+    let mut pair = Pair::new();
+    for n in 0..20_000 {
+        pair.feed(format!("{}\r\n", mixed(n)).as_bytes());
+    }
+    assert!(pair.dropped() > 3 * 2_000, "{}", pair.dropped());
+    compare(&mut pair.with, &pair.whole, "at the end");
+    assert_eq!(
+        pair.with.last_output().map(|text| text.len() > 10_000),
+        Some(true)
+    );
+}
+
+/// With as many styles and combined characters as rows may have and be moved,
+/// they are, and whole; with more nothing is dropped.
+#[test]
+fn the_rows_that_fit_are_moved_whole() {
+    let mut moved = [0, 0];
+    for (cols, styles, combined) in [
+        (20, 30, 0),
+        (60, 36, 20),
+        (60, 45, 0),
+        (60, 1, 120),
+        (60, 1, 700),
+        (200, 38, 20),
+        (200, 200, 0),
+        (200, 1, 600),
+    ] {
+        let mut pair = Pair::new();
+        for vt in [&mut pair.with, &mut pair.whole] {
+            vt.resize(cols, ROWS, 8, 16);
+        }
+        let page = 47_000 / usize::from(cols);
+        // Plain at first, so that the pages they are moved into are new ones.
+        for n in 0..13_000 {
+            let line = if n < 3_000 {
+                format!("{n}")
+            } else {
+                let style = n % styles;
+                let emoji = if (n * combined) % page < combined {
+                    "👩‍👩‍👧"
+                } else {
+                    ""
+                };
+                let more = if combined > page { emoji } else { "" };
+                format!("\x1b[38;2;{style};9;9m{n}{emoji}{more}\x1b[0m")
+            };
+            pair.feed(format!("{line}\r\n").as_bytes());
+        }
+        moved[usize::from(pair.dropped() > 0)] += 1;
+        // Only the first columns are compared in the wider ones.
+        if cols >= COLS {
+            let what = format!("{cols} columns, {styles} styles, {combined} combined");
+            compare(&mut pair.with, &pair.whole, &what);
+        }
+    }
+    assert!(moved[0] >= 2 && moved[1] >= 3, "{moved:?}");
+}
+
+/// Links cannot be moved. Once those there were are old enough to go, rows
+/// are dropped again.
+#[test]
+fn an_output_with_links_waits_until_they_are_old() {
+    let mut vt = started();
+    for n in 0..20_000 {
+        vt.feed(format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\x1b]8;;\x1b\\\r\n").as_bytes());
+    }
+    assert_eq!(total(&vt), BEFORE + 20_001);
+    for n in 0..MOST {
+        vt.feed(format!("plain {n}\r\n").as_bytes());
+    }
+    let rows = total(&vt);
+    assert!((KEPT..MOST + BEFORE).contains(&rows), "{rows} rows");
+    assert!(row(&vt, BEFORE).contains("plain"));
+}
+
+/// Nothing is put in the middle of the program's own sequences, and it is
+/// told of no resize.
+#[test]
+fn the_program_notices_nothing() {
+    let mut vt = started();
+    let replies = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let written = replies.clone();
+    vt.set_write_handler(move |bytes| written.borrow_mut().extend_from_slice(bytes))
+        .unwrap();
+    vt.feed(b"\x1b[?2048h");
+    replies.borrow_mut().clear();
+    let output: String = (0..13_000).map(|n| format!("{n}\r\n")).collect();
+    // A title with line ends in it, going on from one feed to the next.
+    vt.feed(b"\x1b]0;");
+    vt.feed("\n".repeat(13_000).as_bytes());
+    vt.feed(b"title\x07");
+    vt.feed(output.as_bytes());
+    assert!(total(&vt) < MOST + BEFORE);
+    assert!(replies.borrow().is_empty(), "{:?}", replies.borrow());
+}
+
+/// Those that start in the rows dropped go; the others stay where they are.
+#[test]
+fn images_go_with_their_rows() {
+    let mut vt = started();
+    let image = "\x1b_Ga=T,f=24,s=1,v=1,c=2,r=4,q=2;/wAA\x1b\\\r\n";
+    vt.feed(image.as_bytes());
+    for n in 0..6_000 {
+        vt.feed(format!("{n}\r\n").as_bytes());
+    }
+    vt.feed(b"before\r\n");
+    vt.feed(image.as_bytes());
+    for n in 0..7_000 {
+        vt.feed(format!("{n}\r\n").as_bytes());
+    }
+    assert!(total(&vt) < MOST + BEFORE);
+    vt.set_blocks(None);
+    vt.scroll(-1_000_000);
+    assert_eq!(drawn(&mut vt).placements, []);
+    let at = (0..total(&vt)).find(|&y| row(&vt, y).contains("before"));
+    let at = at.expect("the row before the image") as isize;
+    vt.scroll(at);
+    let placements = drawn(&mut vt).placements;
+    assert_eq!(placements.len(), 1);
+    assert!((1..=3).contains(&placements[0].row), "{placements:?}");
+}
+
+/// A view scrolled back stays at what it shows, and one at rows that go is at
+/// the first left.
+#[test]
+fn the_view_stays_where_it_is() {
+    let mut vt = started();
+    for n in 0..11_000 {
+        vt.feed(format!("line {n}\r\n").as_bytes());
+    }
+    // Show Whole Output, so that the view is among its rows.
+    drawn(&mut vt);
+    vt.toggle_output_height(10);
+    for (from_top, stays) in [(5_000, true), (50, false)] {
+        vt.scroll_to_bottom();
+        let above = drawn(&mut vt).scroll_above as isize;
+        vt.scroll(from_top - above);
+        let before = lines(&drawn(&mut vt));
+        for n in 0..2_500 {
+            vt.feed(format!("more {n}\r\n").as_bytes());
+        }
+        let after = lines(&drawn(&mut vt));
+        assert!(total(&vt) < MOST + BEFORE);
+        if stays {
+            assert_eq!(after, before);
+        } else {
+            assert!(
+                after[0].contains("line") || after[0].contains("dropped"),
+                "{after:?}"
+            );
+        }
+    }
+}
+
+/// A fold of rows that go goes with them; the output goes on being shown.
+#[test]
+fn a_fold_of_dropped_rows_goes() {
+    let mut vt = started();
+    vt.feed("early\r\n".repeat(50).as_bytes());
+    vt.fold_last_output();
+    assert!(drawn(&mut vt).folded.len() == 1);
+    vt.feed("late\r\n".repeat(13_000).as_bytes());
+    vt.scroll(-1_000_000);
+    let screen = drawn(&mut vt);
+    assert!(screen.folded.is_empty());
+    assert_eq!(lines(&screen)[4], "$ long");
+    assert!(lines(&screen)[5].ends_with("lines dropped"));
+}

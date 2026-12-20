@@ -42,19 +42,44 @@ use termfiles_terminal_protocol::{
 };
 
 use crate::cursor_blink::CursorBlink;
-use crate::layout::{Block, Cut, Layout, Place, Shown, Span, Top, View, Window};
+use crate::escapes::Escapes;
+use crate::layout::{Block, Cut, Dropped, Layout, Place, Shown, Span, Top, View, Window};
 use crate::marks::{KeptMarks, RowMarks};
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
+use crate::trim;
 
 /// How much memory a terminal's rows may take, its scrollback with them.
 ///
 /// `max_scrollback` is this, in bytes, though libghostty-vt documents it as
 /// a number of lines. A row takes 8 bytes a column, so this keeps some
-/// 15,000 rows of 120 columns, and 9,000 of 200. It is not worked out from
+/// 64,000 rows of 120 columns, and 38,000 of 200. It is not worked out from
 /// the columns: it is fixed as the terminal is made, and a pane gets its
 /// width after that. The memory is taken only as rows fill it.
-const SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
+const SCROLLBACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// How many rows of one output are kept, so that it does not push what came
+/// before it out of the scrollback.
+const OUTPUT_ROWS: usize = 10_000;
+
+/// How many rows more than that an output has before its oldest are dropped.
+/// They are moved a row at a time, so as many coloured ones take some ten
+/// milliseconds, and plain ones a few.
+const OUTPUT_ROWS_OVER: usize = 500;
+
+/// How many rows of output there are between looks at how long it is.
+const OUTPUT_CHECK: usize = 500;
+
+/// How long an output is before its rows are read, to tell whether its oldest
+/// can be dropped. At each look as many are read as [`OUTPUT_READ`] times
+/// those that came since the last, so that all have been once some have to
+/// go, with no long wait for it.
+const OUTPUT_READ_FROM: usize = OUTPUT_ROWS - 6 * OUTPUT_CHECK;
+const OUTPUT_READ: usize = 4;
+
+/// How much output is fed to the emulator before the rows of it are looked
+/// at again: at most as many rows as there are bytes.
+const FEED: usize = 16 * 1024;
 
 /// How much image data the Kitty graphics protocol may store.
 ///
@@ -116,6 +141,19 @@ pub struct Vt {
     /// Whether the program in the foreground reads keys itself. What it
     /// draws is then shown whole: it may be a menu or an editor.
     reading_keys: bool,
+    /// What was dropped of the outputs, each by its first cell that is left.
+    dropped: Vec<(TrackedGridRef, usize)>,
+    escapes: Escapes,
+    /// How many rows the output since the last look at how long it is may have
+    /// taken.
+    fed_rows: usize,
+    /// What is known of the rows of the output being printed.
+    checked: trim::Checked,
+    /// Whether long outputs have their oldest rows dropped: until that goes
+    /// wrong, which may have lost rows.
+    limits_outputs: bool,
+    /// A cell's size in pixels, as the emulator was told.
+    cell_size: (u16, u16),
 }
 
 /// Where the top of the view is, kept by a cell, as a [`Place`] is by a row.
@@ -212,6 +250,12 @@ impl Vt {
             full: Vec::new(),
             cleared: None,
             reading_keys: false,
+            dropped: Vec::new(),
+            escapes: Escapes::default(),
+            fed_rows: 0,
+            checked: trim::Checked::default(),
+            limits_outputs: true,
+            cell_size: (0, 0),
             folds: Vec::new(),
             marks: RefCell::default(),
         })
@@ -460,7 +504,7 @@ impl Vt {
         match self.pointed().rows.get(usize::from(row))? {
             Shown::Folded(_) => Some(Foldable::Unfold),
             Shown::Row(y) => self.output_span(*y).map(|_| Foldable::Fold),
-            Shown::Gap | Shown::Blank => None,
+            Shown::Dropped(_) | Shown::Gap | Shown::Blank => None,
         }
     }
 
@@ -470,7 +514,7 @@ impl Vt {
         match self.pointed().rows.get(usize::from(row)).copied() {
             Some(Shown::Folded(span)) => self.unfold(span),
             Some(Shown::Row(y)) => self.fold_output_at(y),
-            Some(Shown::Gap | Shown::Blank) | None => {}
+            Some(Shown::Dropped(_) | Shown::Gap | Shown::Blank) | None => {}
         }
     }
 
@@ -546,6 +590,7 @@ impl Vt {
             .retain(|fold| fold_span(fold).is_some_and(|span| span.last > span.first));
         self.redraw |= self.folds.len() != before;
         self.full.retain(kept);
+        self.dropped.retain(|(row, _)| kept(row));
         self.cleared.take_if(|row| !kept(row));
         self.scrolled
             .retain(|scrolled| kept(&scrolled.output) && kept(&scrolled.top));
@@ -696,17 +741,27 @@ impl Vt {
     fn layout(&self) -> Layout {
         let total = self.total_rows();
         if !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary)) {
-            return Layout::rows(total, Vec::new());
+            return Layout::rows(total, Vec::new(), &[]);
         }
+        let dropped: Vec<Dropped> = self
+            .dropped
+            .iter()
+            .filter_map(|(row, rows)| {
+                Some(Dropped {
+                    row: tracked_row(row)?,
+                    rows: *rows,
+                })
+            })
+            .collect();
         let folds = self.folded_spans();
         let mut cuts: Vec<Cut> = folds.iter().copied().map(Cut::Folded).collect();
         let Some(blocks) = self.blocks else {
-            return Layout::rows(total, cuts);
+            return Layout::rows(total, cuts, &dropped);
         };
         let end = self.end(total);
         let commands = self.commands(end);
         if commands.is_empty() {
-            return Layout::rows(total, cuts);
+            return Layout::rows(total, cuts, &dropped);
         }
         if let Some(allowed) = self.allowed_rows(blocks) {
             let full: Vec<usize> = self.full.iter().filter_map(tracked_row).collect();
@@ -741,7 +796,7 @@ impl Vt {
             }
         }
         let start = self.cleared.as_ref().and_then(tracked_row);
-        Layout::blocks(&commands, cuts, start)
+        Layout::blocks(&commands, cuts, &dropped, start)
     }
 
     /// How many rows of an output are shown at most: as many as asked, but
@@ -919,8 +974,153 @@ impl Vt {
 
     /// Feed raw child output to the emulator.
     pub fn feed(&mut self, bytes: &[u8]) {
+        for bytes in bytes.chunks(FEED) {
+            // Where a line has ended the cursor is easily put back, with no
+            // character yet to be combined with the next.
+            let line_end = bytes.iter().rposition(|&byte| byte == b'\n');
+            let (lines, rest) = bytes.split_at(line_end.map_or(0, |at| at + 1));
+            if !lines.is_empty() {
+                self.write(lines);
+                let cols = usize::from(self.terminal.cols().unwrap_or(1).max(1));
+                let line_ends = lines.iter().filter(|&&byte| byte == b'\n').count();
+                self.fed_rows += line_ends.max(lines.len() / cols);
+                if self.fed_rows >= OUTPUT_CHECK {
+                    let fed = std::mem::take(&mut self.fed_rows);
+                    self.limit_output(fed);
+                }
+            }
+            self.write(rest);
+        }
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
         self.terminal.vt_write(bytes);
+        self.escapes.read(bytes);
         self.redraw |= self.cursor_blink.read(bytes);
+    }
+
+    /// Drop the oldest rows of the output being printed, once it has well
+    /// over [`OUTPUT_ROWS`]. `fed` is how many rows may have come since the last
+    /// time.
+    fn limit_output(&mut self, fed: usize) {
+        if !self.limits_outputs
+            || self.total_rows() < OUTPUT_READ_FROM
+            || !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
+            || !self.escapes.is_between()
+            // What is selected could be in the rows dropped. They go once it
+            // is not.
+            || self.selection.active
+        {
+            return;
+        }
+        let commands = self.commands(self.end(self.total_rows()));
+        let Some(Block {
+            rows,
+            output: Some(output),
+        }) = commands.last().copied()
+        else {
+            return;
+        };
+        // An output with no prompt before it is of no command that is known,
+        // or of one with nothing left before it to keep.
+        if rows.first == output.first || output.rows() < OUTPUT_READ_FROM {
+            return;
+        }
+        if let Err(err) = self
+            .checked
+            .read(&self.terminal, output.first, OUTPUT_READ * fed)
+        {
+            log::warn!("failed to read the rows of an output: {err}");
+            self.checked.forget();
+        }
+        if output.rows() < OUTPUT_ROWS + OUTPUT_ROWS_OVER {
+            return;
+        }
+        // Not from within a line that wraps.
+        let first = output.first;
+        let keep = (output.last + 1 - OUTPUT_ROWS..output.last).find(|&y| !self.continues_line(y));
+        let Some(keep) = keep else {
+            return;
+        };
+        match self.drop_rows(first..keep) {
+            Ok(true) => self.redraw = true,
+            // It is looked at again as more comes: what stops it can have
+            // gone by then.
+            Ok(false) => {}
+            Err(err) => {
+                log::error!("failed to drop the oldest rows of an output: {err}");
+                self.limits_outputs = false;
+            }
+        }
+    }
+
+    /// Whether row `y` goes on with the line of the row above.
+    fn continues_line(&self, y: usize) -> bool {
+        let Ok(y) = u32::try_from(y) else {
+            return false;
+        };
+        self.terminal
+            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+            .and_then(|grid| grid.row())
+            .and_then(|row| row.is_wrap_continuation())
+            .unwrap_or(false)
+    }
+
+    /// Drop the first rows of an output, `rows`, and note that they were.
+    /// Returns whether it did; see [`trim::drop_rows`].
+    fn drop_rows(&mut self, rows: std::ops::Range<usize>) -> VtResult<bool> {
+        let Self {
+            terminal,
+            folds,
+            scrolled,
+            full,
+            dropped,
+            top,
+            checked,
+            ..
+        } = self;
+        // What is kept by one of the rows goes to the first left. A fold
+        // wholly in them then ends before it starts, and is let go of below.
+        let top = match top {
+            KeptTop::Bottom => None,
+            KeptTop::At { row, .. } => Some(row),
+        };
+        let gone: Vec<&mut TrackedGridRef> = (folds.iter_mut().map(|fold| &mut fold.first))
+            .chain(
+                scrolled
+                    .iter_mut()
+                    .flat_map(|of| [&mut of.output, &mut of.top]),
+            )
+            .chain(full)
+            .chain(dropped.iter_mut().map(|(row, _)| row))
+            .chain(top)
+            .filter(|row| tracked_row(row).is_some_and(|row| rows.contains(&row)))
+            .collect();
+        if !trim::drop_rows(terminal, rows.start, rows.len(), self.cell_size, checked)? {
+            return Ok(false);
+        }
+        let first = PointCoordinate {
+            x: 0,
+            y: u32::try_from(rows.start).unwrap_or(u32::MAX),
+        };
+        for row in gone {
+            row.set(terminal, Point::Screen(first))?;
+        }
+        self.marks.get_mut().drop_rows(rows.clone());
+        self.drop_lost();
+        let before = self
+            .dropped
+            .iter_mut()
+            .find(|(row, _)| tracked_row(row) == Some(rows.start));
+        match before {
+            Some((_, count)) => *count += rows.len(),
+            None => {
+                if let Some(row) = self.track_row(rows.start) {
+                    self.dropped.push((row, rows.len()));
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Register the callback that receives terminal responses (device
@@ -950,7 +1150,9 @@ impl Vt {
         {
             log::warn!("terminal resize to {cols}x{rows} failed: {err}");
         }
+        self.cell_size = (cell_width, cell_height);
         self.marks.get_mut().forget();
+        self.checked.forget();
     }
 
     /// Number of scrollback rows above the viewport.
@@ -1188,7 +1390,7 @@ impl Vt {
             .map(|shown| match shown {
                 Shown::Row(y) => Some((*y, *y)),
                 Shown::Folded(span) => Some((span.first, span.last)),
-                Shown::Gap | Shown::Blank => None,
+                Shown::Dropped(_) | Shown::Gap | Shown::Blank => None,
             })
             .collect();
         let palette = self.terminal.color_palette().ok();
@@ -1198,6 +1400,7 @@ impl Vt {
         let below = view.next.iter().map_while(|shown| match shown {
             Shown::Row(y) => Some(read_row(&self.terminal, palette, screen, *y)),
             Shown::Folded(span) => Some(folded_line(*span, cols, foreground, background)),
+            Shown::Dropped(rows) => Some(dropped_line(*rows, cols, foreground, background)),
             Shown::Gap => Some(vec![Cell::default(); cols]),
             Shown::Blank => None,
         });
@@ -1309,6 +1512,7 @@ impl Vt {
             let line = match shown {
                 Shown::Row(_) => continue,
                 Shown::Folded(span) => folded_line(*span, cols, foreground, background),
+                Shown::Dropped(rows) => dropped_line(*rows, cols, foreground, background),
                 Shown::Gap | Shown::Blank => vec![Cell::default(); cols],
             };
             let start = index * cols;
@@ -1324,8 +1528,32 @@ impl Vt {
 
 /// A fold's line: how many rows it holds, dimmed.
 fn folded_line(span: Span, cols: usize, foreground: Rgb8, background: Rgb8) -> Vec<Cell> {
+    let text = format!("▸ {} lines folded", grouped(span.rows()));
+    dimmed_line(&text, cols, foreground, background)
+}
+
+/// The line before an output some of whose rows were dropped.
+fn dropped_line(rows: usize, cols: usize, foreground: Rgb8, background: Rgb8) -> Vec<Cell> {
+    let text = format!("… {} lines dropped", grouped(rows));
+    dimmed_line(&text, cols, foreground, background)
+}
+
+/// A number with a comma between each three digits.
+fn grouped(number: usize) -> String {
+    let digits = number.to_string();
+    let mut text = String::new();
+    for (index, digit) in digits.char_indices() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+/// A line termfiles puts among the rows itself.
+fn dimmed_line(text: &str, cols: usize, foreground: Rgb8, background: Rgb8) -> Vec<Cell> {
     let dim = foreground.blend(background, 0.4);
-    let text = format!("▸ {} lines folded", span.rows());
     let mut line: Vec<Cell> = text
         .chars()
         .map(|char| Cell {

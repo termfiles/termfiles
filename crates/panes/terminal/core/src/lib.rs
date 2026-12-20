@@ -17,6 +17,7 @@
 //! UI.
 
 mod cursor_blink;
+mod escapes;
 mod hyperlink;
 pub mod input;
 pub mod layout;
@@ -25,6 +26,7 @@ pub mod mouse;
 pub mod png;
 pub mod pty;
 pub mod terminal;
+mod trim;
 pub mod vt;
 
 pub use input::KeyEncoder;

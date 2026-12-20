@@ -277,6 +277,11 @@ In a terminal:
   Whole Output in the right-click menu lifts the limit for that output, and
   Limit Output Height puts it back. A program that reads keys itself (a
   menu such as fzf's) is shown whole while it runs.
+- Of an output of more than 10,000 rows the last 10,000 or so are kept, so
+  that it does not push the commands before it out of the scrollback. A line
+  before what is left, `… 23,000 lines dropped`, says how many have gone.
+  This too goes by the shell's marks, and some outputs are kept whole (see
+  [Known limitations](#known-limitations)).
 - While the view is in an output whose command is above it, the command
   stays at the top of the view. A click on it goes back to it.
 - When the program running in the terminal asks for the mouse (vim, htop,
@@ -1755,9 +1760,18 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   not shown while one runs.
 - **A fold holds the rows there were when it was made**: a command still
   running goes on printing below its folded line.
-- **The scrollback is limited by memory, not by rows**: 16 MiB for each
-  terminal, taken as it fills. That is some 23,000 rows in a pane 80 columns
-  wide, 15,000 in one of 120 and 9,000 in one of 200, and it cannot be set.
+- **The scrollback is limited by memory, not by rows**: 64 MiB for each
+  terminal, taken as it fills. That is some 95,000 rows in a pane 80 columns
+  wide, 64,000 in one of 120 and 38,000 in one of 200, and it cannot be set.
+- **The oldest rows of a long output are gone for good**: Copy Output, Show
+  Whole Output and Select All have only the 10,000 or so that are left.
+  How many are kept cannot be set.
+- **Some long outputs are not cut to 10,000 rows**, and can still push the
+  commands before them out of the scrollback: one with links (OSC 8), with
+  very many colours, or with many emoji or letters made of several
+  characters, among its last 10,000 rows; any while something is selected in the
+  terminal; and any in a shell without marks. See [Because of a
+  library](#because-of-a-library).
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.
@@ -2390,9 +2404,19 @@ the limit may be gone, and the workaround with it.
 - **`max_scrollback` is in bytes**, though its documentation calls it a
   number of lines: 10,000 of them kept only a few hundred rows. It is also
   fixed as the terminal is made, before its pane has a width. So termfiles
-  gives it 16 MiB (`SCROLLBACK_BYTES`, `crates/panes/terminal/core/src/vt.rs`),
+  gives it 64 MiB (`SCROLLBACK_BYTES`, `crates/panes/terminal/core/src/vt.rs`),
   and how many rows that is depends on the width (see Terminal above). If it
   comes to count lines, that number has to change with it.
+- **Only the oldest rows of the scrollback can be dropped**, not some in the
+  middle (libghostty-vt 0.2.2). To cut a long output termfiles makes the
+  emulator's screen taller for a moment, reaching back to it, and scrolls the
+  rows off there (`crates/panes/terminal/core/src/trim.rs`). Moving rows so
+  loses some of them, with no error, where they have more links, styles or
+  combined characters than a page of libghostty's has room for, so an output
+  that could is left whole.
+- **Whether the output ends in the middle of an escape sequence is not told**,
+  and termfiles must not write its own there, so it follows the sequences
+  itself (`crates/panes/terminal/core/src/escapes.rs`).
 - **Raw Kitty graphics payloads (`f=24`, `f=32`) come through in the format
   they arrived in**, not as RGBA, so `render_image`
   (`crates/panes/terminal/ui/src/images.rs`) converts each format itself.

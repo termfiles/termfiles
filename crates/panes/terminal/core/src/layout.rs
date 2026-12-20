@@ -11,6 +11,8 @@
 //!   frames in.
 //! - An output taller than is allowed is a *window* on it: as many of its
 //!   rows as that, which scroll on their own.
+//! - An output whose oldest rows were dropped has a line before it saying how
+//!   many.
 //!
 //! Nothing here reads the emulator: [`crate::vt`] says where the commands
 //! and their outputs are, and does what this works out.
@@ -59,6 +61,13 @@ impl Cut {
     }
 }
 
+/// How many of an output's rows were dropped before `row`, the first left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dropped {
+    pub row: usize,
+    pub rows: usize,
+}
+
 /// Where the top of the view is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Top {
@@ -71,7 +80,8 @@ pub enum Top {
 /// others come and go: `offset` lines after the line of `row`. In a window
 /// `row` is the first row of the output, which stays as the window scrolls;
 /// for the empty line before a block it is the block's first row, the
-/// offset -1.
+/// offset -1, and so it is for the line before an output saying how many rows
+/// were dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub row: usize,
@@ -91,6 +101,8 @@ pub enum Shown {
     Row(usize),
     /// The line a fold is shown as.
     Folded(Span),
+    /// The line before an output, saying how many of its rows were dropped.
+    Dropped(usize),
     /// The empty line before a block.
     Gap,
     /// Nothing: the lines run out before the view does.
@@ -102,7 +114,7 @@ impl Shown {
     pub fn row(self) -> Option<usize> {
         match self {
             Shown::Row(row) => Some(row),
-            Shown::Folded(_) | Shown::Gap | Shown::Blank => None,
+            Shown::Folded(_) | Shown::Dropped(_) | Shown::Gap | Shown::Blank => None,
         }
     }
 
@@ -211,6 +223,7 @@ struct Segment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Gap,
+    Dropped(usize),
     /// Rows of the screen from this one.
     Rows(usize),
     Folded(Span),
@@ -231,16 +244,21 @@ pub struct Layout {
 impl Layout {
     /// The first `total` rows of the screen, cut as `cuts` says, with no
     /// blocks.
-    pub fn rows(total: usize, cuts: Vec<Cut>) -> Self {
+    pub fn rows(total: usize, cuts: Vec<Cut>, dropped: &[Dropped]) -> Self {
         let mut layout = Self::default();
-        layout.push_rows(0..total, &in_order(cuts));
+        layout.push_rows(0..total, &in_order(cuts), dropped);
         layout
     }
 
     /// `blocks`, in order, cut as `cuts` says. `start` is the first row
     /// of the block the screen was cleared for: it stays at the top of the
     /// view until what follows fills it.
-    pub fn blocks(blocks: &[Block], cuts: Vec<Cut>, start: Option<usize>) -> Self {
+    pub fn blocks(
+        blocks: &[Block],
+        cuts: Vec<Cut>,
+        dropped: &[Dropped],
+        start: Option<usize>,
+    ) -> Self {
         let cuts = in_order(cuts);
         let mut layout = Self::default();
         for block in blocks {
@@ -250,7 +268,7 @@ impl Layout {
             }
             layout.push(1, Kind::Gap);
             let first = layout.lines;
-            layout.push_rows(block.rows.first..block.rows.last + 1, &cuts);
+            layout.push_rows(block.rows.first..block.rows.last + 1, &cuts, dropped);
             layout.frames.push(Frame {
                 block: *block,
                 first,
@@ -276,7 +294,7 @@ impl Layout {
     /// Rows of the screen, cut where `cuts`, which are in order, say. This is
     /// called for each block with the cuts of them all, so it looks only at
     /// those within `rows`.
-    fn push_rows(&mut self, rows: Range<usize>, cuts: &[Cut]) {
+    fn push_rows(&mut self, rows: Range<usize>, cuts: &[Cut], dropped: &[Dropped]) {
         let mut y = rows.start;
         let from = cuts.partition_point(|cut| cut.span().first < rows.start);
         for cut in &cuts[from..] {
@@ -287,7 +305,8 @@ impl Layout {
             if span.first < y || span.last >= rows.end {
                 continue;
             }
-            self.push(span.first - y, Kind::Rows(y));
+            self.push_run(y..span.first, dropped);
+            self.push_dropped(span.first, dropped);
             match *cut {
                 Cut::Folded(span) => self.push(1, Kind::Folded(span)),
                 Cut::Window { span, top, rows } => {
@@ -304,7 +323,28 @@ impl Layout {
             }
             y = span.last + 1;
         }
-        self.push(rows.end.saturating_sub(y), Kind::Rows(y));
+        self.push_run(y..rows.end, dropped);
+    }
+
+    /// Rows of the screen none of which is cut.
+    fn push_run(&mut self, rows: Range<usize>, dropped: &[Dropped]) {
+        let mut from = rows.start;
+        let mut starts: Vec<usize> = dropped.iter().map(|dropped| dropped.row).collect();
+        starts.retain(|row| rows.contains(row));
+        starts.sort_unstable();
+        for row in starts {
+            self.push(row - from, Kind::Rows(from));
+            self.push_dropped(row, dropped);
+            from = row;
+        }
+        self.push(rows.end.saturating_sub(from), Kind::Rows(from));
+    }
+
+    /// The line before row `row`, if rows were dropped there.
+    fn push_dropped(&mut self, row: usize, dropped: &[Dropped]) {
+        if let Some(dropped) = dropped.iter().find(|dropped| dropped.row == row) {
+            self.push(1, Kind::Dropped(dropped.rows));
+        }
     }
 
     /// The window on the output that row `y` of the screen is in.
@@ -328,9 +368,9 @@ impl Layout {
     fn segment_of(&self, y: usize) -> Option<Segment> {
         let first = |segment: &Segment| match segment.kind {
             Kind::Rows(first) | Kind::Folded(Span { first, .. }) => Some(first),
-            Kind::Gap => None,
+            Kind::Gap | Kind::Dropped(_) => None,
         };
-        // A gap is before the rows of the segment after it, so it is
+        // One of these is before the rows of the segment after it, so it is
         // looked past.
         let after = self
             .segments
@@ -380,6 +420,7 @@ impl Layout {
         }
         match segment.kind {
             Kind::Gap => Shown::Gap,
+            Kind::Dropped(rows) => Shown::Dropped(rows),
             Kind::Rows(row) => Shown::Row(row + within),
             Kind::Folded(span) => Shown::Folded(span),
         }
@@ -396,7 +437,7 @@ impl Layout {
                 None => Place::row(y),
             },
             Shown::Folded(span) => Place::row(span.first),
-            Shown::Gap => match self.shown(line + 1).pressed() {
+            Shown::Gap | Shown::Dropped(_) => match self.shown(line + 1).pressed() {
                 // The block may start with a window, when its prompt is gone.
                 Some(y) => Place {
                     row: self.window_at(y).map_or(y, |window| window.span.first),
@@ -509,12 +550,12 @@ mod tests {
 
     /// Twenty rows, the output on rows 5 to 9 folded.
     fn folded() -> Layout {
-        Layout::rows(20, vec![Cut::Folded(FOLD)])
+        Layout::rows(20, vec![Cut::Folded(FOLD)], &[])
     }
 
     #[test]
     fn with_nothing_cut_the_view_is_the_viewport() {
-        let view = Layout::rows(20, Vec::new()).view(5, at(3));
+        let view = Layout::rows(20, Vec::new(), &[]).view(5, at(3));
         assert!(view.is_viewport(3));
         assert_eq!((view.above, view.below), (3, 12));
         assert_eq!(view.next, [Shown::Row(8), Shown::Row(9)]);
@@ -552,7 +593,7 @@ mod tests {
     #[test]
     fn too_few_lines_left_end_in_blanks() {
         let span = Span { first: 1, last: 4 };
-        let view = Layout::rows(6, vec![Cut::Folded(span)]).view(5, Top::Bottom);
+        let view = Layout::rows(6, vec![Cut::Folded(span)], &[]).view(5, Top::Bottom);
         assert_eq!(
             view.rows,
             [
@@ -584,6 +625,7 @@ mod tests {
         let layout = Layout::rows(
             20,
             vec![Cut::Folded(Span { first: 6, last: 12 }), Cut::Folded(first)],
+            &[],
         );
         assert_eq!(layout.fold_at(3), Some(first));
         assert_eq!(layout.line_if_shown(7), None);
@@ -613,6 +655,7 @@ mod tests {
                 top,
                 rows: 4,
             }],
+            &[],
             None,
         )
     }
@@ -683,10 +726,45 @@ mod tests {
             rows: Span { first, last },
             output: None,
         };
-        let layout = Layout::blocks(&[block(0, 2), block(3, 3)], Vec::new(), Some(3));
+        let layout = Layout::blocks(&[block(0, 2), block(3, 3)], Vec::new(), &[], Some(3));
         let view = layout.view(4, Top::Bottom);
         assert_eq!(view.rows[..2], [Shown::Gap, Shown::Row(3)]);
         assert_eq!((view.above, view.below), (4, 0));
         assert_eq!(layout.scrolled(4, Top::Bottom, -1), at(2));
+    }
+
+    /// The line saying so is right before the output's first one, a window's
+    /// too, and is found again by its place.
+    #[test]
+    fn rows_dropped_take_a_line_before_the_output() {
+        let dropped = [Dropped { row: 1, rows: 99 }];
+        let output = Span { first: 1, last: 10 };
+        let block = Block {
+            rows: Span { first: 0, last: 10 },
+            output: Some(output),
+        };
+        let window = Cut::Window {
+            span: output,
+            top: 7,
+            rows: 4,
+        };
+        for (cuts, first) in [
+            (vec![window], Shown::Row(7)),
+            (vec![Cut::Folded(output)], Shown::Folded(output)),
+            (Vec::new(), Shown::Row(1)),
+        ] {
+            let layout = Layout::blocks(&[block], cuts, &dropped, None);
+            let shown: Vec<_> = (0..4).map(|line| layout.shown(line)).collect();
+            assert_eq!(
+                shown,
+                [Shown::Gap, Shown::Row(0), Shown::Dropped(99), first]
+            );
+            for line in 0..4 {
+                assert_eq!(layout.line_at(layout.place(line)), line);
+            }
+        }
+        let layout = Layout::rows(11, Vec::new(), &dropped);
+        assert_eq!(layout.shown(1), Shown::Dropped(99));
+        assert_eq!(layout.line_of(1), 2);
     }
 }

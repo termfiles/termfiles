@@ -675,6 +675,34 @@ mod real_shells {
             );
         }
 
+        // An output too long to keep all of leaves the commands before it.
+        let top = |pane: &mut TerminalPane| {
+            pane.scroll(-100_000);
+            let top: Vec<String> = screen(pane).lines().take(10).map(str::to_owned).collect();
+            pane.scroll(100_000);
+            top
+        };
+        let before = top(&mut pane);
+        pane.type_text(&format!("{}\r", long.replace("60", "12000")));
+        assert!(
+            until(&mut pane, |pane| pane.at_prompt()
+                && screen(pane).contains("\nline11999")),
+            "{program}: ran the longer command:\n{}",
+            screen(&pane)
+        );
+        let left = pane.last_output().unwrap_or_default().lines().count();
+        assert!(
+            (9_990..11_100).contains(&left),
+            "{program}: {left} lines left"
+        );
+        assert_eq!(top(&mut pane), before, "{program}: what came before");
+        pane.scroll_to_prompt(-1);
+        assert!(
+            screen(&pane).contains(" lines dropped"),
+            "{program}: says that lines were dropped:\n{}",
+            screen(&pane)
+        );
+
         // The shell goes before its directory does.
         drop(pane);
     }

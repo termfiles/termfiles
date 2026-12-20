@@ -8,19 +8,19 @@ use termfiles_terminal_protocol::{Blocks, Screen};
 const COLS: u16 = 300;
 const ROWS: u16 = 10;
 
-/// Around 10,000 rows, in a pane as wide as they usually are. Its limit is in
+/// Tens of thousands of rows. Its limit is in
 /// bytes, so the wider the fewer.
 #[test]
-fn some_ten_thousand_rows_are_kept() {
+fn tens_of_thousands_of_rows_are_kept() {
     for (cols, kept) in [
-        (80, 20_000..28_000),
-        (120, 13_000..18_000),
-        (200, 8_000..11_000),
+        (80, 80_000..112_000),
+        (120, 52_000..72_000),
+        (200, 32_000..44_000),
     ] {
         // As a pane is made: with a size of its own, then the one it gets.
         let mut vt = Vt::new(80, 24).expect("vt");
         vt.resize(cols, 50, 8, 16);
-        let lines: String = (0..30_000).map(|n| format!("line {n}\r\n")).collect();
+        let lines: String = (0..120_000).map(|n| format!("line {n}\r\n")).collect();
         vt.feed(lines.as_bytes());
         let rows = vt.scrollback_rows();
         assert!(kept.contains(&rows), "{rows} rows of {cols} columns");
@@ -51,11 +51,7 @@ impl Pair {
 
     fn run(&mut self, commands: std::ops::Range<usize>) {
         for n in commands {
-            // Some print nothing, and some are taller than is shown.
-            let output: String = (0..n % 9).map(|row| format!("out {n}.{row}\r\n")).collect();
-            self.feed(&format!(
-                "\x1b]133;A\x07$ \x1b]133;B\x07cmd {n}\r\n\x1b]133;C\x07{output}\x1b]133;D;0\x07"
-            ));
+            self.feed(&command(n));
         }
     }
 
@@ -75,6 +71,13 @@ impl Pair {
     }
 }
 
+/// A command, with what it prints. Some print nothing, and some are taller
+/// than is shown.
+fn command(n: usize) -> String {
+    let output: String = (0..n % 9).map(|row| format!("out {n}.{row}\r\n")).collect();
+    format!("\x1b]133;A\x07$ \x1b]133;B\x07cmd {n}\r\n\x1b]133;C\x07{output}\x1b]133;D;0\x07")
+}
+
 fn vt() -> Vt {
     let mut vt = Vt::new(COLS, ROWS).expect("vt");
     vt.set_blocks(Some(Blocks { output_rows: 4 }));
@@ -92,6 +95,9 @@ fn commands_are_found_as_the_oldest_rows_go() {
     let mut pair = Pair::new();
     pair.run(0..50);
     pair.check("at first");
+    // Most of the way to full, in one go.
+    let commands: String = (0..5_000).map(command).collect();
+    pair.feed(&commands);
     let mut before = pair.kept.scrollback_rows();
     let mut trimmed = 0;
     for n in (50..).step_by(10) {

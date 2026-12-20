@@ -11,10 +11,14 @@
 //!   How far is told by the last row kept, which the emulator tracks.
 //! - The scrollback is cleared, or the terminal reset: the tracked row is
 //!   then lost.
+//! - Rows are taken out of the middle of a long output: see
+//!   [`KeptMarks::drop_rows`].
 //! - The terminal is resized, which rewraps the rows: see
 //!   [`KeptMarks::forget`].
 
 use libghostty_vt::screen::{RowSemanticPrompt, TrackedGridRef};
+
+use std::ops::Range;
 
 use crate::vt::tracked_row;
 
@@ -69,6 +73,16 @@ impl KeptMarks {
             self.last = track(count - 1);
         }
         &self.rows
+    }
+
+    /// Take out those of the rows dropped from the scrollback. The last row
+    /// has moved up with the rest, unless it was one of them.
+    pub fn drop_rows(&mut self, rows: Range<usize>) {
+        if rows.end < self.rows.len() {
+            self.rows.drain(rows);
+        } else {
+            self.forget();
+        }
     }
 
     /// Drop them all, to be read again.
