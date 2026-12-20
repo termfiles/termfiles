@@ -14,6 +14,7 @@
 //! replacing — the `Screen` is already the boundary everything else reads.
 
 pub mod blink;
+pub mod blocks;
 mod composing;
 mod images;
 pub mod input_handler;

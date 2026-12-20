@@ -447,6 +447,24 @@ impl Terminal {
                 self.refresh();
                 None
             }
+            Command::ScrollOutput { row, lines } => {
+                self.vt.scroll_output(row, lines);
+                self.refresh();
+                None
+            }
+            Command::ToggleOutputHeight { row } => {
+                self.vt.toggle_output_height(row);
+                self.refresh();
+                None
+            }
+            Command::SetBlocks(blocks) => {
+                self.vt.set_blocks(blocks);
+                self.refresh();
+                None
+            }
+            Command::OutputHeightAt { row } => {
+                Some(Reply::OutputHeight(self.vt.output_height_at(row)))
+            }
             Command::Resize(size) => {
                 self.resize(size);
                 None
@@ -530,6 +548,8 @@ impl Terminal {
 
     /// Pull the emulator into the shared screen.
     fn refresh(&mut self) {
+        let reads_keys = self.pty.as_ref().is_some_and(Pty::program_reads_keys);
+        self.vt.set_reading_keys(reads_keys);
         let mut screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
         self.vt.update_screen(&mut screen);
     }

@@ -429,7 +429,18 @@ fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
     }
     text += "\x1b]133;A\x07$ ";
     let (panel, cx) = terminal_showing(cx, text.leak().as_bytes());
-    let at = cell_point(&panel, 0.5, cx);
+    // Every output whole, for each prompt to be more than a screenful away.
+    panel.update(cx, |panel, cx| {
+        panel.pane.update(cx, |pane, cx| {
+            let blocks = termfiles_terminal_protocol::Blocks { output_rows: 0 };
+            pane.send(
+                termfiles_terminal_protocol::Command::SetBlocks(Some(blocks)),
+                cx,
+            );
+        });
+    });
+    // On the first row is the command kept at the top.
+    let at = row_point(&panel, 2, cx);
     cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
@@ -562,15 +573,15 @@ fn a_folded_output_unfolds_at_a_click_on_its_line(cx: &mut TestAppContext) {
     let moving = |cx: &mut VisualTestContext| cx.update(|_, cx| panel.read(cx).is_moving(cx));
     cx.dispatch_action(termfiles_ui::actions::terminal::FoldLastOutput);
     cx.run_until_parked();
-    // The prompt, the folded line, and the prompt after it.
-    assert_eq!(folded(cx), [1]);
+    // The empty line before the block, the prompt, then the folded line.
+    assert_eq!(folded(cx), [2]);
     assert!(moving(cx), "the rows move to where the fold put them");
     settle(cx);
     assert!(!moving(cx), "and are there in a moment");
 
     let line = cx.update(|_, cx| {
         let panel = panel.read(cx);
-        at + gpui::point(gpui::px(0.0), panel.metrics.line_height)
+        at + gpui::point(gpui::px(0.0), panel.metrics.line_height * 2.0)
     });
     cx.simulate_mouse_down(line, MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_up(line, MouseButton::Left, Modifiers::none());
@@ -606,4 +617,158 @@ fn copy_output_copies_the_output_it_was_asked_on(cx: &mut TestAppContext) {
         cx.update(|_window, cx| cx.read_from_clipboard().and_then(|item| item.text())),
         Some("a\nb".to_string()),
     );
+}
+
+/// Five commands printing a hundred lines each, and a prompt.
+fn tall_outputs(cx: &mut TestAppContext) -> (Entity<TerminalPanel>, &mut VisualTestContext) {
+    let mut text = String::new();
+    for n in 0..5 {
+        text += &format!("\x1b]133;A\x07$ \x1b]133;B\x07cmd {n}\r\n\x1b]133;C\x07");
+        text += &(0..100)
+            .map(|line| format!("out {line}\r\n"))
+            .collect::<String>();
+        text += "\x1b]133;D;0\x07";
+    }
+    text += "\x1b]133;A\x07$ ";
+    terminal_showing(cx, text.leak().as_bytes())
+}
+
+fn screen_of(
+    panel: &Entity<TerminalPanel>,
+    cx: &mut VisualTestContext,
+) -> termfiles_terminal_protocol::Screen {
+    cx.update(|_, cx| {
+        let screen = panel.read(cx).pane.read(cx).screen();
+        let screen = screen.lock().expect("screen lock");
+        screen.clone()
+    })
+}
+
+/// The middle of the first cell of a row of the view.
+fn row_point(
+    panel: &Entity<TerminalPanel>,
+    row: i32,
+    cx: &mut VisualTestContext,
+) -> gpui::Point<gpui::Pixels> {
+    let first = cell_point(panel, 0.5, cx);
+    let line = cx.update(|_, cx| panel.read(cx).metrics.line_height);
+    first + gpui::point(px(0.0), line * row as f32)
+}
+
+/// The wheel over a tall output scrolls it, and the view stays. Once it is
+/// at its top, the gesture goes no further, and the next scrolls the view.
+#[gpui::test]
+fn the_wheel_scrolls_a_tall_output_then_the_view(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let before = screen_of(&panel, cx);
+    let window = before.windows.last().expect("a tall output").clone();
+    assert_eq!((window.above, window.below), (80, 0), "its last rows");
+    let at = row_point(&panel, window.top + 2, cx);
+    let turn = |notches: f32, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, notches)),
+            ..Default::default()
+        });
+    };
+
+    turn(1.0, cx);
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    let window = screen.windows.last().expect("the output").clone();
+    assert_eq!((window.above, window.below), (77, 3));
+    assert_eq!(screen.scroll_above, before.scroll_above, "the view stays");
+
+    turn(100.0, cx);
+    turn(1.0, cx);
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    assert_eq!(screen.windows.last().map(|window| window.above), Some(0));
+    assert_eq!(screen.scroll_above, before.scroll_above);
+
+    turn(1.0, cx);
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    assert_eq!(screen.scroll_above, before.scroll_above - 3);
+}
+
+/// A touchpad moves a tall output pixel by pixel, and a press selects the
+/// row drawn under the pointer.
+#[gpui::test]
+fn a_touchpad_scrolls_a_tall_output_smoothly(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let window = screen_of(&panel, cx).windows.last().cloned();
+    let window = window.expect("a tall output");
+    let at = row_point(&panel, window.top + 2, cx);
+    let line = cx.update(|_, cx| panel.read(cx).metrics.line_height);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), line * 0.25)),
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    let scrolled = screen_of(&panel, cx).windows.last().cloned();
+    assert_eq!(scrolled.map(|window| window.above), Some(79));
+    let (_, offset) = cx
+        .update(|_, cx| panel.read(cx).output_offset())
+        .expect("scrolled on its own");
+    assert!((offset - line * 0.75).abs() < px(0.1), "{offset:?}");
+    let row = |at, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| panel.read(cx).pointer_at(at, cx).map(|pos| pos.row))
+    };
+    // Rows are drawn three quarters of one higher, but not past the window.
+    assert_eq!(row(at, cx), Some(window.top as u16 + 3));
+    let last = row_point(&panel, window.top + 19, cx);
+    assert_eq!(row(last, cx), Some(window.top as u16 + 19));
+    let command = row_point(&panel, window.top - 1, cx);
+    assert_eq!(row(command, cx), Some(window.top as u16 - 1));
+}
+
+/// The block under the pointer is the one highlighted; none between two.
+#[gpui::test]
+fn the_pointer_highlights_the_block_it_is_in(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let frames = screen_of(&panel, cx).frames;
+    let last = frames.len() - 1;
+    for (row, expected) in [
+        (frames[last].top, Some(last)),
+        (frames[last].top - 1, None),
+        (frames[last].top - 2, Some(last - 1)),
+    ] {
+        let at = row_point(&panel, row, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        let hovered = cx.update(|_, cx| panel.read(cx).hovered_block(cx));
+        assert_eq!(hovered, expected, "row {row}");
+    }
+}
+
+/// Shown whole, an output taller than the pane keeps its command at the top
+/// of the view; a click on it goes back to where it is.
+#[gpui::test]
+fn the_command_kept_at_the_top_is_gone_back_to(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let window = screen_of(&panel, cx).windows.last().cloned();
+    let row = window.expect("a tall output").top as u16;
+    let at = cell_point(&panel, 0.5, cx);
+    panel.update_in(cx, |panel, window, cx| {
+        panel.toggle_output_height(
+            &termfiles_ui::actions::terminal::ToggleOutputHeight(row),
+            window,
+            cx,
+        );
+    });
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    let text = |cells: &[termfiles_terminal_protocol::Cell]| -> String {
+        let text: String = cells.iter().map(|cell| cell.text_or_space()).collect();
+        text.trim_end().to_owned()
+    };
+    assert_eq!(screen.pinned.as_deref().map(text), Some("$ cmd 4".into()));
+
+    cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    assert_eq!(text(screen.row(0)), "$ cmd 4");
+    assert_eq!(screen.pinned, None);
 }

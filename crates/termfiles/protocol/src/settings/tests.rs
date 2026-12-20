@@ -23,6 +23,8 @@ fn every_section_is_read() {
         shell = "/bin/fish"
         cd-up-to-archive-dir = true
         scroll = "rows"
+        blocks = false
+        output-rows = 12
         padding = [4, 8.5, 0, 8]
 
         [terminal.font]
@@ -86,6 +88,8 @@ fn every_section_is_read() {
     assert_eq!(settings.terminal.padding, [4.0, 8.5, 0.0, 8.0]);
     assert!(settings.terminal.cd_up_to_archive_dir);
     assert_eq!(settings.terminal.scroll, Scrolling::Rows);
+    assert!(!settings.terminal.blocks);
+    assert_eq!(settings.terminal.output_rows, 12);
     assert_eq!(settings.files.opener, "handlr open");
     assert!(settings.files.vim_keys);
     assert_eq!(settings.files.view.arrangement, Arrangement::List);

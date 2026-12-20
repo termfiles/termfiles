@@ -11,16 +11,17 @@ use std::time::Duration;
 
 use gpui::{
     App, Bounds, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, InspectorElementId,
-    IntoElement, LayoutId, Pixels, Point, Rgba, SharedString, StrikethroughStyle, Style, TextAlign,
+    IntoElement, LayoutId, PaintQuad, Pixels, Point, Rgba, StrikethroughStyle, Style, TextAlign,
     TextRun, UnderlineStyle, Window, fill, point, px, relative, size,
 };
 
+use crate::blocks;
 use crate::composing::Composed;
 use crate::images;
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
 use crate::motion::RowMove;
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, CursorShape, HyperlinkSpan, Rgb8, Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, HyperlinkSpan, Rgb8, Screen, SelectedSpan,
 };
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
@@ -125,16 +126,60 @@ fn hsla(color: Rgb8) -> Hsla {
 /// part of a public trait.
 pub struct PrepaintState {
     background: Hsla,
+    /// The blocks' frames, under everything.
+    frames: Vec<PaintQuad>,
+    /// The bars of the outputs scrolled, over the rows.
+    bars: Vec<PaintQuad>,
+    pinned: Option<PaintedPinned>,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
-    selection: Vec<gpui::Path<Pixels>>,
+    /// Each shape of the selection, and what it is cut off at.
+    selection: Vec<(gpui::Path<Pixels>, Option<Bounds<Pixels>>)>,
     lines: Vec<ShapedRow>,
     cursor: Option<PaintedCursor>,
     /// The cell the IME puts its candidates by, whatever the cursor's
     /// shape, and even if it is hidden.
     caret: Option<Bounds<Pixels>>,
     composing: Option<PaintedComposing>,
-    /// Images to draw, in draw order, with the grid quad each one covers.
-    images: Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)>,
+    /// Images to draw, in draw order.
+    images: Vec<PaintedImage>,
+}
+
+struct PaintedImage {
+    /// The grid quad it covers, and the part of it to draw.
+    quad: Bounds<Pixels>,
+    clip: Bounds<Pixels>,
+    texture: Arc<gpui::RenderImage>,
+}
+
+/// The command kept at the top of the view, over the first row, laid out.
+struct PaintedPinned {
+    quad: Bounds<Pixels>,
+    fill: Hsla,
+    backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
+    lines: Vec<ShapedRow>,
+    edge: PaintQuad,
+}
+
+/// A row to lay out.
+struct RowToLay<'a> {
+    /// Where it is, in rows from the top of the view.
+    at: i32,
+    /// Its row in the view, if it is one, for the link to underline.
+    row: Option<u16>,
+    cells: &'a [Cell],
+    /// How far it is drawn from its place, and how opaque.
+    shift: Pixels,
+    alpha: f32,
+    clip: Option<Bounds<Pixels>>,
+}
+
+/// The rows of an output scrolled on its own, part of a row further: they
+/// are drawn higher, cut off at the window's edges.
+struct Slide<'a> {
+    rows: std::ops::Range<i32>,
+    offset: Pixels,
+    clip: Bounds<Pixels>,
+    next: &'a [Cell],
 }
 
 /// The cursor, laid out.
@@ -158,10 +203,16 @@ struct PaintedComposing {
 struct ShapedRow {
     line: gpui::ShapedLine,
     origin: Point<Pixels>,
+    clip: Option<Bounds<Pixels>>,
 }
 
 impl ShapedRow {
     fn paint(&self, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
+        let mask = self.clip.map(|bounds| gpui::ContentMask { bounds });
+        window.with_content_mask(mask, |window| self.paint_line(metrics, window, cx));
+    }
+
+    fn paint_line(&self, metrics: CellMetrics, window: &mut Window, cx: &mut App) {
         // `TextAlign::Left` + `None`: the caller positions every run, so the
         // align/baseline-width arguments gpui-pre's `paint` grew are unused.
         if let Err(err) = self.line.paint(
@@ -197,6 +248,13 @@ pub struct TerminalElement {
     /// of background, and nothing else: the rows a fold takes away, over
     /// the view as it is now.
     only_moving: bool,
+    /// The output scrolled on its own, by [`OutputWindow::output`], and how
+    /// far up its rows are drawn for it, as `offset` is for the view's.
+    ///
+    /// [`OutputWindow::output`]: termfiles_terminal_protocol::OutputWindow
+    output_offset: Option<(usize, Pixels)>,
+    /// Which of [`Screen::frames`] the pointer is in.
+    hovered: Option<usize>,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -218,7 +276,22 @@ impl TerminalElement {
             offset: px(0.0),
             moving: Vec::new(),
             only_moving: false,
+            output_offset: None,
+            hovered: None,
         }
+    }
+
+    /// Draw the rows of an output that scrolls on its own this much higher
+    /// (less than a row), the output told by its first row in the screen.
+    pub fn with_output_offset(mut self, output: usize, offset: Pixels) -> Self {
+        self.output_offset = Some((output, offset));
+        self
+    }
+
+    /// Draw this one of the blocks' frames as the one the pointer is in.
+    pub fn with_hovered(mut self, frame: Option<usize>) -> Self {
+        self.hovered = frame;
+        self
     }
 
     /// Offer the window's text input (IME included) to `pane` while `focus`
@@ -289,113 +362,287 @@ impl TerminalElement {
         }
     }
 
-    /// Each of the first `drawn` rows' text, shaped in runs of one style,
-    /// and the backgrounds behind it, one quad per run of cells that share
-    /// one.
+    /// The output drawn part of a row further than its window, if one is.
+    /// At its end there is nothing more to bring into view.
+    fn slide<'a>(&self, grid: Bounds<Pixels>, screen: &'a Screen) -> Option<Slide<'a>> {
+        let (output, offset) = self.output_offset?;
+        let window = screen
+            .windows
+            .iter()
+            .find(|window| window.output == output && window.below > 0)?;
+        let line = self.metrics.line_height;
+        let top = grid.top() + line * window.top as f32;
+        Some(Slide {
+            rows: blocks::rows_of(window),
+            offset: offset.clamp(px(0.0), line),
+            clip: blocks::across(Bounds::new(
+                point(grid.left(), top),
+                size(grid.size.width, line * f32::from(window.rows)),
+            )),
+            next: &window.next,
+        })
+    }
+
+    /// How far `row` is drawn from its place, how opaque, and what it is cut
+    /// off at.
+    fn row_drawn(
+        &self,
+        row: u16,
+        slide: Option<&Slide<'_>>,
+    ) -> (Pixels, f32, Option<Bounds<Pixels>>) {
+        let (shift, alpha) = self.row_shift(row);
+        match slide.filter(|slide| slide.rows.contains(&i32::from(row))) {
+            Some(slide) => (shift - slide.offset, alpha, Some(slide.clip)),
+            None => (shift, alpha, None),
+        }
+    }
+
+    /// The text of each of the first `drawn` rows, and the backgrounds
+    /// behind it.
     fn lay_rows(
         &self,
         bounds: Bounds<Pixels>,
         screen: &Screen,
-        (visible_cols, visible_rows): (u16, u16),
+        visible_cols: u16,
         drawn: u16,
+        slide: Option<&Slide<'_>>,
         window: &Window,
     ) -> (Vec<(Bounds<Pixels>, Hsla)>, Vec<ShapedRow>) {
-        let metrics = self.metrics;
-        let text_system = window.text_system().clone();
         let mut backgrounds = Vec::new();
-        let mut lines = Vec::with_capacity(visible_rows as usize);
+        let mut lines = Vec::with_capacity(usize::from(drawn));
         let mut runs = RunBuilder::new(&self.style);
-        let mut line_text = String::with_capacity(visible_cols as usize * 2);
-
+        let foreground = hsla(screen.foreground);
         for row in 0..drawn {
             if self.only_moving && self.row_move(row).is_none() {
                 continue;
             }
-            let (shift, alpha) = self.row_shift(row);
+            let (shift, alpha, clip) = self.row_drawn(row, slide);
             if self.only_moving {
-                let mut strip = span_quad(bounds, metrics, row, 0, visible_cols);
+                let mut strip = span_quad(bounds, self.metrics, row, 0, visible_cols);
                 strip.origin.y += shift;
                 backgrounds.push((strip, hsla(screen.background).opacity(alpha)));
-            }
-            let row_backgrounds = backgrounds.len();
-            runs.clear();
-            line_text.clear();
-            let row_cells = screen.drawn_row(row);
-            // Background span being accumulated in this row.
-            let mut span: Option<(u16, u32)> = None;
-
-            for col in 0..visible_cols {
-                let Some(cell) = row_cells.get(col as usize) else {
-                    break;
-                };
-                // A wide glyph is one grapheme spanning two columns; its trailing
-                // spacer cell must contribute neither text nor a column.
-                if cell.is_wide_spacer() {
-                    continue;
-                }
-                line_text.push_str(cell.text_or_space());
-                let linked = self.hyperlink.iter().any(|span| span.contains(row, col));
-                runs.push(cell, linked, screen);
-
-                // One quad per run of identical backgrounds, not one per cell.
-                let key = painted_background(cell, screen).map(Rgb8::to_hex);
-                match (span, key) {
-                    (None, Some(key)) => span = Some((col, key)),
-                    (Some((start, key)), next) if next != Some(key) => {
-                        backgrounds.push(background_quad(bounds, metrics, row, start, col, key));
-                        span = next.map(|next| (col, next));
-                    }
-                    _ => {}
+                let framed = |frame: &Frame| frame.contains(row.into());
+                if screen.frames.iter().any(framed) {
+                    let fill = blocks::fill_of(foreground, false);
+                    backgrounds.push((strip, fill.opacity(alpha)));
                 }
             }
+            let row = RowToLay {
+                at: row.into(),
+                row: Some(row),
+                cells: screen.drawn_row(row),
+                shift,
+                alpha,
+                clip,
+            };
+            self.lay_row(
+                bounds,
+                screen,
+                row,
+                visible_cols,
+                &mut runs,
+                &mut backgrounds,
+                &mut lines,
+                window,
+            );
+        }
+        if let Some(slide) = slide.filter(|_| !self.only_moving) {
+            let row = RowToLay {
+                at: slide.rows.end,
+                row: None,
+                cells: slide.next,
+                shift: -slide.offset,
+                alpha: 1.0,
+                clip: Some(slide.clip),
+            };
+            self.lay_row(
+                bounds,
+                screen,
+                row,
+                visible_cols,
+                &mut runs,
+                &mut backgrounds,
+                &mut lines,
+                window,
+            );
+        }
+        (backgrounds, lines)
+    }
 
-            if let Some((start, key)) = span {
-                backgrounds.push(background_quad(
-                    bounds,
-                    metrics,
-                    row,
-                    start,
-                    visible_cols,
-                    key,
-                ));
+    /// A row's text, shaped in runs of one style, and the backgrounds behind
+    /// it, one quad per run of cells that share one.
+    #[expect(clippy::too_many_arguments)]
+    fn lay_row(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        row: RowToLay<'_>,
+        visible_cols: u16,
+        runs: &mut RunBuilder,
+        backgrounds: &mut Vec<(Bounds<Pixels>, Hsla)>,
+        lines: &mut Vec<ShapedRow>,
+        window: &Window,
+    ) {
+        let metrics = self.metrics;
+        let origin = point(
+            bounds.origin.x,
+            bounds.origin.y + metrics.line_height * row.at as f32 + row.shift,
+        );
+        let placed = Bounds::new(origin, bounds.size);
+        let mut line_text = String::with_capacity(usize::from(visible_cols) * 2);
+        runs.clear();
+        let mut background = |start: u16, end: u16, color: Rgb8| {
+            let mut quad = span_quad(placed, metrics, 0, start, end);
+            if let Some(clip) = row.clip {
+                quad = quad.intersect(&clip);
             }
+            backgrounds.push((quad, hsla(color).opacity(row.alpha)));
+        };
+        // Background span being accumulated in this row.
+        let mut span: Option<(u16, Rgb8)> = None;
 
-            for (quad, color) in &mut backgrounds[row_backgrounds..] {
-                quad.origin.y += shift;
-                *color = color.opacity(alpha);
-            }
-            if line_text.is_empty() {
+        for (col, cell) in (0..visible_cols).zip(row.cells) {
+            // A wide glyph is one grapheme spanning two columns; its trailing
+            // spacer cell must contribute neither text nor a column.
+            if cell.is_wide_spacer() {
                 continue;
             }
-            if alpha < 1.0 {
-                for run in &mut runs.runs {
-                    run.color = run.color.opacity(alpha);
-                    run.background_color = run.background_color.map(|color| color.opacity(alpha));
-                    if let Some(underline) = &mut run.underline {
-                        underline.color = underline.color.map(|color| color.opacity(alpha));
-                    }
-                    if let Some(strikethrough) = &mut run.strikethrough {
-                        strikethrough.color = strikethrough.color.map(|color| color.opacity(alpha));
-                    }
+            line_text.push_str(cell.text_or_space());
+            let linked = row
+                .row
+                .is_some_and(|row| self.hyperlink.iter().any(|span| span.contains(row, col)));
+            runs.push(cell, linked, screen);
+
+            // One quad per run of identical backgrounds, not one per cell.
+            let color = painted_background(cell, screen);
+            match (span, color) {
+                (None, Some(color)) => span = Some((col, color)),
+                (Some((start, color)), next) if next != Some(color) => {
+                    background(start, col, color);
+                    span = next.map(|next| (col, next));
+                }
+                _ => {}
+            }
+        }
+        if let Some((start, color)) = span {
+            background(start, visible_cols, color);
+        }
+        if line_text.is_empty() {
+            return;
+        }
+        let alpha = row.alpha;
+        if alpha < 1.0 {
+            for run in &mut runs.runs {
+                run.color = run.color.opacity(alpha);
+                run.background_color = run.background_color.map(|color| color.opacity(alpha));
+                if let Some(underline) = &mut run.underline {
+                    underline.color = underline.color.map(|color| color.opacity(alpha));
+                }
+                if let Some(strikethrough) = &mut run.strikethrough {
+                    strikethrough.color = strikethrough.color.map(|color| color.opacity(alpha));
                 }
             }
-            lines.push(ShapedRow {
-                line: text_system.shape_line(
-                    // `new` copies; `from` would need a `&'static str` and the
-                    // row buffer is reused for the next row.
-                    SharedString::new(line_text.as_str()),
-                    self.style.font_size,
-                    &runs.runs,
-                    None,
-                ),
-                origin: point(
-                    bounds.origin.x,
-                    bounds.origin.y + metrics.line_height * f32::from(row) + shift,
-                ),
-            });
         }
+        lines.push(ShapedRow {
+            line: window.text_system().shape_line(
+                line_text.into(),
+                self.style.font_size,
+                &runs.runs,
+                None,
+            ),
+            origin,
+            clip: row.clip,
+        });
+    }
 
-        (backgrounds, lines)
+    /// The blocks' frames. While a fold moves the rows, the edges move with
+    /// them: a frame's bottom with the block after it, as its own last row
+    /// may be one that is going.
+    fn lay_frames(&self, grid: Bounds<Pixels>, screen: &Screen) -> Vec<PaintQuad> {
+        if self.only_moving {
+            return Vec::new();
+        }
+        let moved = |row: i32| {
+            let row = u16::try_from(row).ok()?;
+            self.row_move(row).map(|moved| moved.at)
+        };
+        let frames = screen.frames.iter().enumerate().map(|(index, frame)| {
+            let top = moved(frame.top).unwrap_or(frame.top as f32);
+            let bottom = screen
+                .frames
+                .get(index + 1)
+                .and_then(|next| Some(moved(next.top)? - 1.0))
+                .unwrap_or(frame.bottom as f32);
+            blocks::frame(
+                grid,
+                self.metrics,
+                (top, bottom),
+                hsla(screen.foreground),
+                self.hovered == Some(index),
+            )
+        });
+        frames.collect()
+    }
+
+    /// The bars of the outputs only some is shown of. Not while rows move:
+    /// the bar's place is where they are going.
+    fn lay_bars(&self, grid: Bounds<Pixels>, screen: &Screen) -> Vec<PaintQuad> {
+        if !self.moving.is_empty() {
+            return Vec::new();
+        }
+        let hovered = self.hovered.and_then(|index| screen.frames.get(index));
+        let bars = screen.windows.iter().filter_map(|window| {
+            let offset = match self.output_offset {
+                Some((output, offset)) if output == window.output && window.below > 0 => offset,
+                _ => px(0.0),
+            };
+            let hovered = hovered.is_some_and(|frame| frame.contains(window.top));
+            let color = hsla(screen.foreground);
+            blocks::bar(grid, self.metrics, window, offset, color, hovered)
+        });
+        bars.collect()
+    }
+
+    /// The command kept at the top of the view.
+    fn lay_pinned(
+        &self,
+        bounds: Bounds<Pixels>,
+        grid: Bounds<Pixels>,
+        screen: &Screen,
+        visible_cols: u16,
+        window: &Window,
+    ) -> Option<PaintedPinned> {
+        if !self.moving.is_empty() {
+            return None;
+        }
+        let quad = blocks::pinned(bounds, grid.origin, self.metrics, screen)?;
+        let row = RowToLay {
+            at: 0,
+            row: None,
+            cells: screen.pinned.as_ref()?,
+            shift: px(0.0),
+            alpha: 1.0,
+            clip: None,
+        };
+        let (mut backgrounds, mut lines) = (Vec::new(), Vec::new());
+        self.lay_row(
+            quad,
+            screen,
+            row,
+            visible_cols,
+            &mut RunBuilder::new(&self.style),
+            &mut backgrounds,
+            &mut lines,
+            window,
+        );
+        let foreground = hsla(screen.foreground);
+        Some(PaintedPinned {
+            quad: blocks::across(quad),
+            fill: blocks::fill_of(foreground, true),
+            backgrounds,
+            lines,
+            edge: blocks::pinned_edge(quad, foreground),
+        })
     }
 
     /// The terminal's cursor, if it is shown and on screen.
@@ -404,13 +651,14 @@ impl TerminalElement {
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
+        slide: Option<&Slide<'_>>,
         window: &Window,
     ) -> Option<PaintedCursor> {
         let cursor = screen.cursor?;
         if self.only_moving || cursor.row >= visible_rows || cursor.col >= visible_cols {
             return None;
         }
-        let (shift, alpha) = self.row_shift(cursor.row);
+        let (shift, alpha, clip) = self.row_drawn(cursor.row, slide);
         let mut quad = cursor_quad(
             bounds,
             self.metrics,
@@ -420,6 +668,9 @@ impl TerminalElement {
             |length| window.pixel_snap(length),
         );
         quad.origin.y += shift;
+        if let Some(clip) = clip {
+            quad = quad.intersect(&clip);
+        }
         Some(PaintedCursor {
             quad,
             color: hsla(screen.cursor_color).opacity(alpha),
@@ -448,8 +699,9 @@ impl TerminalElement {
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
+        slide: Option<&Slide<'_>>,
         window: &Window,
-    ) -> Vec<gpui::Path<Pixels>> {
+    ) -> Vec<(gpui::Path<Pixels>, Option<Bounds<Pixels>>)> {
         if self.only_moving {
             return Vec::new();
         }
@@ -471,17 +723,20 @@ impl TerminalElement {
                 |length| window.pixel_snap(length),
             )
         };
-        if self.moving.is_empty() {
-            return shapes(&selected, bounds);
+        if self.moving.is_empty() && slide.is_none() {
+            let whole = shapes(&selected, bounds).into_iter();
+            return whole.map(|shape| (shape, None)).collect();
         }
         // Rows moving apart: each row's part on its own, where it is drawn.
         selected
             .iter()
             .flat_map(|span| {
-                let (shift, _) = self.row_shift(span.row);
+                let (shift, _, clip) = self.row_drawn(span.row, slide);
                 let mut moved = bounds;
                 moved.origin.y += shift;
                 shapes(std::slice::from_ref(span), moved)
+                    .into_iter()
+                    .map(move |shape| (shape, clip))
             })
             .collect()
     }
@@ -532,7 +787,12 @@ impl TerminalElement {
                 None,
             );
             let origin = quad.origin;
-            (quad, ShapedRow { line, origin })
+            let row = ShapedRow {
+                line,
+                origin,
+                clip: None,
+            };
+            (quad, row)
         });
         let composing = PaintedComposing {
             rows: laid.collect(),
@@ -617,22 +877,20 @@ impl Element for TerminalElement {
         let screen = self.screen.lock().unwrap_or_else(|err| err.into_inner());
         let visible = visible_grid(bounds, self.metrics, &screen);
         // Everything is laid out from the grid's top left corner, moved up
-        // by the offset. Without rows below the view there is no offset.
-        let shift = if screen.below.is_empty() {
-            px(0.0)
-        } else {
-            self.offset.clamp(px(0.0), self.metrics.line_height)
-        };
+        // by the offset.
+        let shift = blocks::scrolled_by(self.offset, self.metrics, &screen);
         let grid = Bounds::new(point(bounds.origin.x, bounds.origin.y - shift), bounds.size);
         let drawn = drawn_rows(bounds, self.metrics, shift, &screen);
 
-        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible, drawn, window);
-        let cursor = self.lay_cursor(grid, &screen, visible, window);
+        let slide = self.slide(grid, &screen);
+        let slide = slide.as_ref();
+        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible.0, drawn, slide, window);
+        let cursor = self.lay_cursor(grid, &screen, visible, slide, window);
         let (composing, caret) = match self.lay_composing(grid, &screen, visible, window, cx) {
             Some((composing, caret)) => (Some(composing), Some(caret)),
             None => (None, self.caret(grid, &screen, visible)),
         };
-        let selection = self.lay_selection(grid, &screen, visible, window);
+        let selection = self.lay_selection(grid, &screen, visible, slide, window);
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
         // element state across frames and rebuilt only when the emulator's
@@ -642,10 +900,37 @@ impl Element for TerminalElement {
             Vec::new()
         } else {
             images::upload(grid, self.metrics, &screen, _id, window)
+                .into_iter()
+                .map(|(placement, mut quad, texture)| {
+                    let mut clip = bounds;
+                    if let Some((first, end)) = placement.clip {
+                        let line = self.metrics.line_height;
+                        let rows = Bounds::new(
+                            point(grid.left(), grid.top() + line * f32::from(first)),
+                            size(grid.size.width, line * f32::from(end - first)),
+                        );
+                        clip = clip.intersect(&rows);
+                        // The part in a scrolled output goes with its rows.
+                        if let Some(slide) =
+                            slide.filter(|slide| slide.rows.contains(&i32::from(first)))
+                        {
+                            quad.origin.y -= slide.offset;
+                        }
+                    }
+                    PaintedImage {
+                        quad,
+                        clip,
+                        texture,
+                    }
+                })
+                .collect()
         };
 
         PrepaintState {
             background: hsla(screen.background),
+            frames: self.lay_frames(grid, &screen),
+            bars: self.lay_bars(grid, &screen),
+            pinned: self.lay_pinned(bounds, grid, &screen, visible.0, window),
             backgrounds,
             selection,
             lines,
@@ -672,6 +957,21 @@ impl Element for TerminalElement {
             window.paint_quad(fill(bounds, prepaint.background));
         }
 
+        // The frames reach past the text on both sides.
+        let across = Some(gpui::ContentMask {
+            bounds: blocks::across(bounds)
+                .dilate(px(1.0))
+                .intersect(&Bounds::from_corners(
+                    point(px(f32::MIN), bounds.top()),
+                    point(px(f32::MAX), bounds.bottom()),
+                )),
+        });
+        window.with_content_mask(across, |window| {
+            for frame in prepaint.frames.drain(..) {
+                window.paint_quad(frame);
+            }
+        });
+
         // Clipped to the element: with smooth scrolling, the top row and the
         // row below the view stick out past its top and bottom edges.
         let mask = Some(gpui::ContentMask { bounds });
@@ -682,8 +982,11 @@ impl Element for TerminalElement {
 
             // Over the backgrounds, so that it is seen on one a program set,
             // and under the text, which keeps its own color.
-            for shape in prepaint.selection.drain(..) {
-                window.paint_path(shape, self.style.selection);
+            for (shape, clip) in prepaint.selection.drain(..) {
+                let clip = clip.map(|bounds| gpui::ContentMask { bounds });
+                window.with_content_mask(clip, |window| {
+                    window.paint_path(shape, self.style.selection);
+                });
             }
 
             for row in prepaint.lines.drain(..) {
@@ -699,8 +1002,14 @@ impl Element for TerminalElement {
         // drawn at its true (possibly negative) origin, so the visible part stays
         // aligned with the text; anything past the pane edge is masked away
         // rather than shrinking the image to the visible slice.
-        window.with_content_mask(mask, |window| {
-            for (quad, image) in prepaint.images.drain(..) {
+        for PaintedImage {
+            quad,
+            clip,
+            texture,
+        } in prepaint.images.drain(..)
+        {
+            let mask = Some(gpui::ContentMask { bounds: clip });
+            window.with_content_mask(mask, |window| {
                 // `bounds` and `image_bounds` are both `quad`: gpui-pre's
                 // `paint_image` takes the source rectangle as `bounds` (the part
                 // of the image to draw) and the destination as `image_bounds`.
@@ -708,12 +1017,12 @@ impl Element for TerminalElement {
                 // what the crates.io `gpui` 0.2.2 call meant; the content mask
                 // still trims a placement that hangs past the pane.
                 if let Err(err) =
-                    window.paint_image(quad, quad, gpui::Corners::all(px(0.0)), image, 0, false)
+                    window.paint_image(quad, quad, gpui::Corners::all(px(0.0)), texture, 0, false)
                 {
                     log::warn!("failed to paint terminal image: {err}");
                 }
-            }
-        });
+            });
+        }
 
         let caret = prepaint.caret;
         // Only the focused pane's cursor blinks, and only in the active
@@ -735,6 +1044,23 @@ impl Element for TerminalElement {
                 window.paint_quad(fill(quad, color));
             } else if let Some(cursor) = prepaint.cursor.take().filter(|_| drawn) {
                 window.paint_quad(fill(cursor.quad, cursor.color));
+            }
+        });
+
+        window.with_content_mask(across, |window| {
+            for bar in prepaint.bars.drain(..) {
+                window.paint_quad(bar);
+            }
+            if let Some(pinned) = prepaint.pinned.take() {
+                window.paint_quad(fill(pinned.quad, prepaint.background));
+                window.paint_quad(fill(pinned.quad, pinned.fill));
+                for (quad, color) in pinned.backgrounds {
+                    window.paint_quad(fill(quad, color));
+                }
+                for line in pinned.lines {
+                    line.paint(self.metrics, window, cx);
+                }
+                window.paint_quad(pinned.edge);
             }
         });
 
@@ -870,20 +1196,6 @@ fn cursor_quad(
             quad
         }
     }
-}
-
-fn background_quad(
-    bounds: Bounds<Pixels>,
-    metrics: CellMetrics,
-    row: u16,
-    col_start: u16,
-    col_end: u16,
-    color: u32,
-) -> (Bounds<Pixels>, Hsla) {
-    (
-        span_quad(bounds, metrics, row, col_start, col_end),
-        gpui::rgb(color).into(),
-    )
 }
 
 #[cfg(test)]

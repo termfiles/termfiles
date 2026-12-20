@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex};
 pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{
-    Attrs, Cell, Cursor, CursorShape, Image, PixelFormat, Placement, Rgb8, Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, Image, OutputWindow, PixelFormat, Placement, Rgb8,
+    Screen, SelectedSpan,
 };
 
 /// The screen as the core last filled it, which the UI reads as it paints.
@@ -84,6 +85,14 @@ pub enum Command {
     FoldLastOutput,
     /// Unfold every fold.
     UnfoldAll,
+    /// Scroll the output at this row of the view, of which only some is
+    /// shown, by `lines`; negative goes back.
+    ScrollOutput { row: u16, lines: isize },
+    /// Show all of the output at this row of the view, however tall, or
+    /// only as much as is allowed again.
+    ToggleOutputHeight { row: u16 },
+    /// Show each command as a block, or all of them as one text.
+    SetBlocks(Option<Blocks>),
     /// Size the grid and the child's window.
     Resize(Size),
     /// The default text, background and cursor colors.
@@ -112,6 +121,9 @@ pub enum Command {
     /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
     /// of the view.
     FoldableAt { row: u16 },
+    /// Answer `Reply::OutputHeight` with how much of the output at this
+    /// row of the view is shown.
+    OutputHeightAt { row: u16 },
     /// Answer `Reply::Hyperlink` with the link in this cell of the viewport.
     HyperlinkAt { col: u16, row: u16 },
     /// Answer `Reply::Path` with the working directory of the program
@@ -133,6 +145,25 @@ pub enum Reply {
     Yes(bool),
     Foldable(Option<Foldable>),
     Rows(isize),
+    OutputHeight(Option<OutputHeight>),
+}
+
+/// How commands are shown as blocks: each in a frame of its own, where the
+/// shell marks its prompts (OSC 133).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Blocks {
+    /// The rows of an output shown at most, the rest to be scrolled to;
+    /// 0 for all of them.
+    pub output_rows: u16,
+}
+
+/// How much is shown of an output taller than is allowed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutputHeight {
+    /// As many rows as are allowed.
+    Limited,
+    /// All of it, as the user asked.
+    Full,
 }
 
 /// What `Command::ToggleFold` does at a row.

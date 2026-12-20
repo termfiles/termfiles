@@ -54,6 +54,7 @@ impl TerminalPanel {
         let before = lock(&screen);
         let offset = self.wheel.offset();
         self.wheel.stop();
+        self.output_scroll = None;
         self.pane
             .update(cx, |terminal, cx| terminal.send(command, cx));
         if let Some(moves) = Moves::new(&before.shows, &lock(&screen).shows) {
@@ -147,7 +148,7 @@ impl TerminalPanel {
         position: gpui::Point<Pixels>,
         cx: &App,
     ) -> Option<(&'static str, ToggleFold)> {
-        let row = self.pointer_at(position)?.row;
+        let row = self.pointer_at(position, cx)?.row;
         let label = match self.pane.read(cx).foldable_at(row)? {
             Foldable::Fold => "Fold Output",
             Foldable::Unfold => "Unfold Output",

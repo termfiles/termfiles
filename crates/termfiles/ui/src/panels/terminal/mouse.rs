@@ -80,7 +80,7 @@ impl TerminalPanel {
     /// which side of a cell the pointer is on. A point off the grid is
     /// clamped onto its nearest edge, which is where a drag that has left
     /// the pane goes on selecting (or is reported) from.
-    pub fn pointer_at(&self, position: gpui::Point<Pixels>) -> Option<PointerPos> {
+    pub fn pointer_at(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<PointerPos> {
         // Just short of the far edge, so it still falls in the last cell.
         let within = |value: f32, cells: u16| value.clamp(0.0, (f32::from(cells) - 0.01).max(0.0));
         let area = self.area.get()?;
@@ -88,6 +88,7 @@ impl TerminalPanel {
         let local = position - area.origin + gpui::point(px(0.0), self.wheel.offset());
         let col = within(local.x / self.metrics.advance, self.pty_size.cols);
         let row = within(local.y / self.metrics.line_height, self.pty_size.rows);
+        let row = self.row_in_output(row, cx);
         Some(PointerPos {
             col: col as u16,
             row: row as u16,
@@ -108,7 +109,7 @@ impl TerminalPanel {
             return;
         }
         let (Some(pos), Some(button)) = (
-            self.pointer_at(event.position),
+            self.pointer_at(event.position, cx),
             terminal_button(event.button),
         ) else {
             return;
@@ -120,6 +121,10 @@ impl TerminalPanel {
             return;
         }
         match button {
+            // A click on the command kept at the top goes back to it.
+            TermMouseButton::Left if self.on_pinned(event.position, cx) => {
+                self.scroll_to_prompt(-1, cx);
+            }
             // A click on a folded line unfolds it.
             TermMouseButton::Left
                 if event.modifiers == gpui::Modifiers::none()
@@ -166,7 +171,7 @@ impl TerminalPanel {
         if self.grab.is_some() || !self.reports_mouse(event.modifiers, cx) {
             return;
         }
-        if let Some(pos) = self.pointer_at(event.position) {
+        if let Some(pos) = self.pointer_at(event.position, cx) {
             self.report(MouseAction::Motion, None, event.modifiers, pos, cx);
         }
     }
@@ -177,7 +182,7 @@ impl TerminalPanel {
     /// The panel's own handlers only hear moves over it, so while a gesture
     /// lasts the render registers a window-wide listener that calls this.
     pub fn on_drag(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
-        let Some(pos) = self.pointer_at(event.position) else {
+        let Some(pos) = self.pointer_at(event.position, cx) else {
             return;
         };
         match self.grab {
@@ -239,7 +244,7 @@ impl TerminalPanel {
             return;
         };
         let rows = self.rows_outside(position);
-        let Some(pos) = self.pointer_at(position) else {
+        let Some(pos) = self.pointer_at(position, cx) else {
             return;
         };
         if rows == 0 {
@@ -258,7 +263,7 @@ impl TerminalPanel {
         self.grab = None;
         self.drag_at = None;
         self.edge_scroll = None;
-        if let Some(pos) = self.pointer_at(at) {
+        if let Some(pos) = self.pointer_at(at, cx) {
             self.pane.update(cx, |terminal, cx| {
                 terminal.send(Command::SelectRelease(pos), cx)
             });
@@ -276,7 +281,7 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         let button = terminal_button(event.button);
-        let pos = self.pointer_at(event.position);
+        let pos = self.pointer_at(event.position, cx);
         match self.grab {
             Some(MouseGrab::Selecting) if button == Some(TermMouseButton::Left) => {
                 self.end_selecting(event.position, cx);
@@ -308,6 +313,9 @@ impl TerminalPanel {
         cx: &mut Context<Self>,
     ) {
         let reporting = self.reports_mouse(event.modifiers, cx);
+        if !reporting && self.scroll_output_under(event, cx) {
+            return;
+        }
         let line_height = self.metrics.line_height;
         if !reporting
             && crate::settings::get(cx).terminal.scroll == crate::settings::Scrolling::Smooth
@@ -328,7 +336,7 @@ impl TerminalPanel {
         if lines == 0 {
             return;
         }
-        if reporting && let Some(pos) = self.pointer_at(event.position) {
+        if reporting && let Some(pos) = self.pointer_at(event.position, cx) {
             let notch = if lines > 0 {
                 TermMouseButton::WheelUp
             } else {
@@ -365,19 +373,7 @@ impl TerminalPanel {
         if was_gliding || !self.wheel.gliding() {
             return;
         }
-        self.glider = Some(cx.spawn(async move |this, cx| {
-            let mut last = cx.background_executor().now();
-            loop {
-                cx.background_executor().timer(GLIDE_FRAME).await;
-                let now = cx.background_executor().now();
-                let elapsed = now - last;
-                last = now;
-                let going = this.update(cx, |panel, cx| panel.glide_frame(elapsed, cx));
-                if !matches!(going, Ok(true)) {
-                    break;
-                }
-            }
-        }));
+        self.glider = Some(each_glide_frame(cx, Self::glide_frame));
     }
 
     /// Finish a glide under way at once, to start the next step from where
@@ -425,8 +421,29 @@ impl TerminalPanel {
     }
 }
 
+/// Call `frame` for each frame of a glide, with the time since the last,
+/// until it says the glide is over.
+pub(super) fn each_glide_frame(
+    cx: &mut Context<TerminalPanel>,
+    frame: fn(&mut TerminalPanel, std::time::Duration, &mut Context<TerminalPanel>) -> bool,
+) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        let mut last = cx.background_executor().now();
+        loop {
+            cx.background_executor().timer(GLIDE_FRAME).await;
+            let now = cx.background_executor().now();
+            let elapsed = now - last;
+            last = now;
+            let going = this.update(cx, |panel, cx| frame(panel, elapsed, cx));
+            if !matches!(going, Ok(true)) {
+                break;
+            }
+        }
+    })
+}
+
 /// Rows of scrollback per mouse wheel notch.
-const ROWS_PER_NOTCH: f32 = 3.0;
+pub(super) const ROWS_PER_NOTCH: f32 = 3.0;
 
 /// How quickly a glide slows: in this time it covers all but a third
 /// (1/e) of what it had left, so nearly all of its way in three times it.

@@ -77,13 +77,15 @@ fn the_padding_is_kept_clear_around_the_grid(cx: &mut TestAppContext) {
         let fits = panel.metrics.grid_size(area.size);
         (area, fits, panel.pane.read(cx).size())
     });
-    assert_eq!(area.origin, gpui::point(px(left), px(top)));
-    assert_eq!(area.right(), window.width - px(right));
+    // The frames around commands have a place of their own at the sides.
+    let inset = termfiles_terminal_ui::blocks::INSET;
+    assert_eq!(area.origin, gpui::point(px(left) + inset, px(top)));
+    assert_eq!(area.right(), window.width - px(right) - inset);
     assert_eq!(area.bottom(), window.height - px(bottom));
     assert_eq!((size.cols, size.rows), fits);
 
     let corner = gpui::point(px(1.0), px(1.0));
-    let at = cx.update(|_window, cx| panel.read(cx).pointer_at(corner));
+    let at = cx.update(|_window, cx| panel.read(cx).pointer_at(corner, cx));
     assert_eq!(at.map(|at| (at.col, at.row)), Some((0, 0)));
 }
 

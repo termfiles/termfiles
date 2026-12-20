@@ -235,7 +235,8 @@ In a terminal:
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
 - Right click opens a menu with Copy, Copy Output over a command's output,
-  Paste and Select All, Fold Output or Unfold Output there, Open Linked
+  Paste and Select All, Fold Output or Unfold Output there, Show Whole
+  Output or Limit Output Height over a tall one, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
   Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To… (see
   [Attached panes](#attached-panes)).
@@ -265,6 +266,19 @@ In a terminal:
   does Copy Last Output. It goes by the same marks, and folds only output
   of more than one row. Folding closes the output up into its line as the
   rows below come up, and unfolding spreads it out again, in a moment.
+- Each command is a block, its prompt and its output in one frame, which
+  lights up under the pointer. It goes by the same marks; without them, and
+  in a program with a screen of its own, the terminal is plain. `[terminal]
+  blocks = false` turns the frames off.
+- An output of more than 20 rows (`[terminal] output-rows`) shows its last
+  20, following what is still being printed, and the wheel over it scrolls
+  it on its own; a bar at its right says how far. Once it is at its end, the
+  next turn of the wheel, after a short pause, scrolls the terminal. Show
+  Whole Output in the right-click menu lifts the limit for that output, and
+  Limit Output Height puts it back. A program that reads keys itself (a
+  menu such as fzf's) is shown whole while it runs.
+- While the view is in an output whose command is above it, the command
+  stays at the top of the view. A click on it goes back to it.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.
@@ -666,8 +680,14 @@ cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to
                                            # the archive is in; default: false
 scroll = "rows"                            # scroll one row at a time, with no
                                            # glide; default: "smooth"
+blocks = false                             # no frame around each command and its
+                                           # output; default: true
+output-rows = 40                           # rows of an output shown, in a frame; a
+                                           # taller one scrolls on its own; 0 for
+                                           # all; default: 20
 padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
-                                           # or one number for them all; default: 0
+                                           # or one number for them all; default: 0;
+                                           # `blocks` adds 12 at the left and right
 
 [terminal.font]
 family = "JetBrains Mono"                  # default: "Maple Mono NF CN"
@@ -1725,8 +1745,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Terminal
 
-- **Going from prompt to prompt, copying the last output and folding
-  output need the shell's marks** (OSC 133). A shell other than nushell,
+- **Blocks, going from prompt to prompt, copying the last output and
+  folding output need the shell's marks** (OSC 133). A shell other than nushell,
   bash, zsh and fish has none unless it makes them itself, and neither has a
   bash without readline (which does not run the script) or a nushell with
   `shell_integration.osc133` turned off: Ctrl+Shift+Up then does nothing,
@@ -1735,9 +1755,16 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   not shown while one runs.
 - **A fold holds the rows there were when it was made**: a command still
   running goes on printing below its folded line.
-- **An image near a fold may not be drawn**: while a fold is in view, an
-  image whose rows are all outside the rows the emulator itself has in view
-  (the last screenful, at the bottom) is left out.
+- **An output is limited to fewer rows than `output-rows` in a low pane**:
+  five less than the pane has, for the command and the next prompt to be in
+  view with it, though never under three.
+- **The bar beside a scrolled output cannot be dragged**; it only shows how
+  far the output is scrolled.
+- **Dragging a selection past the top or bottom of an output does not
+  scroll the output**, only the terminal, at the pane's edges. Copy Output
+  copies all of it, and Show Whole Output shows all of it to select from.
+- **A menu the shell itself draws is limited like any output** (nushell's
+  `input list`), as the shell is then running no program.
 - **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
   some editors bind, and the keymap has no way to give them back.
 - **Programs that use the mouse get whole wheel notches**, so in vim or

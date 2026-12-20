@@ -1,0 +1,254 @@
+//! The frames around commands and their output, the bar saying how far a
+//! tall output is scrolled, and the command kept over its output at the top
+//! of the view: where each goes, and their colors.
+//!
+//! All of it is drawn in the terminal's own colors, its foreground faintly
+//! over its background, so that it suits any theme.
+
+use std::ops::Range;
+
+use gpui::{
+    BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, point, px, quad, size,
+    transparent_black,
+};
+use termfiles_terminal_protocol::{OutputWindow, Screen};
+
+use crate::metrics::CellMetrics;
+
+/// How far a frame reaches past the text, to the left and the right. What
+/// shows blocks leaves [`INSET`] there.
+const OUTSET: Pixels = px(8.0);
+
+/// The space a pane leaves at the left and the right of its text for the
+/// frames: their reach, and a little between them and the pane's edge.
+pub const INSET: Pixels = px(12.0);
+
+/// How far a frame reaches above its first row and below its last, of a
+/// row's height: into the empty rows between blocks, leaving a gap there.
+const REACH: f32 = 0.3;
+
+const RADIUS: Pixels = px(6.0);
+
+/// How wide the bar of a scrolled output is, and how short at the least.
+const BAR_WIDTH: Pixels = px(3.0);
+const BAR_LENGTH: Pixels = px(16.0);
+
+/// How opaque the foreground is in each part.
+const FILL: f32 = 0.035;
+const FILL_HOVERED: f32 = 0.07;
+const EDGE: f32 = 0.12;
+const EDGE_HOVERED: f32 = 0.3;
+const BAR: f32 = 0.2;
+const BAR_HOVERED: f32 = 0.45;
+
+/// How far up the rows are drawn for a smooth scroll `offset` into a row:
+/// not at all at the bottom, where there is nothing to bring into view.
+pub fn scrolled_by(offset: Pixels, metrics: CellMetrics, screen: &Screen) -> Pixels {
+    if screen.scroll_below == 0 {
+        px(0.0)
+    } else {
+        offset.clamp(px(0.0), metrics.line_height)
+    }
+}
+
+/// The frame that the point `y` down the pane is in, of [`Screen::frames`].
+/// `grid` is where the rows are drawn from.
+pub fn frame_at(
+    grid: Point<Pixels>,
+    metrics: CellMetrics,
+    screen: &Screen,
+    y: Pixels,
+) -> Option<usize> {
+    screen.frames.iter().position(|frame| {
+        let (top, bottom) = edges(grid, metrics, frame.top as f32, frame.bottom as f32);
+        (top..bottom).contains(&y)
+    })
+}
+
+/// The top and bottom of a frame around the rows from `top` to `bottom`.
+fn edges(grid: Point<Pixels>, metrics: CellMetrics, top: f32, bottom: f32) -> (Pixels, Pixels) {
+    let line = metrics.line_height;
+    let reach = line * REACH;
+    (grid.y + line * top - reach, grid.y + line * bottom + reach)
+}
+
+/// A frame around `rows` of the grid drawn from `grid`, `width` wide.
+pub(crate) fn frame(
+    grid: Bounds<Pixels>,
+    metrics: CellMetrics,
+    (top, bottom): (f32, f32),
+    foreground: Hsla,
+    hovered: bool,
+) -> PaintQuad {
+    let (top, bottom) = edges(grid.origin, metrics, top, bottom);
+    let bounds = Bounds::from_corners(
+        point(grid.left() - OUTSET, top),
+        point(grid.right() + OUTSET, bottom.max(top)),
+    );
+    let (fill, edge) = if hovered {
+        (FILL_HOVERED, EDGE_HOVERED)
+    } else {
+        (FILL, EDGE)
+    };
+    quad(
+        bounds,
+        RADIUS,
+        foreground.opacity(fill),
+        px(1.0),
+        foreground.opacity(edge),
+        BorderStyle::Solid,
+    )
+}
+
+/// What a frame fills its rows with, over the background: for what is
+/// drawn over a frame and is to look like a part of it.
+pub(crate) fn fill_of(foreground: Hsla, hovered: bool) -> Hsla {
+    foreground.opacity(if hovered { FILL_HOVERED } else { FILL })
+}
+
+/// Where in a frame something over its rows goes: as wide as the frame,
+/// without its edges.
+pub(crate) fn across(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    let outset = OUTSET - px(1.0);
+    Bounds::new(
+        point(bounds.left() - outset, bounds.top()),
+        size(bounds.size.width + outset * 2.0, bounds.size.height),
+    )
+}
+
+/// The rows of the view a window takes.
+pub(crate) fn rows_of(window: &OutputWindow) -> Range<i32> {
+    window.top..window.top + i32::from(window.rows)
+}
+
+/// The bar of a window, saying which part of its output it shows, when it is
+/// drawn `offset` further down the output.
+pub(crate) fn bar(
+    grid: Bounds<Pixels>,
+    metrics: CellMetrics,
+    window: &OutputWindow,
+    offset: Pixels,
+    foreground: Hsla,
+    hovered: bool,
+) -> Option<PaintQuad> {
+    let hidden = window.above + window.below;
+    if hidden == 0 {
+        return None;
+    }
+    let rows = f32::from(window.rows);
+    let height = metrics.line_height * rows;
+    let length = (height * (rows / (rows + hidden as f32)))
+        .max(BAR_LENGTH)
+        .min(height);
+    let scrolled = window.above as f32 + offset / metrics.line_height;
+    let at = (height - length) * (scrolled / hidden as f32).clamp(0.0, 1.0);
+    let origin = point(
+        grid.right() + OUTSET - BAR_WIDTH - px(2.0),
+        grid.top() + metrics.line_height * window.top as f32 + at,
+    );
+    let color = foreground.opacity(if hovered { BAR_HOVERED } else { BAR });
+    Some(fill(Bounds::new(origin, size(BAR_WIDTH, length)), color).corner_radii(BAR_WIDTH / 2.0))
+}
+
+/// Where the command kept at the top of the view goes: at its very top, or
+/// pushed up by the end of its frame coming there. `None` with none kept.
+/// `bounds` is the pane's text area, and `grid` where its rows are drawn from.
+pub fn pinned(
+    bounds: Bounds<Pixels>,
+    grid: Point<Pixels>,
+    metrics: CellMetrics,
+    screen: &Screen,
+) -> Option<Bounds<Pixels>> {
+    screen.pinned.as_ref()?;
+    let frame = screen.frames.first()?;
+    let (_, bottom) = edges(grid, metrics, frame.top as f32, frame.bottom as f32);
+    let top = bounds.top().min(bottom - metrics.line_height);
+    Some(Bounds::new(
+        point(bounds.left(), top),
+        size(bounds.size.width, metrics.line_height),
+    ))
+}
+
+/// The line under the command kept at the top.
+pub(crate) fn pinned_edge(pinned: Bounds<Pixels>, foreground: Hsla) -> PaintQuad {
+    let across = across(pinned);
+    let line = Bounds::new(
+        point(across.left(), across.bottom() - px(1.0)),
+        size(across.size.width, px(1.0)),
+    );
+    let mut line = fill(line, foreground.opacity(EDGE_HOVERED));
+    line.border_color = transparent_black();
+    line
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use termfiles_terminal_protocol::Frame;
+
+    const METRICS: CellMetrics = CellMetrics {
+        advance: px(8.0),
+        line_height: px(20.0),
+    };
+
+    fn area() -> Bounds<Pixels> {
+        Bounds::new(point(px(0.0), px(0.0)), size(px(80.0), px(100.0)))
+    }
+
+    fn screen(frames: &[(i32, i32)]) -> Screen {
+        let mut screen = Screen::new(10, 5);
+        screen.frames = frames
+            .iter()
+            .map(|&(top, bottom)| Frame { top, bottom })
+            .collect();
+        screen
+    }
+
+    #[test]
+    fn a_point_is_in_the_frame_around_it_or_between_two() {
+        let screen = screen(&[(0, 2), (3, 5)]);
+        let at = |y| frame_at(area().origin, METRICS, &screen, px(y));
+        assert_eq!(at(30.0), Some(0));
+        assert_eq!(at(45.0), Some(0), "the frame's reach below its last row");
+        assert_eq!(at(50.0), None, "the gap");
+        assert_eq!(at(55.0), Some(1));
+    }
+
+    /// The bar goes from the top of the window to its bottom as the output
+    /// is scrolled from end to end.
+    #[test]
+    fn the_bar_is_as_far_down_as_the_output_is_scrolled() {
+        let at = |above: usize, offset| {
+            let window = OutputWindow {
+                output: 0,
+                top: 1,
+                rows: 4,
+                above,
+                below: 4 - above,
+                next: Vec::new(),
+            };
+            let bar = bar(area(), METRICS, &window, px(offset), gpui::white(), false);
+            let bounds = bar.expect("a bar").bounds;
+            (f32::from(bounds.top()), f32::from(bounds.bottom()))
+        };
+        assert_eq!(at(0, 0.0), (20.0, 60.0));
+        assert_eq!(at(1, 10.0), (35.0, 75.0));
+        assert_eq!(at(4, 0.0), (60.0, 100.0));
+    }
+
+    #[test]
+    fn the_command_kept_is_pushed_up_by_the_end_of_its_frame() {
+        let mut long = screen(&[(-3, 4)]);
+        assert_eq!(pinned(area(), area().origin, METRICS, &long), None);
+        long.pinned = Some(Vec::new());
+        let top = |screen: &Screen, shift: f32| {
+            let grid = point(px(0.0), px(-shift));
+            pinned(area(), grid, METRICS, screen).map(|at| f32::from(at.top()))
+        };
+        assert_eq!(top(&long, 10.0), Some(0.0));
+        let mut ending = screen(&[(-3, 1)]);
+        ending.pinned = Some(Vec::new());
+        assert_eq!(top(&ending, 0.0), Some(0.0));
+        assert_eq!(top(&ending, 16.0), Some(-10.0));
+    }
+}

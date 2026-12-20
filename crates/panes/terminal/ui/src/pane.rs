@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
 use termfiles_terminal_protocol::{
-    Command, Foldable, Hyperlink, KeyAction, Keystroke, Mods, Reply, SharedScreen, Size, State,
-    Update,
+    Command, Foldable, Hyperlink, KeyAction, Keystroke, Mods, OutputHeight, Reply, SharedScreen,
+    Size, State, Update,
 };
 
 use crate::blink::Blink;
@@ -207,6 +207,15 @@ impl TerminalPane {
     pub fn foldable_at(&self, row: u16) -> Option<Foldable> {
         match self.ask(Command::FoldableAt { row }) {
             Some(Reply::Foldable(foldable)) => foldable,
+            _ => None,
+        }
+    }
+
+    /// How much of the output at this row of the screen is shown, if it is
+    /// taller than is allowed.
+    pub fn output_height_at(&self, row: u16) -> Option<OutputHeight> {
+        match self.ask(Command::OutputHeightAt { row }) {
+            Some(Reply::OutputHeight(height)) => height,
             _ => None,
         }
     }

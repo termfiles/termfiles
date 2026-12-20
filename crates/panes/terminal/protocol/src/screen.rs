@@ -170,6 +170,45 @@ pub struct Placement {
     pub rows: u32,
     /// The z-layer, so a placement can be drawn below or above the text.
     pub z: i32,
+    /// The rows of the view it is drawn in, the first and the one past the
+    /// last, where it stops short of its own: an image in an output only
+    /// some is shown of, or cut across by a fold, has a part to each run of
+    /// rows shown. `None` to draw all of it.
+    pub clip: Option<(u16, u16)>,
+}
+
+/// The rows of a command's block, its prompt and its output, to draw a
+/// frame around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Frame {
+    /// Its first row in the view and the one past its last, either of which
+    /// may be out of it.
+    pub top: i32,
+    pub bottom: i32,
+}
+
+impl Frame {
+    /// Whether `row` of the view is one of its rows.
+    pub fn contains(&self, row: i32) -> bool {
+        (self.top..self.bottom).contains(&row)
+    }
+}
+
+/// An output taller than is allowed, of which some rows are shown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutputWindow {
+    /// The output's first row, in the screen with its scrollback: which
+    /// output this is.
+    pub output: usize,
+    /// The first row of the view it takes, which may be out of it, and how
+    /// many.
+    pub top: i32,
+    pub rows: u16,
+    /// How many rows of the output there are above those shown, and below.
+    pub above: usize,
+    pub below: usize,
+    /// The row after the last shown, drawn partly as it scrolls smoothly.
+    pub next: Vec<Cell>,
 }
 
 /// A viewport-shaped snapshot of the terminal.
@@ -213,6 +252,13 @@ pub struct Screen {
     /// and last. `None` for a row past the end. A UI tells by it where each
     /// row went when a fold changes the view.
     pub shows: Vec<Option<(usize, usize)>>,
+    /// The blocks in view, top to bottom.
+    pub frames: Vec<Frame>,
+    /// The outputs in view that only some is shown of, top to bottom.
+    pub windows: Vec<OutputWindow>,
+    /// The command whose output the top of the view is in, when the command
+    /// itself is above it: the row to keep drawn over the first.
+    pub pinned: Option<Vec<Cell>>,
 }
 
 impl Default for Screen {
@@ -278,6 +324,9 @@ impl Screen {
             scroll_below: 0,
             folded: Vec::new(),
             shows: Vec::new(),
+            frames: Vec::new(),
+            windows: Vec::new(),
+            pinned: None,
         }
     }
 

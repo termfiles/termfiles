@@ -42,7 +42,7 @@ impl TerminalPanel {
     /// Copy Output, for the menu opened at `position`: the action for the
     /// row there, if a command's output is in it.
     pub fn output_item(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<CopyOutput> {
-        let row = self.pointer_at(position)?.row;
+        let row = self.pointer_at(position, cx)?.row;
         self.pane.read(cx).output_at(row)?;
         Some(CopyOutput(row))
     }

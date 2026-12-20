@@ -153,19 +153,33 @@ impl Pty {
     /// would echo a key sent then as text.
     #[cfg(unix)]
     pub fn child_at_prompt(&self) -> bool {
-        let Some(pid) = self.process_id() else {
-            return false;
-        };
-        let in_foreground = self
-            .master
+        self.is_child_in_foreground() && self.are_keys_read()
+    }
+
+    /// Whether a program the child started is reading keys one at a time,
+    /// and so draws what it likes: a menu, an editor. Not the child itself,
+    /// which as a shell does that for its own prompt, starting a moment
+    /// before it draws it.
+    #[cfg(unix)]
+    pub fn program_reads_keys(&self) -> bool {
+        !self.is_child_in_foreground() && self.are_keys_read()
+    }
+
+    #[cfg(unix)]
+    fn is_child_in_foreground(&self) -> bool {
+        self.master
             .process_group_leader()
-            .is_some_and(|leader| u32::try_from(leader) == Ok(pid));
-        let canonical = self.master.get_termios().is_none_or(|termios| {
-            termios
+            .is_some_and(|leader| u32::try_from(leader).ok() == self.process_id())
+    }
+
+    /// Whether the terminal is out of canonical mode.
+    #[cfg(unix)]
+    fn are_keys_read(&self) -> bool {
+        self.master.get_termios().is_some_and(|termios| {
+            !termios
                 .local_flags
                 .contains(nix::sys::termios::LocalFlags::ICANON)
-        });
-        in_foreground && !canonical
+        })
     }
 }
 

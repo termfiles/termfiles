@@ -27,7 +27,7 @@ use termfiles_files_ui::{DragPreview, Dragged, FilesStyle, Origin};
 use termfiles_protocol::shells::Start;
 use termfiles_protocol::work;
 use termfiles_terminal_protocol::{
-    Command, Hyperlink, KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput,
+    Blocks, Command, Hyperlink, KeyAction, MouseAction, MouseButton as TermMouseButton, MouseInput,
     PointerPos, Rgb8, Size,
 };
 use termfiles_terminal_ui::{
@@ -54,6 +54,7 @@ mod folding;
 pub mod hyperlinks;
 mod mouse;
 mod moves;
+mod outputs;
 #[cfg(feature = "testing")]
 pub use moves::READ_BY_HAND;
 mod text;
@@ -183,6 +184,10 @@ pub struct TerminalPanel {
     /// Wheel and touchpad scrolling not yet applied: the remainder of a
     /// row, or the pixel offset for smooth scrolling.
     wheel: mouse::Wheel,
+    /// The output scrolled on its own, if one is.
+    output_scroll: Option<outputs::OutputScroll>,
+    /// What the wheel is scrolling; see [`Self::scroll_output_under`].
+    gesture: Option<outputs::Gesture>,
     /// The links in the text, as the pointer is on them.
     pub hyperlinks: Hyperlinks,
     /// Asking the shell to change directory, for a linked pane.
@@ -239,7 +244,11 @@ impl TerminalPanel {
         let settings = crate::settings::get(cx);
         let style = terminal_style(settings);
         let metrics = CellMetrics::measure_in(&style, cx);
-        let [top, right, bottom, left] = settings.terminal.padding.map(px);
+        let [top, mut right, bottom, mut left] = settings.terminal.padding.map(px);
+        if settings.terminal.blocks {
+            left += termfiles_terminal_ui::blocks::INSET;
+            right += termfiles_terminal_ui::blocks::INSET;
+        }
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
         // cannot hand a `Result` back.
@@ -278,6 +287,8 @@ impl TerminalPanel {
             moving: None,
             mover: None,
             wheel: mouse::Wheel::default(),
+            output_scroll: None,
+            gesture: None,
             hyperlinks: Hyperlinks::default(),
             shell_cd,
             link: None,
@@ -351,6 +362,9 @@ impl TerminalPanel {
             shape: settings.terminal.cursor.shape,
             blinking: settings.terminal.cursor.blink > 0,
         };
+        let blocks = Command::SetBlocks(settings.terminal.blocks.then_some(Blocks {
+            output_rows: settings.terminal.output_rows,
+        }));
         let theme = &settings.theme;
         let colors = Command::SetDefaultColors {
             foreground: rgb8(theme.terminal_foreground),
@@ -360,6 +374,7 @@ impl TerminalPanel {
         pane.update(cx, |pane, cx| {
             pane.send(colors, cx);
             pane.send(cursor, cx);
+            pane.send(blocks, cx);
         });
     }
 
@@ -532,7 +547,7 @@ impl Render for TerminalPanel {
         let screen = self.pane.read(cx).screen();
         let (background, at_live_end) = {
             let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
-            (screen.background.to_hex(), screen.below.is_empty())
+            (screen.background.to_hex(), screen.scroll_below == 0)
         };
         // Typing or output scrolled the view to the bottom, where there is
         // no row below to draw, so drop any pixel offset; but not a glide
@@ -544,7 +559,11 @@ impl Render for TerminalPanel {
         let mut element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.pane.clone(), self.focus.clone())
             .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
-            .with_offset(self.wheel.offset());
+            .with_offset(self.wheel.offset())
+            .with_hovered(self.hovered_block(cx));
+        if let Some((output, offset)) = self.output_offset() {
+            element = element.with_output_offset(output, offset);
+        }
         if let Some(rows) = self.coming_rows(cx) {
             element = element.with_moving(rows);
         }
@@ -570,6 +589,7 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::toggle_fold))
             .on_action(cx.listener(Self::fold_last_output))
             .on_action(cx.listener(Self::unfold_all))
+            .on_action(cx.listener(Self::toggle_output_height))
             .on_action(cx.listener(Self::scroll_to_previous_prompt))
             .on_action(cx.listener(Self::scroll_to_next_prompt))
             .on_action(cx.listener(Self::open_link))
@@ -650,16 +670,17 @@ impl Render for TerminalPanel {
                 // key bindings show beside them.
                 let menu = menu.action_context(focus.clone());
                 let position = window.mouse_position();
-                let (menu, output, fold) = match opened_on.upgrade() {
+                let (menu, output, fold, height) = match opened_on.upgrade() {
                     Some(panel) => {
                         let panel = panel.read(cx);
                         (
                             panel.hyperlink_items(menu, position, cx),
                             panel.output_item(position, cx),
                             panel.fold_item(position, cx),
+                            panel.output_height_item(position, cx),
                         )
                     }
-                    None => (menu, None, None),
+                    None => (menu, None, None, None),
                 };
                 let menu = menu
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
@@ -671,6 +692,9 @@ impl Render for TerminalPanel {
                     .menu("Select All", Box::new(SelectAll))
                     .when_some(fold, |menu, (label, action)| {
                         menu.separator().menu(label, Box::new(action))
+                    })
+                    .when_some(height, |menu, (label, action)| {
+                        menu.menu(label, Box::new(action))
                     });
                 pane_items(menu, this, PaneKind::Terminal, &workspace, window, cx)
             })

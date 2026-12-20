@@ -638,6 +638,43 @@ mod real_shells {
             screen(&pane)
         );
 
+        // As blocks, the command has a frame of its own, around its last
+        // rows alone; so has the prompt after it.
+        pane.handle(termfiles_terminal_protocol::Command::UnfoldAll);
+        pane.handle(termfiles_terminal_protocol::Command::SetBlocks(Some(
+            termfiles_terminal_protocol::Blocks { output_rows: 5 },
+        )));
+        let at_the_prompt = |pane: &TerminalPane| {
+            let screen = pane.screen();
+            let screen = screen.lock().unwrap();
+            let row = screen.cursor_cell.map(|(_, row)| i32::from(row));
+            let last = screen.frames.last();
+            row.zip(last)
+                .is_some_and(|(row, last)| last.contains(row) && last.bottom - last.top < 5)
+        };
+        assert!(
+            until(&mut pane, |pane| at_the_prompt(pane)),
+            "{program}: the prompt in a frame of its own:\n{}",
+            screen(&pane)
+        );
+        let shown = screen(&pane);
+        {
+            let screen = pane.screen();
+            let screen = screen.lock().unwrap();
+            let window = screen.windows.last().expect("a window on the output");
+            assert_eq!(
+                (window.rows, window.above, window.below),
+                (5, 55, 0),
+                "{program}:\n{shown}"
+            );
+            let around = |frame: &&termfiles_terminal_protocol::Frame| frame.contains(window.top);
+            assert_eq!(
+                screen.frames.iter().position(|frame| around(&frame)),
+                screen.frames.len().checked_sub(2),
+                "{program}: before the prompt:\n{shown}"
+            );
+        }
+
         // The shell goes before its directory does.
         drop(pane);
     }

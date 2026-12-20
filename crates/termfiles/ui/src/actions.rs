@@ -384,6 +384,12 @@ pub mod terminal {
     #[action(namespace = terminal, no_json)]
     pub struct ToggleFold(pub u16);
 
+    /// Show all of the command's output at this row of the terminal, or only
+    /// as many rows as `[terminal] output-rows` allows again.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct ToggleOutputHeight(pub u16);
+
     /// Copy the address of the link right-clicked.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = terminal, no_json)]

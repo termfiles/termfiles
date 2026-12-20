@@ -94,7 +94,7 @@ pub struct Settings {
 }
 
 /// `[terminal]`
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TerminalSettings {
     /// The program a new terminal runs. `None` is nushell (`nu`), not `$SHELL`.
     pub shell: Option<String>,
@@ -109,6 +109,27 @@ pub struct TerminalSettings {
     pub cd_up_to_archive_dir: bool,
     /// How the wheel and a touchpad move through the scrollback.
     pub scroll: Scrolling,
+    /// Show each command as a block in a frame of its own, where the shell
+    /// marks its prompts.
+    pub blocks: bool,
+    /// `output-rows`: the most rows of a command's output shown, in a block;
+    /// a taller one scrolls on its own. 0 shows all of any.
+    pub output_rows: u16,
+}
+
+impl Default for TerminalSettings {
+    fn default() -> Self {
+        Self {
+            shell: None,
+            font: FontSettings::default(),
+            cursor: CursorSettings::default(),
+            padding: [0.0; 4],
+            cd_up_to_archive_dir: false,
+            scroll: Scrolling::default(),
+            blocks: true,
+            output_rows: 20,
+        }
+    }
 }
 
 /// `scroll`, in `[terminal]`: `"smooth"` or `"rows"`.

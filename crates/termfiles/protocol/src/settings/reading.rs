@@ -44,6 +44,7 @@ impl Settings {
 
 /// `[terminal]`.
 fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
+    let defaults = TerminalSettings::default();
     TerminalSettings {
         shell: terminal.value("shell"),
         font: terminal.read_section("font", |font| {
@@ -63,6 +64,10 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
         padding: terminal.sides("padding").unwrap_or_default(),
         cd_up_to_archive_dir: terminal.value("cd-up-to-archive-dir").unwrap_or_default(),
         scroll: terminal.value("scroll").unwrap_or_default(),
+        blocks: terminal.value("blocks").unwrap_or(defaults.blocks),
+        output_rows: terminal
+            .value("output-rows")
+            .unwrap_or(defaults.output_rows),
     }
 }
 

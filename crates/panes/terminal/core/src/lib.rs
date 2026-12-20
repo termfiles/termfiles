@@ -17,9 +17,9 @@
 //! UI.
 
 mod cursor_blink;
-pub mod fold;
 mod hyperlink;
 pub mod input;
+pub mod layout;
 pub mod mouse;
 pub mod png;
 pub mod pty;

@@ -23,13 +23,13 @@ use crate::metrics::CellMetrics;
 ///
 /// `global_id` is required for element state; a standalone element (no id)
 /// simply re-uploads, which keeps this usable outside a window's tree.
-pub(crate) fn upload(
+pub(crate) fn upload<'a>(
     bounds: Bounds<Pixels>,
     metrics: CellMetrics,
-    screen: &Screen,
+    screen: &'a Screen,
     global_id: Option<&GlobalElementId>,
     window: &mut Window,
-) -> Vec<(Bounds<Pixels>, Arc<gpui::RenderImage>)> {
+) -> Vec<(&'a Placement, Bounds<Pixels>, Arc<gpui::RenderImage>)> {
     if screen.images.is_empty() {
         // Drop the cache with the images: a pane that cleared its graphics
         // must not keep the textures alive.
@@ -47,7 +47,7 @@ pub(crate) fn upload(
             .iter()
             .filter_map(|placement| {
                 let texture = cache.textures.get(&placement.image)?.clone();
-                Some((image_quad(bounds, metrics, placement), texture))
+                Some((placement, image_quad(bounds, metrics, placement), texture))
             })
             .collect()
     };

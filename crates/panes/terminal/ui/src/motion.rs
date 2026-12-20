@@ -10,6 +10,8 @@
 //!   fading in, and one going into a fold goes into its folded line,
 //!   fading out; so does a folded line that unfolds, where its first row
 //!   comes.
+//! - So does a row hidden in an output of which only some is shown, at the
+//!   edge of the rows shown.
 //! - A row outside one of the views slides in or out past its edge, from or
 //!   to where it would be, counted from the nearest row that is in it.
 //!
@@ -80,6 +82,9 @@ fn place(view: &[Option<(usize, usize)>], y: usize) -> Option<(f32, bool)> {
         }
     }
     match (above, below) {
+        // Between two rows next to each other: one of an output only some
+        // is shown of. It comes from between them, as from a fold.
+        (Some((row, _)), Some(_)) => Some((row + 1.0, true)),
         (Some((row, last)), _) => Some((row + (y - last) as f32, false)),
         (None, Some((row, first))) => Some((row - (first - y) as f32, false)),
         (None, None) => None,
@@ -266,6 +271,21 @@ mod tests {
             "row 10 goes off"
         );
         assert_eq!(going[3], None, "row 6 is still in view");
+    }
+
+    /// Showing all of an output of which rows 4 and 5 were shown: the others
+    /// come out from next to them, fading in.
+    #[test]
+    fn the_rest_of_an_output_comes_out_from_its_edges() {
+        let mut before = rows(0..2);
+        before.extend(rows(4..6));
+        before.extend(rows(8..10));
+        let moves = Moves::new(&before, &rows(0..10)).expect("moves");
+        let start = moves.coming(0.0);
+        let at = |row: usize| (start[row].at, start[row].alpha);
+        assert_eq!((at(2), at(3)), ((2.0, 0.0), (2.0, 0.0)));
+        assert_eq!((at(4), at(5)), ((2.0, 1.0), (3.0, 1.0)));
+        assert_eq!((at(6), at(8)), ((4.0, 0.0), (4.0, 1.0)));
     }
 
     #[test]

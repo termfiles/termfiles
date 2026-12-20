@@ -55,7 +55,7 @@ impl Pressed {
 #[derive(Default)]
 pub struct Hyperlinks {
     /// Where the pointer is on the pane, and the keys held, as last heard.
-    pointer: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
+    pub(super) pointer: Option<(gpui::Point<Pixels>, gpui::Modifiers)>,
     /// The link pointed out, which a click now would open.
     pub shown: Option<Hyperlink>,
     /// The link pressed on, until the button comes up, or a drag of it has
@@ -94,7 +94,7 @@ impl TerminalPanel {
         // Off the grid's edge a pointer is taken for one on it, which is
         // right for a drag, but no link is there.
         self.area.get().filter(|area| area.contains(&position))?;
-        let at = self.pointer_at(position)?;
+        let at = self.pointer_at(position, cx)?;
         self.pane.read(cx).hyperlink_at(at.col, at.row)
     }
 
@@ -112,7 +112,11 @@ impl TerminalPanel {
             // A drag for good, even if it comes back.
             self.hyperlinks.pressed = None;
         }
+        let hovered = self.hovered_block(cx);
         self.hyperlinks.pointer = pointer;
+        if self.hovered_block(cx) != hovered {
+            cx.notify();
+        }
         self.find_hyperlink(cx);
     }
 
