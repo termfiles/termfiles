@@ -179,8 +179,12 @@ struct RowToLay<'a> {
     clip: Option<Bounds<Pixels>>,
 }
 
-/// The rows of an output scrolled on its own, part of a row further: they
-/// are drawn higher, cut off at the window's edges.
+/// The rows of an output of which only some is shown: cut off at its edges,
+/// and drawn higher when it is scrolled on its own, part of a row further.
+///
+/// Also when it is not: a glyph can be taller than its row, as a font's lines
+/// for tables are to meet the next row's, and would stick out of the edge, past
+/// what fades the row out.
 struct Slide<'a> {
     rows: std::ops::Range<i32>,
     offset: Pixels,
@@ -393,44 +397,47 @@ impl TerminalElement {
         }
     }
 
-    /// The output drawn part of a row further than its window, if one is.
-    /// At its end there is nothing more to bring into view.
-    fn slide<'a>(
+    /// The outputs in view of which only some is shown. While rows move, their
+    /// edges go with their first row and their last. `snap` is
+    /// [`Window::pixel_snap`].
+    fn slides<'a>(
         &self,
         grid: Bounds<Pixels>,
         screen: &'a Screen,
-        on: &Window,
-    ) -> Option<Slide<'a>> {
-        let (output, offset) = self.output_offset?;
-        let window = screen
-            .windows
-            .iter()
-            .find(|window| window.output == output && window.below > 0)?;
+        snap: impl Fn(Pixels) -> Pixels,
+    ) -> Vec<Slide<'a>> {
+        if self.only_moving {
+            return Vec::new();
+        }
         let line = self.metrics.line_height;
-        let top = grid.top() + line * window.top as f32;
-        Some(Slide {
-            rows: blocks::rows_of(window),
-            offset: offset.clamp(px(0.0), line),
-            clip: cut_at(
-                blocks::across(Bounds::new(
-                    point(grid.left(), top),
-                    size(grid.size.width, line * f32::from(window.rows)),
-                )),
-                |length| on.pixel_snap(length),
-            ),
-            next: &window.next,
-        })
+        let place = |row: i32| {
+            let moved = u16::try_from(row).ok().and_then(|row| self.row_move(row));
+            grid.top() + line * moved.map_or(row as f32, |moved| moved.at)
+        };
+        let slides = screen.windows.iter().map(|window| {
+            let rows = blocks::rows_of(window);
+            let shown = Bounds::from_corners(
+                point(grid.left(), place(rows.start)),
+                point(grid.right(), place(rows.end - 1) + line),
+            );
+            Slide {
+                rows,
+                offset: self.offset_in(window).clamp(px(0.0), line),
+                clip: cut_at(blocks::across(shown), &snap),
+                next: &window.next,
+            }
+        });
+        slides.collect()
     }
 
     /// How far `row` is drawn from its place, how opaque, and what it is cut
     /// off at.
-    fn row_drawn(
-        &self,
-        row: u16,
-        slide: Option<&Slide<'_>>,
-    ) -> (Pixels, f32, Option<Bounds<Pixels>>) {
+    fn row_drawn(&self, row: u16, slides: &[Slide<'_>]) -> (Pixels, f32, Option<Bounds<Pixels>>) {
         let (shift, alpha) = self.row_shift(row);
-        match slide.filter(|slide| slide.rows.contains(&i32::from(row))) {
+        let slide = slides
+            .iter()
+            .find(|slide| slide.rows.contains(&i32::from(row)));
+        match slide {
             Some(slide) => (shift - slide.offset, alpha, Some(slide.clip)),
             None => (shift, alpha, None),
         }
@@ -444,7 +451,7 @@ impl TerminalElement {
         screen: &Screen,
         visible_cols: u16,
         drawn: u16,
-        slide: Option<&Slide<'_>>,
+        slides: &[Slide<'_>],
         window: &Window,
     ) -> (Vec<(Bounds<Pixels>, Hsla)>, Vec<ShapedRow>) {
         let mut backgrounds = Vec::new();
@@ -455,7 +462,7 @@ impl TerminalElement {
             if self.only_moving && self.row_move(row).is_none() {
                 continue;
             }
-            let (shift, alpha, clip) = self.row_drawn(row, slide);
+            let (shift, alpha, clip) = self.row_drawn(row, slides);
             if self.only_moving {
                 let mut strip = span_quad(bounds, self.metrics, row, 0, visible_cols);
                 strip.origin.y += shift;
@@ -485,7 +492,8 @@ impl TerminalElement {
                 window,
             );
         }
-        if let Some(slide) = slide.filter(|_| !self.only_moving) {
+        // The row coming into view at the bottom of each scrolled into a row.
+        for slide in slides.iter().filter(|slide| slide.offset > px(0.0)) {
             let row = RowToLay {
                 at: slide.rows.end,
                 row: None,
@@ -732,14 +740,14 @@ impl TerminalElement {
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
-        slide: Option<&Slide<'_>>,
+        slides: &[Slide<'_>],
         window: &Window,
     ) -> Option<PaintedCursor> {
         let cursor = screen.cursor?;
         if self.only_moving || cursor.row >= visible_rows || cursor.col >= visible_cols {
             return None;
         }
-        let (shift, alpha, clip) = self.row_drawn(cursor.row, slide);
+        let (shift, alpha, clip) = self.row_drawn(cursor.row, slides);
         let mut quad = cursor_quad(
             bounds,
             self.metrics,
@@ -780,7 +788,7 @@ impl TerminalElement {
         bounds: Bounds<Pixels>,
         screen: &Screen,
         (visible_cols, visible_rows): (u16, u16),
-        slide: Option<&Slide<'_>>,
+        slides: &[Slide<'_>],
         window: &Window,
     ) -> Vec<(gpui::Path<Pixels>, Option<Bounds<Pixels>>)> {
         if self.only_moving {
@@ -804,7 +812,7 @@ impl TerminalElement {
                 |length| window.pixel_snap(length),
             )
         };
-        if self.moving.is_empty() && slide.is_none() {
+        if self.moving.is_empty() && slides.iter().all(|slide| slide.offset == px(0.0)) {
             let whole = shapes(&selected, bounds).into_iter();
             return whole.map(|shape| (shape, None)).collect();
         }
@@ -812,7 +820,7 @@ impl TerminalElement {
         selected
             .iter()
             .flat_map(|span| {
-                let (shift, _, clip) = self.row_drawn(span.row, slide);
+                let (shift, _, clip) = self.row_drawn(span.row, slides);
                 let mut moved = bounds;
                 moved.origin.y += shift;
                 shapes(std::slice::from_ref(span), moved)
@@ -963,15 +971,15 @@ impl Element for TerminalElement {
         let grid = Bounds::new(point(bounds.origin.x, bounds.origin.y - shift), bounds.size);
         let drawn = drawn_rows(bounds, self.metrics, shift, &screen);
 
-        let slide = self.slide(grid, &screen, window);
-        let slide = slide.as_ref();
-        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible.0, drawn, slide, window);
-        let cursor = self.lay_cursor(grid, &screen, visible, slide, window);
+        let slides = self.slides(grid, &screen, |length| window.pixel_snap(length));
+        let slides = slides.as_slice();
+        let (backgrounds, lines) = self.lay_rows(grid, &screen, visible.0, drawn, slides, window);
+        let cursor = self.lay_cursor(grid, &screen, visible, slides, window);
         let (composing, caret) = match self.lay_composing(grid, &screen, visible, window, cx) {
             Some((composing, caret)) => (Some(composing), Some(caret)),
             None => (None, self.caret(grid, &screen, visible)),
         };
-        let selection = self.lay_selection(grid, &screen, visible, slide, window);
+        let selection = self.lay_selection(grid, &screen, visible, slides, window);
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
         // element state across frames and rebuilt only when the emulator's
@@ -992,8 +1000,9 @@ impl Element for TerminalElement {
                         );
                         clip = clip.intersect(&cut_at(rows, |length| window.pixel_snap(length)));
                         // The part in a scrolled output goes with its rows.
-                        if let Some(slide) =
-                            slide.filter(|slide| slide.rows.contains(&i32::from(first)))
+                        if let Some(slide) = slides
+                            .iter()
+                            .find(|slide| slide.rows.contains(&i32::from(first)))
                         {
                             quad.origin.y -= slide.offset;
                         }
@@ -1291,11 +1300,6 @@ fn cursor_quad(
 mod tests {
     use super::*;
 
-    /// What a cursor of `shape` fills in a column of the row `あa`: its
-    /// left edge, its right edge and its top.
-    /// A pane five and a half rows high shows part of a sixth row, and of
-    /// a seventh once the view is drawn higher by more than half a row;
-    /// but no row past the end.
     /// Rounded outward, as gpui does what drawing is cut off at, the edges
     /// are on the pixels a quad's are rounded to.
     #[test]
@@ -1315,6 +1319,49 @@ mod tests {
         }
     }
 
+    /// A row of an output of which only some is shown is cut off at the
+    /// output's edges, scrolled or not, and no other row is cut off.
+    #[test]
+    fn rows_are_cut_off_at_their_outputs_edges() {
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(20.0),
+        };
+        let mut screen = Screen::new(10, 5);
+        screen.windows = vec![OutputWindow {
+            output: 7,
+            top: 1,
+            rows: 3,
+            above: 4,
+            below: 2,
+            next: Vec::new(),
+        }];
+        let grid = Bounds::new(point(px(0.0), px(0.0)), size(px(80.0), px(100.0)));
+        let shared = Arc::new(Mutex::new(screen.clone()));
+        let element = TerminalElement::new(shared, TerminalStyle::default(), metrics);
+        let drawn = |element: &TerminalElement, row| {
+            let slides = element.slides(grid, &screen, |length| length);
+            let (shift, _, clip) = element.row_drawn(row, &slides);
+            let clip = clip.map(|clip| {
+                (
+                    f32::from(clip.top()).floor(),
+                    f32::from(clip.bottom()).ceil(),
+                )
+            });
+            (f32::from(shift), clip)
+        };
+        let edges = Some((20.0, 80.0));
+        assert_eq!(drawn(&element, 0), (0.0, None));
+        assert_eq!(drawn(&element, 1), (0.0, edges));
+        assert_eq!(drawn(&element, 3), (0.0, edges));
+        assert_eq!(drawn(&element, 4), (0.0, None));
+        let element = element.with_output_offset(7, px(5.0));
+        assert_eq!(drawn(&element, 1), (-5.0, edges));
+    }
+
+    /// A pane five and a half rows high shows part of a sixth row, and of
+    /// a seventh once the view is drawn higher by more than half a row;
+    /// but no row past the end.
     #[test]
     fn every_row_with_a_part_in_the_pane_is_drawn() {
         let metrics = CellMetrics {
@@ -1336,6 +1383,8 @@ mod tests {
         assert_eq!(drawn_rows(bounds, metrics, px(11.0), &screen), 6);
     }
 
+    /// What a cursor of `shape` fills in a column of the row `あa`: its
+    /// left edge, its right edge and its top.
     fn filled(shape: CursorShape, col: u16) -> (f32, f32, f32) {
         let mut screen = Screen::new(3, 1);
         for (cell, (text, width)) in screen.cells.iter_mut().zip([("あ", 2), ("", 0), ("a", 1)]) {
