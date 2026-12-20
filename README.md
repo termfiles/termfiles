@@ -271,6 +271,9 @@ In a terminal:
   in a program with a screen of its own, the terminal is plain. `[terminal]
   blocks = false` makes it plain always: no frames, every output at its full
   height, and no command kept at the top. Folding still works.
+- The empty rows a prompt starts with (starship's, say) are left out of its
+  block, and so are those between a command and its output, unless the output
+  itself starts with them. `[terminal] trim-prompt = false` shows them.
 - An output of more than 20 rows (`[terminal] output-rows`) shows its last
   20, following what is still being printed, and the wheel over it scrolls
   it on its own; a bar at its right says how far. It fades into the background
@@ -706,6 +709,8 @@ blocks = false                             # a plain terminal: no frame around e
 output-rows = 40                           # rows of an output shown, in a frame; a
                                            # taller one scrolls on its own; 0 for
                                            # all; default: 20
+trim-prompt = false                        # show the empty rows at the edges of a
+                                           # prompt in its frame; default: true
 padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
                                            # or one number for them all; default: 0;
                                            # `blocks` adds 12 at the left and 28 at

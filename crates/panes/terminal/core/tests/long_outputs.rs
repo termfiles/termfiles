@@ -23,7 +23,10 @@ const FAST_MOST: usize = KEPT + 5_000 + 16 * 1024 / 3;
 fn vt() -> Vt {
     let mut vt = Vt::new(COLS, ROWS).expect("vt");
     vt.resize(COLS, ROWS, 8, 16);
-    vt.set_blocks(Some(Blocks { output_rows: 10 }));
+    vt.set_blocks(Some(Blocks {
+        output_rows: 10,
+        trims_prompts: true,
+    }));
     vt
 }
 

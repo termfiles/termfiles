@@ -80,7 +80,10 @@ fn command(n: usize) -> String {
 
 fn vt() -> Vt {
     let mut vt = Vt::new(COLS, ROWS).expect("vt");
-    vt.set_blocks(Some(Blocks { output_rows: 4 }));
+    vt.set_blocks(Some(Blocks {
+        output_rows: 4,
+        trims_prompts: true,
+    }));
     vt
 }
 

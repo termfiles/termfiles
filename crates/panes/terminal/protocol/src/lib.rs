@@ -163,6 +163,9 @@ pub struct Blocks {
     /// The rows of an output shown at most, the rest to be scrolled to;
     /// 0 for all of them.
     pub output_rows: u16,
+    /// Leave out the empty rows a prompt starts with, and those between a
+    /// command and its output.
+    pub trims_prompts: bool,
 }
 
 /// How much is shown of an output taller than is allowed.

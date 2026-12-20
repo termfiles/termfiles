@@ -11,6 +11,7 @@
 //!   frames in.
 //! - An output taller than is allowed is a *window* on it: as many of its
 //!   rows as that, which scroll on their own.
+//! - The empty rows at the edges of a prompt may be left out, with no line.
 //! - An output whose oldest rows were dropped has a line before it saying how
 //!   many.
 //!
@@ -44,11 +45,13 @@ pub struct Block {
     pub output: Option<Span>,
 }
 
-/// An output of which only some is shown.
+/// Rows of which only some are shown: an output's, or empty ones of a prompt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cut {
     /// One line in place of it all.
     Folded(Span),
+    /// Nothing in place of it.
+    Hidden(Span),
     /// `rows` of its rows, from row `top` of the screen.
     Window { span: Span, top: usize, rows: usize },
 }
@@ -56,7 +59,7 @@ pub enum Cut {
 impl Cut {
     pub fn span(self) -> Span {
         match self {
-            Cut::Folded(span) | Cut::Window { span, .. } => span,
+            Cut::Folded(span) | Cut::Hidden(span) | Cut::Window { span, .. } => span,
         }
     }
 }
@@ -236,6 +239,8 @@ pub struct Layout {
     lines: usize,
     pub frames: Vec<Frame>,
     pub windows: Vec<Window>,
+    /// The rows left out, in order.
+    hidden: Vec<Span>,
     /// The line the view starts at when following the output, while what is
     /// from there on fits in it: the top of a screen cleared.
     start: Option<usize>,
@@ -309,6 +314,7 @@ impl Layout {
             self.push_dropped(span.first, dropped);
             match *cut {
                 Cut::Folded(span) => self.push(1, Kind::Folded(span)),
+                Cut::Hidden(span) => self.hidden.push(span),
                 Cut::Window { span, top, rows } => {
                     let rows = rows.clamp(1, span.rows());
                     let top = top.clamp(span.first, span.last + 1 - rows);
@@ -364,6 +370,14 @@ impl Layout {
         }
     }
 
+    /// Whether row `y` of the screen is one left out.
+    fn is_hidden(&self, y: usize) -> bool {
+        let after = self.hidden.partition_point(|span| span.first <= y);
+        self.hidden[..after]
+            .last()
+            .is_some_and(|span| span.contains(y))
+    }
+
     /// The last segment that starts at or before row `y` of the screen.
     fn segment_of(&self, y: usize) -> Option<Segment> {
         let first = |segment: &Segment| match segment.kind {
@@ -383,11 +397,19 @@ impl Layout {
     }
 
     /// The line row `y` of the screen is on, or for a row not shown, the
-    /// nearest one: its fold's, or its window's first or last.
+    /// nearest one: its fold's, its window's first or last, or for one left
+    /// out the next that is shown.
     pub fn line_of(&self, y: usize) -> usize {
         if let Some(window) = self.window_at(y) {
             let shown = y.clamp(window.top, window.top + window.rows - 1);
             return window.first + (shown - window.top);
+        }
+        if self.is_hidden(y) {
+            let before = self.segment_of(y);
+            let after = before.map_or(0, |segment| segment.first + segment.lines);
+            let shows = |line: &usize| self.shown(*line).pressed().is_some();
+            let last = self.lines.saturating_sub(1);
+            return (after..self.lines).find(shows).unwrap_or(last);
         }
         match self.segment_of(y) {
             Some(Segment {
@@ -692,6 +714,52 @@ mod tests {
             .collect();
         assert_eq!(lines, [(1, 6), (7, 8)]);
         assert_eq!(layout.windows[0].hidden(), (6, 0));
+    }
+
+    /// Rows left out have no line, and are found at the next one shown: not
+    /// in the block before.
+    #[test]
+    fn rows_left_out_have_no_line() {
+        let block = |first, last, output| Block {
+            rows: Span { first, last },
+            output: Some(Span {
+                first: output,
+                last,
+            }),
+        };
+        let layout = Layout::blocks(
+            &[block(0, 3, 2), block(4, 8, 7)],
+            vec![
+                Cut::Hidden(Span { first: 0, last: 0 }),
+                Cut::Hidden(Span { first: 4, last: 4 }),
+                Cut::Hidden(Span { first: 6, last: 6 }),
+            ],
+            &[],
+            None,
+        );
+        let view = layout.view(9, Top::Bottom);
+        let rows: Vec<_> = view.rows.iter().map(|shown| shown.row()).collect();
+        assert_eq!(
+            rows,
+            [
+                None,
+                Some(1),
+                Some(2),
+                Some(3),
+                None,
+                Some(5),
+                Some(7),
+                Some(8),
+                None
+            ]
+        );
+        assert_eq!(view.runs(), [(1, 3, 1), (5, 1, 5), (7, 2, 6)]);
+        let lines: Vec<_> = [0, 4, 6, 8].map(|y| layout.line_of(y)).into();
+        assert_eq!(lines, [1, 5, 6, 7]);
+        assert_eq!(layout.line_if_shown(4), None);
+        for line in 0..9 {
+            assert_eq!(layout.line_at(layout.place(line)), line);
+        }
     }
 
     #[test]

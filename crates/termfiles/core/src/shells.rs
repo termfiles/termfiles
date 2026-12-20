@@ -642,7 +642,10 @@ mod real_shells {
         // rows alone; so has the prompt after it.
         pane.handle(termfiles_terminal_protocol::Command::UnfoldAll);
         pane.handle(termfiles_terminal_protocol::Command::SetBlocks(Some(
-            termfiles_terminal_protocol::Blocks { output_rows: 5 },
+            termfiles_terminal_protocol::Blocks {
+                output_rows: 5,
+                trims_prompts: true,
+            },
         )));
         let at_the_prompt = |pane: &TerminalPane| {
             let screen = pane.screen();

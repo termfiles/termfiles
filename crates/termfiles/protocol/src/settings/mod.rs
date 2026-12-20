@@ -115,6 +115,8 @@ pub struct TerminalSettings {
     /// `output-rows`: the most rows of a command's output shown, in a block;
     /// a taller one scrolls on its own. 0 shows all of any.
     pub output_rows: u16,
+    /// Leave out the empty rows at the edges of a prompt, in a block.
+    pub trim_prompt: bool,
 }
 
 impl Default for TerminalSettings {
@@ -128,6 +130,7 @@ impl Default for TerminalSettings {
             scroll: Scrolling::default(),
             blocks: true,
             output_rows: 20,
+            trim_prompt: true,
         }
     }
 }

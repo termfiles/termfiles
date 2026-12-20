@@ -432,7 +432,10 @@ fn ctrl_shift_up_and_down_go_from_prompt_to_prompt(cx: &mut TestAppContext) {
     // Every output whole, for each prompt to be more than a screenful away.
     panel.update(cx, |panel, cx| {
         panel.pane.update(cx, |pane, cx| {
-            let blocks = termfiles_terminal_protocol::Blocks { output_rows: 0 };
+            let blocks = termfiles_terminal_protocol::Blocks {
+                output_rows: 0,
+                trims_prompts: true,
+            };
             pane.send(
                 termfiles_terminal_protocol::Command::SetBlocks(Some(blocks)),
                 cx,

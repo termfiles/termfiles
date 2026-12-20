@@ -68,6 +68,9 @@ fn terminal_settings(terminal: &mut Reader) -> TerminalSettings {
         output_rows: terminal
             .value("output-rows")
             .unwrap_or(defaults.output_rows),
+        trim_prompt: terminal
+            .value("trim-prompt")
+            .unwrap_or(defaults.trim_prompt),
     }
 }
 

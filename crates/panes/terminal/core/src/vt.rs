@@ -720,6 +720,39 @@ impl Vt {
         before.into_iter().chain(commands).collect()
     }
 
+    /// The empty rows at the edges of the prompts of `commands`: those a
+    /// prompt starts with, as many leave a line above themselves, and those
+    /// between a command and its output. Never the row of the cursor, nor all
+    /// there is of a block.
+    fn empty_edges(&self, commands: &[Block], end: usize) -> Vec<Span> {
+        let marks = self.marks(end);
+        let cursor = self.active_top() + usize::from(self.terminal.cursor_y().unwrap_or(0));
+        let is_empty = |y: usize| marks[y].empty && y != cursor;
+        let mut edges = Vec::new();
+        for command in commands {
+            let Span { first, last } = command.rows;
+            let prompt_end = command.output.map_or(last + 1, |output| output.first);
+            if (first..prompt_end).all(is_empty) {
+                continue;
+            }
+            let mut y = first;
+            while y < prompt_end {
+                let run = (y..prompt_end).take_while(|&y| is_empty(y)).count();
+                // Where nothing was typed at a prompt, the block has the next
+                // one too.
+                let starts = run > 0 && marks[y].prompt == RowSemanticPrompt::Prompt;
+                if starts || (run > 0 && y + run == prompt_end) {
+                    edges.push(Span {
+                        first: y,
+                        last: y + run - 1,
+                    });
+                }
+                y += run.max(1);
+            }
+        }
+        edges
+    }
+
     /// The marks of the first `end` rows of the screen, which is the primary
     /// one: those in the scrollback as they are kept, the rest read now.
     fn marks(&self, end: usize) -> Vec<RowMarks> {
@@ -734,11 +767,13 @@ impl Vt {
 
     fn row_marks(&self, y: usize) -> RowMarks {
         let prompt = self.prompt_row(y).unwrap_or(RowSemanticPrompt::None);
+        let output = prompt == RowSemanticPrompt::None
+            && self.content(0, y) != Some(CellSemanticContent::Input);
         RowMarks {
             prompt,
             starts: self.starts_prompt(y),
-            output: prompt == RowSemanticPrompt::None
-                && self.content(0, y) != Some(CellSemanticContent::Input),
+            output,
+            empty: !output && !self.has_text(y),
         }
     }
 
@@ -868,6 +903,10 @@ impl Vt {
                     .map_or(span.last + 1 - rows, |(_, top)| *top);
                 cuts.push(Cut::Window { span, top, rows });
             }
+        }
+        if blocks.trims_prompts {
+            let edges = self.empty_edges(&commands, end);
+            cuts.extend(edges.into_iter().map(Cut::Hidden));
         }
         let start = self.cleared.as_ref().and_then(tracked_row);
         let mut layout = Layout::blocks(&commands, cuts, &dropped, start);

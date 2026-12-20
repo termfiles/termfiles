@@ -9,7 +9,10 @@ const ROWS: u16 = 14;
 
 fn vt() -> Vt {
     let mut vt = Vt::new(30, ROWS).expect("vt");
-    vt.set_blocks(Some(Blocks { output_rows: 5 }));
+    vt.set_blocks(Some(Blocks {
+        output_rows: 5,
+        trims_prompts: true,
+    }));
     vt
 }
 
@@ -176,7 +179,10 @@ fn an_output_can_have_a_height_of_its_own() {
 #[test]
 fn an_output_can_have_a_height_where_there_is_no_limit() {
     let mut vt = two();
-    vt.set_blocks(Some(Blocks { output_rows: 0 }));
+    vt.set_blocks(Some(Blocks {
+        output_rows: 0,
+        trims_prompts: true,
+    }));
     let output = long_output(&mut vt);
     assert_eq!(output.shown, 30);
     vt.set_output_height(output.first, 4);
@@ -254,6 +260,72 @@ fn a_program_reading_keys_is_shown_whole() {
     assert_eq!(drawn(&mut vt).windows.len(), 1);
     vt.set_reading_keys(true);
     assert!(drawn(&mut vt).windows.is_empty());
+}
+
+/// The empty rows a prompt starts with are left out, and those under the
+/// command; not those in the output.
+#[test]
+fn the_empty_rows_at_a_prompts_edges_are_left_out() {
+    const TALL: &str = "\x1b]133;A\x07\r\n~/dir\r\n$ \x1b]133;B\x07";
+    let shown = |trims_prompts| {
+        let mut vt = vt();
+        vt.set_blocks(Some(Blocks {
+            output_rows: 5,
+            trims_prompts,
+        }));
+        // One with nothing typed, and then a command.
+        vt.feed(format!("{TALL}\r\n{TALL}ls\r\n\x1b]133;C\x07\r\nfile\r\n").as_bytes());
+        vt.feed(format!("\x1b]133;D;0\x07{TALL}").as_bytes());
+        assert_eq!(
+            text(&mut vt).len() as u16 - 1,
+            drawn(&mut vt).cursor_cell.expect("it").1
+        );
+        text(&mut vt)
+    };
+    assert_eq!(
+        shown(true),
+        [
+            "", "~/dir", "$", "~/dir", "$ ls", "", "file", "", "~/dir", "$"
+        ]
+    );
+    assert_eq!(
+        shown(false),
+        [
+            "", "", "~/dir", "$", "", "~/dir", "$ ls", "", "file", "", "", "~/dir", "$"
+        ]
+    );
+}
+
+/// A prompt with nothing on it yet is shown where the cursor is, and one
+/// left so by its command is not left without a row.
+#[test]
+fn an_empty_prompt_keeps_a_row() {
+    let mut vt = vt();
+    vt.feed(b"\x1b]133;A\x07");
+    assert_eq!(drawn(&mut vt).cursor_cell, Some((0, 1)));
+    vt.feed(b"\r\n\r\n");
+    let screen = drawn(&mut vt);
+    let frame = screen.frames[0];
+    assert!(frame.bottom > frame.top);
+    assert!(screen.cursor_cell.is_some());
+}
+
+/// Going to the prompt before stops at its first row that is shown.
+#[test]
+fn a_prompt_is_gone_to_past_its_empty_rows() {
+    let mut vt = vt();
+    for n in 0..6 {
+        vt.feed(format!("\x1b]133;A\x07\r\n$ \x1b]133;B\x07cmd {n}\r\n\x1b]133;C\x07").as_bytes());
+        print(&mut vt, "out", 0..4);
+        vt.feed(b"\x1b]133;D;0\x07");
+    }
+    vt.feed(PROMPT.as_bytes());
+    vt.scroll_to_prompt(-1);
+    let first = text(&mut vt)[0].clone();
+    assert!(first.starts_with("$ cmd"), "{first}");
+    vt.scroll_to_prompt(-1);
+    let before = text(&mut vt)[0].clone();
+    assert!(before.starts_with("$ cmd") && before < first, "{before}");
 }
 
 /// The command stays in view over its output, shown whole.

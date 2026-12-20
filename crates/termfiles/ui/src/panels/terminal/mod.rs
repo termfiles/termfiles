@@ -368,6 +368,7 @@ impl TerminalPanel {
         };
         let blocks = Command::SetBlocks(settings.terminal.blocks.then_some(Blocks {
             output_rows: settings.terminal.output_rows,
+            trims_prompts: settings.terminal.trim_prompt,
         }));
         let theme = &settings.theme;
         let colors = Command::SetDefaultColors {
