@@ -132,52 +132,100 @@ pub(crate) fn rows_of(window: &OutputWindow) -> Range<i32> {
     window.top..window.top + i32::from(window.rows)
 }
 
-/// The bar of a window, saying which part of its output it shows, when it is
-/// drawn `offset` further down the output.
-pub(crate) fn bar(
+/// A bar saying which part of something taller than its place is shown, and
+/// by which it is scrolled.
+#[derive(Clone, Copy, Debug)]
+pub struct Bar {
+    /// Where the bar moves, as wide as it is.
+    track: Bounds<Pixels>,
+    /// How long it is, and how far down the track.
+    length: Pixels,
+    at: Pixels,
+    /// How many rows are not shown, above and below.
+    hidden: f32,
+}
+
+impl Bar {
+    /// As long, of `track`, as `rows` are of themselves and the `hidden`
+    /// ones, and as far down as `above` of the hidden are above. `None` with
+    /// none hidden.
+    fn new(track: Bounds<Pixels>, rows: u16, above: f32, hidden: usize) -> Option<Self> {
+        if hidden == 0 {
+            return None;
+        }
+        let (rows, hidden) = (f32::from(rows), hidden as f32);
+        let height = track.size.height;
+        let length = (height * (rows / (rows + hidden)))
+            .max(BAR_LENGTH)
+            .min(height);
+        Some(Self {
+            track,
+            length,
+            at: (height - length) * (above / hidden).clamp(0.0, 1.0),
+            hidden,
+        })
+    }
+
+    pub fn track(&self) -> Bounds<Pixels> {
+        self.track
+    }
+
+    pub fn bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(
+            point(self.track.left(), self.track.top() + self.at),
+            size(self.track.size.width, self.length),
+        )
+    }
+
+    /// How many rows are above what is shown once the bar's top is dragged
+    /// to `top`. At either end of the track it is a row more than there are,
+    /// so that rounding does not leave it short of the end.
+    pub fn above_at(&self, top: Pixels) -> f32 {
+        let room = self.track.size.height - self.length;
+        let down = top - self.track.top();
+        if down <= px(0.0) {
+            -1.0
+        } else if down >= room {
+            self.hidden + 1.0
+        } else {
+            self.hidden * (down / room)
+        }
+    }
+
+    pub(crate) fn quad(&self, foreground: Hsla, hovered: bool) -> PaintQuad {
+        let color = foreground.opacity(if hovered { BAR_HOVERED } else { BAR });
+        fill(self.bounds(), color).corner_radii(BAR_WIDTH / 2.0)
+    }
+}
+
+/// The bar of a window, at the right of its frame, when it is drawn `offset`
+/// further down its output.
+pub fn output_bar(
     grid: Bounds<Pixels>,
     metrics: CellMetrics,
     window: &OutputWindow,
     offset: Pixels,
-    foreground: Hsla,
-    hovered: bool,
-) -> Option<PaintQuad> {
-    let hidden = window.above + window.below;
-    if hidden == 0 {
-        return None;
-    }
-    let rows = f32::from(window.rows);
+) -> Option<Bar> {
     let track = Bounds::new(
         point(
             grid.right() + OUTSET - BAR_WIDTH - px(2.0),
             grid.top() + metrics.line_height * window.top as f32,
         ),
-        size(BAR_WIDTH, metrics.line_height * rows),
+        size(BAR_WIDTH, metrics.line_height * f32::from(window.rows)),
     );
-    let scrolled = window.above as f32 + offset / metrics.line_height;
-    Some(bar_in(
-        track,
-        rows,
-        scrolled,
-        hidden as f32,
-        foreground,
-        hovered,
-    ))
+    let above = window.above as f32 + offset / metrics.line_height;
+    Bar::new(track, window.rows, above, window.above + window.below)
 }
 
-/// The bar in the lane, saying which part of the terminal the view shows,
-/// when it is drawn `offset` further down. `None` with no blocks, which the
-/// lane is for, or with nothing to scroll to.
-pub(crate) fn lane_bar(
+/// The bar of the whole terminal, in the lane, when the view is drawn
+/// `offset` further down. `None` with no blocks, which the lane is for.
+pub fn lane_bar(
     bounds: Bounds<Pixels>,
     metrics: CellMetrics,
     screen: &Screen,
     offset: Pixels,
-    hovered: bool,
-    foreground: Hsla,
-) -> Option<PaintQuad> {
-    let hidden = screen.scroll_above + screen.scroll_below;
-    if hidden == 0 || screen.frames.is_empty() {
+) -> Option<Bar> {
+    if screen.frames.is_empty() {
         return None;
     }
     let middle = bounds.right() + (OUTSET + INSET + LANE) / 2.0;
@@ -185,34 +233,9 @@ pub(crate) fn lane_bar(
         point(middle - BAR_WIDTH / 2.0, bounds.top()),
         size(BAR_WIDTH, bounds.size.height),
     );
-    Some(bar_in(
-        track,
-        f32::from(screen.rows),
-        screen.scroll_above as f32 + offset / metrics.line_height,
-        hidden as f32,
-        foreground,
-        hovered,
-    ))
-}
-
-/// A bar in `track`, as much of it as `rows` are of themselves and the
-/// `hidden` ones, and as far down as `scrolled` of the hidden are above.
-fn bar_in(
-    track: Bounds<Pixels>,
-    rows: f32,
-    scrolled: f32,
-    hidden: f32,
-    foreground: Hsla,
-    hovered: bool,
-) -> PaintQuad {
-    let height = track.size.height;
-    let length = (height * (rows / (rows + hidden)))
-        .max(BAR_LENGTH)
-        .min(height);
-    let at = (height - length) * (scrolled / hidden).clamp(0.0, 1.0);
-    let origin = point(track.left(), track.top() + at);
-    let color = foreground.opacity(if hovered { BAR_HOVERED } else { BAR });
-    fill(Bounds::new(origin, size(BAR_WIDTH, length)), color).corner_radii(BAR_WIDTH / 2.0)
+    let above = screen.scroll_above as f32 + offset / metrics.line_height;
+    let hidden = screen.scroll_above + screen.scroll_below;
+    Bar::new(track, screen.rows, above, hidden)
 }
 
 /// Where the command kept at the top of the view goes: at its very top, or
@@ -292,8 +315,8 @@ mod tests {
                 below: 4 - above,
                 next: Vec::new(),
             };
-            let bar = bar(area(), METRICS, &window, px(offset), gpui::white(), false);
-            let bounds = bar.expect("a bar").bounds;
+            let bar = output_bar(area(), METRICS, &window, px(offset));
+            let bounds = bar.expect("a bar").bounds();
             (f32::from(bounds.top()), f32::from(bounds.bottom()))
         };
         assert_eq!(at(0, 0.0), (20.0, 60.0));
@@ -306,9 +329,8 @@ mod tests {
     #[test]
     fn the_lane_has_a_bar_for_the_whole_terminal() {
         let mut screen = screen(&[(0, 4)]);
-        let bar = |screen: &Screen| {
-            lane_bar(area(), METRICS, screen, px(0.0), false, gpui::white()).map(|bar| bar.bounds)
-        };
+        let bar =
+            |screen: &Screen| lane_bar(area(), METRICS, screen, px(0.0)).map(|bar| bar.bounds());
         assert_eq!(bar(&screen), None, "nothing to scroll to");
         (screen.scroll_above, screen.scroll_below) = (5, 0);
         let bounds = bar(&screen).expect("a bar");
@@ -318,6 +340,17 @@ mod tests {
         assert!(!is_beside(area(), area().left()));
         screen.frames.clear();
         assert_eq!(bar(&screen), None, "a plain terminal");
+    }
+
+    /// Dragged down half of its way, half of what is hidden is above.
+    #[test]
+    fn a_bar_says_how_far_a_drag_of_it_scrolls() {
+        let bar = Bar::new(area(), 5, 0.0, 5).expect("a bar");
+        assert_eq!(bar.bounds().size.height, px(50.0));
+        let above = |top| bar.above_at(px(top));
+        assert_eq!(above(25.0), 2.5);
+        assert_eq!((above(0.0), above(-40.0)), (-1.0, -1.0), "past the top");
+        assert_eq!((above(50.0), above(90.0)), (6.0, 6.0), "past the bottom");
     }
 
     #[test]

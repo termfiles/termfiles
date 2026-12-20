@@ -608,7 +608,8 @@ impl TerminalElement {
             };
             let hovered = hovered.is_some_and(|frame| frame.contains(window.top));
             let color = hsla(screen.foreground);
-            blocks::bar(grid, self.metrics, window, offset, color, hovered)
+            let bar = blocks::output_bar(grid, self.metrics, window, offset)?;
+            Some(bar.quad(color, hovered))
         });
         bars.collect()
     }
@@ -618,14 +619,9 @@ impl TerminalElement {
         if self.only_moving {
             return None;
         }
-        blocks::lane_bar(
-            bounds,
-            self.metrics,
-            screen,
-            blocks::scrolled_by(self.offset, self.metrics, screen),
-            self.lane_hovered,
-            hsla(screen.foreground),
-        )
+        let offset = blocks::scrolled_by(self.offset, self.metrics, screen);
+        let bar = blocks::lane_bar(bounds, self.metrics, screen, offset)?;
+        Some(bar.quad(hsla(screen.foreground), self.lane_hovered))
     }
 
     /// The command kept at the top of the view.

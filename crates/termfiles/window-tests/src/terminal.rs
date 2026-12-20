@@ -736,6 +736,91 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
     assert!(painted, "a bar in the lane");
 }
 
+/// Dragged to the top of the lane and back past its bottom, the terminal's bar
+/// scrolls to the first row and to the last; a press in the lane off the
+/// bar goes there. The drag goes on with the pointer out of the lane.
+#[gpui::test]
+fn the_bar_in_the_lane_is_dragged(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let end = screen_of(&panel, cx).scroll_above;
+    let (area, x) = cx.update(|window, cx| {
+        let area = panel.read(cx).area.get().expect("laid out");
+        (area, (area.right() + window.viewport_size().width) / 2.0)
+    });
+    let above = |cx: &mut VisualTestContext| screen_of(&panel, cx).scroll_above;
+    let left = MouseButton::Left;
+    let bottom = gpui::point(x, area.bottom() - px(2.0));
+    cx.simulate_mouse_down(bottom, left, Modifiers::none());
+    assert_eq!(above(cx), end, "held where it is");
+
+    cx.run_until_parked();
+    let middle = gpui::point(area.left(), bottom.y - area.size.height * 0.15);
+    cx.simulate_mouse_move(middle, left, Modifiers::none());
+    assert!((1..end).contains(&above(cx)), "{} of {end}", above(cx));
+    let past_top = gpui::point(x, area.top() - px(50.0));
+    cx.simulate_mouse_move(past_top, left, Modifiers::none());
+    assert_eq!(above(cx), 0);
+    cx.simulate_mouse_move(bottom, left, Modifiers::none());
+    assert_eq!(above(cx), end);
+    cx.simulate_mouse_up(bottom, left, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_move(past_top, None, Modifiers::none());
+    assert_eq!(above(cx), end, "let go of");
+
+    let top = gpui::point(x, area.top() + px(1.0));
+    cx.simulate_mouse_down(top, left, Modifiers::none());
+    cx.simulate_mouse_up(top, left, Modifiers::none());
+    assert_eq!(above(cx), 0, "a press off the bar goes there");
+    let selected = cx.update(|_, cx| panel.read(cx).pane.read(cx).has_selection());
+    assert!(!selected, "and selects nothing");
+}
+
+/// The bar of a tall output scrolls that output, and the view stays; one row
+/// at a time too, with `[terminal] scroll = "rows"`.
+#[gpui::test]
+fn the_bar_of_a_tall_output_is_dragged(cx: &mut TestAppContext) {
+    use termfiles_ui::settings::{Scrolling, Settings, TerminalSettings, install};
+    for scroll in [Scrolling::Smooth, Scrolling::Rows] {
+        let terminal = TerminalSettings {
+            scroll,
+            ..Default::default()
+        };
+        let settings = Settings {
+            terminal,
+            ..Default::default()
+        };
+        cx.update(|cx| install(cx, settings));
+        let (panel, cx) = tall_outputs(cx);
+        let before = screen_of(&panel, cx);
+        let window = before.windows.last().expect("a tall output").clone();
+        assert_eq!((window.above, window.below), (80, 0));
+        let right = cx.update(|_, cx| panel.read(cx).area.get().expect("laid out").right());
+        let at = |row: i32, cx: &mut VisualTestContext| {
+            gpui::point(right + px(4.0), row_point(&panel, row, cx).y)
+        };
+        let shown = |cx: &mut VisualTestContext| {
+            let screen = screen_of(&panel, cx);
+            assert_eq!(screen.scroll_above, before.scroll_above, "the view stays");
+            screen.windows.last().map(|it| (it.above, it.below))
+        };
+        let left = MouseButton::Left;
+        let (last, middle) = (window.top + 19, window.top + 9);
+        let from = at(last, cx);
+        cx.simulate_mouse_down(from, left, Modifiers::none());
+        cx.run_until_parked();
+        let to = at(middle, cx);
+        cx.simulate_mouse_move(to, left, Modifiers::none());
+        let (above, below) = shown(cx).expect("the output");
+        assert!((20..60).contains(&above) && below > 0, "{above}");
+        let to = at(window.top - 3, cx);
+        cx.simulate_mouse_move(to, left, Modifiers::none());
+        assert_eq!(shown(cx), Some((0, 80)));
+        cx.simulate_mouse_move(from, left, Modifiers::none());
+        assert_eq!(shown(cx), Some((80, 0)));
+        cx.simulate_mouse_up(from, left, Modifiers::none());
+    }
+}
+
 /// A touchpad moves a tall output pixel by pixel, and a press selects the
 /// row drawn under the pointer.
 #[gpui::test]

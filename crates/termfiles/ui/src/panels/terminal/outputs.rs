@@ -24,7 +24,7 @@ const GESTURE_GAP: Duration = Duration::from_millis(250);
 /// An output scrolled on its own, told by [`OutputWindow::output`].
 pub struct OutputScroll {
     output: usize,
-    wheel: Wheel,
+    pub(super) wheel: Wheel,
     /// Moves it a frame at a time after a wheel notch.
     glider: Option<Task<()>>,
 }
@@ -38,21 +38,21 @@ pub struct Gesture {
 
 impl TerminalPanel {
     /// Look at the screen as it is.
-    fn look<T>(&self, cx: &App, look: impl FnOnce(&Screen) -> T) -> T {
+    pub(super) fn look<T>(&self, cx: &App, look: impl FnOnce(&Screen) -> T) -> T {
         let screen = self.pane.read(cx).screen();
         let screen = screen.lock().unwrap_or_else(|err| err.into_inner());
         look(&screen)
     }
 
     /// Where the rows are drawn from, up by the part of a row scrolled.
-    fn grid_origin(&self, area: Bounds<Pixels>, screen: &Screen) -> gpui::Point<Pixels> {
+    pub(super) fn grid_origin(&self, area: Bounds<Pixels>, screen: &Screen) -> gpui::Point<Pixels> {
         let shift = blocks::scrolled_by(self.wheel.offset(), self.metrics, screen);
         area.origin - gpui::point(px(0.0), shift)
     }
 
     /// Whether `position` is beside the blocks, where the wheel is the
     /// terminal's.
-    fn is_beside(&self, position: gpui::Point<Pixels>) -> bool {
+    pub(super) fn is_beside(&self, position: gpui::Point<Pixels>) -> bool {
         self.area
             .get()
             .is_some_and(|area| blocks::is_beside(area, position.x))
@@ -101,7 +101,7 @@ impl TerminalPanel {
     }
 
     /// The window on this output, if it is in view.
-    fn window_of(&self, output: usize, cx: &App) -> Option<OutputWindow> {
+    pub(super) fn window_of(&self, output: usize, cx: &App) -> Option<OutputWindow> {
         self.look(cx, |screen| {
             let windows = &mut screen.windows.iter();
             windows.find(|window| window.output == output).cloned()
@@ -174,17 +174,7 @@ impl TerminalPanel {
         let Some(output) = output else {
             return false;
         };
-        if self
-            .output_scroll
-            .as_ref()
-            .is_none_or(|scroll| scroll.output != output)
-        {
-            self.output_scroll = Some(OutputScroll {
-                output,
-                wheel: Wheel::default(),
-                glider: None,
-            });
-        }
+        self.take_output(output);
         let line_height = self.metrics.line_height;
         let smooth = crate::settings::get(cx).terminal.scroll == crate::settings::Scrolling::Smooth;
         match event.delta {
@@ -207,9 +197,22 @@ impl TerminalPanel {
         true
     }
 
+    /// Have this output be the one scrolled on its own.
+    pub(super) fn take_output(&mut self, output: usize) -> &mut OutputScroll {
+        self.output_scroll = self
+            .output_scroll
+            .take()
+            .filter(|scroll| scroll.output == output);
+        self.output_scroll.get_or_insert_with(|| OutputScroll {
+            output,
+            wheel: Wheel::default(),
+            glider: None,
+        })
+    }
+
     /// Scroll an output by whole rows. How many it did scroll, and how many
     /// there still are below; `None` once it is not in view.
-    fn scroll_output(
+    pub(super) fn scroll_output(
         &mut self,
         output: usize,
         lines: isize,
@@ -230,7 +233,7 @@ impl TerminalPanel {
     }
 
     /// Smooth scrolling of an output, as [`Self::glide`] does of the view.
-    fn glide_output(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
+    pub(super) fn glide_output(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
         let line_height = self.metrics.line_height;
         let Some(scroll) = &mut self.output_scroll else {
             return;

@@ -277,7 +277,8 @@ In a terminal:
   next turn of the wheel, after a short pause, scrolls the terminal. So does
   the wheel over a command or between two blocks, and, when outputs fill the
   pane, in the lane right of the frames, whose bar says where in the whole
-  terminal the view is. Show Whole Output in the right-click menu lifts the
+  terminal the view is. Either bar can be dragged, and a press beside it, above
+  or below, brings it there. Show Whole Output in the right-click menu lifts the
   limit for that output, and Limit Output Height puts it back. A program that
   reads keys itself (a menu such as fzf's) is shown whole while it runs.
 - Of an output of more than 10,000 rows the last 10,000 or so are kept (up to
@@ -1786,8 +1787,6 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.
-- **The bars beside a scrolled output and in the lane cannot be dragged**;
-  they only show how far the output, or the terminal, is scrolled.
 - **Dragging a selection past the top or bottom of an output does not
   scroll the output**, only the terminal, at the pane's edges. Copy Output
   copies all of it, and Show Whole Output shows all of it to select from.

@@ -8,12 +8,14 @@ use super::*;
 const EDGE_SCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// Where the mouse button that is down was sent.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum MouseGrab {
     /// The terminal itself took it: the left button selects.
     Selecting,
     /// The child asked for the mouse, and this button is being reported.
     Reporting(TermMouseButton),
+    /// It is on a bar, which is dragged: see [`super::bars`].
+    Bar(super::bars::Held),
 }
 
 /// An element that paints nothing and, for the frame it is in, hears every
@@ -121,6 +123,7 @@ impl TerminalPanel {
             return;
         }
         match button {
+            TermMouseButton::Left if self.press_bar(event.position, cx) => {}
             // A click on the command kept at the top goes back to it.
             TermMouseButton::Left if self.on_pinned(event.position, cx) => {
                 self.scroll_to_prompt(-1, cx);
@@ -200,6 +203,7 @@ impl TerminalPanel {
             Some(MouseGrab::Reporting(button)) => {
                 self.report(MouseAction::Motion, Some(button), event.modifiers, pos, cx);
             }
+            Some(MouseGrab::Bar(held)) => self.drag_bar(held, event.position, cx),
             None => {}
         }
     }
@@ -296,6 +300,10 @@ impl TerminalPanel {
                 if let Some(pos) = pos {
                     self.report(MouseAction::Release, Some(held), event.modifiers, pos, cx);
                 }
+            }
+            Some(MouseGrab::Bar(_)) if button == Some(TermMouseButton::Left) => {
+                self.grab = None;
+                cx.notify();
             }
             // The end of a link's drag: what was pressed on is done with.
             None if button == Some(TermMouseButton::Left) => self.hyperlinks.pressed = None,
@@ -399,7 +407,7 @@ impl TerminalPanel {
     /// remaining fraction of a row is drawn as a pixel offset. If the
     /// emulator could not scroll as far as asked (the top or bottom of the
     /// scrollback), the offset, and any glide, is dropped.
-    fn glide(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
+    pub(super) fn glide(&mut self, delta: ScrollDelta, cx: &mut Context<Self>) {
         let screen = self.pane.read(cx).screen();
         let extent = |screen: &std::sync::Mutex<termfiles_terminal_protocol::Screen>| {
             let screen = screen.lock().unwrap_or_else(|err| err.into_inner());

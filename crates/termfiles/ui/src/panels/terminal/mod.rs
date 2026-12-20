@@ -2,7 +2,8 @@
 //! the shell's output.
 //!
 //! This module is the panel itself: building it, reading the output, keys,
-//! and drawing it. [`mouse`] is the mouse on it, [`hyperlinks`]
+//! and drawing it. [`mouse`] is the mouse on it, [`bars`] dragging the bars
+//! that say how far it is scrolled, [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), [`folding`] folding a command's
 //! output, and [`moves`] its shell's moves.
@@ -50,6 +51,7 @@ use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 
+mod bars;
 mod folding;
 pub mod hyperlinks;
 mod mouse;
@@ -561,7 +563,7 @@ impl Render for TerminalPanel {
             .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
             .with_offset(self.wheel.offset())
             .with_hovered(self.hovered_block(cx))
-            .with_lane_hovered(self.pointer_beside());
+            .with_lane_hovered(self.pointer_beside() || self.drags_lane_bar());
         if let Some((output, offset)) = self.output_offset() {
             element = element.with_output_offset(output, offset);
         }
