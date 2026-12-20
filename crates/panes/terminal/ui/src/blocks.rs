@@ -12,13 +12,13 @@ use gpui::{
     BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, linear_color_stop, linear_gradient,
     point, px, quad, size, transparent_black,
 };
-use termfiles_terminal_protocol::{OutputWindow, Screen};
+use termfiles_terminal_protocol::{Frame, OutputWindow, Screen};
 
 use crate::metrics::CellMetrics;
 
 /// How far a frame reaches past the text, to the left and the right. What
 /// shows blocks leaves [`INSET`] there.
-const OUTSET: Pixels = px(8.0);
+pub const OUTSET: Pixels = px(8.0);
 
 /// The space a pane leaves at the left and the right of its text for the
 /// frames: their reach, and a little between them and the pane's edge.
@@ -135,7 +135,7 @@ pub(crate) fn frame(
 
 /// What a frame fills its rows with, over the background: for what is
 /// drawn over a frame and is to look like a part of it.
-pub(crate) fn fill_of(foreground: Hsla, hovered: bool) -> Hsla {
+pub fn fill_of(foreground: Hsla, hovered: bool) -> Hsla {
     foreground.opacity(if hovered { FILL_HOVERED } else { FILL })
 }
 
@@ -299,6 +299,20 @@ pub fn lane_bar(
     Bar::new(track, screen.rows, above, hidden)
 }
 
+/// How far down the pane a block's buttons go: over its first row, or at the
+/// top of the view while that is above it, where its command is kept.
+/// `bounds` and `grid` as in [`pinned`].
+pub fn buttons_top(
+    bounds: Bounds<Pixels>,
+    grid: Point<Pixels>,
+    metrics: CellMetrics,
+    frame: &Frame,
+) -> Pixels {
+    let (_, bottom) = edges(grid, metrics, frame.top as f32, frame.bottom as f32);
+    let first = grid.y + metrics.line_height * frame.top as f32;
+    first.max(bounds.top()).min(bottom - metrics.line_height)
+}
+
 /// Where the command kept at the top of the view goes: at its very top, or
 /// pushed up by the end of its frame coming there. `None` with none kept.
 /// `bounds` is the pane's text area, and `grid` where its rows are drawn from.
@@ -333,7 +347,6 @@ pub(crate) fn pinned_edge(pinned: Bounds<Pixels>, foreground: Hsla) -> PaintQuad
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termfiles_terminal_protocol::Frame;
 
     const METRICS: CellMetrics = CellMetrics {
         advance: px(8.0),
@@ -352,6 +365,9 @@ mod tests {
                 top,
                 bottom,
                 output: None,
+                block: 0,
+                command: false,
+                uses: None,
             })
             .collect();
         screen

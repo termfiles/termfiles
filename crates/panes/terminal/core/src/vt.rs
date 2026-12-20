@@ -37,8 +37,8 @@ use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
     Attrs, Blocks, Cell, Cursor, CursorShape, Foldable, Frame, FrameOutput, Hyperlink, Image,
-    MouseInput, OutputHeight, OutputWindow, PixelFormat, Placement, PointerPos, Rgb8, Screen,
-    SelectedSpan, Size,
+    MouseInput, OutputHeight, OutputUses, OutputWindow, PixelFormat, Placement, PointerPos, Rgb8,
+    Screen, SelectedSpan, Size,
 };
 
 use crate::cursor_blink::CursorBlink;
@@ -538,6 +538,34 @@ impl Vt {
         self.text_of(Some(&selection))
     }
 
+    /// The command run in the block that starts at row `block` of the screen:
+    /// what was typed at its prompt, without the prompt.
+    pub fn command_of(&self, block: usize) -> Option<String> {
+        let commands = self.commands(self.end(self.total_rows()));
+        let command = commands
+            .iter()
+            .find(|command| command.rows.first == block)?;
+        let cols = self.terminal.cols().ok()?;
+        let rows = prompt_rows(command);
+        let typed = |&(x, y): &(u16, usize)| self.content(x, y) == Some(CellSemanticContent::Input);
+        let first = rows
+            .clone()
+            .flat_map(|y| (0..cols).map(move |x| (x, y)))
+            .find(typed)?;
+        let last = rows
+            .rev()
+            .flat_map(|y| (0..cols).rev().map(move |x| (x, y)))
+            .find(typed)?;
+        let grid = |(x, y): (u16, usize)| {
+            let y = u32::try_from(y).ok()?;
+            self.terminal
+                .grid_ref(Point::Screen(PointCoordinate { x, y }))
+                .ok()
+        };
+        let selection = Selection::new(grid(first)?, grid(last)?, false);
+        self.text_of(Some(&selection))
+    }
+
     /// A row of the screen in the last command's output; see
     /// [`Self::last_output`].
     fn last_output_row(&self) -> Option<usize> {
@@ -947,11 +975,15 @@ impl Vt {
         }
         let output = self.output_in(row)?;
         let is_taller = output.rows() > self.allowed_rows(blocks)?;
-        let has_own = self
-            .heights
+        (is_taller && self.has_own_height(output.first)).then_some(OutputHeight::Full)
+    }
+
+    /// Whether the output that starts at row `output` of the screen was given
+    /// a height of its own.
+    fn has_own_height(&self, output: usize) -> bool {
+        self.heights
             .iter()
-            .any(|height| tracked_row(&height.output) == Some(output.first));
-        (is_taller && has_own).then_some(OutputHeight::Full)
+            .any(|height| tracked_row(&height.output) == Some(output))
     }
 
     /// Give the output that starts at row `output` of the screen a height of
@@ -1672,6 +1704,11 @@ impl Vt {
                             .window_at(output.first)
                             .map_or(output.rows(), |window| window.rows),
                     }),
+                block: frame.block.rows.first,
+                // One still being typed has not been run.
+                command: (frame.block.output.is_some() || Some(frame) != layout.frames.last())
+                    && prompt_rows(&frame.block).any(|y| self.typed_on(y)),
+                uses: self.output_uses(layout, view, frame),
             })
             .collect();
         let windows = layout
@@ -1710,6 +1747,43 @@ impl Vt {
                     .filter(|&y| layout.line_of(y) < first)?;
                 Some(read_row(&self.terminal, palette, screen, command))
             });
+    }
+
+    /// What can be done with the output of the block laid out as `frame`, if
+    /// some of it is in view.
+    fn output_uses(
+        &self,
+        layout: &Layout,
+        view: &View,
+        frame: &crate::layout::Frame,
+    ) -> Option<OutputUses> {
+        let output = frame.block.output?;
+        let lines = view.above.max(frame.first)..(view.above + view.rows.len()).min(frame.end);
+        let row = { lines }
+            .map(|line| line - view.above)
+            .find(|&row| view.rows[row].pressed().is_some_and(|y| output.contains(y)))?;
+        // The empty row under the output of a command still running is none of
+        // what it printed.
+        let rows = output.rows() - usize::from(!self.has_text(output.last));
+        let fold = if layout.fold_at(output.first).is_some() {
+            Some(Foldable::Unfold)
+        } else {
+            (rows > 1).then_some(Foldable::Fold)
+        };
+        let allowed = self.blocks.and_then(|blocks| self.allowed_rows(blocks));
+        let height = if fold == Some(Foldable::Unfold) {
+            None
+        } else if layout.window_at(output.first).is_some() {
+            Some(OutputHeight::Limited)
+        } else {
+            let is_taller = allowed.is_some_and(|allowed| output.rows() > allowed);
+            (is_taller && self.has_own_height(output.first)).then_some(OutputHeight::Full)
+        };
+        Some(OutputUses {
+            row: row as u16,
+            fold,
+            height,
+        })
     }
 
     /// Fill `screen` with `view` where it is not the viewport, which
@@ -1807,6 +1881,12 @@ fn dimmed_line(text: &str, cols: usize, foreground: Rgb8, background: Rgb8) -> V
         .collect();
     line.resize(cols, Cell::default());
     line
+}
+
+/// The rows of a block's prompt and of what was typed there.
+fn prompt_rows(block: &Block) -> std::ops::Range<usize> {
+    let Span { first, last } = block.rows;
+    first..block.output.map_or(last + 1, |output| output.first)
 }
 
 /// The row of the screen a tracked cell is on now; `None` once the emulator

@@ -510,6 +510,7 @@ impl Terminal {
             Command::SelectedText => Some(Reply::Text(self.selected_text())),
             Command::LastOutput => Some(Reply::Text(self.last_output())),
             Command::OutputAt { row } => Some(Reply::Text(self.vt.output_at_row(row))),
+            Command::CommandOf { block } => Some(Reply::Text(self.vt.command_of(block))),
             Command::FoldableAt { row } => Some(Reply::Foldable(self.vt.foldable_at(row))),
             Command::HyperlinkAt { col, row } => {
                 Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))

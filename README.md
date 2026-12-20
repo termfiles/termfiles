@@ -271,6 +271,10 @@ In a terminal:
   in a program with a screen of its own, the terminal is plain. `[terminal]
   blocks = false` makes it plain always: no frames, every output at its full
   height, and no command kept at the top. Folding still works.
+- The block under the pointer has buttons at its top right: Copy Command,
+  Copy Output, Show Whole Output or Limit Output Height, and Fold Output or
+  Unfold Output, each while there is something for it to do. A button that
+  copied shows a tick for a moment.
 - The empty rows a prompt starts with (starship's, say) are left out of its
   block, and so are those between a command and its output, unless the output
   itself starts with them. `[terminal] trim-prompt = false` shows them.

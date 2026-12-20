@@ -203,6 +203,14 @@ impl TerminalPane {
         }
     }
 
+    /// The command run in this block, by `Frame::block`.
+    pub fn command_of(&self, block: usize) -> Option<String> {
+        match self.ask(Command::CommandOf { block }) {
+            Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
     /// What toggling a fold at this row of the screen would do, if anything.
     pub fn foldable_at(&self, row: u16) -> Option<Foldable> {
         match self.ask(Command::FoldableAt { row }) {

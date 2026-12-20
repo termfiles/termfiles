@@ -2,7 +2,9 @@
 //! their own.
 
 use termfiles_terminal_core::Vt;
-use termfiles_terminal_protocol::{Blocks, FrameOutput, OutputHeight, PointerPos, Screen};
+use termfiles_terminal_protocol::{
+    Blocks, Foldable, FrameOutput, OutputHeight, PointerPos, Screen,
+};
 
 const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";
 const ROWS: u16 = 14;
@@ -249,6 +251,63 @@ fn some_outputs_have_no_height_to_change() {
     assert!(drawn(&mut vt).frames[0].output.is_some());
     vt.set_reading_keys(true);
     assert_eq!(drawn(&mut vt).frames[0].output, None);
+}
+
+/// Each block says what can be done with it: its command copied, its output
+/// folded, and shown whole or not.
+#[test]
+fn a_block_says_what_can_be_done_with_it() {
+    let mut vt = two();
+    run(&mut vt, "one", 1);
+    run(&mut vt, "", 0);
+    vt.feed(format!("{PROMPT}typing").as_bytes());
+    let uses = |vt: &mut Vt, index: usize| {
+        let uses = drawn(vt).frames[index].uses?;
+        Some((uses.fold, uses.height))
+    };
+    let limited = (Some(Foldable::Fold), Some(OutputHeight::Limited));
+    let count = drawn(&mut vt).frames.len();
+    let long = count - 3;
+    assert_eq!(uses(&mut vt, long), Some(limited));
+    assert_eq!(uses(&mut vt, long + 1), Some((None, None)), "one row");
+    let frames = drawn(&mut vt).frames;
+    let text = |vt: &Vt, index: usize| vt.command_of(frames[index].block);
+    assert!(frames[long].command);
+    assert_eq!(text(&vt, long).as_deref(), Some("long"));
+    assert_eq!(text(&vt, long + 1).as_deref(), Some("one"));
+    assert!(!frames[count - 1].command, "not run yet");
+    assert_eq!(uses(&mut vt, count - 1), None);
+
+    let row = frames[long].uses.expect("uses").row;
+    vt.toggle_output_height(row);
+    let last = |vt: &mut Vt| {
+        let screen = drawn(vt);
+        let index = screen
+            .frames
+            .iter()
+            .position(|it| it.block == frames[long].block);
+        screen.frames[index.expect("in view")].uses.expect("uses")
+    };
+    assert_eq!(last(&mut vt).height, Some(OutputHeight::Full));
+    let row = last(&mut vt).row;
+    vt.toggle_fold(row);
+    assert_eq!(last(&mut vt).fold, Some(Foldable::Unfold));
+    assert_eq!(last(&mut vt).height, None);
+}
+
+/// A command is copied as typed: wrapped, it is one line, and of several
+/// lines, it has them all.
+#[test]
+fn a_command_is_read_without_its_prompt() {
+    let mut vt = vt();
+    let long = "echo ".to_owned() + &"word ".repeat(10) + "end";
+    for typed in [long.as_str(), "for x in a b\r\ndo echo"] {
+        vt.feed(format!("{PROMPT}{typed}\r\n\x1b]133;C\x07out\r\n\x1b]133;D;0\x07").as_bytes());
+        vt.feed(PROMPT.as_bytes());
+        let frames = drawn(&mut vt).frames;
+        let block = frames[frames.len() - 2].block;
+        assert_eq!(vt.command_of(block), Some(typed.replace('\r', "")));
+    }
 }
 
 /// What a program draws that reads keys itself is all shown: a menu.

@@ -5,6 +5,8 @@
 //! what keeps the rendering code independent of the specific emulator, and it is
 //! where an eventual `Default`/`Style` implementation plugs in.
 
+use crate::{Foldable, OutputHeight};
+
 /// 8-bit-per-channel color.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Rgb8 {
@@ -188,6 +190,24 @@ pub struct Frame {
     /// Its output, if how much of that is shown can be changed: there is some,
     /// it is not folded, and no program reading keys itself is drawing it.
     pub output: Option<FrameOutput>,
+    /// Its first row, in the screen with its scrollback: which block it is.
+    pub block: usize,
+    /// Whether a command was run in it, to be answered with by
+    /// `Command::CommandOf`.
+    pub command: bool,
+    /// What can be done with its output.
+    pub uses: Option<OutputUses>,
+}
+
+/// What can be done with a block's output, some of which is in view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputUses {
+    /// A row of the view it is on, for the commands that take one.
+    pub row: u16,
+    /// What `Command::ToggleFold` does there, if anything.
+    pub fold: Option<Foldable>,
+    /// What there is for `Command::ToggleOutputHeight` to change.
+    pub height: Option<OutputHeight>,
 }
 
 /// How much of a block's output is shown.

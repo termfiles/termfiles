@@ -739,6 +739,67 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
     assert!(painted, "a bar in the lane");
 }
 
+/// The block under the pointer has buttons for what can be done with it,
+/// which a press on selects nothing.
+#[gpui::test]
+fn a_block_has_buttons(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let button = |label: &str, cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.debug_bounds(format!("block {label}").leak())
+            .map(|bounds| bounds.center())
+    };
+    let hover = |cx: &mut VisualTestContext| {
+        let frames = screen_of(&panel, cx).frames;
+        let at = row_point(&panel, frames[frames.len() - 2].bottom - 1, cx);
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+    };
+    let click = |label: &str, cx: &mut VisualTestContext| {
+        let at = button(label, cx).unwrap_or_else(|| panic!("no {label}"));
+        cx.simulate_mouse_move(at, None, Modifiers::none());
+        cx.simulate_click(at, Modifiers::none());
+        settle(cx);
+    };
+    let clipboard = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    assert_eq!(button("Copy Command", cx), None, "the pointer is in none");
+
+    hover(cx);
+    click("Copy Command", cx);
+    assert_eq!(clipboard(cx).as_deref(), Some("cmd 4"));
+    click("Copy Output", cx);
+    let output = clipboard(cx).expect("the output");
+    assert!(output.starts_with("out 0\n") && output.ends_with("out 99"));
+
+    let shown = |cx: &mut VisualTestContext| {
+        let frames = screen_of(&panel, cx).frames;
+        let frame = frames[frames.len() - 2];
+        frame.output.map(|output| output.shown)
+    };
+    click("Show Whole Output", cx);
+    assert_eq!(shown(cx), Some(100));
+    hover(cx);
+    click("Limit Output Height", cx);
+    assert_eq!(shown(cx), Some(20));
+    hover(cx);
+    click("Fold Output", cx);
+    assert_eq!(shown(cx), None);
+    hover(cx);
+    assert_eq!(button("Show Whole Output", cx), None);
+    click("Unfold Output", cx);
+    assert_eq!(shown(cx), Some(20));
+    let selected = cx.update(|_, cx| panel.read(cx).pane.read(cx).has_selection());
+    assert!(!selected);
+
+    // The prompt, with nothing run at it, has none.
+    let frames = screen_of(&panel, cx).frames;
+    let at = row_point(&panel, frames[frames.len() - 1].top, cx);
+    cx.simulate_mouse_move(at, None, Modifiers::none());
+    assert_eq!(button("Copy Command", cx), None);
+    assert_eq!(button("Copy Output", cx), None);
+}
+
 /// Dragged by its bottom edge, a block shows as many more or fewer rows of its
 /// output as the pointer moves by, the view staying at its top; let go of,
 /// the view follows the output again.

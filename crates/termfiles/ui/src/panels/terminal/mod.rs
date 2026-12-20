@@ -4,6 +4,7 @@
 //! This module is the panel itself: building it, reading the output, keys,
 //! and drawing it. [`mouse`] is the mouse on it, [`bars`] dragging the bars
 //! that say how far it is scrolled, [`heights`] dragging a block's edge,
+//! [`buttons`] the buttons of a block,
 //! [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), [`folding`] folding a command's
@@ -53,6 +54,7 @@ use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
 
 mod bars;
+mod buttons;
 mod folding;
 mod heights;
 pub mod hyperlinks;
@@ -192,6 +194,8 @@ pub struct TerminalPanel {
     output_scroll: Option<outputs::OutputScroll>,
     /// What the wheel is scrolling; see [`Self::scroll_output_under`].
     gesture: Option<outputs::Gesture>,
+    /// What one of a block's buttons copied just now.
+    copied: Option<buttons::Copied>,
     /// The links in the text, as the pointer is on them.
     pub hyperlinks: Hyperlinks,
     /// Asking the shell to change directory, for a linked pane.
@@ -293,6 +297,7 @@ impl TerminalPanel {
             wheel: mouse::Wheel::default(),
             output_scroll: None,
             gesture: None,
+            copied: None,
             hyperlinks: Hyperlinks::default(),
             shell_cd,
             link: None,
@@ -652,6 +657,7 @@ impl Render for TerminalPanel {
                     .child(element),
             )
             .children(self.going_rows(cx))
+            .children(self.block_buttons(cx))
             .children(self.hyperlink_address(cx))
             .child(drop_area(cx))
             .when(self.grab.is_some(), |panel| {

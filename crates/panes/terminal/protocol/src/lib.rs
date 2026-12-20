@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{
-    Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, OutputWindow, PixelFormat,
-    Placement, Rgb8, Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, OutputUses, OutputWindow,
+    PixelFormat, Placement, Rgb8, Screen, SelectedSpan,
 };
 
 /// The screen as the core last filled it, which the UI reads as it paints.
@@ -126,6 +126,9 @@ pub enum Command {
     /// Answer `Reply::Text` with the output of the command at this row of
     /// the view: the output the row is in, or the one folded there.
     OutputAt { row: u16 },
+    /// Answer `Reply::Text` with the command run in this block
+    /// ([`Frame::block`]), as it was typed.
+    CommandOf { block: usize },
     /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
     /// of the view.
     FoldableAt { row: u16 },
