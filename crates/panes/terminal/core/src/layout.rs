@@ -273,10 +273,17 @@ impl Layout {
         }
     }
 
+    /// Rows of the screen, cut where `cuts`, which are in order, say. This is
+    /// called for each block with the cuts of them all, so it looks only at
+    /// those within `rows`.
     fn push_rows(&mut self, rows: Range<usize>, cuts: &[Cut]) {
         let mut y = rows.start;
-        for cut in cuts {
+        let from = cuts.partition_point(|cut| cut.span().first < rows.start);
+        for cut in &cuts[from..] {
             let span = cut.span();
+            if span.first >= rows.end {
+                break;
+            }
             if span.first < y || span.last >= rows.end {
                 continue;
             }

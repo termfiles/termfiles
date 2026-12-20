@@ -20,6 +20,7 @@ mod cursor_blink;
 mod hyperlink;
 pub mod input;
 pub mod layout;
+mod marks;
 pub mod mouse;
 pub mod png;
 pub mod pty;

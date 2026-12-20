@@ -32,6 +32,7 @@ use libghostty_vt::style::{Palette, RgbColor, StyleColor, Underline};
 use libghostty_vt::terminal::{CursorStyle, Mode, ScrollViewport};
 use libghostty_vt::terminal::{Point, PointCoordinate, PointSpace};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
+use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
@@ -42,11 +43,18 @@ use termfiles_terminal_protocol::{
 
 use crate::cursor_blink::CursorBlink;
 use crate::layout::{Block, Cut, Layout, Place, Shown, Span, Top, View, Window};
+use crate::marks::{KeptMarks, RowMarks};
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
 
-/// How much scrollback the emulator keeps.
-const SCROLLBACK_ROWS: usize = 10_000;
+/// How much memory a terminal's rows may take, its scrollback with them.
+///
+/// `max_scrollback` is this, in bytes, though libghostty-vt documents it as
+/// a number of lines. A row takes 8 bytes a column, so this keeps some
+/// 15,000 rows of 120 columns, and 9,000 of 200. It is not worked out from
+/// the columns: it is fixed as the terminal is made, and a pane gets its
+/// width after that. The memory is taken only as rows fill it.
+const SCROLLBACK_BYTES: usize = 16 * 1024 * 1024;
 
 /// How much image data the Kitty graphics protocol may store.
 ///
@@ -76,6 +84,9 @@ pub struct Vt {
     /// trimmed. Declared before `terminal` for the same reason as
     /// `selection`.
     folds: Vec<Fold>,
+    /// The marks of the rows in the scrollback. Declared before `terminal`
+    /// for the same reason as `selection`.
+    marks: RefCell<KeptMarks>,
     mouse: MouseReporter,
     terminal: Terminal<'static, 'static>,
     render_state: RenderState<'static>,
@@ -157,7 +168,7 @@ impl Vt {
         let mut terminal = Terminal::new(TerminalOptions {
             cols,
             rows,
-            max_scrollback: SCROLLBACK_ROWS,
+            max_scrollback: SCROLLBACK_BYTES,
         })?;
 
         terminal
@@ -202,6 +213,7 @@ impl Vt {
             cleared: None,
             reading_keys: false,
             folds: Vec::new(),
+            marks: RefCell::default(),
         })
     }
 
@@ -562,20 +574,16 @@ impl Vt {
     /// The commands on the first `end` rows of the screen, by the shell's
     /// marks; none if it makes none. Output from before the first prompt is
     /// a block of its own.
-    ///
-    /// Every row is looked at, each time: some 50 ns a row.
     fn commands(&self, end: usize) -> Vec<Block> {
-        let marks: Vec<_> = (0..end)
-            .map(|y| self.prompt_row(y).unwrap_or(RowSemanticPrompt::None))
-            .collect();
+        let marks = self.marks(end);
         // A prompt drawn after clearing the screen is not more of the one
         // before it, though nothing was typed there.
         let top = self.active_top();
         let cleared = self.cleared.as_ref().and_then(tracked_row);
         let starts: Vec<usize> = (0..end)
-            .filter(|&y| marks[y] == RowSemanticPrompt::Prompt)
+            .filter(|&y| marks[y].prompt == RowSemanticPrompt::Prompt)
             .filter(|&y| {
-                Some(y) == cleared || self.starts_prompt(y) || (y == top && self.is_cleared(end))
+                Some(y) == cleared || marks[y].starts || (y == top && self.is_cleared(end))
             })
             .collect();
         let Some(&first) = starts.first() else {
@@ -591,10 +599,7 @@ impl Vt {
         });
         let ends = starts.iter().skip(1).copied().chain([end]);
         let commands = starts.iter().zip(ends).map(|(&first, end)| {
-            let output = (first..end).find(|&y| {
-                marks[y] == RowSemanticPrompt::None
-                    && self.content(0, y) != Some(CellSemanticContent::Input)
-            });
+            let output = (first..end).find(|&y| marks[y].output);
             Block {
                 rows: Span {
                     first,
@@ -607,6 +612,28 @@ impl Vt {
             }
         });
         before.into_iter().chain(commands).collect()
+    }
+
+    /// The marks of the first `end` rows of the screen, which is the primary
+    /// one: those in the scrollback as they are kept, the rest read now.
+    fn marks(&self, end: usize) -> Vec<RowMarks> {
+        let scrollback = self.active_top().min(end);
+        let cols = self.terminal.cols().unwrap_or(1);
+        let read = |y| self.row_marks(y);
+        let mut kept = self.marks.borrow_mut();
+        let kept = kept.of_scrollback(scrollback, cols, read, |y| self.track_row(y));
+        let rest = (scrollback..end).map(read);
+        kept.iter().copied().chain(rest).collect()
+    }
+
+    fn row_marks(&self, y: usize) -> RowMarks {
+        let prompt = self.prompt_row(y).unwrap_or(RowSemanticPrompt::None);
+        RowMarks {
+            prompt,
+            starts: self.starts_prompt(y),
+            output: prompt == RowSemanticPrompt::None
+                && self.content(0, y) != Some(CellSemanticContent::Input),
+        }
     }
 
     /// The first row of the emulator's own screen, below its scrollback.
@@ -671,7 +698,8 @@ impl Vt {
         if !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary)) {
             return Layout::rows(total, Vec::new());
         }
-        let mut cuts: Vec<Cut> = self.folded_spans().into_iter().map(Cut::Folded).collect();
+        let folds = self.folded_spans();
+        let mut cuts: Vec<Cut> = folds.iter().copied().map(Cut::Folded).collect();
         let Some(blocks) = self.blocks else {
             return Layout::rows(total, cuts);
         };
@@ -695,7 +723,7 @@ impl Vt {
                     !live
                         && span.rows() > allowed
                         && !full.contains(&span.first)
-                        && !cuts.contains(&Cut::Folded(*span))
+                        && !folds.contains(span)
                 }) else {
                     continue;
                 };
@@ -922,6 +950,7 @@ impl Vt {
         {
             log::warn!("terminal resize to {cols}x{rows} failed: {err}");
         }
+        self.marks.get_mut().forget();
     }
 
     /// Number of scrollback rows above the viewport.
@@ -1312,7 +1341,7 @@ fn folded_line(span: Span, cols: usize, foreground: Rgb8, background: Rgb8) -> V
 
 /// The row of the screen a tracked cell is on now; `None` once the emulator
 /// has let go of it.
-fn tracked_row(cell: &TrackedGridRef) -> Option<usize> {
+pub(crate) fn tracked_row(cell: &TrackedGridRef) -> Option<usize> {
     let point = cell.point(PointSpace::Screen).ok().flatten()?;
     Some(point.y as usize)
 }
