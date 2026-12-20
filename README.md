@@ -269,7 +269,8 @@ In a terminal:
 - Each command is a block, its prompt and its output in one frame, which
   lights up under the pointer. It goes by the same marks; without them, and
   in a program with a screen of its own, the terminal is plain. `[terminal]
-  blocks = false` turns the frames off.
+  blocks = false` makes it plain always: no frames, every output at its full
+  height, and no command kept at the top. Folding still works.
 - An output of more than 20 rows (`[terminal] output-rows`) shows its last
   20, following what is still being printed, and the wheel over it scrolls
   it on its own; a bar at its right says how far. Once it is at its end, the
@@ -686,8 +687,9 @@ cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to
                                            # the archive is in; default: false
 scroll = "rows"                            # scroll one row at a time, with no
                                            # glide; default: "smooth"
-blocks = false                             # no frame around each command and its
-                                           # output; default: true
+blocks = false                             # a plain terminal: no frame around each
+                                           # command and its output, nor a limit on
+                                           # the output's height; default: true
 output-rows = 40                           # rows of an output shown, in a frame; a
                                            # taller one scrolls on its own; 0 for
                                            # all; default: 20

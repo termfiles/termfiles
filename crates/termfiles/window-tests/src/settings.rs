@@ -89,6 +89,45 @@ fn the_padding_is_kept_clear_around_the_grid(cx: &mut TestAppContext) {
     assert_eq!(at.map(|at| (at.col, at.row)), Some((0, 0)));
 }
 
+/// With `blocks = false` a terminal is plain: no frames, nor a place for them
+/// at the sides, a tall output at its full height, and no command kept at
+/// the top.
+#[gpui::test]
+fn without_blocks_a_terminal_is_plain(cx: &mut TestAppContext) {
+    for blocks in [true, false] {
+        install(
+            cx,
+            Settings {
+                terminal: TerminalSettings {
+                    blocks,
+                    output_rows: 5,
+                    ..TerminalSettings::default()
+                },
+                ..Settings::default()
+            },
+        );
+        let lines: String = (0..200).map(|n| format!("line {n}\r\n")).collect();
+        let output = format!(
+            "\x1b]133;A\x07$ \x1b]133;B\x07cmd\r\n\x1b]133;C\x07{lines}\x1b]133;D;0\x07\
+             \x1b]133;A\x07$ \x1b]133;B\x07"
+        );
+        let (panel, cx) = terminal_showing(cx, output.leak().as_bytes());
+        cx.update(|_window, cx| {
+            let panel = panel.read(cx);
+            let area = panel.area.get().expect("the grid was laid out");
+            let screen = panel.pane.read(cx).screen();
+            let screen = screen.lock().expect("the screen");
+            assert_eq!(area.origin.x > px(0.0), blocks);
+            assert_eq!(!screen.frames.is_empty(), blocks);
+            assert_eq!(!screen.windows.is_empty(), blocks);
+            if !blocks {
+                assert!(screen.pinned.is_none());
+                assert!(screen.scroll_above > 100, "{}", screen.scroll_above);
+            }
+        });
+    }
+}
+
 #[gpui::test]
 fn the_configured_shell_wins_over_shell(cx: &mut TestAppContext) {
     install(
