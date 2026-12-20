@@ -5,6 +5,8 @@
 //! what keeps the rendering code independent of the specific emulator, and it is
 //! where an eventual `Default`/`Style` implementation plugs in.
 
+use std::time::{Duration, Instant};
+
 use crate::{Foldable, OutputHeight};
 
 /// 8-bit-per-channel color.
@@ -197,6 +199,18 @@ pub struct Frame {
     pub command: bool,
     /// What can be done with its output.
     pub uses: Option<OutputUses>,
+    /// When its command started, if it is running.
+    pub running: Option<Instant>,
+    /// How its command ran, once it has ended.
+    pub run: Option<Run>,
+}
+
+/// How a command ran that has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Run {
+    pub took: Duration,
+    /// The status it ended with, if the shell said it.
+    pub status: Option<i32>,
 }
 
 /// What can be done with a block's output, some of which is in view.

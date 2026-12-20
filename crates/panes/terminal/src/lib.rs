@@ -114,7 +114,7 @@ pub fn new_terminal(
             let update = {
                 let start = Instant::now();
                 let mut core = core.borrow_mut();
-                core.feed(&chunk);
+                core.feed_chunk(&chunk);
                 core.pump_bounded(MAX_CHUNKS_PER_FRAME, WORK.saturating_sub(start.elapsed()));
                 Update {
                     output: true,
@@ -150,10 +150,10 @@ pub fn new_terminal(
 
 /// Give `take` each chunk of `output` as it comes, resting for [`REST`] after
 /// each [`WORK`], until the output ends or `take` says to stop.
-async fn each_with_rest(
-    output: &flume::Receiver<Vec<u8>>,
+async fn each_with_rest<Chunk>(
+    output: &flume::Receiver<Chunk>,
     executor: &BackgroundExecutor,
-    mut take: impl FnMut(Vec<u8>) -> bool,
+    mut take: impl FnMut(Chunk) -> bool,
 ) {
     let mut since = Instant::now();
     while let Ok(chunk) = output.recv_async().await {
@@ -179,7 +179,7 @@ mod tests {
     #[gpui::test]
     async fn endless_output_leaves_the_thread_to_others(cx: &mut gpui::TestAppContext) {
         let (more, output) = flume::bounded(1);
-        more.send(vec![]).unwrap();
+        more.send(()).unwrap();
         let taken = Rc::new(Cell::new(0));
         let count = taken.clone();
         let _task = cx.spawn(async move |cx| {

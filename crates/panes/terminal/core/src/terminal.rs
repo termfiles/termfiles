@@ -26,7 +26,7 @@ use termfiles_terminal_protocol::{
 };
 
 use crate::input::KeyEncoder;
-use crate::pty::Pty;
+use crate::pty::{Chunk, Pty};
 use crate::vt::Vt;
 
 /// A terminal running a child process.
@@ -34,7 +34,7 @@ pub struct Terminal {
     pty: Option<Pty>,
     /// The child's output. Cloned out of the PTY so the pump can hold it while
     /// the PTY itself stays owned here for writing and resizing.
-    output: Option<Receiver<Vec<u8>>>,
+    output: Option<Receiver<Chunk>>,
     vt: Vt,
     keys: KeyEncoder,
     /// Filled by the emulator's write handler and emptied by
@@ -110,7 +110,7 @@ impl Terminal {
     ///
     /// Exposed so a caller can block until there is something to read instead of
     /// waking up on a timer: an idle terminal then costs nothing at all.
-    pub fn output(&self) -> Option<Receiver<Vec<u8>>> {
+    pub fn output(&self) -> Option<Receiver<Chunk>> {
         self.output.clone()
     }
 
@@ -180,7 +180,7 @@ impl Terminal {
             }
             match output.try_recv() {
                 Ok(chunk) => {
-                    self.vt.feed(&chunk);
+                    self.vt.feed_read_at(&chunk.bytes, chunk.at);
                     saw_data = true;
                     chunks += 1;
                 }
@@ -206,13 +206,21 @@ impl Terminal {
         }
     }
 
+    /// Feed bytes into the emulator as if the child had just written them.
+    pub fn feed(&mut self, bytes: &[u8]) {
+        self.feed_chunk(&Chunk {
+            bytes: bytes.to_vec(),
+            at: Instant::now(),
+        });
+    }
+
     /// Feed one buffer of the child's output into the emulator.
     ///
-    /// For callers that already hold a chunk taken off [`Terminal::output`]:
+    /// For callers that already hold a [`Chunk`] taken off [`Terminal::output`]:
     /// a chunk that the wait consumed is no longer in the channel, so it has to be
     /// fed here rather than left to the next drain.
-    pub fn feed(&mut self, chunk: &[u8]) {
-        self.vt.feed(chunk);
+    pub fn feed_chunk(&mut self, chunk: &Chunk) {
+        self.vt.feed_read_at(&chunk.bytes, chunk.at);
         self.flush_pty_writes();
         self.refresh();
         self.title = self.vt.title();
@@ -554,7 +562,7 @@ impl Terminal {
         };
         let mut any = false;
         while let Ok(chunk) = output.try_recv() {
-            self.feed(&chunk);
+            self.feed_chunk(&chunk);
             any = true;
         }
         if any {

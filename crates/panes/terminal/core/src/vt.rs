@@ -47,6 +47,7 @@ use crate::layout::{Block, Cut, Dropped, Layout, Place, Shown, Span, Top, View, 
 use crate::marks::{KeptMarks, RowMarks};
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
+use crate::runs::{RunMark, RunMarks, Runs};
 use crate::trim;
 
 /// How much memory a terminal's rows may take, its scrollback with them.
@@ -139,6 +140,9 @@ pub struct Vt {
     scrolled: Vec<Scrolled>,
     /// The outputs given a height of their own.
     heights: Vec<Height>,
+    /// The commands run: how long each took, and the status it ended with.
+    runs: Runs,
+    run_marks: RunMarks,
     /// Where the top of the view is held, if it is; see [`Vt::hold_view`].
     held: Option<HeldTop>,
     /// The first cell of the prompt that was at the top of the emulator's
@@ -297,6 +301,8 @@ impl Vt {
             blocks: None,
             scrolled: Vec::new(),
             heights: Vec::new(),
+            runs: Runs::default(),
+            run_marks: RunMarks::default(),
             held: None,
             cleared: None,
             marks_prompts: false,
@@ -670,6 +676,7 @@ impl Vt {
             .retain(|fold| fold_span(fold).is_some_and(|span| span.last > span.first));
         self.redraw |= self.folds.len() != before;
         self.heights.retain(|height| kept(&height.output));
+        self.runs.drop_lost();
         self.held.take_if(|held| !kept(&held.row));
         self.dropped.retain(|(row, _)| kept(row));
         self.cleared.take_if(|row| !kept(row));
@@ -1189,13 +1196,19 @@ impl Vt {
 
     /// Feed raw child output to the emulator.
     pub fn feed(&mut self, bytes: &[u8]) {
+        self.feed_read_at(bytes, Instant::now());
+    }
+
+    /// [`Vt::feed`], of bytes read from the program at `at`, which can be a
+    /// while ago: how long a command ran goes by that.
+    pub fn feed_read_at(&mut self, bytes: &[u8], at: Instant) {
         for bytes in bytes.chunks(FEED) {
             // Where a line has ended the cursor is easily put back, with no
             // character yet to be combined with the next.
             let line_end = bytes.iter().rposition(|&byte| byte == b'\n');
             let (lines, rest) = bytes.split_at(line_end.map_or(0, |at| at + 1));
             if !lines.is_empty() {
-                self.write(lines);
+                self.write(lines, at);
                 let cols = usize::from(self.terminal.cols().unwrap_or(1).max(1));
                 let line_ends = lines.iter().filter(|&&byte| byte == b'\n').count();
                 self.fed_rows += line_ends.max(lines.len() / cols);
@@ -1204,14 +1217,61 @@ impl Vt {
                     self.limit_output(fed);
                 }
             }
-            self.write(rest);
+            self.write(rest, at);
         }
     }
 
-    fn write(&mut self, bytes: &[u8]) {
-        self.terminal.vt_write(bytes);
-        self.escapes.read(bytes);
-        self.redraw |= self.cursor_blink.read(bytes);
+    fn write(&mut self, mut bytes: &[u8], at: Instant) {
+        while !bytes.is_empty() {
+            // Up to a mark, for the emulator to be where it was sent.
+            let (length, mark) = self.run_marks.next(bytes);
+            let (read, rest) = bytes.split_at(length);
+            self.terminal.vt_write(read);
+            self.escapes.read(read);
+            self.redraw |= self.cursor_blink.read(read);
+            match mark {
+                Some(RunMark::Started) => self.start_run(at),
+                Some(RunMark::Ended(status)) => self.redraw |= self.runs.end(status, at),
+                None => {}
+            }
+            bytes = rest;
+        }
+    }
+
+    /// Note that the command typed at the last prompt started.
+    fn start_run(&mut self, at: Instant) {
+        if !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary)) {
+            return;
+        }
+        if let Some(block) = self.prompt_above().and_then(|row| self.track_row(row)) {
+            self.runs.start(block, at);
+        }
+    }
+
+    /// Where the prompt right above the cursor starts, as [`Self::commands`]
+    /// has it. Only its own rows are looked at, as this is done in the middle of
+    /// the output, for each command there.
+    fn prompt_above(&self) -> Option<usize> {
+        let (total, top) = (self.total_rows(), self.active_top());
+        let cleared = self.cleared.as_ref().and_then(tracked_row);
+        let starts = |y: usize| {
+            self.prompt_row(y) == Some(RowSemanticPrompt::Prompt)
+                && (Some(y) == cleared
+                    || self.starts_prompt(y)
+                    || (y == top && self.is_cleared(self.end(total))))
+        };
+        let cursor = top + usize::from(self.terminal.cursor_y().ok()?);
+        // The cursor is on the row after, unless the shell left it on the
+        // prompt's last.
+        let last = if self.row_marks(cursor).output {
+            cursor.checked_sub(1)?
+        } else {
+            cursor
+        };
+        (0..=last)
+            .rev()
+            .take_while(|&y| !self.row_marks(y).output)
+            .find(|&y| starts(y))
     }
 
     /// Drop the oldest rows of the output being printed, once it has well
@@ -1293,6 +1353,7 @@ impl Vt {
             folds,
             scrolled,
             heights,
+            runs,
             held,
             dropped,
             top,
@@ -1325,6 +1386,7 @@ impl Vt {
             .into_iter()
             .chain(of_scrolled)
             .chain(heights.iter_mut().map(|height| &mut height.output))
+            .chain(runs.cells())
             .chain(held.as_mut().map(|held| &mut held.row))
             .chain(dropped.iter_mut().map(|(row, _)| row))
             .chain(top)
@@ -1689,26 +1751,33 @@ impl Vt {
             .iter()
             // One just above the view still has its bottom edge in it.
             .filter(|frame| frame.end >= first && frame.first <= end)
-            .map(|frame| Frame {
-                top: in_view(frame.first),
-                bottom: in_view(frame.end),
-                output: frame
-                    .block
-                    .output
-                    .filter(|output| layout.fold_at(output.first).is_none())
-                    .filter(|_| !self.reading_keys || Some(frame) != layout.frames.last())
-                    .map(|output| FrameOutput {
-                        first: output.first,
-                        rows: output.rows(),
-                        shown: layout
-                            .window_at(output.first)
-                            .map_or(output.rows(), |window| window.rows),
-                    }),
-                block: frame.block.rows.first,
-                // One still being typed has not been run.
-                command: (frame.block.output.is_some() || Some(frame) != layout.frames.last())
-                    && prompt_rows(&frame.block).any(|y| self.typed_on(y)),
-                uses: self.output_uses(layout, view, frame),
+            .map(|frame| {
+                let is_last = Some(frame) == layout.frames.last();
+                // A shell run by a command marks prompts of its own after it.
+                let running = { self.runs.running(frame.block.rows.first) }.filter(|_| is_last);
+                Frame {
+                    top: in_view(frame.first),
+                    bottom: in_view(frame.end),
+                    output: frame
+                        .block
+                        .output
+                        .filter(|output| layout.fold_at(output.first).is_none())
+                        .filter(|_| !self.reading_keys || Some(frame) != layout.frames.last())
+                        .map(|output| FrameOutput {
+                            first: output.first,
+                            rows: output.rows(),
+                            shown: layout
+                                .window_at(output.first)
+                                .map_or(output.rows(), |window| window.rows),
+                        }),
+                    block: frame.block.rows.first,
+                    // One still being typed has not been run.
+                    command: (frame.block.output.is_some() || !is_last || running.is_some())
+                        && prompt_rows(&frame.block).any(|y| self.typed_on(y)),
+                    uses: self.output_uses(layout, view, frame),
+                    running,
+                    run: self.runs.of(frame.block.rows.first),
+                }
             })
             .collect();
         let windows = layout

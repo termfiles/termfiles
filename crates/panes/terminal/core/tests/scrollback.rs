@@ -90,6 +90,10 @@ fn vt() -> Vt {
 fn drawn(vt: &mut Vt) -> Screen {
     let mut screen = Screen::new(COLS, ROWS);
     vt.update_screen(&mut screen);
+    // No two take the same time to the nanosecond.
+    for run in screen.frames.iter_mut().filter_map(|it| it.run.as_mut()) {
+        run.took = std::time::Duration::ZERO;
+    }
     screen
 }
 

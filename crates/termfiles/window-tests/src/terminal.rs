@@ -1,6 +1,8 @@
 //! A terminal pane: its grid and cells, selecting and copying its text, and
 //! handing the mouse to a child that asked for it.
 
+use std::time::Duration;
+
 use super::*;
 
 /// A tab shows the program's own name, not the path it was found at.
@@ -737,6 +739,36 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
         })
     });
     assert!(painted, "a bar in the lane");
+}
+
+/// The time beside a command is drawn again for as long as it runs.
+#[gpui::test]
+fn a_running_command_is_timed(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let feed = |text: &str, cx: &mut VisualTestContext| {
+        let bytes = text.as_bytes().to_vec();
+        cx.update(|_, cx| {
+            let pane = panel.read(cx).pane.clone();
+            pane.update(cx, |pane, cx| {
+                pane.send(termfiles_terminal_protocol::Command::Feed(bytes), cx)
+            });
+        });
+        cx.run_until_parked();
+    };
+    let is_timing = |cx: &mut VisualTestContext| cx.update(|_, cx| panel.read(cx).is_timing());
+    feed("\x1b]133;B\x07make", cx);
+    assert!(!is_timing(cx), "at the prompt");
+    feed("\r\n\x1b]133;C\x07", cx);
+    assert!(is_timing(cx));
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+        assert!(is_timing(cx), "drawn again, and to be once more");
+    }
+    feed("\x1b]133;D;0\x07", cx);
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert!(!is_timing(cx));
 }
 
 /// The block under the pointer has buttons for what can be done with it,

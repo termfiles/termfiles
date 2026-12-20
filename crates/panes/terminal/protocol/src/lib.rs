@@ -13,7 +13,7 @@ pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{
     Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, OutputUses, OutputWindow,
-    PixelFormat, Placement, Rgb8, Screen, SelectedSpan,
+    PixelFormat, Placement, Rgb8, Run, Screen, SelectedSpan,
 };
 
 /// The screen as the core last filled it, which the UI reads as it paints.

@@ -7,12 +7,13 @@
 //! over its background, so that it suits any theme.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{
     BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, linear_color_stop, linear_gradient,
     point, px, quad, size,
 };
-use termfiles_terminal_protocol::{Frame, OutputWindow, Screen};
+use termfiles_terminal_protocol::{Frame, OutputWindow, Run, Screen};
 
 use crate::metrics::CellMetrics;
 
@@ -136,6 +137,137 @@ pub(crate) fn frame(
         foreground.opacity(edge),
         BorderStyle::Solid,
     )
+}
+
+/// Where in the bottom edge of a frame, after row `bottom`, something `width`
+/// wide goes: at its right, half of it in the frame. `None` with no room.
+pub(crate) fn in_edge(
+    grid: Bounds<Pixels>,
+    metrics: CellMetrics,
+    bottom: f32,
+    width: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let (_, edge) = edges(grid.origin, metrics, bottom, bottom);
+    // As much as is between the text and the edge, for it to cover neither the
+    // last row nor the frame after the gap.
+    let height = metrics.line_height * REACH * 2.0;
+    let left = grid.right() - width;
+    (left > grid.left()).then(|| {
+        Bounds::new(
+            point(left, edge - px(0.5) - height / 2.0),
+            size(width, height),
+        )
+    })
+}
+
+/// What a block's bottom edge says of how its command ran: the status it
+/// ended with, and how long it took.
+pub(crate) fn run_label(run: Run) -> (String, String) {
+    let status = match run.status {
+        None => String::new(),
+        Some(0) => "✓ ".to_owned(),
+        Some(status) => match signal_of(status) {
+            Some(signal) => format!("exit {status} ({signal}) "),
+            None => format!("exit {status} "),
+        },
+    };
+    (status, took_label(run.took))
+}
+
+/// How long the light takes to go round the dots beside the time passing, and
+/// how bright the dimmest of them is, of the brightest.
+const TURN: Duration = Duration::from_secs(1);
+const DIMMEST: f32 = 0.05;
+
+/// The places of the dots, across and down, in the order the light goes round:
+/// three by three without the middle.
+const DOTS: [(u8, u8); 8] = [
+    (0, 0),
+    (1, 0),
+    (2, 0),
+    (2, 1),
+    (2, 2),
+    (1, 2),
+    (0, 2),
+    (0, 1),
+];
+
+/// The dots, over a square `side` wide from `corner`, as they are once a
+/// command has run for `passed`: one is the brightest, and those it went over
+/// get dimmer behind it.
+pub(crate) fn turning_dots(
+    corner: Point<Pixels>,
+    side: Pixels,
+    passed: Duration,
+    color: Hsla,
+) -> impl Iterator<Item = PaintQuad> {
+    // A dot is twice as wide as the gap to the next.
+    let gap = side / 8.0;
+    let dot = gap * 2.0;
+    let turned = (passed.as_secs_f64() / TURN.as_secs_f64()).fract() as f32;
+    DOTS.iter().enumerate().map(move |(index, &(x, y))| {
+        let behind = (turned - index as f32 / DOTS.len() as f32).rem_euclid(1.0);
+        // Squared, to fall off fast at first.
+        let light = DIMMEST + (1.0 - DIMMEST) * (1.0 - behind).powi(2);
+        let at = corner + point((dot + gap) * f32::from(x), (dot + gap) * f32::from(y));
+        fill(Bounds::new(at, size(dot, dot)), color.opacity(light))
+    })
+}
+
+/// How long a command runs before its edge says so: most are over by then,
+/// and it would only flicker.
+const RUNS_FROM: Duration = Duration::from_millis(300);
+
+/// What a block's bottom edge says while its command has run for `passed`.
+pub(crate) fn running_label(passed: Duration) -> Option<String> {
+    if passed < RUNS_FROM {
+        return None;
+    }
+    // Tenths at once, as milliseconds would only be a blur.
+    Some(if passed < Duration::from_secs(1) {
+        format!("0.{}s", passed.as_millis() / 100)
+    } else {
+        took_label(passed)
+    })
+}
+
+/// The signal that ended a command, by the status a shell gives it: 128 and the
+/// signal's number, or, from nushell, the number below zero.
+fn signal_of(status: i32) -> Option<&'static str> {
+    let number = if status < 0 {
+        status.checked_neg()?
+    } else {
+        status - 128
+    };
+    // Those with the same number on every Linux.
+    Some(match number {
+        1 => "SIGHUP",
+        2 => "SIGINT",
+        3 => "SIGQUIT",
+        4 => "SIGILL",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        11 => "SIGSEGV",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "SIGTERM",
+        _ => return None,
+    })
+}
+
+fn took_label(took: Duration) -> String {
+    let seconds = took.as_secs();
+    if took < Duration::from_secs(1) {
+        format!("{}ms", took.as_millis())
+    } else if seconds < 60 {
+        // Not rounded up, which would make 59.96 a 60.0.
+        format!("{seconds}.{}s", took.subsec_millis() / 100)
+    } else if seconds < 60 * 60 {
+        format!("{}m {}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{}h {}m", seconds / 3600, seconds / 60 % 60)
+    }
 }
 
 /// What a frame fills its rows with, over the background: for what is
@@ -404,9 +536,57 @@ mod tests {
                 block: 0,
                 command: false,
                 uses: None,
+                running: None,
+                run: None,
             })
             .collect();
         screen
+    }
+
+    #[test]
+    fn a_label_says_how_a_command_ran() {
+        let label = |status, millis| {
+            let took = Duration::from_millis(millis);
+            let (status, took) = run_label(Run { took, status });
+            status + &took
+        };
+        assert_eq!(label(None, 0), "0ms");
+        assert_eq!(label(Some(0), 999), "✓ 999ms");
+        assert_eq!(label(Some(1), 1250), "exit 1 1.2s");
+        assert_eq!(label(Some(130), 59_960), "exit 130 (SIGINT) 59.9s");
+        assert_eq!(label(Some(-9), 125_000), "exit -9 (SIGKILL) 2m 5s");
+        assert_eq!(label(Some(127), 3_720_000), "exit 127 1h 2m");
+    }
+
+    #[test]
+    fn a_label_says_how_long_a_command_has_run() {
+        let label = |millis| running_label(Duration::from_millis(millis));
+        assert_eq!(label(299), None, "nearly all are over by then");
+        assert_eq!(label(300).as_deref(), Some("0.3s"));
+        assert_eq!(label(999).as_deref(), Some("0.9s"));
+        assert_eq!(label(1_000).as_deref(), Some("1.0s"));
+        assert_eq!(label(61_250).as_deref(), Some("1m 1s"));
+    }
+
+    /// The brightest dot goes round, the one before it being the next
+    /// brightest, and the one it comes to next the dimmest.
+    #[test]
+    fn the_light_goes_round_the_dots() {
+        let lights = |millis| -> Vec<f32> {
+            let passed = Duration::from_millis(millis);
+            turning_dots(area().origin, px(8.0), passed, gpui::white())
+                .map(|dot| dot.background.as_solid().expect("a color").a)
+                .collect()
+        };
+        let brightest = |millis| {
+            let lights = lights(millis);
+            (0..lights.len()).max_by(|&a, &b| lights[a].total_cmp(&lights[b]))
+        };
+        assert_eq!(
+            [0, 130, 260, 990, 1_010].map(brightest),
+            [0, 1, 2, 7, 0].map(Some)
+        );
+        assert!(lights(0).windows(2).skip(1).all(|two| two[0] < two[1]));
     }
 
     #[test]

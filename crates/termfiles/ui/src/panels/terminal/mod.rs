@@ -4,7 +4,7 @@
 //! This module is the panel itself: building it, reading the output, keys,
 //! and drawing it. [`mouse`] is the mouse on it, [`bars`] dragging the bars
 //! that say how far it is scrolled, [`heights`] dragging a block's edge,
-//! [`buttons`] the buttons of a block,
+//! [`buttons`] the buttons of a block, [`timing`] the time a command has run,
 //! [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), [`folding`] folding a command's
@@ -64,6 +64,7 @@ mod outputs;
 #[cfg(feature = "testing")]
 pub use moves::READ_BY_HAND;
 mod text;
+mod timing;
 
 use hyperlinks::Hyperlinks;
 use mouse::{MouseGrab, drag_listener};
@@ -196,6 +197,8 @@ pub struct TerminalPanel {
     gesture: Option<outputs::Gesture>,
     /// What one of a block's buttons copied just now.
     copied: Option<buttons::Copied>,
+    /// Draws a running command's time again; see [`timing`].
+    turning: Option<Task<()>>,
     /// The links in the text, as the pointer is on them.
     pub hyperlinks: Hyperlinks,
     /// Asking the shell to change directory, for a linked pane.
@@ -298,6 +301,7 @@ impl TerminalPanel {
             output_scroll: None,
             gesture: None,
             copied: None,
+            turning: None,
             hyperlinks: Hyperlinks::default(),
             shell_cd,
             link: None,
@@ -565,12 +569,14 @@ impl Render for TerminalPanel {
         if at_live_end && !self.wheel.gliding_up() {
             self.wheel.stop();
         }
+        let now = self.time_running(cx);
         let link = self.hyperlinks.shown.as_ref();
         let mut element = TerminalElement::new(screen, self.style.clone(), self.metrics)
             .with_input(self.pane.clone(), self.focus.clone())
             .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
             .with_offset(self.wheel.offset())
             .with_hovered(self.hovered_block(cx))
+            .with_now(now)
             .with_lane_hovered(self.pointer_beside() || self.drags_lane_bar());
         if let Some((output, offset)) = self.output_offset() {
             element = element.with_output_offset(output, offset);

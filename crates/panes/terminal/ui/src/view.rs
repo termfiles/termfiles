@@ -7,7 +7,7 @@
 //! non-default backgrounds".
 
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     App, Bounds, Element, ElementId, Font, FontWeight, GlobalElementId, Hsla, InspectorElementId,
@@ -129,6 +129,8 @@ pub struct PrepaintState {
     background: Hsla,
     /// The blocks' frames, under everything.
     frames: Vec<PaintQuad>,
+    /// How their commands ended, or run, in the frames' bottom edges.
+    runs: Vec<PaintedRun>,
     /// Over the rows of the outputs only some is shown of, where they are
     /// cut off, and over those under the command kept at the top.
     fades: Vec<PaintQuad>,
@@ -156,6 +158,33 @@ struct PaintedImage {
     clip: Bounds<Pixels>,
     texture: Arc<gpui::RenderImage>,
 }
+
+/// How a command ended, or runs, over the bottom edge of its block's frame.
+struct PaintedRun {
+    /// Under the text, in the frame and out of it.
+    inside: PaintQuad,
+    outside: PaintQuad,
+    /// Before the text while the command runs.
+    dots: Vec<PaintQuad>,
+    line: ShapedRow,
+}
+
+/// The size of the text of how a command ended, of the terminal's, how opaque it
+/// is, and the space at its sides.
+const RUN_SIZE: f32 = 0.8;
+const RUN: f32 = 0.5;
+/// How opaque the brightest of the dots is.
+const DOTS: f32 = 0.5;
+const RUN_PADDING: Pixels = px(6.0);
+
+/// The color of a status that says a command failed: a red to be read on a
+/// light background and on a dark one.
+const FAILED: Hsla = Hsla {
+    h: 0.0,
+    s: 0.65,
+    l: 0.58,
+    a: 1.0,
+};
 
 /// The command kept at the top of the view, over the first row, laid out.
 struct PaintedPinned {
@@ -282,6 +311,8 @@ pub struct TerminalElement {
     /// Which of [`Screen::frames`] the pointer is in.
     hovered: Option<usize>,
     lane_hovered: bool,
+    /// The time it is drawn at, if it says how long a command has run.
+    now: Option<Instant>,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -306,6 +337,7 @@ impl TerminalElement {
             output_offset: None,
             hovered: None,
             lane_hovered: false,
+            now: None,
         }
     }
 
@@ -319,6 +351,13 @@ impl TerminalElement {
     /// Draw this one of the blocks' frames as the one the pointer is in.
     pub fn with_hovered(mut self, frame: Option<usize>) -> Self {
         self.hovered = frame;
+        self
+    }
+
+    /// Say beside a running command how long it has run by `now`. What draws
+    /// the element is to draw it again for that to go on.
+    pub fn with_now(mut self, now: Option<Instant>) -> Self {
+        self.now = now;
         self
     }
 
@@ -608,26 +647,117 @@ impl TerminalElement {
         if self.only_moving {
             return Vec::new();
         }
-        let moved = |row: i32| {
-            let row = u16::try_from(row).ok()?;
-            self.row_move(row).map(|moved| moved.at)
-        };
-        let frames = screen.frames.iter().enumerate().map(|(index, frame)| {
-            let top = moved(frame.top).unwrap_or(frame.top as f32);
-            let bottom = screen
-                .frames
-                .get(index + 1)
-                .and_then(|next| Some(moved(next.top)? - 1.0))
-                .unwrap_or(frame.bottom as f32);
+        let frames = (0..screen.frames.len()).map(|index| {
             blocks::frame(
                 grid,
                 self.metrics,
-                (top, bottom),
+                self.frame_rows(screen, index),
                 hsla(screen.foreground),
                 self.hovered == Some(index),
             )
         });
         frames.collect()
+    }
+
+    /// The rows a frame is drawn around.
+    fn frame_rows(&self, screen: &Screen, index: usize) -> (f32, f32) {
+        let moved = |row: i32| {
+            let row = u16::try_from(row).ok()?;
+            self.row_move(row).map(|moved| moved.at)
+        };
+        let frame = &screen.frames[index];
+        let top = moved(frame.top).unwrap_or(frame.top as f32);
+        let bottom = screen
+            .frames
+            .get(index + 1)
+            .and_then(|next| Some(moved(next.top)? - 1.0))
+            .unwrap_or(frame.bottom as f32);
+        (top, bottom)
+    }
+
+    /// How the commands ended, or how long one has run, in the bottom edges of their blocks: there it
+    /// is in the way of no text, a prompt's right side included.
+    fn lay_runs(&self, grid: Bounds<Pixels>, screen: &Screen, window: &Window) -> Vec<PaintedRun> {
+        if self.only_moving {
+            return Vec::new();
+        }
+        let runs = screen
+            .frames
+            .iter()
+            .enumerate()
+            .filter_map(|(index, frame)| {
+                if !frame.command {
+                    return None;
+                }
+                let failed = frame.run.and_then(|run| run.status).unwrap_or(0) != 0;
+                let passed = match frame.running {
+                    Some(since) => Some(self.now?.saturating_duration_since(since)),
+                    None => None,
+                };
+                let (status, took) = match passed {
+                    Some(passed) => (String::new(), blocks::running_label(passed)?),
+                    None => blocks::run_label(frame.run?),
+                };
+                let faint = hsla(screen.foreground).opacity(RUN);
+                let of_status = if failed { FAILED } else { faint };
+                let part = |text: &str, color| TextRun {
+                    len: text.len(),
+                    font: build_font(self.style.font_family.clone(), FontWeight::NORMAL, false),
+                    color,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let mut parts = vec![part(&status, of_status), part(&took, faint)];
+                parts.retain(|part| part.len > 0);
+                let line = window.text_system().shape_line(
+                    (status + &took).into(),
+                    self.style.font_size * RUN_SIZE,
+                    &parts,
+                    None,
+                );
+                let (_, bottom) = self.frame_rows(screen, index);
+                // As high as the text's capitals, about, and of as many whole
+                // pixels as keep the dots alike.
+                let dots = window.pixel_snap(self.style.font_size * RUN_SIZE * 0.1) * 8.0;
+                let before = match passed {
+                    Some(_) => dots + RUN_PADDING,
+                    None => px(0.0),
+                };
+                let width = before + line.width + RUN_PADDING * 2.0;
+                let quad = blocks::in_edge(grid, self.metrics, bottom, width)?;
+                // It interrupts the edge, as the color on either side of it.
+                let half = size(quad.size.width, quad.size.height / 2.0);
+                let origin = point(
+                    quad.left() + RUN_PADDING + before,
+                    quad.center().y - self.metrics.line_height / 2.0,
+                );
+                let dots = passed.map(|passed| {
+                    let corner = point(
+                        window.pixel_snap(quad.left() + RUN_PADDING),
+                        window.pixel_snap(quad.center().y - dots / 2.0),
+                    );
+                    let color = hsla(screen.foreground).opacity(DOTS);
+                    blocks::turning_dots(corner, dots, passed, color).collect()
+                });
+                Some(PaintedRun {
+                    inside: fill(
+                        Bounds::new(quad.origin, half),
+                        self.behind_block(screen, index),
+                    ),
+                    outside: fill(
+                        Bounds::new(point(quad.left(), quad.center().y), half),
+                        hsla(screen.background),
+                    ),
+                    dots: dots.unwrap_or_default(),
+                    line: ShapedRow {
+                        line,
+                        origin,
+                        clip: None,
+                    },
+                })
+            });
+        runs.collect()
     }
 
     /// How far up this window's rows are drawn for a smooth scroll of it.
@@ -1047,6 +1177,7 @@ impl Element for TerminalElement {
         PrepaintState {
             background: hsla(screen.background),
             frames: self.lay_frames(grid, &screen),
+            runs: self.lay_runs(grid, &screen, window),
             fades: self.lay_fades(bounds, grid, &screen),
             bars: self.lay_bars(grid, &screen),
             lane_bar: self.lay_lane_bar(bounds, &screen),
@@ -1092,6 +1223,14 @@ impl Element for TerminalElement {
         window.with_content_mask(across, |window| {
             for frame in prepaint.frames.drain(..) {
                 window.paint_quad(frame);
+            }
+            for run in prepaint.runs.drain(..) {
+                window.paint_quad(run.inside);
+                window.paint_quad(run.outside);
+                for dot in run.dots {
+                    window.paint_quad(dot);
+                }
+                run.line.paint(self.metrics, window, cx);
             }
         });
 

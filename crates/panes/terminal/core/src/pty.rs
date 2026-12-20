@@ -13,11 +13,18 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
+use std::time::Instant;
 
 use anyhow::{Context as _, Result, ensure};
 use flume::{Receiver, Sender};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use termfiles_terminal_protocol::Size;
+
+/// Some of what the child wrote, and when it was read.
+pub struct Chunk {
+    pub bytes: Vec<u8>,
+    pub at: Instant,
+}
 
 /// A running shell (or any other program) attached to a pseudo-terminal.
 pub struct Pty {
@@ -27,7 +34,7 @@ pub struct Pty {
     input: Input,
     /// Cloned into the reader thread, which drops its copy at EOF. The receiver
     /// therefore disconnects exactly when the child's output ends.
-    output: Receiver<Vec<u8>>,
+    output: Receiver<Chunk>,
 }
 
 impl Pty {
@@ -66,7 +73,7 @@ impl Pty {
         let mut reader = pair.master.try_clone_reader().context("clone pty reader")?;
         let mut writer = pair.master.take_writer().context("take pty writer")?;
 
-        let (output_tx, output) = flume::bounded::<Vec<u8>>(READER_QUEUE_DEPTH);
+        let (output_tx, output) = flume::bounded::<Chunk>(READER_QUEUE_DEPTH);
         thread::Builder::new()
             .name("termfiles-pty-reader".into())
             .spawn(move || read_loop(&mut reader, output_tx))
@@ -90,7 +97,7 @@ impl Pty {
     ///
     /// Kept behind `&self` so the UI can hold a receiver for the pump loop while
     /// `Pty` itself stays owned by the terminal that needs to write and resize.
-    pub fn output(&self) -> Receiver<Vec<u8>> {
+    pub fn output(&self) -> Receiver<Chunk> {
         self.output.clone()
     }
 
@@ -279,7 +286,7 @@ fn pty_size(size: Size) -> PtySize {
     }
 }
 
-fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Vec<u8>>) {
+fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Chunk>) {
     // 64 KiB keeps the syscall count low for commands that dump a lot of text at
     // once while staying small enough that latency stays imperceptible.
     let mut buf = vec![0u8; 64 * 1024];
@@ -288,7 +295,11 @@ fn read_loop(reader: &mut (impl Read + ?Sized), output: Sender<Vec<u8>>) {
             // EOF, or EIO which is the normal "child exited" signal on a PTY.
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                if output.send(buf[..n].to_vec()).is_err() {
+                let chunk = Chunk {
+                    bytes: buf[..n].to_vec(),
+                    at: Instant::now(),
+                };
+                if output.send(chunk).is_err() {
                     // The UI dropped the receiver; nobody left to feed.
                     break;
                 }
@@ -325,7 +336,7 @@ mod tests {
         let (tx, rx) = flume::bounded(4);
         let data = b"hello world".to_vec();
         read_loop(&mut data.as_slice(), tx);
-        assert_eq!(rx.recv().unwrap(), b"hello world");
+        assert_eq!(rx.recv().unwrap().bytes, b"hello world");
     }
 
     #[test]
@@ -382,7 +393,7 @@ mod tests {
                 let chunk = output
                     .recv_timeout(Duration::from_secs(10))
                     .unwrap_or_else(|_| panic!("{script:?} never started"));
-                seen.extend(chunk);
+                seen.extend(chunk.bytes);
             }
             let pid = pty.process_id().expect("a pid");
 

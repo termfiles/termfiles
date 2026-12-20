@@ -1,6 +1,8 @@
 //! Commands shown as blocks, and tall outputs as windows that scroll on
 //! their own.
 
+use std::time::{Duration, Instant};
+
 use termfiles_terminal_core::Vt;
 use termfiles_terminal_protocol::{
     Blocks, Foldable, FrameOutput, OutputHeight, PointerPos, Screen,
@@ -293,6 +295,88 @@ fn a_block_says_what_can_be_done_with_it() {
     vt.toggle_fold(row);
     assert_eq!(last(&mut vt).fold, Some(Foldable::Unfold));
     assert_eq!(last(&mut vt).height, None);
+}
+
+/// Each block says how its command ended, which stays with it as the
+/// terminal gets narrower, and none does while its command runs.
+#[test]
+fn a_block_says_how_its_command_ended() {
+    let mut vt = vt();
+    let statuses = |vt: &mut Vt| -> Vec<Option<Option<i32>>> {
+        let frames = drawn(vt).frames;
+        let runs = frames.iter().map(|frame| frame.run.map(|run| run.status));
+        runs.collect()
+    };
+    // At the first prompt, with no command before it.
+    vt.feed(b"\x1b]133;D;9\x07");
+    vt.feed(format!("{PROMPT}fine\r\n\x1b]133;C\x07").as_bytes());
+    vt.feed(b"long enough to wrap\r\n\x1b]133;D;0\x07");
+    vt.feed(format!("{PROMPT}cd\r\n\x1b]133;C\x07\x1b]133;D;1\x07").as_bytes());
+    vt.feed(format!("{PROMPT}sleep\r\n\x1b]133;C\x07").as_bytes());
+    assert_eq!(statuses(&mut vt), [Some(Some(0)), Some(Some(1)), None]);
+    vt.feed(b"\x1b]133;D\x07");
+    vt.feed(PROMPT.as_bytes());
+    let ended = [Some(Some(0)), Some(Some(1)), Some(None), None];
+    assert_eq!(statuses(&mut vt), ended);
+    // The rows of the first command's output rewrap, moving the others down.
+    vt.resize(8, ROWS, 8, 16);
+    let mut screen = Screen::new(8, ROWS);
+    vt.update_screen(&mut screen);
+    let frames = screen.frames.iter();
+    let runs: Vec<_> = frames.map(|it| it.run.map(|run| run.status)).collect();
+    assert!(runs.len() > 2 && ended.ends_with(&runs), "{runs:?}");
+}
+
+/// A command is said to run from its start, before it printed anything, to
+/// its end; and not once a shell it runs is at a prompt.
+#[test]
+fn a_block_says_its_command_runs() {
+    let mut vt = vt();
+    let running = |vt: &mut Vt| -> Vec<bool> {
+        let frames = drawn(vt).frames;
+        let running = { frames.iter() }.map(|frame| frame.command && frame.running.is_some());
+        running.collect()
+    };
+    vt.feed(format!("{PROMPT}ssh host").as_bytes());
+    assert_eq!(running(&mut vt), [false], "being typed");
+    vt.feed(b"\r\n\x1b]133;C\x07");
+    assert_eq!(running(&mut vt), [true]);
+    vt.feed(b"hello\r\n");
+    assert_eq!(running(&mut vt), [true]);
+    vt.feed(format!("{PROMPT}exit").as_bytes());
+    assert_eq!(running(&mut vt), [false, false]);
+    vt.feed(b"\r\n\x1b]133;C\x07");
+    assert_eq!(running(&mut vt), [false, true]);
+    vt.feed(b"\x1b]133;D;0\x07");
+    assert_eq!(running(&mut vt), [false, false]);
+}
+
+/// How long a command ran goes by when its marks were read, not by when the
+/// terminal got round to them.
+#[test]
+fn a_command_is_timed_by_when_its_output_was_read() {
+    let mut vt = vt();
+    let start = Instant::now();
+    vt.feed_read_at(format!("{PROMPT}make\r\n\x1b]133;C\x07").as_bytes(), start);
+    let took = Duration::from_millis(2500);
+    vt.feed_read_at(b"done\r\n\x1b]133;D;0\x07", start + took);
+    let run = drawn(&mut vt).frames[0].run.expect("ended");
+    assert_eq!((run.took, run.status), (took, Some(0)));
+}
+
+/// Dropping the oldest rows of a long output keeps how the commands before
+/// it ended.
+#[test]
+fn how_a_command_ended_outlives_a_long_output() {
+    let mut vt = vt();
+    vt.feed(format!("{PROMPT}a\r\n\x1b]133;C\x07a\r\n\x1b]133;D;3\x07").as_bytes());
+    run(&mut vt, "long", 30_000);
+    vt.feed(PROMPT.as_bytes());
+    let frames = drawn(&mut vt).frames;
+    let runs: Vec<_> = { frames.iter() }
+        .map(|frame| frame.run.and_then(|run| run.status))
+        .collect();
+    assert!(runs.ends_with(&[Some(3), Some(0), None]), "{runs:?}");
 }
 
 /// A command is copied as typed: wrapped, it is one line, and of several

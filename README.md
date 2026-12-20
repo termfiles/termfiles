@@ -271,6 +271,11 @@ In a terminal:
   in a program with a screen of its own, the terminal is plain. `[terminal]
   blocks = false` makes it plain always: no frames, every output at its full
   height, and no command kept at the top. Folding still works.
+- The bottom edge of a block says how its command ended: `✓`, or the status
+  it failed with and the signal that status stands for, if any, and how long
+  it took: `exit 130 (SIGINT) 3.2s`. While the command runs, once that has
+  taken a moment, it has the time passed and dots that a light goes round.
+  Nothing is there in a pane too narrow for it.
 - The block under the pointer has buttons at its top right: Copy Command,
   Copy Output, Show Whole Output or Limit Output Height, and Fold Output or
   Unfold Output, each while there is something for it to do. A button that
