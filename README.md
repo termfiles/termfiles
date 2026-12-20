@@ -277,10 +277,11 @@ In a terminal:
   Whole Output in the right-click menu lifts the limit for that output, and
   Limit Output Height puts it back. A program that reads keys itself (a
   menu such as fzf's) is shown whole while it runs.
-- Of an output of more than 10,000 rows the last 10,000 or so are kept, so
-  that it does not push the commands before it out of the scrollback. A line
-  before what is left, `… 23,000 lines dropped`, says how many have gone.
-  This too goes by the shell's marks, and some outputs are kept whole (see
+- Of an output of more than 10,000 rows the last 10,000 or so are kept (up to
+  some 15,000 when it comes fast), so that it does not push the commands
+  before it out of the scrollback. A line before what is left,
+  `… 23,000 lines dropped`, says how many have gone. This too goes by the
+  shell's marks, and some outputs are kept whole (see
   [Known limitations](#known-limitations)).
 - While the view is in an output whose command is above it, the command
   stays at the top of the view. A click on it goes back to it.
@@ -1769,9 +1770,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **Some long outputs are not cut to 10,000 rows**, and can still push the
   commands before them out of the scrollback: one with links (OSC 8), with
   very many colours, or with many emoji or letters made of several
-  characters, among its last 10,000 rows; any while something is selected in the
-  terminal; and any in a shell without marks. See [Because of a
-  library](#because-of-a-library).
+  characters, among its last 10,000 rows; and any in a shell without marks.
+  See [Because of a library](#because-of-a-library).
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.

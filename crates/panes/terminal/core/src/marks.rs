@@ -76,13 +76,18 @@ impl KeptMarks {
     }
 
     /// Take out those of the rows dropped from the scrollback. The last row
-    /// has moved up with the rest, unless it was one of them.
+    /// has been moved with the rest, unless it was one of them.
     pub fn drop_rows(&mut self, rows: Range<usize>) {
         if rows.end < self.rows.len() {
             self.rows.drain(rows);
         } else {
             self.forget();
         }
+    }
+
+    /// The last row, as it is tracked.
+    pub fn last(&mut self) -> Option<&mut TrackedGridRef> {
+        self.last.as_mut()
     }
 
     /// Drop them all, to be read again.

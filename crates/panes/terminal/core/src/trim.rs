@@ -7,6 +7,14 @@
 //! was. The rows below move up as they are, with their styles and the marks
 //! on them, and everything libghostty tracks in them with them.
 //!
+//! Scrolling takes a row out of each page below for every row dropped, some
+//! microseconds, which a program printing short lines without end (`yes`)
+//! makes hundreds of thousands of. So while rows come that fast they are
+//! deleted instead where they can be (`CSI M`), which moves each row below
+//! once, however many go. That forgets which rows wrap, and leaves what
+//! libghostty tracks where it was: it is for an output with no such rows and
+//! no images.
+//!
 //! **What can go wrong.** libghostty keeps rows in pages, and moving a row
 //! into the page before fails where that has no room for the row's styles,
 //! links or combined characters; unlike when they are printed, it is not made
@@ -22,7 +30,7 @@ use libghostty_vt::kitty::graphics::PlacementIterator;
 use libghostty_vt::screen::{CellContentTag, TrackedGridRef};
 use libghostty_vt::selection::Selection;
 use libghostty_vt::style::Style;
-use libghostty_vt::terminal::{Mode, Point, PointCoordinate, PointSpace};
+use libghostty_vt::terminal::{Mode, Point, PointCoordinate, PointSpace, ScrollViewport};
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::ops::Range;
@@ -49,10 +57,11 @@ const COMBINED: usize = 128;
 /// size in pixels, and `checked` what is known of the rows from `first` on.
 /// No fewer than two rows can go.
 ///
-/// What tracks one of the rows dropped is left on the row before them, for
-/// the caller to put right. The output so far has to end between escape
-/// sequences, with the cursor not at a prompt, and the rows dropped have to
-/// be in the scrollback.
+/// `moved` is what the caller tracks in the rows from `first` on, each with
+/// where it goes. If `fast`, the rows may be deleted, and nothing else is to
+/// track any there. The viewport is to be at the bottom. The output so far
+/// has to end between escape sequences, with the cursor not at a prompt, and
+/// the rows dropped have to be in the scrollback.
 ///
 /// Returns whether it did; nothing has changed when it did not. `Err` when it
 /// has gone wrong on the way.
@@ -62,6 +71,8 @@ pub fn drop_rows(
     count: usize,
     cell: (u16, u16),
     checked: &mut Checked,
+    moved: Vec<(&mut TrackedGridRef, PointCoordinate)>,
+    fast: bool,
 ) -> VtResult<bool> {
     let total = terminal.total_rows()?;
     let (cols, rows) = (terminal.cols()?, terminal.rows()?);
@@ -80,7 +91,16 @@ pub fn drop_rows(
     let (Some(state), modes) = (State::read(terminal)?, Modes::read(terminal)?) else {
         return Ok(false);
     };
-    let images = images_in(terminal, first..first + count)?;
+    let mut images = images_in(terminal, first..total)?;
+    let deletes = fast && images.is_empty() && !checked.wraps(terminal, count)?;
+    images.retain(|&row| row < first + count);
+
+    if deletes {
+        // libghostty goes on tracking the row the viewport was last scrolled to,
+        // which is at the bottom again.
+        terminal.scroll_viewport(ScrollViewport::Row(first));
+        terminal.scroll_viewport(ScrollViewport::Bottom);
+    }
 
     // The program's saved cursor is taken out, as it would keep the rows
     // below what is left from going; it is saved again further down.
@@ -102,13 +122,26 @@ pub fn drop_rows(
         _ = write!(steps, "\x1b_Ga=d,d=y,y={y},q=2\x1b\\");
     }
     _ = write!(steps, "\x1b[2;{tall}r\x1b[2;1H");
-    // Emptied first, as a row that goes is moved up page by page until it is
-    // at the top: what is in it need not fit then.
-    for _ in 0..count {
-        steps.push_str("\x1b[K\n");
+    if deletes {
+        _ = write!(steps, "\x1b[{count}M");
+    } else {
+        // Emptied first, as a row that goes is moved up page by page until it is
+        // at the top: what is in it need not fit then.
+        for _ in 0..count {
+            steps.push_str("\x1b[K\n");
+        }
+        _ = write!(steps, "\x1b[{tall};1H");
+        steps.extend(std::iter::repeat_n('\n', count));
     }
-    _ = write!(steps, "\x1b[{tall};1H");
-    steps.extend(std::iter::repeat_n('\n', count));
+    terminal.vt_write(steps.as_bytes());
+    // Before the screen is made lower: a row with something tracked in it would
+    // not go then.
+    checked.forget_first(count);
+    checked.track_last(terminal, first)?;
+    for (row, to) in moved {
+        row.set(terminal, Point::Screen(to))?;
+    }
+    let mut steps = String::new();
     // Rows below the cursor with nothing on them go as the screen is made
     // lower again, so it is put on the last one to keep.
     //
@@ -135,7 +168,6 @@ pub fn drop_rows(
     if terminal.total_rows()? != total - count {
         return Err(libghostty_vt::Error::InvalidValue);
     }
-    checked.forget_first(count);
     Ok(true)
 }
 
@@ -158,6 +190,7 @@ pub struct Checked {
 struct Run {
     rows: usize,
     links: bool,
+    wraps: bool,
     styles: Vec<Style>,
     combined: usize,
 }
@@ -188,8 +221,35 @@ impl Checked {
                 run.read(terminal, y, cols)?;
             }
         }
-        self.last = Some(terminal.track_grid_ref(at(0, end - 1))?);
+        self.track_last(terminal, first)
+    }
+
+    /// Track the last row, of an output that starts at row `first`.
+    fn track_last(&mut self, terminal: &Vt, first: usize) -> VtResult<()> {
+        self.last = match (first + self.rows()).checked_sub(1) {
+            Some(last) => Some(terminal.track_grid_ref(at(0, last))?),
+            None => None,
+        };
         Ok(())
+    }
+
+    /// Whether any row but the first `count` wraps, or may: those read, and
+    /// those on the screen.
+    fn wraps(&self, terminal: &Vt, count: usize) -> VtResult<bool> {
+        let mut before = 0;
+        let above = self.runs.iter().any(|run| {
+            before += run.rows;
+            before > count && run.wraps
+        });
+        if above {
+            return Ok(true);
+        }
+        for y in terminal.scrollback_rows()?..terminal.total_rows()? {
+            if terminal.grid_ref(at(0, y))?.row()?.is_wrapped()? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Drop it all, the rows having been rewrapped.
@@ -244,6 +304,7 @@ impl Run {
             return Ok(());
         }
         let row = terminal.grid_ref(at(0, y))?.row()?;
+        self.wraps |= row.is_wrapped()? || row.is_wrap_continuation()?;
         self.links |= row.has_hyperlink()?;
         let (is_styled, is_combined) = (row.is_styled()?, row.has_grapheme_cluster()?);
         if !is_styled && !is_combined {

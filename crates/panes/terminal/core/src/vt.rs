@@ -67,6 +67,12 @@ const OUTPUT_ROWS: usize = 10_000;
 /// milliseconds, and plain ones a few.
 const OUTPUT_ROWS_OVER: usize = 500;
 
+/// The same while the rows come so fast that this many are printed at once.
+/// Dropping them then mostly takes as long however many go (see
+/// [`crate::trim`]).
+const OUTPUT_ROWS_OVER_FAST: usize = 5_000;
+const FAST: usize = 1_000;
+
 /// How many rows of output there are between looks at how long it is.
 const OUTPUT_CHECK: usize = 500;
 
@@ -138,6 +144,9 @@ pub struct Vt {
     /// screen with nothing under it, which is how clearing it leaves it.
     /// What is above it is out of view until it is scrolled back to.
     cleared: Option<TrackedGridRef>,
+    /// Whether the shell has marked a prompt. With none left in the scrollback,
+    /// all there is is then the output of one whose prompt is gone.
+    marks_prompts: bool,
     /// Whether the program in the foreground reads keys itself. What it
     /// draws is then shown whole: it may be a menu or an editor.
     reading_keys: bool,
@@ -195,6 +204,28 @@ struct SelectionGesture {
     /// Whether a selection has been installed and not cleared since. Kept so
     /// that asking — which every keystroke does — costs nothing.
     active: bool,
+    /// The cells it ends at, which libghostty does not tell.
+    ends: Option<[TrackedGridRef; 2]>,
+    /// Whether the button is down, and may go on to select.
+    held: bool,
+}
+
+/// Make this the terminal's selection, and keep in `ends` where it ends.
+/// Returns whether anything is selected.
+fn install_selection(
+    terminal: &Terminal<'static, 'static>,
+    ends: &mut Option<[TrackedGridRef; 2]>,
+    selected: Option<&Selection<'_>>,
+) -> VtResult<bool> {
+    terminal.set_selection(selected)?;
+    let track = |grid: GridRef<'_>| {
+        let at = terminal
+            .point_from_grid_ref(&grid, PointSpace::Screen)
+            .ok()??;
+        terminal.track_grid_ref(Point::Screen(at)).ok()
+    };
+    *ends = selected.and_then(|selected| Some([track(selected.start())?, track(selected.end())?]));
+    Ok(selected.is_some())
 }
 
 impl Vt {
@@ -236,6 +267,8 @@ impl Vt {
                 epoch: Instant::now(),
                 changed: false,
                 active: false,
+                ends: None,
+                held: false,
             },
             mouse: MouseReporter::new()?,
             terminal,
@@ -249,6 +282,7 @@ impl Vt {
             scrolled: Vec::new(),
             full: Vec::new(),
             cleared: None,
+            marks_prompts: false,
             reading_keys: false,
             dropped: Vec::new(),
             escapes: Escapes::default(),
@@ -290,6 +324,7 @@ impl Vt {
     /// A single click clears any selection; a quick second or third click in
     /// the same place selects the word or line under it.
     pub fn select_press(&mut self, pos: PointerPos) {
+        self.selection.held = true;
         let view = self.pointed();
         let Self {
             selection,
@@ -305,8 +340,7 @@ impl Vt {
             .and_then(|press| press.set_time(selection.epoch.elapsed()))
             .and_then(|press| press.apply(&mut selection.gesture, terminal, grid_ref))
             .and_then(|selected| {
-                terminal.set_selection(selected.as_ref())?;
-                Ok(selected.is_some())
+                install_selection(terminal, &mut selection.ends, selected.as_ref())
             });
         match result {
             Ok(active) => selection.active = active,
@@ -340,7 +374,7 @@ impl Vt {
             .set_position(f64::from(pos.x), f64::from(pos.y))
             .and_then(|drag| drag.apply(&mut selection.gesture, terminal, grid_ref, geometry))
             .and_then(|selected| match selected {
-                Some(selected) => terminal.set_selection(Some(&selected)).map(|_| true),
+                Some(selected) => install_selection(terminal, &mut selection.ends, Some(&selected)),
                 None => Ok(false),
             });
         match result {
@@ -353,6 +387,7 @@ impl Vt {
 
     /// The button came up: finish the gesture, keeping what it selected.
     pub fn select_release(&mut self, pos: PointerPos) {
+        self.selection.held = false;
         let view = self.pointed();
         let Self {
             selection,
@@ -376,8 +411,7 @@ impl Vt {
             ..
         } = self;
         let result = terminal.select_all().and_then(|selected| {
-            terminal.set_selection(selected.as_ref())?;
-            Ok(selected.is_some())
+            install_selection(terminal, &mut selection.ends, selected.as_ref())
         });
         match result {
             Ok(active) => selection.active = active,
@@ -395,6 +429,7 @@ impl Vt {
             log::warn!("failed to clear the selection: {err}");
         }
         self.selection.active = false;
+        self.selection.ends = None;
         self.selection.changed = true;
     }
 
@@ -617,7 +652,7 @@ impl Vt {
     }
 
     /// The commands on the first `end` rows of the screen, by the shell's
-    /// marks; none if it makes none. Output from before the first prompt is
+    /// marks; none if it has made none. Output from before the first prompt is
     /// a block of its own.
     fn commands(&self, end: usize) -> Vec<Block> {
         let marks = self.marks(end);
@@ -631,8 +666,16 @@ impl Vt {
                 Some(y) == cleared || marks[y].starts || (y == top && self.is_cleared(end))
             })
             .collect();
+        let all = Span {
+            first: 0,
+            last: end.saturating_sub(1),
+        };
         let Some(&first) = starts.first() else {
-            return Vec::new();
+            let of_one = self.marks_prompts && end > 0;
+            return Vec::from_iter(of_one.then_some(Block {
+                rows: all,
+                output: Some(all),
+            }));
         };
         let before = (first > 0).then(|| Span {
             first: 0,
@@ -698,6 +741,15 @@ impl Vt {
                     Some(RowSemanticPrompt::Prompt | RowSemanticPrompt::Continuation)
                 )
             })
+    }
+
+    /// Note that the shell marks its prompts, if one is on the screen.
+    fn notice_prompts(&mut self) {
+        if !self.marks_prompts && matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
+        {
+            self.marks_prompts = (self.active_top()..self.total_rows())
+                .any(|y| self.prompt_row(y) == Some(RowSemanticPrompt::Prompt));
+        }
     }
 
     /// Note that the screen was cleared, if it looks so.
@@ -1007,9 +1059,6 @@ impl Vt {
             || self.total_rows() < OUTPUT_READ_FROM
             || !matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary))
             || !self.escapes.is_between()
-            // What is selected could be in the rows dropped. They go once it
-            // is not.
-            || self.selection.active
         {
             return;
         }
@@ -1033,7 +1082,12 @@ impl Vt {
             log::warn!("failed to read the rows of an output: {err}");
             self.checked.forget();
         }
-        if output.rows() < OUTPUT_ROWS + OUTPUT_ROWS_OVER {
+        let over = if fed < FAST {
+            OUTPUT_ROWS_OVER
+        } else {
+            OUTPUT_ROWS_OVER_FAST
+        };
+        if output.rows() < OUTPUT_ROWS + over {
             return;
         }
         // Not from within a line that wraps.
@@ -1042,7 +1096,9 @@ impl Vt {
         let Some(keep) = keep else {
             return;
         };
-        match self.drop_rows(first..keep) {
+        // Where a selection is has to move with the rows.
+        let selecting = self.selection.active || self.selection.held;
+        match self.drop_rows(first..keep, fed >= FAST && !selecting) {
             Ok(true) => self.redraw = true,
             // It is looked at again as more comes: what stops it can have
             // gone by then.
@@ -1067,8 +1123,8 @@ impl Vt {
     }
 
     /// Drop the first rows of an output, `rows`, and note that they were.
-    /// Returns whether it did; see [`trim::drop_rows`].
-    fn drop_rows(&mut self, rows: std::ops::Range<usize>) -> VtResult<bool> {
+    /// Returns whether it did; see [`trim::drop_rows`], `fast` too.
+    fn drop_rows(&mut self, rows: std::ops::Range<usize>, fast: bool) -> VtResult<bool> {
         let Self {
             terminal,
             folds,
@@ -1077,36 +1133,76 @@ impl Vt {
             dropped,
             top,
             checked,
+            marks,
+            selection,
             ..
         } = self;
+        let start = rows.start;
         // What is kept by one of the rows goes to the first left. A fold
         // wholly in them then ends before it starts, and is let go of below.
+        let to = |row: usize, is_last: bool| match row {
+            row if row < start => None,
+            row if row >= rows.end => Some(row - rows.len()),
+            _ if is_last => Some(start - 1),
+            _ => Some(start),
+        };
         let top = match top {
             KeptTop::Bottom => None,
             KeptTop::At { row, .. } => Some(row),
         };
-        let gone: Vec<&mut TrackedGridRef> = (folds.iter_mut().map(|fold| &mut fold.first))
-            .chain(
-                scrolled
-                    .iter_mut()
-                    .flat_map(|of| [&mut of.output, &mut of.top]),
-            )
+        let (firsts, lasts): (Vec<_>, Vec<_>) = folds
+            .iter_mut()
+            .map(|fold| (&mut fold.first, &mut fold.last))
+            .unzip();
+        let of_scrolled = scrolled
+            .iter_mut()
+            .flat_map(|of| [&mut of.output, &mut of.top]);
+        let kept = firsts
+            .into_iter()
+            .chain(of_scrolled)
             .chain(full)
             .chain(dropped.iter_mut().map(|(row, _)| row))
             .chain(top)
-            .filter(|row| tracked_row(row).is_some_and(|row| rows.contains(&row)))
+            .chain(marks.get_mut().last())
+            .map(|row| (row, false))
+            .chain(lasts.into_iter().map(|row| (row, true)));
+        let moved: Vec<(&mut TrackedGridRef, PointCoordinate)> = kept
+            .filter_map(|(row, is_last)| {
+                let at = row.point(PointSpace::Screen).ok().flatten()?;
+                let y = u32::try_from(to(at.y as usize, is_last)?).ok()?;
+                Some((row, PointCoordinate { x: at.x, y }))
+            })
             .collect();
-        if !trim::drop_rows(terminal, rows.start, rows.len(), self.cell_size, checked)? {
+        let goes = |row: Option<usize>| row.is_some_and(|row| rows.contains(&row));
+        let ends = selection.ends.iter().flatten();
+        let selection_goes = { ends }.any(|end| goes(tracked_row(end)));
+        let anchor = selection.gesture.anchor(terminal).ok().flatten();
+        let anchor = anchor
+            .and_then(|grid| {
+                terminal
+                    .point_from_grid_ref(&grid, PointSpace::Screen)
+                    .ok()?
+            })
+            .map(|point| point.y as usize);
+        // The gesture goes on tracking where the last click was.
+        if fast || goes(anchor) {
+            selection.gesture.reset(terminal);
+        }
+        if !trim::drop_rows(
+            terminal,
+            rows.start,
+            rows.len(),
+            self.cell_size,
+            checked,
+            moved,
+            fast,
+        )? {
             return Ok(false);
         }
-        let first = PointCoordinate {
-            x: 0,
-            y: u32::try_from(rows.start).unwrap_or(u32::MAX),
-        };
-        for row in gone {
-            row.set(terminal, Point::Screen(first))?;
-        }
         self.marks.get_mut().drop_rows(rows.clone());
+        if selection_goes {
+            self.clear_selection();
+        }
         self.drop_lost();
         let before = self
             .dropped
@@ -1341,6 +1437,7 @@ impl Vt {
     /// borrow checker needs to see that `terminal`, `render_state`, and the
     /// scratch buffer are disjoint.
     pub fn update_screen(&mut self, screen: &mut Screen) {
+        self.notice_prompts();
         self.drop_lost();
         self.notice_clear();
         let changed =

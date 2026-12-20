@@ -683,16 +683,16 @@ mod real_shells {
             top
         };
         let before = top(&mut pane);
-        pane.type_text(&format!("{}\r", long.replace("60", "12000")));
+        pane.type_text(&format!("{}\r", long.replace("60", "30000")));
         assert!(
             until(&mut pane, |pane| pane.at_prompt()
-                && screen(pane).contains("\nline11999")),
+                && screen(pane).contains("\nline29999")),
             "{program}: ran the longer command:\n{}",
             screen(&pane)
         );
         let left = pane.last_output().unwrap_or_default().lines().count();
         assert!(
-            (9_990..11_100).contains(&left),
+            (9_990..20_500).contains(&left),
             "{program}: {left} lines left"
         );
         assert_eq!(top(&mut pane), before, "{program}: what came before");

@@ -1,11 +1,14 @@
 //! Dropping the oldest rows of an output that has grown long, so that it does
 //! not push the commands before it out of the scrollback.
 
+use libghostty_vt::TerminalOptions;
 use libghostty_vt::screen::CellContentTag;
 use libghostty_vt::terminal::{Mode, Point, PointCoordinate};
 use std::fmt::Write as _;
 use termfiles_terminal_core::Vt;
-use termfiles_terminal_protocol::{Blocks, Screen};
+use termfiles_terminal_protocol::{Blocks, PointerPos, Screen};
+
+type Terminal = libghostty_vt::Terminal<'static, 'static>;
 
 const COLS: u16 = 60;
 const ROWS: u16 = 24;
@@ -13,6 +16,9 @@ const ROWS: u16 = 24;
 /// The rows kept of one output, and the most it has before some go.
 const KEPT: usize = 10_000;
 const MOST: usize = KEPT + 1_100;
+
+/// The most when its rows come fast: a feed is looked at 16 KiB at a time.
+const FAST_MOST: usize = KEPT + 5_000 + 16 * 1024 / 3;
 
 fn vt() -> Vt {
     let mut vt = Vt::new(COLS, ROWS).expect("vt");
@@ -22,12 +28,13 @@ fn vt() -> Vt {
 }
 
 /// A short command, then one whose output goes on.
+const STARTED: &[u8] =
+    b"\x1b]133;A\x07$ \x1b]133;B\x07short\r\n\x1b]133;C\x07kept\r\n\x1b]133;D;0\x07\
+          \x1b]133;A\x07$ \x1b]133;B\x07long\r\n\x1b]133;C\x07";
+
 fn started() -> Vt {
     let mut vt = vt();
-    vt.feed(
-        b"\x1b]133;A\x07$ \x1b]133;B\x07short\r\n\x1b]133;C\x07kept\r\n\x1b]133;D;0\x07\
-          \x1b]133;A\x07$ \x1b]133;B\x07long\r\n\x1b]133;C\x07",
-    );
+    vt.feed(STARTED);
     vt
 }
 
@@ -35,16 +42,24 @@ fn started() -> Vt {
 const BEFORE: usize = 3;
 
 fn total(vt: &Vt) -> usize {
-    vt.terminal().total_rows().unwrap()
+    rows_of(vt.terminal())
+}
+
+fn rows_of(terminal: &Terminal) -> usize {
+    terminal.total_rows().unwrap()
 }
 
 /// Everything there is to a row: what is in it, how it is drawn, and how it
 /// is marked.
 fn row(vt: &Vt, y: usize) -> String {
+    row_of(vt.terminal(), y)
+}
+
+fn row_of(terminal: &Terminal, y: usize) -> String {
     let grid = |x| {
         let y = u32::try_from(y).unwrap();
         let point = Point::Screen(PointCoordinate { x, y });
-        vt.terminal().grid_ref(point).unwrap()
+        terminal.grid_ref(point).unwrap()
     };
     let mut text = String::new();
     let row = grid(0).row().unwrap();
@@ -111,21 +126,19 @@ fn mixed(n: usize) -> String {
     }
 }
 
-/// The same output with nothing to mark it as one, which nothing is dropped
-/// of.
-fn compare(with: &mut Vt, whole: &Vt, what: &str) {
-    let (left, all) = (total(with), total(whole));
+/// `with` has the rows `whole` has, but for those dropped.
+fn compare(with: &Vt, whole: &Terminal, what: &str) {
+    let (left, all) = (total(with), rows_of(whole));
     let gone = all - left;
     for y in 0..left {
         let was = if y < BEFORE { y } else { y + gone };
         assert_eq!(
             row(with, y),
-            row(whole, was),
+            row_of(whole, was),
             "{what}: row {y}, {was} before"
         );
     }
-    let cursor = |vt: &Vt| {
-        let terminal = vt.terminal();
+    let cursor = |terminal: &Terminal| {
         let modes = [
             Mode::ORIGIN,
             Mode::SYNC_OUTPUT,
@@ -139,31 +152,38 @@ fn compare(with: &mut Vt, whole: &Vt, what: &str) {
             modes.map(|mode| terminal.mode(mode).unwrap()),
         )
     };
-    assert_eq!(cursor(with), cursor(whole), "{what}");
+    assert_eq!(cursor(with.terminal()), cursor(whole), "{what}");
 }
 
-/// Two terminals given the same output. In one of them something is selected,
-/// with which nothing is dropped.
+/// A terminal and a plain emulator given the same output.
 struct Pair {
     with: Vt,
-    whole: Vt,
+    whole: Terminal,
 }
 
 impl Pair {
     fn new() -> Self {
-        let (with, mut whole) = (started(), started());
-        whole.select_all();
-        assert!(whole.has_selection());
-        Self { with, whole }
+        let options = TerminalOptions {
+            cols: COLS,
+            rows: ROWS,
+            max_scrollback: 128 * 1024 * 1024,
+        };
+        let mut whole = Terminal::new(options).unwrap();
+        whole.resize(COLS, ROWS, 8, 16).unwrap();
+        whole.vt_write(STARTED);
+        Self {
+            with: started(),
+            whole,
+        }
     }
 
     fn feed(&mut self, bytes: &[u8]) {
         self.with.feed(bytes);
-        self.whole.feed(bytes);
+        self.whole.vt_write(bytes);
     }
 
     fn dropped(&self) -> usize {
-        total(&self.whole) - total(&self.with)
+        rows_of(&self.whole) - total(&self.with)
     }
 
     /// Feed until rows have just been dropped.
@@ -204,7 +224,7 @@ fn it_does_not_matter_how_the_output_arrives() {
     let mut vt = started();
     let output: String = (0..100_000).map(|n| format!("line {n}\r\n")).collect();
     vt.feed(output.as_bytes());
-    assert!(total(&vt) < MOST + BEFORE);
+    assert!(total(&vt) < FAST_MOST);
     assert!(row(&vt, 1).contains("kept"));
 }
 
@@ -262,10 +282,10 @@ fn the_rows_left_are_the_same_as_if_none_were_dropped() {
                 pair.feed(b"\r\n");
             }
         }
-        compare(&mut pair.with, &pair.whole, what);
+        compare(&pair.with, &pair.whole, what);
         pair.feed(after.as_bytes());
         pair.feed("still 全角 going\r\n\x1b]133;D;0\x07\x1b]133;A\x07$ ".as_bytes());
-        compare(&mut pair.with, &pair.whole, &format!("after {what}"));
+        compare(&pair.with, &pair.whole, &format!("after {what}"));
     }
 }
 
@@ -277,7 +297,7 @@ fn output_goes_on_the_same_after_rows_were_dropped() {
         pair.feed(format!("{}\r\n", mixed(n)).as_bytes());
     }
     assert!(pair.dropped() > 3 * 2_000, "{}", pair.dropped());
-    compare(&mut pair.with, &pair.whole, "at the end");
+    compare(&pair.with, &pair.whole, "at the end");
     assert_eq!(
         pair.with.last_output().map(|text| text.len() > 10_000),
         Some(true)
@@ -300,9 +320,8 @@ fn the_rows_that_fit_are_moved_whole() {
         (200, 1, 600),
     ] {
         let mut pair = Pair::new();
-        for vt in [&mut pair.with, &mut pair.whole] {
-            vt.resize(cols, ROWS, 8, 16);
-        }
+        pair.with.resize(cols, ROWS, 8, 16);
+        pair.whole.resize(cols, ROWS, 8, 16).unwrap();
         let page = 47_000 / usize::from(cols);
         // Plain at first, so that the pages they are moved into are new ones.
         for n in 0..13_000 {
@@ -324,7 +343,7 @@ fn the_rows_that_fit_are_moved_whole() {
         // Only the first columns are compared in the wider ones.
         if cols >= COLS {
             let what = format!("{cols} columns, {styles} styles, {combined} combined");
-            compare(&mut pair.with, &pair.whole, &what);
+            compare(&pair.with, &pair.whole, &what);
         }
     }
     assert!(moved[0] >= 2 && moved[1] >= 3, "{moved:?}");
@@ -358,13 +377,13 @@ fn the_program_notices_nothing() {
         .unwrap();
     vt.feed(b"\x1b[?2048h");
     replies.borrow_mut().clear();
-    let output: String = (0..13_000).map(|n| format!("{n}\r\n")).collect();
+    let output: String = (0..30_000).map(|n| format!("{n}\r\n")).collect();
     // A title with line ends in it, going on from one feed to the next.
     vt.feed(b"\x1b]0;");
     vt.feed("\n".repeat(13_000).as_bytes());
     vt.feed(b"title\x07");
     vt.feed(output.as_bytes());
-    assert!(total(&vt) < MOST + BEFORE);
+    assert!(total(&vt) < FAST_MOST);
     assert!(replies.borrow().is_empty(), "{:?}", replies.borrow());
 }
 
@@ -433,10 +452,136 @@ fn a_fold_of_dropped_rows_goes() {
     vt.feed("early\r\n".repeat(50).as_bytes());
     vt.fold_last_output();
     assert!(drawn(&mut vt).folded.len() == 1);
-    vt.feed("late\r\n".repeat(13_000).as_bytes());
+    vt.feed("late\r\n".repeat(30_000).as_bytes());
     vt.scroll(-1_000_000);
     let screen = drawn(&mut vt);
     assert!(screen.folded.is_empty());
     assert_eq!(lines(&screen)[4], "$ long");
     assert!(lines(&screen)[5].ends_with("lines dropped"));
+}
+
+/// Rows that come fast are dropped in another way, which leaves the same,
+/// and moves what is kept by them: the view, and a click before.
+#[test]
+fn rows_that_come_fast_are_dropped_the_same() {
+    let mut pair = Pair::new();
+    let line = |n: usize| format!("\x1b[3{}m{n}\x1b[0m\r\n", n % 7);
+    let feed = |pair: &mut Pair, rows: std::ops::Range<usize>| {
+        let output: String = rows.map(line).collect();
+        for chunk in output.as_bytes().chunks(16 * 1024) {
+            pair.feed(chunk);
+        }
+    };
+    feed(&mut pair, 0..14_000);
+    assert_eq!(pair.dropped(), 0);
+    drawn(&mut pair.with);
+    let click = PointerPos {
+        col: 1,
+        row: 12,
+        x: 8.0,
+        y: 200.0,
+    };
+    pair.with.select_press(click);
+    pair.with.select_release(click);
+    pair.with.toggle_output_height(12);
+    pair.with.scroll(-2_000);
+    let before = lines(&drawn(&mut pair.with));
+    for round in 1..8 {
+        feed(&mut pair, round * 14_000..round * 14_000 + 3_000);
+        if round == 1 {
+            assert!(pair.dropped() > 2_000, "{}", pair.dropped());
+            assert_eq!(lines(&drawn(&mut pair.with)), before);
+        }
+        drawn(&mut pair.with);
+        compare(&pair.with, &pair.whole, &format!("round {round}"));
+    }
+    assert!(total(&pair.with) < FAST_MOST);
+    // Rows that wrap on the screen as the others go.
+    let gone = pair.dropped();
+    let wraps = format!("{}\r\n", "wraps to more rows ".repeat(8));
+    for _ in 0..8 {
+        let output: String = (0..1_400).map(line).collect();
+        pair.feed((output + &wraps).as_bytes());
+        compare(&pair.with, &pair.whole, "with rows that wrap among them");
+    }
+    assert!(pair.dropped() > gone);
+    let more: String = (0..3_000).map(mixed).collect::<Vec<_>>().join("\r\n");
+    pair.feed(more.as_bytes());
+    compare(&pair.with, &pair.whole, "with rows that wrap after");
+}
+
+fn pos(row: u16, col: u16) -> PointerPos {
+    PointerPos {
+        col,
+        row,
+        x: f32::from(col) * 8.0,
+        y: f32::from(row) * 16.0 + 8.0,
+    }
+}
+
+/// `yes`, a screenful or many at a time.
+fn fast(vt: &mut Vt, rows: usize) {
+    for _ in 0..rows / 1_000 {
+        vt.feed("y\r\n".repeat(1_000).as_bytes());
+    }
+}
+
+/// A button held while a program prints without end does not let its output
+/// push out the command it is of.
+#[test]
+fn output_is_limited_while_the_button_is_held() {
+    let mut vt = started();
+    fast(&mut vt, 20_000);
+    drawn(&mut vt);
+    vt.select_press(pos(12, 1));
+    fast(&mut vt, 150_000);
+    assert!(total(&vt) < FAST_MOST);
+    assert!(row(&vt, 1).contains("kept"));
+    assert_eq!(drawn(&mut vt).windows.len(), 1);
+    vt.select_release(pos(12, 1));
+    vt.select_all();
+    fast(&mut vt, 150_000);
+    assert!(total(&vt) < FAST_MOST);
+    assert!(row(&vt, 1).contains("kept"));
+}
+
+/// A selection stays on what is selected as rows before it go, and goes with
+/// them.
+#[test]
+fn a_selection_moves_with_its_rows() {
+    let mut vt = started();
+    let lines: String = (0..14_000).map(|n| format!("{n}\r\n")).collect();
+    for lines in lines.as_bytes().chunks(16 * 1024) {
+        vt.feed(lines);
+    }
+    vt.feed(b"chosen\r\nafter\r\n");
+    let screen = drawn(&mut vt);
+    let at = (0..ROWS).find(|&row| screen.cell(row, 0).unwrap().text == "c");
+    let at = at.expect("the line to select");
+    vt.select_press(pos(at, 0));
+    vt.select_drag(pos(at, 7), 8, f32::from(ROWS) * 16.0);
+    vt.select_release(pos(at, 7));
+    assert_eq!(vt.selected_text().as_deref(), Some("chosen"));
+    let before = total(&vt);
+    fast(&mut vt, 5_000);
+    assert!(total(&vt) < before + 5_000, "some went");
+    assert_eq!(vt.selected_text().as_deref(), Some("chosen"));
+    fast(&mut vt, 30_000);
+    assert!(!vt.has_selection());
+    assert_eq!(vt.selected_text(), None);
+}
+
+/// Rows with links cannot be dropped, and push the prompt out: what is left
+/// is still shown as an output, some rows of it.
+#[test]
+fn an_output_whose_prompt_is_gone_is_still_shown_as_one() {
+    let mut vt = started();
+    drawn(&mut vt);
+    let link = "\x1b]8;;https://example.com\x1b\\y\x1b]8;;\x1b\\\r\n";
+    for _ in 0..160 {
+        vt.feed(link.repeat(1_000).as_bytes());
+    }
+    assert!(!row(&vt, 1).contains("kept"));
+    let screen = drawn(&mut vt);
+    assert_eq!((screen.windows.len(), screen.frames.len()), (1, 1));
 }

@@ -112,9 +112,10 @@ pub fn new_terminal(
                 return false;
             };
             let update = {
+                let start = Instant::now();
                 let mut core = core.borrow_mut();
                 core.feed(&chunk);
-                core.pump_bounded(MAX_CHUNKS_PER_FRAME);
+                core.pump_bounded(MAX_CHUNKS_PER_FRAME, WORK.saturating_sub(start.elapsed()));
                 Update {
                     output: true,
                     ..core.update()

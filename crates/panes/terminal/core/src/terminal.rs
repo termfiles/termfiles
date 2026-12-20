@@ -16,6 +16,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use flume::{Receiver, TryRecvError};
@@ -152,15 +153,20 @@ impl Terminal {
     /// stop pumping. Reading is non-blocking: the channel is drained with
     /// `try_recv`, so one call does bounded work no matter how chatty the child.
     pub fn pump(&mut self) -> bool {
-        self.pump_bounded(usize::MAX)
+        self.pump_bounded(usize::MAX, Duration::MAX)
     }
 
-    /// [`Terminal::pump`], but returning after at most `max_chunks` reads.
+    /// [`Terminal::pump`], but returning after at most `max_chunks` reads, or
+    /// once it has taken `time`.
     ///
     /// A frame's worth of work has to be bounded: a child that produces output
     /// faster than the painter can draw it would otherwise keep one call busy for
     /// as long as it keeps writing, and the window would never repaint.
-    pub fn pump_bounded(&mut self, max_chunks: usize) -> bool {
+    ///
+    /// Both are needed: how long a chunk takes goes by how many lines it has,
+    /// and one of the shortest (`yes`) takes a hundred times one of long ones.
+    pub fn pump_bounded(&mut self, max_chunks: usize, time: Duration) -> bool {
+        let start = Instant::now();
         let Some(output) = self.output.as_ref() else {
             return false;
         };
@@ -169,7 +175,7 @@ impl Terminal {
         let mut disconnected = false;
         let mut chunks = 0usize;
         loop {
-            if chunks >= max_chunks {
+            if chunks >= max_chunks || start.elapsed() >= time {
                 break;
             }
             match output.try_recv() {
