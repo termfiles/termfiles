@@ -21,7 +21,8 @@ use crate::images;
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
 use crate::motion::RowMove;
 use termfiles_terminal_protocol::{
-    Attrs, Cell, Cursor, CursorShape, Frame, HyperlinkSpan, Rgb8, Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, HyperlinkSpan, OutputWindow, Rgb8, Screen,
+    SelectedSpan,
 };
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
@@ -128,6 +129,9 @@ pub struct PrepaintState {
     background: Hsla,
     /// The blocks' frames, under everything.
     frames: Vec<PaintQuad>,
+    /// Over the rows of the outputs only some is shown of, where they are
+    /// cut off.
+    fades: Vec<PaintQuad>,
     /// The bars of the outputs scrolled, over the rows.
     bars: Vec<PaintQuad>,
     /// The terminal's own bar, outside the frames.
@@ -228,6 +232,23 @@ impl ShapedRow {
             log::warn!("failed to paint terminal row: {err}");
         }
     }
+}
+
+/// What to cut drawing off at for it to end where a quad of these `bounds`
+/// does. gpui rounds a quad's edges to the nearest pixel, but what something
+/// is cut off at outward, so a row cut off there would stick out a pixel from
+/// under what fades it out. `snap` is [`Window::pixel_snap`].
+fn cut_at(bounds: Bounds<Pixels>, snap: impl Fn(Pixels) -> Pixels) -> Bounds<Pixels> {
+    // A little inside the pixel's edge, for an error in the last digit not to
+    // round it outward after all.
+    let inside = px(0.01);
+    Bounds::from_corners(
+        point(snap(bounds.left()) + inside, snap(bounds.top()) + inside),
+        point(
+            snap(bounds.right()) - inside,
+            snap(bounds.bottom()) - inside,
+        ),
+    )
 }
 
 /// Paints a [`Screen`] snapshot.
@@ -374,7 +395,12 @@ impl TerminalElement {
 
     /// The output drawn part of a row further than its window, if one is.
     /// At its end there is nothing more to bring into view.
-    fn slide<'a>(&self, grid: Bounds<Pixels>, screen: &'a Screen) -> Option<Slide<'a>> {
+    fn slide<'a>(
+        &self,
+        grid: Bounds<Pixels>,
+        screen: &'a Screen,
+        on: &Window,
+    ) -> Option<Slide<'a>> {
         let (output, offset) = self.output_offset?;
         let window = screen
             .windows
@@ -385,10 +411,13 @@ impl TerminalElement {
         Some(Slide {
             rows: blocks::rows_of(window),
             offset: offset.clamp(px(0.0), line),
-            clip: blocks::across(Bounds::new(
-                point(grid.left(), top),
-                size(grid.size.width, line * f32::from(window.rows)),
-            )),
+            clip: cut_at(
+                blocks::across(Bounds::new(
+                    point(grid.left(), top),
+                    size(grid.size.width, line * f32::from(window.rows)),
+                )),
+                |length| on.pixel_snap(length),
+            ),
             next: &window.next,
         })
     }
@@ -594,6 +623,40 @@ impl TerminalElement {
         frames.collect()
     }
 
+    /// How far up this window's rows are drawn for a smooth scroll of it.
+    fn offset_in(&self, window: &OutputWindow) -> Pixels {
+        match self.output_offset {
+            Some((output, offset)) if output == window.output && window.below > 0 => offset,
+            _ => px(0.0),
+        }
+    }
+
+    /// Where the outputs only some is shown of fade out. While rows move, they
+    /// go with the output's first.
+    fn lay_fades(&self, grid: Bounds<Pixels>, screen: &Screen) -> Vec<PaintQuad> {
+        if self.only_moving {
+            return Vec::new();
+        }
+        let foreground = hsla(screen.foreground);
+        let fades = screen.windows.iter().flat_map(|window| {
+            let mut grid = grid;
+            let moved = u16::try_from(window.top)
+                .ok()
+                .and_then(|row| self.row_move(row));
+            if let Some(moved) = moved {
+                grid.origin.y += self.metrics.line_height * (moved.at - window.top as f32);
+            }
+            let hovered = self
+                .hovered
+                .and_then(|index| screen.frames.get(index))
+                .is_some_and(|frame| frame.contains(window.top));
+            let background = hsla(screen.background).blend(blocks::fill_of(foreground, hovered));
+            let offset = self.offset_in(window);
+            blocks::fades(grid, self.metrics, window, offset, background)
+        });
+        fades.collect()
+    }
+
     /// The bars of the outputs only some is shown of. Not while rows move:
     /// the bar's place is where they are going.
     fn lay_bars(&self, grid: Bounds<Pixels>, screen: &Screen) -> Vec<PaintQuad> {
@@ -602,10 +665,7 @@ impl TerminalElement {
         }
         let hovered = self.hovered.and_then(|index| screen.frames.get(index));
         let bars = screen.windows.iter().filter_map(|window| {
-            let offset = match self.output_offset {
-                Some((output, offset)) if output == window.output && window.below > 0 => offset,
-                _ => px(0.0),
-            };
+            let offset = self.offset_in(window);
             let hovered = hovered.is_some_and(|frame| frame.contains(window.top));
             let color = hsla(screen.foreground);
             let bar = blocks::output_bar(grid, self.metrics, window, offset)?;
@@ -903,7 +963,7 @@ impl Element for TerminalElement {
         let grid = Bounds::new(point(bounds.origin.x, bounds.origin.y - shift), bounds.size);
         let drawn = drawn_rows(bounds, self.metrics, shift, &screen);
 
-        let slide = self.slide(grid, &screen);
+        let slide = self.slide(grid, &screen, window);
         let slide = slide.as_ref();
         let (backgrounds, lines) = self.lay_rows(grid, &screen, visible.0, drawn, slide, window);
         let cursor = self.lay_cursor(grid, &screen, visible, slide, window);
@@ -930,7 +990,7 @@ impl Element for TerminalElement {
                             point(grid.left(), grid.top() + line * f32::from(first)),
                             size(grid.size.width, line * f32::from(end - first)),
                         );
-                        clip = clip.intersect(&rows);
+                        clip = clip.intersect(&cut_at(rows, |length| window.pixel_snap(length)));
                         // The part in a scrolled output goes with its rows.
                         if let Some(slide) =
                             slide.filter(|slide| slide.rows.contains(&i32::from(first)))
@@ -950,6 +1010,7 @@ impl Element for TerminalElement {
         PrepaintState {
             background: hsla(screen.background),
             frames: self.lay_frames(grid, &screen),
+            fades: self.lay_fades(grid, &screen),
             bars: self.lay_bars(grid, &screen),
             lane_bar: self.lay_lane_bar(bounds, &screen),
             pinned: self.lay_pinned(bounds, grid, &screen, visible.0, window),
@@ -1073,6 +1134,9 @@ impl Element for TerminalElement {
         });
 
         window.with_content_mask(across, |window| {
+            for fade in prepaint.fades.drain(..) {
+                window.paint_quad(fade);
+            }
             for bar in prepaint.bars.drain(..) {
                 window.paint_quad(bar);
             }
@@ -1232,6 +1296,25 @@ mod tests {
     /// A pane five and a half rows high shows part of a sixth row, and of
     /// a seventh once the view is drawn higher by more than half a row;
     /// but no row past the end.
+    /// Rounded outward, as gpui does what drawing is cut off at, the edges
+    /// are on the pixels a quad's are rounded to.
+    #[test]
+    fn what_is_cut_off_ends_where_a_quad_does() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let snap = |length: Pixels| px((f32::from(length) * scale).round() / scale);
+            for step in 0..200 {
+                let (top, bottom) = (px(step as f32 * 0.37), px(300.0 + step as f32 * 0.73));
+                let cut = cut_at(
+                    Bounds::from_corners(point(top, top), point(bottom, bottom)),
+                    snap,
+                );
+                let pixel = |length: Pixels| (f32::from(length) * scale).round();
+                assert_eq!((f32::from(cut.top()) * scale).floor(), pixel(top));
+                assert_eq!((f32::from(cut.bottom()) * scale).ceil(), pixel(bottom));
+            }
+        }
+    }
+
     #[test]
     fn every_row_with_a_part_in_the_pane_is_drawn() {
         let metrics = CellMetrics {

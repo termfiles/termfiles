@@ -1,6 +1,7 @@
 //! The frames around commands and their output, the bar saying how far a
-//! tall output is scrolled, and the command kept over its output at the top
-//! of the view: where each goes, and their colors.
+//! tall output is scrolled, how it fades out where it is cut off, and the
+//! command kept over its output at the top of the view: where each goes, and
+//! their colors.
 //!
 //! All of it is drawn in the terminal's own colors, its foreground faintly
 //! over its background, so that it suits any theme.
@@ -8,8 +9,8 @@
 use std::ops::Range;
 
 use gpui::{
-    BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, point, px, quad, size,
-    transparent_black,
+    BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, linear_color_stop, linear_gradient,
+    point, px, quad, size, transparent_black,
 };
 use termfiles_terminal_protocol::{OutputWindow, Screen};
 
@@ -37,6 +38,11 @@ const RADIUS: Pixels = px(6.0);
 /// How wide the bar of a scrolled output is, and how short at the least.
 const BAR_WIDTH: Pixels = px(3.0);
 const BAR_LENGTH: Pixels = px(16.0);
+
+/// How many rows a tall output fades out over where more of it is hidden,
+/// and how much of the background covers it at its very edge.
+const FADE_ROWS: f32 = 3.0;
+const FADE: f32 = 0.9;
 
 /// How opaque the foreground is in each part.
 const FILL: f32 = 0.035;
@@ -217,6 +223,45 @@ pub fn output_bar(
     Bar::new(track, window.rows, above, window.above + window.below)
 }
 
+/// Where a window drawn `offset` further down its output fades out into
+/// `background`, the color its rows are on: at its top with rows hidden above,
+/// and at its bottom with some below. The last row to come into view brings
+/// its edge out as it comes.
+pub(crate) fn fades(
+    grid: Bounds<Pixels>,
+    metrics: CellMetrics,
+    window: &OutputWindow,
+    offset: Pixels,
+    background: Hsla,
+) -> impl Iterator<Item = PaintQuad> {
+    let line = metrics.line_height;
+    let rows = f32::from(window.rows);
+    // Some rows between the two are always as they are.
+    let height = line * FADE_ROWS.min(rows / 3.0);
+    let across = across(grid);
+    let top = grid.top() + line * window.top as f32;
+    let bottom = top + line * rows;
+    let scrolled = offset / line;
+    // The gradient's direction is the way it fades in: 180 degrees is down.
+    let edges = [
+        (window.above as f32 + scrolled, top, 180.0),
+        (window.below as f32 - scrolled, bottom - height, 0.0),
+    ];
+    edges
+        .into_iter()
+        .filter(|(hidden, _, _)| *hidden > 0.0)
+        .map(move |(hidden, top, angle)| {
+            let bounds = Bounds::new(point(across.left(), top), size(across.size.width, height));
+            let edge = background.opacity(FADE * hidden.min(1.0));
+            let gradient = linear_gradient(
+                angle,
+                linear_color_stop(edge, 0.0),
+                linear_color_stop(background.opacity(0.0), 1.0),
+            );
+            fill(bounds, gradient)
+        })
+}
+
 /// The bar of the whole terminal, in the lane, when the view is drawn
 /// `offset` further down. `None` with no blocks, which the lane is for.
 pub fn lane_bar(
@@ -322,6 +367,36 @@ mod tests {
         assert_eq!(at(0, 0.0), (20.0, 60.0));
         assert_eq!(at(1, 10.0), (35.0, 75.0));
         assert_eq!(at(4, 0.0), (60.0, 100.0));
+    }
+
+    /// It fades at the top, at both edges and at the bottom as it is scrolled
+    /// from end to end, and nowhere when it is all shown.
+    #[test]
+    fn an_output_fades_where_more_is_hidden() {
+        let at = |above, below, offset| {
+            let window = OutputWindow {
+                output: 0,
+                top: 1,
+                rows: 3,
+                above,
+                below,
+                next: Vec::new(),
+            };
+            fades(area(), METRICS, &window, px(offset), gpui::black())
+                .map(|fade| {
+                    (
+                        f32::from(fade.bounds.top()),
+                        f32::from(fade.bounds.bottom()),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let (top, bottom) = ((20.0, 40.0), (60.0, 80.0));
+        assert_eq!(at(4, 0, 0.0), [top]);
+        assert_eq!(at(2, 2, 0.0), [top, bottom]);
+        assert_eq!(at(0, 4, 0.0), [bottom]);
+        assert_eq!(at(0, 4, 5.0), [top, bottom], "part of a row is hidden");
+        assert_eq!(at(0, 0, 0.0), []);
     }
 
     /// The terminal's bar is in the lane, outside the frames, and as far down

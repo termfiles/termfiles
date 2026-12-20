@@ -736,6 +736,41 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
     assert!(painted, "a bar in the lane");
 }
 
+/// A tall output fades out at its top while it is at its end, and at both
+/// edges once scrolled into its middle.
+#[gpui::test]
+fn a_tall_output_fades_out_where_it_is_cut_off(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let window = screen_of(&panel, cx).windows.last().expect("one").clone();
+    let first = row_point(&panel, window.top, cx);
+    let last = row_point(&panel, window.top + i32::from(window.rows) - 1, cx);
+    // The quads over each of these rows and as wide as the frame: the frame,
+    // and what fades the row out.
+    let over = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let area = panel.read(cx).area.get().expect("laid out");
+            let scale = window.scale_factor();
+            let quads = window.painted_quads();
+            [first, last].map(|at| {
+                let of_frame = |quad: &&gpui::Quad| {
+                    quad.bounds.left() < area.left().scale(scale)
+                        && quad.bounds.size.width < (area.size.width + px(20.0)).scale(scale)
+                        && quad.bounds.contains(&at.scale(scale))
+                };
+                quads.iter().filter(of_frame).count()
+            })
+        })
+    };
+    assert_eq!(over(cx), [2, 1]);
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: last,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(200.0))),
+        ..Default::default()
+    });
+    assert_eq!(over(cx), [2, 2]);
+}
+
 /// Dragged to the top of the lane and back past its bottom, the terminal's bar
 /// scrolls to the first row and to the last; a press in the lane off the
 /// bar goes there. The drag goes on with the pointer out of the lane.
