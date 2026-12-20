@@ -299,7 +299,8 @@ In a terminal:
   shell's marks, and some outputs are kept whole (see
   [Known limitations](#known-limitations)).
 - While the view is in an output whose command is above it, the command
-  stays at the top of the view. A click on it goes back to it.
+  stays at the top of the view, and the output fades out under it. A click
+  on it goes back to it.
 - When the program running in the terminal asks for the mouse (vim, htop,
   less, tmux, ...), clicks, drags and the wheel go to it instead. Hold Shift
   to select text anyway, and Ctrl+Shift to open or drag a link.
@@ -2354,6 +2355,11 @@ the limit may be gone, and the workaround with it.
   (`flake.nix`); a system whose driver does not suit them is where it
   fails. None is termfiles' own to replace.
 - **A window cannot be hidden and shown again** (see Layouts above).
+- **A glyph taller than its line can be drawn over what is painted after it**:
+  a line of text is ordered by the line's own bounds (`paint_layer` in
+  `text_system/line.rs`), not by how far its glyphs reach. termfiles cuts a
+  terminal's rows off at the bottom of the command kept at the top of the view
+  (`crates/panes/terminal/ui/src/view.rs`).
 - **Text being composed in an input method is drawn plain**, underlined, with
   a cursor at its end, in a terminal: not where the input method has its own
   cursor in it, nor which part is being converted. gpui hands over the text

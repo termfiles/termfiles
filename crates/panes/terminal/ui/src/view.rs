@@ -130,7 +130,7 @@ pub struct PrepaintState {
     /// The blocks' frames, under everything.
     frames: Vec<PaintQuad>,
     /// Over the rows of the outputs only some is shown of, where they are
-    /// cut off.
+    /// cut off, and over those under the command kept at the top.
     fades: Vec<PaintQuad>,
     /// The bars of the outputs scrolled, over the rows.
     bars: Vec<PaintQuad>,
@@ -163,7 +163,6 @@ struct PaintedPinned {
     fill: Hsla,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     lines: Vec<ShapedRow>,
-    edge: PaintQuad,
 }
 
 /// A row to lay out.
@@ -640,12 +639,22 @@ impl TerminalElement {
     }
 
     /// Where the outputs only some is shown of fade out. While rows move, they
-    /// go with the output's first.
-    fn lay_fades(&self, grid: Bounds<Pixels>, screen: &Screen) -> Vec<PaintQuad> {
+    /// go with the output's first. So do the rows under the command kept at
+    /// the top, where it is drawn.
+    fn lay_fades(
+        &self,
+        bounds: Bounds<Pixels>,
+        grid: Bounds<Pixels>,
+        screen: &Screen,
+    ) -> Vec<PaintQuad> {
         if self.only_moving {
             return Vec::new();
         }
-        let foreground = hsla(screen.foreground);
+        let pinned = self.pinned_at(bounds, grid, screen);
+        let under_pinned = pinned.and_then(|pinned| {
+            let background = self.behind_block(screen, 0);
+            blocks::pinned_fade(pinned, grid.origin, self.metrics, screen, background)
+        });
         let fades = screen.windows.iter().flat_map(|window| {
             let mut grid = grid;
             let moved = u16::try_from(window.top)
@@ -654,15 +663,38 @@ impl TerminalElement {
             if let Some(moved) = moved {
                 grid.origin.y += self.metrics.line_height * (moved.at - window.top as f32);
             }
-            let hovered = self
-                .hovered
-                .and_then(|index| screen.frames.get(index))
-                .is_some_and(|frame| frame.contains(window.top));
-            let background = hsla(screen.background).blend(blocks::fill_of(foreground, hovered));
+            let mut frames = screen.frames.iter();
+            let block = frames.position(|frame| frame.contains(window.top));
+            let background = block.map_or_else(
+                || hsla(screen.background),
+                |block| self.behind_block(screen, block),
+            );
             let offset = self.offset_in(window);
-            blocks::fades(grid, self.metrics, window, offset, background)
+            let kept = pinned.map(|pinned| pinned.bottom());
+            blocks::fades(grid, self.metrics, window, offset, kept, background)
         });
-        fades.collect()
+        fades.chain(under_pinned).collect()
+    }
+
+    /// The color the rows of a block are on, by its place in
+    /// [`Screen::frames`].
+    fn behind_block(&self, screen: &Screen, block: usize) -> Hsla {
+        let fill = blocks::fill_of(hsla(screen.foreground), self.hovered == Some(block));
+        hsla(screen.background).blend(fill)
+    }
+
+    /// Where the command kept at the top of the view is drawn. Not while rows
+    /// move.
+    fn pinned_at(
+        &self,
+        bounds: Bounds<Pixels>,
+        grid: Bounds<Pixels>,
+        screen: &Screen,
+    ) -> Option<Bounds<Pixels>> {
+        if !self.moving.is_empty() {
+            return None;
+        }
+        blocks::pinned(bounds, grid.origin, self.metrics, screen)
     }
 
     /// The bars of the outputs only some is shown of. Not while rows move:
@@ -701,10 +733,7 @@ impl TerminalElement {
         visible_cols: u16,
         window: &Window,
     ) -> Option<PaintedPinned> {
-        if !self.moving.is_empty() {
-            return None;
-        }
-        let quad = blocks::pinned(bounds, grid.origin, self.metrics, screen)?;
+        let quad = self.pinned_at(bounds, grid, screen)?;
         let row = RowToLay {
             at: 0,
             row: None,
@@ -724,13 +753,12 @@ impl TerminalElement {
             &mut lines,
             window,
         );
-        let foreground = hsla(screen.foreground);
         Some(PaintedPinned {
             quad: blocks::across(quad),
-            fill: blocks::fill_of(foreground, true),
+            // As the rest of its block, for nothing to part the two.
+            fill: self.behind_block(screen, 0),
             backgrounds,
             lines,
-            edge: blocks::pinned_edge(quad, foreground),
         })
     }
 
@@ -1019,7 +1047,7 @@ impl Element for TerminalElement {
         PrepaintState {
             background: hsla(screen.background),
             frames: self.lay_frames(grid, &screen),
-            fades: self.lay_fades(grid, &screen),
+            fades: self.lay_fades(bounds, grid, &screen),
             bars: self.lay_bars(grid, &screen),
             lane_bar: self.lay_lane_bar(bounds, &screen),
             pinned: self.lay_pinned(bounds, grid, &screen, visible.0, window),
@@ -1068,8 +1096,19 @@ impl Element for TerminalElement {
         });
 
         // Clipped to the element: with smooth scrolling, the top row and the
-        // row below the view stick out past its top and bottom edges.
-        let mask = Some(gpui::ContentMask { bounds });
+        // row below the view stick out past its top and bottom edges. And to
+        // what is below the command kept at the top: gpui orders a line of text
+        // by the line's own bounds, so the part of a glyph that sticks out
+        // above them would be drawn over the command's row.
+        let mut mask = gpui::ContentMask { bounds };
+        if let Some(pinned) = &prepaint.pinned {
+            let below = Bounds::from_corners(
+                point(bounds.left(), pinned.quad.bottom()),
+                bounds.bottom_right(),
+            );
+            mask.bounds = cut_at(below, |length| window.pixel_snap(length)).intersect(&bounds);
+        }
+        let mask = Some(mask);
         window.with_content_mask(mask, |window| {
             for (quad, color) in prepaint.backgrounds.drain(..) {
                 window.paint_quad(fill(quad, color));
@@ -1150,7 +1189,6 @@ impl Element for TerminalElement {
                 window.paint_quad(bar);
             }
             if let Some(pinned) = prepaint.pinned.take() {
-                window.paint_quad(fill(pinned.quad, prepaint.background));
                 window.paint_quad(fill(pinned.quad, pinned.fill));
                 for (quad, color) in pinned.backgrounds {
                     window.paint_quad(fill(quad, color));
@@ -1158,7 +1196,6 @@ impl Element for TerminalElement {
                 for line in pinned.lines {
                     line.paint(self.metrics, window, cx);
                 }
-                window.paint_quad(pinned.edge);
             }
         });
 

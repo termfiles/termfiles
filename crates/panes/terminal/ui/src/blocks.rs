@@ -10,7 +10,7 @@ use std::ops::Range;
 
 use gpui::{
     BorderStyle, Bounds, Hsla, PaintQuad, Pixels, Point, fill, linear_color_stop, linear_gradient,
-    point, px, quad, size, transparent_black,
+    point, px, quad, size,
 };
 use termfiles_terminal_protocol::{Frame, OutputWindow, Screen};
 
@@ -43,6 +43,11 @@ const BAR_LENGTH: Pixels = px(16.0);
 /// and how much of the background covers it at its very edge.
 const FADE_ROWS: f32 = 3.0;
 const FADE: f32 = 0.9;
+
+/// Which way a fade goes from the background to the rows, as a gradient's
+/// angle.
+const DOWN: f32 = 180.0;
+const UP: f32 = 0.0;
 
 /// How opaque the foreground is in each part.
 const FILL: f32 = 0.035;
@@ -239,42 +244,60 @@ pub fn output_bar(
     Bar::new(track, window.rows, above, window.above + window.below)
 }
 
+/// How many of `rows` fade out at an edge: some between two edges are always
+/// as they are.
+fn fade_rows(rows: f32) -> f32 {
+    FADE_ROWS.min(rows / 3.0)
+}
+
+/// Rows fading out over `bounds` into `background`, which covers `most` of
+/// them where it starts.
+fn fade(bounds: Bounds<Pixels>, angle: f32, most: f32, background: Hsla) -> PaintQuad {
+    let gradient = linear_gradient(
+        angle,
+        linear_color_stop(background.opacity(most), 0.0),
+        linear_color_stop(background.opacity(0.0), 1.0),
+    );
+    fill(bounds, gradient)
+}
+
 /// Where a window drawn `offset` further down its output fades out into
 /// `background`, the color its rows are on: at its top with rows hidden above,
 /// and at its bottom with some below. The last row to come into view brings
 /// its edge out as it comes.
+///
+/// `kept` is the bottom of the command kept at the top of the view, if one is.
+/// A window's top under it does not fade, as [`pinned_fade`] is there.
 pub(crate) fn fades(
     grid: Bounds<Pixels>,
     metrics: CellMetrics,
     window: &OutputWindow,
     offset: Pixels,
+    kept: Option<Pixels>,
     background: Hsla,
 ) -> impl Iterator<Item = PaintQuad> {
     let line = metrics.line_height;
     let rows = f32::from(window.rows);
-    // Some rows between the two are always as they are.
-    let height = line * FADE_ROWS.min(rows / 3.0);
+    let height = line * fade_rows(rows);
     let across = across(grid);
     let top = grid.top() + line * window.top as f32;
     let bottom = top + line * rows;
     let scrolled = offset / line;
-    // The gradient's direction is the way it fades in: 180 degrees is down.
+    let above = if kept.is_some_and(|kept| top <= kept) {
+        0.0
+    } else {
+        window.above as f32 + scrolled
+    };
     let edges = [
-        (window.above as f32 + scrolled, top, 180.0),
-        (window.below as f32 - scrolled, bottom - height, 0.0),
+        (above, top, DOWN),
+        (window.below as f32 - scrolled, bottom - height, UP),
     ];
     edges
         .into_iter()
         .filter(|(hidden, _, _)| *hidden > 0.0)
         .map(move |(hidden, top, angle)| {
             let bounds = Bounds::new(point(across.left(), top), size(across.size.width, height));
-            let edge = background.opacity(FADE * hidden.min(1.0));
-            let gradient = linear_gradient(
-                angle,
-                linear_color_stop(edge, 0.0),
-                linear_color_stop(background.opacity(0.0), 1.0),
-            );
-            fill(bounds, gradient)
+            fade(bounds, angle, FADE * hidden.min(1.0), background)
         })
 }
 
@@ -332,16 +355,29 @@ pub fn pinned(
     ))
 }
 
-/// The line under the command kept at the top.
-pub(crate) fn pinned_edge(pinned: Bounds<Pixels>, foreground: Hsla) -> PaintQuad {
+/// Where the rows under the command kept at the top, at `pinned`, fade out
+/// into `background`, the color they are on: the rows of its block that went
+/// under it are hidden there. Shorter as the last of the block goes.
+/// `None` with no row left under it.
+pub(crate) fn pinned_fade(
+    pinned: Bounds<Pixels>,
+    grid: Point<Pixels>,
+    metrics: CellMetrics,
+    screen: &Screen,
+    background: Hsla,
+) -> Option<PaintQuad> {
+    let line = metrics.line_height;
+    let end = grid.y + line * screen.frames.first()?.bottom as f32;
+    let left = (end - pinned.bottom()) / line;
+    if left <= 0.0 {
+        return None;
+    }
     let across = across(pinned);
-    let line = Bounds::new(
-        point(across.left(), across.bottom() - px(1.0)),
-        size(across.size.width, px(1.0)),
+    let bounds = Bounds::new(
+        point(across.left(), across.bottom()),
+        size(across.size.width, line * fade_rows(left)),
     );
-    let mut line = fill(line, foreground.opacity(EDGE_HOVERED));
-    line.border_color = transparent_black();
-    line
+    Some(fade(bounds, DOWN, FADE, background))
 }
 
 #[cfg(test)]
@@ -421,7 +457,7 @@ mod tests {
     /// from end to end, and nowhere when it is all shown.
     #[test]
     fn an_output_fades_where_more_is_hidden() {
-        let at = |above, below, offset| {
+        let fades_with = |kept, above, below, offset| {
             let window = OutputWindow {
                 output: 0,
                 top: 1,
@@ -430,7 +466,7 @@ mod tests {
                 below,
                 next: Vec::new(),
             };
-            fades(area(), METRICS, &window, px(offset), gpui::black())
+            fades(area(), METRICS, &window, px(offset), kept, gpui::black())
                 .map(|fade| {
                     (
                         f32::from(fade.bounds.top()),
@@ -439,12 +475,15 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
+        let at = |above, below, offset| fades_with(None, above, below, offset);
         let (top, bottom) = ((20.0, 40.0), (60.0, 80.0));
         assert_eq!(at(4, 0, 0.0), [top]);
         assert_eq!(at(2, 2, 0.0), [top, bottom]);
         assert_eq!(at(0, 4, 0.0), [bottom]);
         assert_eq!(at(0, 4, 5.0), [top, bottom], "part of a row is hidden");
         assert_eq!(at(0, 0, 0.0), []);
+        let kept = Some(px(20.0));
+        assert_eq!(fades_with(kept, 2, 2, 0.0), [bottom], "under a command");
     }
 
     /// The terminal's bar is in the lane, outside the frames, and as far down
@@ -490,5 +529,22 @@ mod tests {
         ending.pinned = Some(Vec::new());
         assert_eq!(top(&ending, 0.0), Some(0.0));
         assert_eq!(top(&ending, 16.0), Some(-10.0));
+    }
+
+    /// The fade under the command kept starts right at it, and gets shorter
+    /// with what is left of the block.
+    #[test]
+    fn rows_fade_out_under_the_command_kept() {
+        let at = |bottom: i32| {
+            let mut screen = screen(&[(-3, bottom)]);
+            screen.pinned = Some(Vec::new());
+            let kept = pinned(area(), area().origin, METRICS, &screen)?;
+            let fade = pinned_fade(kept, area().origin, METRICS, &screen, gpui::black())?;
+            let bounds = fade.bounds;
+            Some((f32::from(bounds.top()), f32::from(bounds.bottom())))
+        };
+        assert_eq!(at(30), Some((20.0, 80.0)));
+        assert_eq!(at(4), Some((20.0, 40.0)));
+        assert_eq!(at(1), None, "no row under it");
     }
 }
