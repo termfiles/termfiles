@@ -11,6 +11,10 @@ pub struct FileClipboard {
     /// What was put on the system clipboard with them: while it is still
     /// there, a paste is of these.
     text: String,
+    /// The archives the files are in, one inside another after it. An archive
+    /// is mounted at the same place each time, so once these are open again
+    /// the paths are right again.
+    archives: Vec<PathBuf>,
 }
 
 impl Workspace {
@@ -30,19 +34,26 @@ impl Workspace {
             if cut { "Cut" } else { "Copied" },
             super::super::file_log::items(paths.len())
         );
-        self.clipboard = Some(FileClipboard { paths, cut, text });
+        let archives = archives_holding(&paths, cx);
+        self.clipboard = Some(FileClipboard {
+            paths,
+            cut,
+            text,
+            archives,
+        });
         let _ = self.show_notice(Ok(said), cx);
     }
 
     /// Paste into `into`: what was copied or cut here, or the paths on the
-    /// system clipboard, copied.
+    /// system clipboard, copied. The archives they are in are opened again
+    /// first, if they were closed since.
     pub fn paste_files(&mut self, into: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let system = cx.read_from_clipboard().and_then(|item| item.text());
         let ours = self
             .clipboard
             .as_ref()
             .filter(|clip| system.as_deref().is_none_or(|text| text == clip.text));
-        let (paths, how) = match ours {
+        let (paths, how, archives) = match ours {
             Some(clip) => (
                 clip.paths.clone(),
                 if clip.cut {
@@ -50,18 +61,69 @@ impl Workspace {
                 } else {
                     Transfer::Copy
                 },
+                clip.archives.clone(),
             ),
             None => (
                 system.as_deref().map(pasted_paths).unwrap_or_default(),
                 Transfer::Copy,
+                Vec::new(),
             ),
         };
         if paths.is_empty() {
             let _ = self.show_notice(Err("nothing to paste".into()), cx);
             return;
         }
-        self.transfer_files(paths, into, how, window, cx);
+        let is_open = |archive: &PathBuf| {
+            Core::get(cx)
+                .ask(|answer| Command::MountOf(archive.clone(), answer))
+                .is_some()
+        };
+        if archives.iter().all(is_open) {
+            return self.transfer_files(paths, into, how, window, cx);
+        }
+        let held = [paths.as_slice(), &archives, std::slice::from_ref(&into)].concat();
+        let hold = self.hold_archives(held, window, cx);
+        let opening = self.open_archives(archives, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update_in(cx, |workspace, window, cx| {
+                let gone = || paths.iter().find(|path| path.symlink_metadata().is_err());
+                let refused = opened.err().or_else(|| {
+                    let gone = home_relative(&FilesPanel::shown(gone()?, cx));
+                    Some(format!("{gone} is no longer there"))
+                });
+                match refused {
+                    Some(why) => {
+                        let _ = workspace.show_notice(Err(format!("cannot paste: {why}")), cx);
+                    }
+                    None => workspace.transfer_files(paths, into, how, window, cx),
+                }
+                // In an update, whose end is when it is seen to be dropped.
+                drop(hold);
+            });
+        })
+        .detach();
     }
+}
+
+/// The archives open that `paths` are in, each after the one it is in itself.
+fn archives_holding(paths: &[PathBuf], cx: &App) -> Vec<PathBuf> {
+    let core = Core::get(cx);
+    let mut archives = Vec::new();
+    for path in paths {
+        let mut around = Vec::new();
+        let mut path = path.clone();
+        while let Some(mount) = core.ask(|answer| Command::MountHolding(path, answer)) {
+            around.push(mount.archive.clone());
+            path = mount.archive;
+        }
+        for archive in around.into_iter().rev() {
+            if !archives.contains(&archive) {
+                archives.push(archive);
+            }
+        }
+    }
+    archives
 }
 
 /// The paths in text another application put on the clipboard: a line

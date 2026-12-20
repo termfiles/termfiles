@@ -21,25 +21,35 @@ impl Workspace {
     }
 
     /// Move or copy `paths` into `into`, as a paste or a drop does, asking
-    /// first if `[confirm]` says to.
+    /// first if `[confirm]` says to. What is in an archive that cannot be
+    /// written to is copied instead of moved, and that is said.
     pub fn transfer_files(
         &mut self,
         paths: Vec<PathBuf>,
         into: PathBuf,
-        how: Transfer,
+        mut how: Transfer,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let confirm = &crate::settings::get(cx).confirm;
-        let ask = match how {
-            Transfer::Copy => confirm.copy,
-            Transfer::Move => confirm.moves,
-        };
         // A drop back where the files are does nothing, and is not asked
         // about.
         let nothing = paths
             .iter()
             .all(|path| *path == into || (how == Transfer::Move && path.parent() == Some(&into)));
+        if how == Transfer::Move
+            && !nothing
+            && let Some(archive) = paths.iter().find_map(|path| read_only_archive(path, cx))
+        {
+            how = Transfer::Copy;
+            let name = archive.file_name().unwrap_or_default().to_string_lossy();
+            let said = format!("{name} cannot be changed: copying, not moving");
+            let _ = self.show_notice(Ok(said), cx);
+        }
+        let confirm = &crate::settings::get(cx).confirm;
+        let ask = match how {
+            Transfer::Copy => confirm.copy,
+            Transfer::Move => confirm.moves,
+        };
         if !ask || nothing {
             return self.run_transfer(paths, into, how, window, cx);
         }
@@ -52,9 +62,24 @@ impl Workspace {
             called(&paths),
             home_relative(&FilesPanel::shown(&into, cx))
         );
+        let hold = self.hold_transfer(&paths, &into, window, cx);
         self.ask_confirm(prompt, row, window, cx, move |this, window, cx| {
-            this.run_transfer(paths, into, how, window, cx)
+            this.run_transfer(paths, into, how, window, cx);
+            drop(hold);
         });
+    }
+
+    /// Keep the archives a transfer is from and to open while it is asked
+    /// about and runs.
+    fn hold_transfer(
+        &mut self,
+        paths: &[PathBuf],
+        into: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<Hold> {
+        let held = paths.iter().cloned().chain([into.to_path_buf()]);
+        self.hold_archives(held.collect(), window, cx)
     }
 
     /// Move or copy `paths` into `into`, the names taken there dealt with
@@ -87,6 +112,7 @@ impl Workspace {
             Transfer::Move => "moved",
             Transfer::Copy => "copied",
         };
+        let hold = self.hold_transfer(&paths, &into, window, cx);
         let then = move |workspace: &mut Self,
                          outcome: Outcome,
                          _: &mut Window,
@@ -122,9 +148,16 @@ impl Workspace {
                 .map(|(from, settled)| (from.clone(), settled.to.clone()))
                 .collect();
             let op = FileOp::new(logged, Change::Transfer { pairs, how }, changed)
-                .replacing(work.iter().map(|(_, settled)| settled));
+                .replacing(work.iter().map(|(_, settled)| settled))
+                .holding(hold);
             workspace.run_file_op(op, cx);
         };
         self.settle_names(wanted, verb, window, cx, Box::new(then));
     }
+}
+
+/// The archive `path` is in, if it is open and nothing in it can be changed.
+fn read_only_archive(path: &Path, cx: &App) -> Option<PathBuf> {
+    let mount = Core::get(cx).ask(|answer| Command::MountHolding(path.to_path_buf(), answer))?;
+    mount.read_only.then_some(mount.archive)
 }

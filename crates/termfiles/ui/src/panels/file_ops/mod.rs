@@ -22,6 +22,8 @@
 //! Copying also puts the paths, a line each, on the system clipboard as
 //! text, for a terminal or another application; and paths another
 //! application put there (as text, or as `file://` URIs) paste as a copy.
+//! Files copied or cut in an archive since closed are pasted too: it is
+//! opened again for it.
 //!
 //! The parts: [`clipboard`] copying and pasting, [`transfer`] moving and
 //! copying into a directory, [`removing`] the trash and deleting permanently,
@@ -35,7 +37,7 @@ mod transfer;
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, ClipboardItem, Context, EntityId, Window};
+use gpui::{App, ClipboardItem, Context, Entity, EntityId, Window};
 
 use termfiles_files_protocol::{Transfer, destinations};
 use termfiles_protocol::change::Change;
@@ -45,6 +47,7 @@ use crate::work::Core;
 
 use super::file_log::{FileLog, Kind, Logged, on_paths, shown, transferred};
 use super::files::FilesPanel;
+use super::leaving_archives::Hold;
 use super::name_taken::{Outcome, Settled, Wanted, only, replaced};
 use super::panel::{Panel, home_relative};
 use super::workspace::Workspace;
@@ -64,6 +67,8 @@ pub struct FileOp {
     /// What is said until it is done, for one that can take long enough to
     /// wonder about, as compressing can.
     waiting: Option<String>,
+    /// Keeps the archives it works in open until it is done.
+    hold: Option<Entity<Hold>>,
     /// What it is in the file log: an operation, or the undo or redo of
     /// the entry it names.
     kind: Kind,
@@ -79,6 +84,7 @@ impl FileOp {
             replacing: Vec::new(),
             cursor_in: None,
             waiting: None,
+            hold: None,
             kind: Kind::Done,
         }
     }
@@ -95,6 +101,11 @@ impl FileOp {
 
     pub fn waiting(mut self, saying: String) -> Self {
         self.waiting = Some(saying);
+        self
+    }
+
+    pub fn holding(mut self, hold: Entity<Hold>) -> Self {
+        self.hold = Some(hold);
         self
     }
 
@@ -132,6 +143,7 @@ impl Workspace {
             replacing,
             cursor_in,
             waiting,
+            hold,
             kind,
         } = op;
         if let Some(waiting) = &waiting {
@@ -185,6 +197,8 @@ impl Workspace {
                 }
                 // Also after an error: one halfway has done part of it.
                 workspace.reload_listings(&dirs, cx);
+                // In an update, whose end is when it is seen to be dropped.
+                drop(hold);
             });
         })
         .detach();

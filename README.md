@@ -587,7 +587,8 @@ An archive is mounted with archivemount, a FUSE file system, under
 terminal can `cd` there, and opening, copying, dragging, pasting, renaming,
 making and deleting permanently all work in it. What is changed is written back
 into the archive when it is unmounted, which happens once no pane, file pane
-or terminal, is in it any more, and when termfiles quits. A `.rar`, `.iso` or
+or terminal, is in it any more and nothing is being copied from it or into it,
+and when termfiles quits. A `.rar`, `.iso` or
 `.cab` is read-only, since libarchive cannot write those. A layout saved with
 a pane in an archive mounts it again to start there.
 
@@ -595,6 +596,11 @@ Mounting a large archive can take a while (a compressed tar is read through
 to the end to list it): the window says `Opening a.zip…` until it is done, a
 pane gone elsewhere meanwhile stays there, and another pane going into it
 waits on the same mount.
+
+What was copied or cut in an archive can be pasted after leaving it: the
+archive is mounted again for that, and unmounted once it is done. A cut takes
+the files out of it only then. From an archive that cannot be written, a cut or
+a drag copies instead, and says so.
 
 With `[confirm] archive = true`, leaving an archive whose contents changed
 (by any pane, a terminal too) asks first: write the changes back, discard
@@ -1832,6 +1838,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   unmounted (once no pane is in it, or at quit), and writing it back rewrites
   the whole archive: for a large one, a while after the last pane leaves.
   Another program reading the archive before then sees it unchanged.
+- What was copied in an archive since left pastes only in the same termfiles:
+  the paths on the system clipboard are those of the mount, which is gone for
+  a terminal or another application.
+- Moving a file out of an archive, or into one, can be undone only while
+  the archive is open: the undo does not mount it again.
 - `[confirm] archive` asks only on leaving an archive: quitting termfiles, or
   closing its last pane (which closes the window), writes back what changed
   without asking.

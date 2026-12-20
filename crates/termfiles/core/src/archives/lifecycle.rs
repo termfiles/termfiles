@@ -14,6 +14,9 @@ use super::mounter::Mounter;
 
 /// Mount `mount`, making its directory first. Blocks.
 pub fn mount(mounter: &dyn Mounter, mount: &Mount) -> Result<(), MountError> {
+    if !mount.archive.exists() {
+        return Err(MountError::Failed("it is no longer there".into()));
+    }
     std::fs::create_dir_all(&mount.at)
         .map_err(|err| MountError::Failed(format!("{}: {err}", mount.at.display())))?;
     let mounted = mounter.mount(&mount.archive, &mount.at, mount.read_only);

@@ -11,8 +11,8 @@ use termfiles_protocol::work::Command;
 use termfiles_ui::work::Core;
 
 /// Mounts by filling the mount's directory with what every archive here
-/// holds: `inside.txt` and `sub/deep.txt`. Counts the mounts, and notes each
-/// unmount.
+/// holds, `inside.txt` and `sub/deep.txt`, or with what was in it when it was
+/// last unmounted. Counts the mounts, and notes each unmount.
 #[derive(Default)]
 struct FakeMounts {
     mounted: Mutex<usize>,
@@ -21,20 +21,31 @@ struct FakeMounts {
 
 impl Mounter for FakeMounts {
     fn mount(&self, _archive: &Path, at: &Path, _read_only: bool) -> Result<(), MountError> {
-        std::fs::create_dir_all(at.join("sub")).unwrap();
-        std::fs::write(at.join("inside.txt"), "").unwrap();
-        std::fs::write(at.join("sub/deep.txt"), "").unwrap();
+        let empty = std::fs::read_dir(at).unwrap().next().is_none();
+        assert!(empty, "mounted over the mount before, not closed yet");
+        if written(at).exists() {
+            std::fs::rename(written(at), at).unwrap();
+        } else {
+            std::fs::create_dir_all(at.join("sub")).unwrap();
+            std::fs::write(at.join("inside.txt"), "").unwrap();
+            std::fs::write(at.join("sub/deep.txt"), "").unwrap();
+        }
         *self.mounted.lock().unwrap() += 1;
         Ok(())
     }
 
     fn unmount(&self, at: &Path, _lazy: bool) -> Result<(), String> {
         // What was mounted goes, leaving the empty directory a mount was on.
-        std::fs::remove_dir_all(at).unwrap();
+        std::fs::rename(at, written(at)).unwrap();
         std::fs::create_dir(at).unwrap();
         self.unmounted.lock().unwrap().push(at.to_path_buf());
         Ok(())
     }
+}
+
+/// What was in the archive mounted at `at` when it was unmounted.
+fn written(at: &Path) -> PathBuf {
+    at.with_extension("written")
 }
 
 /// A directory holding `a.zip` and `notes`, the archives mounted in it, and
@@ -632,4 +643,247 @@ fn the_crumbs_go_through_an_archive(cx: &mut TestAppContext) {
     assert_eq!(cwd_of(&files, cx), at);
     click(format!("crumb {}", setup.dir.display()), cx);
     assert_eq!(cwd_of(&files, cx), setup.dir.to_path_buf());
+}
+
+fn copy(setup: &Setup, path: PathBuf, cut: bool, cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.copy_files(vec![path], cut, cx)
+        })
+    });
+}
+
+/// Paste into `into`, a directory made for it beside the archive.
+fn paste(setup: &Setup, into: &str, cx: &mut VisualTestContext) -> PathBuf {
+    let into = setup.dir.join(into);
+    std::fs::create_dir_all(&into).unwrap();
+    cx.update(|window, cx| {
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.paste_files(into.clone(), window, cx)
+        })
+    });
+    into
+}
+
+fn noticed(setup: &Setup, cx: &mut VisualTestContext) -> String {
+    cx.update(|_, cx| {
+        let notice = setup.workspace.read(cx).notice.as_ref();
+        notice.map_or_else(String::new, |notice| notice.text.to_string())
+    })
+}
+
+/// What is copied in an archive pastes once no pane is in it: the archive is
+/// opened again for it, and closed after.
+#[gpui::test]
+fn a_file_copied_in_an_archive_pastes_after_leaving_it(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "copy-out", None);
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    std::fs::write(at.join("inside.txt"), "hello").unwrap();
+    copy(&setup, at.join("inside.txt"), false, cx);
+    go_up(cx);
+    assert!(mount_of_a(&setup, cx).is_none(), "closed on leaving");
+
+    for into in ["one", "two"] {
+        let into = paste(&setup, into, cx);
+        cx.run_until_parked();
+        let pasted = std::fs::read_to_string(into.join("inside.txt")).expect("pasted");
+        assert_eq!(pasted, "hello");
+        assert!(mount_of_a(&setup, cx).is_none(), "closed again");
+    }
+    assert!(written(&at).join("inside.txt").exists(), "still in it");
+}
+
+/// A cut one moves out of the archive.
+#[gpui::test]
+fn a_file_cut_in_an_archive_moves_out_of_it(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "cut-out", None);
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("sub"), true, cx);
+    go_up(cx);
+    assert!(written(&at).join("sub").exists(), "in it until pasted");
+
+    let into = paste(&setup, "into", cx);
+    cx.run_until_parked();
+    assert!(into.join("sub/deep.txt").exists());
+    assert!(mount_of_a(&setup, cx).is_none(), "closed again");
+    assert!(!written(&at).join("sub").exists(), "gone from it");
+}
+
+/// With `[confirm] archive`, what a cut changed in it is asked about.
+#[gpui::test]
+fn writing_back_a_cut_from_an_archive_is_asked_about(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up_asking(cx, "cut-ask");
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("inside.txt"), true, cx);
+    go_up(cx);
+    assert_eq!(asked(&setup, cx), None, "nothing changed yet");
+    paste(&setup, "into", cx);
+    cx.run_until_parked();
+    let rows = asked(&setup, cx).expect("asked");
+    assert_eq!(rows[0], "Write the changes back into a.zip");
+}
+
+/// Pasted as soon as the archive is left, it waits for it to be closed, which
+/// writes its file, before opening it again.
+#[gpui::test(iterations = 100)]
+fn a_paste_waits_for_the_archive_to_be_closed(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "still-closing", None);
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("inside.txt"), false, cx);
+    cx.update(|window, cx| {
+        files.update(cx, |files, cx| files.leave_archive(cx));
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.release_archives(window, cx);
+        });
+    });
+    assert!(mount_of_a(&setup, cx).is_none(), "being closed");
+    let into = paste(&setup, "into", cx);
+    cx.run_until_parked();
+    assert!(into.join("inside.txt").exists());
+    assert!(mount_of_a(&setup, cx).is_none());
+    assert_eq!(*setup.mounts.mounted.lock().unwrap(), 2);
+    assert_eq!(setup.mounts.unmounted.lock().unwrap().len(), 2);
+}
+
+/// An archive left while a file is copied out of it is closed only then.
+#[gpui::test(iterations = 20)]
+fn an_archive_stays_open_while_it_is_copied_from(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "copying", None);
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("inside.txt"), false, cx);
+    let into = paste(&setup, "into", cx);
+    cx.update(|window, cx| {
+        files.update(cx, |files, cx| files.leave_archive(cx));
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.release_archives(window, cx);
+        });
+    });
+    assert!(mount_of_a(&setup, cx).is_some(), "still open");
+    cx.run_until_parked();
+    assert!(into.join("inside.txt").exists());
+    assert!(mount_of_a(&setup, cx).is_none(), "then closed");
+}
+
+/// A paste that is asked about and cancelled closes the archive again.
+#[gpui::test]
+fn a_cancelled_paste_closes_the_archive_again(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "cancelled", None);
+    cx.update(|_, cx| {
+        let mut settings = termfiles_ui::settings::get(cx).clone();
+        settings.confirm.copy = true;
+        termfiles_ui::settings::install(cx, settings);
+    });
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("inside.txt"), false, cx);
+    go_up(cx);
+    let into = paste(&setup, "into", cx);
+    cx.run_until_parked();
+    assert!(asked(&setup, cx).is_some());
+    assert!(mount_of_a(&setup, cx).is_some(), "open while it is asked");
+    answer(&setup, 1, cx);
+    assert!(mount_of_a(&setup, cx).is_none());
+    assert!(!into.join("inside.txt").exists());
+}
+
+/// Nothing can be taken out of an archive that cannot be written, so a cut
+/// there is copied, and says so.
+#[gpui::test]
+fn a_cut_in_a_read_only_archive_is_copied(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "read-only", None);
+    let archive = setup.dir.join("b.rar");
+    std::fs::write(&archive, "").unwrap();
+    let files = the_pane(&setup, cx);
+    open(&files, archive.clone(), cx);
+    let at = cx.update(|_, cx| mount_of(archive, cx)).expect("in it").at;
+    copy(&setup, at.join("inside.txt"), true, cx);
+    go_up(cx);
+    let into = paste(&setup, "into", cx);
+    cx.run_until_parked();
+    assert_eq!(
+        noticed(&setup, cx),
+        "b.rar cannot be changed: copying, not moving"
+    );
+    assert!(into.join("inside.txt").exists());
+    assert!(written(&at).join("inside.txt").exists());
+}
+
+/// What is gone since it was copied, the file or the whole archive, is said.
+#[gpui::test]
+fn a_paste_of_what_is_gone_from_an_archive_says_so(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "gone", None);
+    let files = the_pane(&setup, cx);
+    let at = go_in(&setup, &files, cx);
+    copy(&setup, at.join("inside.txt"), false, cx);
+    go_up(cx);
+
+    std::fs::remove_file(written(&at).join("inside.txt")).unwrap();
+    paste(&setup, "into", cx);
+    cx.run_until_parked();
+    let said = noticed(&setup, cx);
+    assert!(
+        said.starts_with("cannot paste: ") && said.ends_with("a.zip/inside.txt is no longer there"),
+        "{said}"
+    );
+    assert!(mount_of_a(&setup, cx).is_none(), "closed again");
+
+    std::fs::remove_file(setup.dir.join("a.zip")).unwrap();
+    paste(&setup, "into", cx);
+    cx.run_until_parked();
+    let said = noticed(&setup, cx);
+    assert_eq!(said, "cannot paste: a.zip: it is no longer there");
+}
+
+/// An archive inside another, both left at once, is closed first: it is
+/// written into the other one.
+#[gpui::test(iterations = 100)]
+fn an_archive_in_another_is_closed_before_it(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "both-left", None);
+    let files = the_pane(&setup, cx);
+    let outer = go_in(&setup, &files, cx);
+    let archive = outer.join("inner.zip");
+    std::fs::write(&archive, "").unwrap();
+    open(&files, archive.clone(), cx);
+    let inner = cwd_of(&files, cx);
+    let away = setup.dir.to_path_buf();
+    cx.update(|window, cx| {
+        files.update(cx, |files, cx| files.navigate_to(away, cx));
+        setup.workspace.update(cx, |workspace, cx| {
+            workspace.release_archives(window, cx);
+            workspace.release_archives(window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(*setup.mounts.unmounted.lock().unwrap(), [inner, outer]);
+}
+
+/// From an archive inside another, both are opened again, and both closed.
+#[gpui::test]
+fn a_file_cut_in_an_archive_in_another_moves_out(cx: &mut TestAppContext) {
+    let (setup, cx) = set_up(cx, "nested", None);
+    let files = the_pane(&setup, cx);
+    let outer = go_in(&setup, &files, cx);
+    let archive = outer.join("inner.zip");
+    std::fs::write(&archive, "").unwrap();
+    open(&files, archive.clone(), cx);
+    let inner = cx
+        .update(|_, cx| mount_of(archive.clone(), cx))
+        .expect("in the inner one")
+        .at;
+    copy(&setup, inner.join("inside.txt"), true, cx);
+    go_up(cx);
+    go_up(cx);
+    assert_eq!(setup.mounts.unmounted.lock().unwrap().len(), 2);
+
+    let into = paste(&setup, "into", cx);
+    cx.run_until_parked();
+    assert!(into.join("inside.txt").exists());
+    assert!(!written(&inner).join("inside.txt").exists());
+    let unmounted = setup.mounts.unmounted.lock().unwrap();
+    assert_eq!(unmounted[2..], [inner, outer], "the inner one first");
 }
