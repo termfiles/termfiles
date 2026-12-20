@@ -79,8 +79,9 @@ fn the_padding_is_kept_clear_around_the_grid(cx: &mut TestAppContext) {
     });
     // The frames around commands have a place of their own at the sides.
     let inset = termfiles_terminal_ui::blocks::INSET;
+    let lane = termfiles_terminal_ui::blocks::LANE;
     assert_eq!(area.origin, gpui::point(px(left) + inset, px(top)));
-    assert_eq!(area.right(), window.width - px(right) - inset);
+    assert_eq!(area.right(), window.width - px(right) - inset - lane);
     assert_eq!(area.bottom(), window.height - px(bottom));
     assert_eq!((size.cols, size.rows), fits);
 

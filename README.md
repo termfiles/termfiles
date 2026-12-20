@@ -274,10 +274,12 @@ In a terminal:
 - An output of more than 20 rows (`[terminal] output-rows`) shows its last
   20, following what is still being printed, and the wheel over it scrolls
   it on its own; a bar at its right says how far. Once it is at its end, the
-  next turn of the wheel, after a short pause, scrolls the terminal. Show
-  Whole Output in the right-click menu lifts the limit for that output, and
-  Limit Output Height puts it back. A program that reads keys itself (a
-  menu such as fzf's) is shown whole while it runs.
+  next turn of the wheel, after a short pause, scrolls the terminal. So does
+  the wheel over a command or between two blocks, and, when outputs fill the
+  pane, in the lane right of the frames, whose bar says where in the whole
+  terminal the view is. Show Whole Output in the right-click menu lifts the
+  limit for that output, and Limit Output Height puts it back. A program that
+  reads keys itself (a menu such as fzf's) is shown whole while it runs.
 - Of an output of more than 10,000 rows the last 10,000 or so are kept (up to
   some 15,000 when it comes fast), so that it does not push the commands
   before it out of the scrollback. A line before what is left,
@@ -701,7 +703,8 @@ output-rows = 40                           # rows of an output shown, in a frame
                                            # all; default: 20
 padding = [4, 8, 4, 8]                     # px around the text: top, right, bottom, left;
                                            # or one number for them all; default: 0;
-                                           # `blocks` adds 12 at the left and right
+                                           # `blocks` adds 12 at the left and 28 at
+                                           # the right, for the frames and the lane
 
 [terminal.font]
 family = "JetBrains Mono"                  # default: "Maple Mono NF CN"
@@ -1783,8 +1786,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.
-- **The bar beside a scrolled output cannot be dragged**; it only shows how
-  far the output is scrolled.
+- **The bars beside a scrolled output and in the lane cannot be dragged**;
+  they only show how far the output, or the terminal, is scrolled.
 - **Dragging a selection past the top or bottom of an output does not
   scroll the output**, only the terminal, at the pane's edges. Copy Output
   copies all of it, and Show Whole Output shows all of it to select from.

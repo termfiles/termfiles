@@ -50,8 +50,26 @@ impl TerminalPanel {
         area.origin - gpui::point(px(0.0), shift)
     }
 
+    /// Whether `position` is beside the blocks, where the wheel is the
+    /// terminal's.
+    fn is_beside(&self, position: gpui::Point<Pixels>) -> bool {
+        self.area
+            .get()
+            .is_some_and(|area| blocks::is_beside(area, position.x))
+    }
+
+    /// Whether the pointer is beside the blocks.
+    pub fn pointer_beside(&self) -> bool {
+        self.hyperlinks
+            .pointer
+            .is_some_and(|(position, _)| self.is_beside(position))
+    }
+
     /// Which of the blocks in view the pointer is in.
     pub fn hovered_block(&self, cx: &App) -> Option<usize> {
+        if self.pointer_beside() {
+            return None;
+        }
         let (position, _) = self.hyperlinks.pointer?;
         let area = self.area.get()?;
         self.look(cx, |screen| {
@@ -131,6 +149,9 @@ impl TerminalPanel {
             event.touch_phase != gpui::TouchPhase::Started && now - gesture.at < GESTURE_GAP
         });
         let output = match going_on {
+            // At once, though an output was being scrolled just before: the
+            // pointer was moved here for it.
+            _ if self.is_beside(event.position) => None,
             Some(gesture) => gesture.output,
             None => self
                 .pointer_at(event.position, cx)

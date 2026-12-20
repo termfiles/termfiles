@@ -23,6 +23,11 @@ const OUTSET: Pixels = px(8.0);
 /// frames: their reach, and a little between them and the pane's edge.
 pub const INSET: Pixels = px(12.0);
 
+/// The lane a pane leaves right of the frames, beyond [`INSET`]: the wheel
+/// over it scrolls the terminal, also where a tall output fills the pane and
+/// would take the wheel itself.
+pub const LANE: Pixels = px(16.0);
+
 /// How far a frame reaches above its first row and below its last, of a
 /// row's height: into the empty rows between blocks, leaving a gap there.
 const REACH: f32 = 0.3;
@@ -63,6 +68,12 @@ pub fn frame_at(
         let (top, bottom) = edges(grid, metrics, frame.top as f32, frame.bottom as f32);
         (top..bottom).contains(&y)
     })
+}
+
+/// Whether the point `x` across the pane is beside the frames, and not in
+/// one. `area` is the pane's text area.
+pub fn is_beside(area: Bounds<Pixels>, x: Pixels) -> bool {
+    !(area.left() - OUTSET..area.right() + OUTSET).contains(&x)
 }
 
 /// The top and bottom of a frame around the rows from `top` to `bottom`.
@@ -136,18 +147,72 @@ pub(crate) fn bar(
         return None;
     }
     let rows = f32::from(window.rows);
-    let height = metrics.line_height * rows;
-    let length = (height * (rows / (rows + hidden as f32)))
+    let track = Bounds::new(
+        point(
+            grid.right() + OUTSET - BAR_WIDTH - px(2.0),
+            grid.top() + metrics.line_height * window.top as f32,
+        ),
+        size(BAR_WIDTH, metrics.line_height * rows),
+    );
+    let scrolled = window.above as f32 + offset / metrics.line_height;
+    Some(bar_in(
+        track,
+        rows,
+        scrolled,
+        hidden as f32,
+        foreground,
+        hovered,
+    ))
+}
+
+/// The bar in the lane, saying which part of the terminal the view shows,
+/// when it is drawn `offset` further down. `None` with no blocks, which the
+/// lane is for, or with nothing to scroll to.
+pub(crate) fn lane_bar(
+    bounds: Bounds<Pixels>,
+    metrics: CellMetrics,
+    screen: &Screen,
+    offset: Pixels,
+    hovered: bool,
+    foreground: Hsla,
+) -> Option<PaintQuad> {
+    let hidden = screen.scroll_above + screen.scroll_below;
+    if hidden == 0 || screen.frames.is_empty() {
+        return None;
+    }
+    let middle = bounds.right() + (OUTSET + INSET + LANE) / 2.0;
+    let track = Bounds::new(
+        point(middle - BAR_WIDTH / 2.0, bounds.top()),
+        size(BAR_WIDTH, bounds.size.height),
+    );
+    Some(bar_in(
+        track,
+        f32::from(screen.rows),
+        screen.scroll_above as f32 + offset / metrics.line_height,
+        hidden as f32,
+        foreground,
+        hovered,
+    ))
+}
+
+/// A bar in `track`, as much of it as `rows` are of themselves and the
+/// `hidden` ones, and as far down as `scrolled` of the hidden are above.
+fn bar_in(
+    track: Bounds<Pixels>,
+    rows: f32,
+    scrolled: f32,
+    hidden: f32,
+    foreground: Hsla,
+    hovered: bool,
+) -> PaintQuad {
+    let height = track.size.height;
+    let length = (height * (rows / (rows + hidden)))
         .max(BAR_LENGTH)
         .min(height);
-    let scrolled = window.above as f32 + offset / metrics.line_height;
-    let at = (height - length) * (scrolled / hidden as f32).clamp(0.0, 1.0);
-    let origin = point(
-        grid.right() + OUTSET - BAR_WIDTH - px(2.0),
-        grid.top() + metrics.line_height * window.top as f32 + at,
-    );
+    let at = (height - length) * (scrolled / hidden).clamp(0.0, 1.0);
+    let origin = point(track.left(), track.top() + at);
     let color = foreground.opacity(if hovered { BAR_HOVERED } else { BAR });
-    Some(fill(Bounds::new(origin, size(BAR_WIDTH, length)), color).corner_radii(BAR_WIDTH / 2.0))
+    fill(Bounds::new(origin, size(BAR_WIDTH, length)), color).corner_radii(BAR_WIDTH / 2.0)
 }
 
 /// Where the command kept at the top of the view goes: at its very top, or
@@ -234,6 +299,25 @@ mod tests {
         assert_eq!(at(0, 0.0), (20.0, 60.0));
         assert_eq!(at(1, 10.0), (35.0, 75.0));
         assert_eq!(at(4, 0.0), (60.0, 100.0));
+    }
+
+    /// The terminal's bar is in the lane, outside the frames, and as far down
+    /// as the view is scrolled.
+    #[test]
+    fn the_lane_has_a_bar_for_the_whole_terminal() {
+        let mut screen = screen(&[(0, 4)]);
+        let bar = |screen: &Screen| {
+            lane_bar(area(), METRICS, screen, px(0.0), false, gpui::white()).map(|bar| bar.bounds)
+        };
+        assert_eq!(bar(&screen), None, "nothing to scroll to");
+        (screen.scroll_above, screen.scroll_below) = (5, 0);
+        let bounds = bar(&screen).expect("a bar");
+        assert_eq!((bounds.top(), bounds.bottom()), (px(50.0), px(100.0)));
+        assert!(is_beside(area(), bounds.left()) && is_beside(area(), bounds.right()));
+        assert!(bounds.right() < area().right() + INSET + LANE);
+        assert!(!is_beside(area(), area().left()));
+        screen.frames.clear();
+        assert_eq!(bar(&screen), None, "a plain terminal");
     }
 
     #[test]

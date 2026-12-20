@@ -692,6 +692,50 @@ fn the_wheel_scrolls_a_tall_output_then_the_view(cx: &mut TestAppContext) {
     assert_eq!(screen.scroll_above, before.scroll_above - 3);
 }
 
+/// The wheel beside the frames scrolls the view, though a tall output is at
+/// that height, and even right after the output itself was scrolled.
+#[gpui::test]
+fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let before = screen_of(&panel, cx);
+    let row = before.windows.last().expect("a tall output").top + 2;
+    let over = row_point(&panel, row, cx);
+    let lane = cx.update(|window, cx| {
+        let area = panel.read(cx).area.get().expect("laid out");
+        let edge = window.viewport_size().width;
+        gpui::point((area.right() + edge) / 2.0, over.y)
+    });
+    let turn = |position, cx: &mut VisualTestContext| {
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position,
+            delta: gpui::ScrollDelta::Lines(gpui::point(0.0, 1.0)),
+            ..Default::default()
+        });
+    };
+    turn(over, cx);
+    turn(lane, cx);
+    settle(cx);
+    let screen = screen_of(&panel, cx);
+    assert_eq!(screen.scroll_above, before.scroll_above - 3);
+
+    cx.simulate_mouse_move(lane, None, Modifiers::none());
+    let hovered = cx.update(|_, cx| panel.read(cx).hovered_block(cx));
+    assert_eq!(hovered, None, "in no block there");
+
+    // The bar there is painted, and not cut off with the frames.
+    cx.run_until_parked();
+    let painted = cx.update(|window, cx| {
+        let area = panel.read(cx).area.get().expect("laid out");
+        let scale = window.scale_factor();
+        let lane = area.right() + termfiles_terminal_ui::blocks::INSET;
+        window.painted_quads().iter().any(|quad| {
+            let seen = quad.bounds.intersect(&quad.content_mask.bounds);
+            quad.bounds.left() > lane.scale(scale) && seen == quad.bounds
+        })
+    });
+    assert!(painted, "a bar in the lane");
+}
+
 /// A touchpad moves a tall output pixel by pixel, and a press selects the
 /// row drawn under the pointer.
 #[gpui::test]

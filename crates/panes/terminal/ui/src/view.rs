@@ -130,6 +130,8 @@ pub struct PrepaintState {
     frames: Vec<PaintQuad>,
     /// The bars of the outputs scrolled, over the rows.
     bars: Vec<PaintQuad>,
+    /// The terminal's own bar, outside the frames.
+    lane_bar: Option<PaintQuad>,
     pinned: Option<PaintedPinned>,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
     /// Each shape of the selection, and what it is cut off at.
@@ -255,6 +257,7 @@ pub struct TerminalElement {
     output_offset: Option<(usize, Pixels)>,
     /// Which of [`Screen::frames`] the pointer is in.
     hovered: Option<usize>,
+    lane_hovered: bool,
 }
 
 /// What [`handle_ime`](crate::input_handler::handle_ime) needs: the pane
@@ -278,6 +281,7 @@ impl TerminalElement {
             only_moving: false,
             output_offset: None,
             hovered: None,
+            lane_hovered: false,
         }
     }
 
@@ -291,6 +295,12 @@ impl TerminalElement {
     /// Draw this one of the blocks' frames as the one the pointer is in.
     pub fn with_hovered(mut self, frame: Option<usize>) -> Self {
         self.hovered = frame;
+        self
+    }
+
+    /// Draw the bar in the lane as with the pointer there.
+    pub fn with_lane_hovered(mut self, hovered: bool) -> Self {
+        self.lane_hovered = hovered;
         self
     }
 
@@ -601,6 +611,21 @@ impl TerminalElement {
             blocks::bar(grid, self.metrics, window, offset, color, hovered)
         });
         bars.collect()
+    }
+
+    /// The terminal's own bar, in the lane.
+    fn lay_lane_bar(&self, bounds: Bounds<Pixels>, screen: &Screen) -> Option<PaintQuad> {
+        if self.only_moving {
+            return None;
+        }
+        blocks::lane_bar(
+            bounds,
+            self.metrics,
+            screen,
+            blocks::scrolled_by(self.offset, self.metrics, screen),
+            self.lane_hovered,
+            hsla(screen.foreground),
+        )
     }
 
     /// The command kept at the top of the view.
@@ -930,6 +955,7 @@ impl Element for TerminalElement {
             background: hsla(screen.background),
             frames: self.lay_frames(grid, &screen),
             bars: self.lay_bars(grid, &screen),
+            lane_bar: self.lay_lane_bar(bounds, &screen),
             pinned: self.lay_pinned(bounds, grid, &screen, visible.0, window),
             backgrounds,
             selection,
@@ -966,6 +992,9 @@ impl Element for TerminalElement {
                     point(px(f32::MAX), bounds.bottom()),
                 )),
         });
+        if let Some(bar) = prepaint.lane_bar.take() {
+            window.paint_quad(bar);
+        }
         window.with_content_mask(across, |window| {
             for frame in prepaint.frames.drain(..) {
                 window.paint_quad(frame);

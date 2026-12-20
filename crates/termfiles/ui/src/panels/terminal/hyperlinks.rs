@@ -112,9 +112,9 @@ impl TerminalPanel {
             // A drag for good, even if it comes back.
             self.hyperlinks.pressed = None;
         }
-        let hovered = self.hovered_block(cx);
+        let hovered = (self.hovered_block(cx), self.pointer_beside());
         self.hyperlinks.pointer = pointer;
-        if self.hovered_block(cx) != hovered {
+        if (self.hovered_block(cx), self.pointer_beside()) != hovered {
             cx.notify();
         }
         self.find_hyperlink(cx);

@@ -247,7 +247,7 @@ impl TerminalPanel {
         let [top, mut right, bottom, mut left] = settings.terminal.padding.map(px);
         if settings.terminal.blocks {
             left += termfiles_terminal_ui::blocks::INSET;
-            right += termfiles_terminal_ui::blocks::INSET;
+            right += termfiles_terminal_ui::blocks::INSET + termfiles_terminal_ui::blocks::LANE;
         }
         let pty_size = grid_for(&metrics, window.bounds());
         // The child is started first: it is the fallible step, and `cx.new`
@@ -560,7 +560,8 @@ impl Render for TerminalPanel {
             .with_input(self.pane.clone(), self.focus.clone())
             .with_hyperlink(link.map_or_else(Vec::new, |link| link.spans.clone()))
             .with_offset(self.wheel.offset())
-            .with_hovered(self.hovered_block(cx));
+            .with_hovered(self.hovered_block(cx))
+            .with_lane_hovered(self.pointer_beside());
         if let Some((output, offset)) = self.output_offset() {
             element = element.with_output_offset(output, offset);
         }
