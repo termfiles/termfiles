@@ -76,6 +76,22 @@ pub fn frame_at(
     })
 }
 
+/// The block whose bottom edge the point `y` down the pane is at, of
+/// [`Screen::frames`]: below its last row and above the middle of the gap
+/// after it, so that no text is in the way.
+pub fn edge_at(
+    grid: Point<Pixels>,
+    metrics: CellMetrics,
+    screen: &Screen,
+    y: Pixels,
+) -> Option<usize> {
+    let line = metrics.line_height;
+    screen.frames.iter().position(|frame| {
+        let bottom = grid.y + line * frame.bottom as f32;
+        (bottom..bottom + line / 2.0).contains(&y)
+    })
+}
+
 /// Whether the point `x` across the pane is beside the frames, and not in
 /// one. `area` is the pane's text area.
 pub fn is_beside(area: Bounds<Pixels>, x: Pixels) -> bool {
@@ -332,7 +348,11 @@ mod tests {
         let mut screen = Screen::new(10, 5);
         screen.frames = frames
             .iter()
-            .map(|&(top, bottom)| Frame { top, bottom })
+            .map(|&(top, bottom)| Frame {
+                top,
+                bottom,
+                output: None,
+            })
             .collect();
         screen
     }
@@ -345,6 +365,18 @@ mod tests {
         assert_eq!(at(45.0), Some(0), "the frame's reach below its last row");
         assert_eq!(at(50.0), None, "the gap");
         assert_eq!(at(55.0), Some(1));
+    }
+
+    /// Its bottom edge is below the text of a block, and goes no farther than
+    /// halfway to the next.
+    #[test]
+    fn the_edge_of_a_block_is_under_its_last_row() {
+        let screen = screen(&[(0, 2), (3, 5)]);
+        let at = |y| edge_at(area().origin, METRICS, &screen, px(y));
+        assert_eq!(at(39.0), None, "its last row");
+        assert_eq!((at(40.0), at(49.0)), (Some(0), Some(0)));
+        assert_eq!(at(50.0), None, "nearer to the next");
+        assert_eq!(at(101.0), Some(1));
     }
 
     /// The bar goes from the top of the window to its bottom as the output

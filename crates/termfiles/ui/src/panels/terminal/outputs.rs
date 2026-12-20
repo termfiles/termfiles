@@ -65,8 +65,11 @@ impl TerminalPanel {
             .is_some_and(|(position, _)| self.is_beside(position))
     }
 
-    /// Which of the blocks in view the pointer is in.
+    /// Which of the blocks in view the pointer is in, or holds the edge of.
     pub fn hovered_block(&self, cx: &App) -> Option<usize> {
+        if let Some(held) = self.held_block(cx) {
+            return Some(held);
+        }
         if self.pointer_beside() {
             return None;
         }

@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{
-    Attrs, Cell, Cursor, CursorShape, Frame, Image, OutputWindow, PixelFormat, Placement, Rgb8,
-    Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, OutputWindow, PixelFormat,
+    Placement, Rgb8, Screen, SelectedSpan,
 };
 
 /// The screen as the core last filled it, which the UI reads as it paints.
@@ -91,6 +91,14 @@ pub enum Command {
     /// Show all of the output at this row of the view, however tall, or
     /// only as much as is allowed again.
     ToggleOutputHeight { row: u16 },
+    /// Show at most `rows` rows of this output ([`FrameOutput::first`]), in
+    /// place of as many as are allowed; with all it has, however tall it
+    /// is, unless it is still being printed.
+    SetOutputHeight { output: usize, rows: usize },
+    /// Keep the top of the view where it is as outputs change their height,
+    /// with nothing under the last row if they get shorter; or let go of it,
+    /// back to following the output if it was.
+    HoldView(bool),
     /// Show each command as a block, or all of them as one text.
     SetBlocks(Option<Blocks>),
     /// Size the grid and the child's window.

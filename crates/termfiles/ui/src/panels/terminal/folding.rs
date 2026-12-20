@@ -47,21 +47,24 @@ impl TerminalPanel {
     /// Rows come and go from the view as a fold does, so a smooth scroll's
     /// part of a row is dropped. The rows move to where the fold put them.
     pub(super) fn send_fold(&mut self, command: Command, cx: &mut Context<Self>) {
-        let screen = self.pane.read(cx).screen();
-        let lock = |screen: &Mutex<Screen>| -> Screen {
-            screen.lock().unwrap_or_else(|err| err.into_inner()).clone()
-        };
-        let before = lock(&screen);
+        let before = self.look(cx, Screen::clone);
         let offset = self.wheel.offset();
         self.wheel.stop();
         self.output_scroll = None;
         self.pane
             .update(cx, |terminal, cx| terminal.send(command, cx));
-        if let Some(moves) = Moves::new(&before.shows, &lock(&screen).shows) {
-            self.move_rows(before, offset, moves, cx);
-        }
+        self.move_from(before, offset, cx);
         self.find_hyperlink(cx);
         cx.notify();
+    }
+
+    /// Move the rows from where they were in `before`, the view as it was,
+    /// drawn `offset` higher, to where they are now.
+    pub(super) fn move_from(&mut self, before: Screen, offset: Pixels, cx: &mut Context<Self>) {
+        let moves = self.look(cx, |screen| Moves::new(&before.shows, &screen.shows));
+        if let Some(moves) = moves {
+            self.move_rows(before, offset, moves, cx);
+        }
     }
 
     /// Start moving the rows from `before`, the view as it was, drawn

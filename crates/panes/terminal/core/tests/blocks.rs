@@ -2,7 +2,7 @@
 //! their own.
 
 use termfiles_terminal_core::Vt;
-use termfiles_terminal_protocol::{Blocks, OutputHeight, PointerPos, Screen};
+use termfiles_terminal_protocol::{Blocks, FrameOutput, OutputHeight, PointerPos, Screen};
 
 const PROMPT: &str = "\x1b]133;A\x07$ \x1b]133;B\x07";
 const ROWS: u16 = 14;
@@ -133,6 +133,116 @@ fn an_output_can_be_shown_whole() {
     assert_eq!(vt.output_height_at(3), Some(OutputHeight::Full));
     vt.toggle_output_height(3);
     assert_eq!(drawn(&mut vt).windows.len(), 1);
+}
+
+/// The output of the block ending last but one in view, as the UI is told.
+fn long_output(vt: &mut Vt) -> FrameOutput {
+    let frames = drawn(vt).frames;
+    frames[frames.len() - 2].output.expect("an output")
+}
+
+/// An output is as tall as it is made, on its own, and whole once it is
+/// made as tall as it is.
+#[test]
+fn an_output_can_have_a_height_of_its_own() {
+    let mut vt = two();
+    let FrameOutput { first, rows, shown } = long_output(&mut vt);
+    assert_eq!((rows, shown), (30, 5));
+    vt.set_output_height(first, 3);
+    assert_eq!(long_output(&mut vt).shown, 3);
+    assert_eq!(
+        text(&mut vt)[5..9],
+        ["$ long", "long 27", "long 28", "long 29"]
+    );
+    vt.set_output_height(first, 0);
+    assert_eq!(long_output(&mut vt).shown, 1, "never none");
+    vt.set_output_height(first, 7);
+    assert_eq!(drawn(&mut vt).windows[0].rows, 7, "taller than is allowed");
+
+    // An output short enough to be shown whole can be made shorter, too.
+    let short = drawn(&mut vt).frames[0].output.expect("an output");
+    vt.set_output_height(short.first, 1);
+    assert_eq!(drawn(&mut vt).windows.len(), 2);
+    vt.set_output_height(short.first, 2);
+
+    vt.set_output_height(first, 100);
+    assert!(drawn(&mut vt).windows.is_empty());
+    assert_eq!(vt.output_height_at(3), Some(OutputHeight::Full));
+    vt.toggle_output_height(3);
+    assert_eq!(long_output(&mut vt).shown, 5, "as all are again");
+}
+
+/// With no limit on any output, one can still be given a height.
+#[test]
+fn an_output_can_have_a_height_where_there_is_no_limit() {
+    let mut vt = two();
+    vt.set_blocks(Some(Blocks { output_rows: 0 }));
+    let output = long_output(&mut vt);
+    assert_eq!(output.shown, 30);
+    vt.set_output_height(output.first, 4);
+    assert_eq!(long_output(&mut vt).shown, 4);
+    assert_eq!(vt.output_height_at(6), Some(OutputHeight::Limited));
+    vt.toggle_output_height(6);
+    assert_eq!(long_output(&mut vt).shown, 30);
+}
+
+/// A running command's output keeps the height it is given as more comes,
+/// and goes on following its end.
+#[test]
+fn a_running_output_keeps_its_height() {
+    let mut vt = vt();
+    vt.feed(format!("{PROMPT}run\r\n\x1b]133;C\x07").as_bytes());
+    print(&mut vt, "run", 0..20);
+    let output = drawn(&mut vt).frames[0].output.expect("an output");
+    vt.scroll_output(3, -2);
+    vt.set_output_height(output.first, 8);
+    print(&mut vt, "run", 20..40);
+    // Its last row is the empty one the cursor is on.
+    let shown = text(&mut vt);
+    assert_eq!(shown.len(), 9);
+    assert_eq!(shown[8], "run 39");
+}
+
+/// Held, the view stays at its top as an output gets shorter or taller, and
+/// follows the output again after.
+#[test]
+fn a_view_held_stays_as_an_output_changes_height() {
+    let mut vt = two();
+    run(&mut vt, "more", 30);
+    vt.feed(PROMPT.as_bytes());
+    let following = text(&mut vt);
+    let output = long_output(&mut vt);
+    vt.hold_view(true);
+    assert_eq!(text(&mut vt), following);
+    let top = drawn(&mut vt).frames[1].top;
+    for rows in [2, 5, 12] {
+        vt.set_output_height(output.first, rows);
+        let screen = drawn(&mut vt);
+        assert_eq!(line(screen.row(0)), following[0], "{rows} rows");
+        assert_eq!(screen.frames[1].top, top);
+        // Under the empty prompt and the command.
+        assert_eq!(screen.frames[1].bottom, top + 2 + rows as i32);
+    }
+    vt.set_output_height(output.first, 2);
+    vt.hold_view(false);
+    let screen = drawn(&mut vt);
+    assert_eq!(screen.scroll_below, 0);
+    assert_eq!(line(screen.row(ROWS - 2)), "$", "at the end again");
+}
+
+/// A folded output has no height to change, nor has what a program that
+/// reads keys itself is drawing.
+#[test]
+fn some_outputs_have_no_height_to_change() {
+    let mut vt = two();
+    vt.toggle_fold(8);
+    assert_eq!(drawn(&mut vt).frames[1].output, None);
+    let mut vt = self::vt();
+    vt.feed(format!("{PROMPT}menu\r\n\x1b]133;C\x07").as_bytes());
+    print(&mut vt, "item", 0..10);
+    assert!(drawn(&mut vt).frames[0].output.is_some());
+    vt.set_reading_keys(true);
+    assert_eq!(drawn(&mut vt).frames[0].output, None);
 }
 
 /// What a program draws that reads keys itself is all shown: a menu.

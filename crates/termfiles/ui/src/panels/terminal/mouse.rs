@@ -16,6 +16,9 @@ pub enum MouseGrab {
     Reporting(TermMouseButton),
     /// It is on a bar, which is dragged: see [`super::bars`].
     Bar(super::bars::Held),
+    /// It is on a block's bottom edge, which is dragged: see
+    /// [`super::heights`].
+    Edge(super::heights::HeldEdge),
 }
 
 /// An element that paints nothing and, for the frame it is in, hears every
@@ -124,6 +127,7 @@ impl TerminalPanel {
         }
         match button {
             TermMouseButton::Left if self.press_bar(event.position, cx) => {}
+            TermMouseButton::Left if self.press_edge(event.position, cx) => {}
             // A click on the command kept at the top goes back to it.
             TermMouseButton::Left if self.on_pinned(event.position, cx) => {
                 self.scroll_to_prompt(-1, cx);
@@ -204,6 +208,7 @@ impl TerminalPanel {
                 self.report(MouseAction::Motion, Some(button), event.modifiers, pos, cx);
             }
             Some(MouseGrab::Bar(held)) => self.drag_bar(held, event.position, cx),
+            Some(MouseGrab::Edge(held)) => self.drag_edge(held, event.position, cx),
             None => {}
         }
     }
@@ -304,6 +309,9 @@ impl TerminalPanel {
             Some(MouseGrab::Bar(_)) if button == Some(TermMouseButton::Left) => {
                 self.grab = None;
                 cx.notify();
+            }
+            Some(MouseGrab::Edge(_)) if button == Some(TermMouseButton::Left) => {
+                self.release_edge(cx);
             }
             // The end of a link's drag: what was pressed on is done with.
             None if button == Some(TermMouseButton::Left) => self.hyperlinks.pressed = None,

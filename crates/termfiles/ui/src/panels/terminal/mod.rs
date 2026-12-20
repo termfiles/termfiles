@@ -3,7 +3,8 @@
 //!
 //! This module is the panel itself: building it, reading the output, keys,
 //! and drawing it. [`mouse`] is the mouse on it, [`bars`] dragging the bars
-//! that say how far it is scrolled, [`hyperlinks`]
+//! that say how far it is scrolled, [`heights`] dragging a block's edge,
+//! [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), [`folding`] folding a command's
 //! output, and [`moves`] its shell's moves.
@@ -53,6 +54,7 @@ use super::workspace::Workspace;
 
 mod bars;
 mod folding;
+mod heights;
 pub mod hyperlinks;
 mod mouse;
 mod moves;
@@ -581,6 +583,7 @@ impl Render for TerminalPanel {
             .size_full()
             .min_w_0()
             .when(link.is_some(), |panel| panel.cursor_pointer())
+            .when(self.resizes_output(cx), |panel| panel.cursor_row_resize())
             .bg(rgb(background))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))

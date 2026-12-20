@@ -463,6 +463,16 @@ impl Terminal {
                 self.refresh();
                 None
             }
+            Command::SetOutputHeight { output, rows } => {
+                self.vt.set_output_height(output, rows);
+                self.refresh();
+                None
+            }
+            Command::HoldView(hold) => {
+                self.vt.hold_view(hold);
+                self.refresh();
+                None
+            }
             Command::SetBlocks(blocks) => {
                 self.vt.set_blocks(blocks);
                 self.refresh();

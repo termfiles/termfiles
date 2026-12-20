@@ -274,14 +274,17 @@ In a terminal:
 - An output of more than 20 rows (`[terminal] output-rows`) shows its last
   20, following what is still being printed, and the wheel over it scrolls
   it on its own; a bar at its right says how far. It fades into the background
-  at its top or bottom while more of it is hidden there. Once it is at its end, the
-  next turn of the wheel, after a short pause, scrolls the terminal. So does
-  the wheel over a command or between two blocks, and, when outputs fill the
-  pane, in the lane right of the frames, whose bar says where in the whole
-  terminal the view is. Either bar can be dragged, and a press beside it, above
-  or below, brings it there. Show Whole Output in the right-click menu lifts the
-  limit for that output, and Limit Output Height puts it back. A program that
-  reads keys itself (a menu such as fzf's) is shown whole while it runs.
+  at its top or bottom while more of it is hidden there. Once it is at its
+  end, the next turn of the wheel, after a short pause, scrolls the terminal.
+  So does the wheel over a command or between two blocks, and, when outputs
+  fill the pane, in the lane right of the frames, whose bar says where in the
+  whole terminal the view is. Either bar can be dragged, and a press beside
+  it, above or below, brings it there.
+- Dragging the bottom edge of a block's frame makes its output taller or
+  shorter, a row at a time: from one row to all it has, whatever the limit.
+  Show Whole Output in the right-click menu shows all of an output, and Limit
+  Output Height puts it back to the limit. A program that reads keys itself
+  (a menu such as fzf's) is shown whole while it runs.
 - Of an output of more than 10,000 rows the last 10,000 or so are kept (up to
   some 15,000 when it comes fast), so that it does not push the commands
   before it out of the scrollback. A line before what is left,

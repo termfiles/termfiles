@@ -474,6 +474,12 @@ impl Layout {
         line.saturating_add_signed(place.offset).min(last)
     }
 
+    /// Let the view start as far down as at `place`, with nothing under the
+    /// last line.
+    pub fn hold(&mut self, place: Place) {
+        self.start = self.start.max(Some(self.line_at(place)));
+    }
+
     /// The first line of a view of `rows` lines that follows the output.
     fn last_top(&self, rows: usize) -> usize {
         self.lines.saturating_sub(rows).max(self.start.unwrap_or(0))

@@ -185,6 +185,20 @@ pub struct Frame {
     /// may be out of it.
     pub top: i32,
     pub bottom: i32,
+    /// Its output, if how much of that is shown can be changed: there is some,
+    /// it is not folded, and no program reading keys itself is drawing it.
+    pub output: Option<FrameOutput>,
+}
+
+/// How much of a block's output is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FrameOutput {
+    /// Its first row, in the screen with its scrollback: which output it is,
+    /// as [`OutputWindow::output`] says.
+    pub first: usize,
+    /// How many rows it has, and how many of them are shown.
+    pub rows: usize,
+    pub shown: usize,
 }
 
 impl Frame {

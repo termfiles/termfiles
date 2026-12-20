@@ -36,9 +36,9 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use termfiles_terminal_protocol::{
-    Attrs, Blocks, Cell, Cursor, CursorShape, Foldable, Frame, Hyperlink, Image, MouseInput,
-    OutputHeight, OutputWindow, PixelFormat, Placement, PointerPos, Rgb8, Screen, SelectedSpan,
-    Size,
+    Attrs, Blocks, Cell, Cursor, CursorShape, Foldable, Frame, FrameOutput, Hyperlink, Image,
+    MouseInput, OutputHeight, OutputWindow, PixelFormat, Placement, PointerPos, Rgb8, Screen,
+    SelectedSpan, Size,
 };
 
 use crate::cursor_blink::CursorBlink;
@@ -137,9 +137,10 @@ pub struct Vt {
     blocks: Option<Blocks>,
     /// The outputs scrolled within the rows shown of them.
     scrolled: Vec<Scrolled>,
-    /// The outputs shown whole, though taller than is allowed, each by its
-    /// first cell.
-    full: Vec<TrackedGridRef>,
+    /// The outputs given a height of their own.
+    heights: Vec<Height>,
+    /// Where the top of the view is held, if it is; see [`Vt::hold_view`].
+    held: Option<HeldTop>,
     /// The first cell of the prompt that was at the top of the emulator's
     /// screen with nothing under it, which is how clearing it leaves it.
     /// What is above it is out of view until it is scrolled back to.
@@ -176,6 +177,21 @@ enum KeptTop {
 struct Scrolled {
     output: TrackedGridRef,
     top: TrackedGridRef,
+}
+
+/// An output that is not to be as tall as is allowed for any, told by its
+/// first cell: the most rows shown of it, or `None` for all of them.
+struct Height {
+    output: TrackedGridRef,
+    rows: Option<usize>,
+}
+
+/// A place the top of the view is held at, kept as [`KeptTop`] is.
+struct HeldTop {
+    row: TrackedGridRef,
+    offset: isize,
+    /// Whether the view followed the output before.
+    followed: bool,
 }
 
 /// A command's output folded away, kept by its first cell and its last.
@@ -280,7 +296,8 @@ impl Vt {
             top: KeptTop::Bottom,
             blocks: None,
             scrolled: Vec::new(),
-            full: Vec::new(),
+            heights: Vec::new(),
+            held: None,
             cleared: None,
             marks_prompts: false,
             reading_keys: false,
@@ -624,7 +641,8 @@ impl Vt {
         self.folds
             .retain(|fold| fold_span(fold).is_some_and(|span| span.last > span.first));
         self.redraw |= self.folds.len() != before;
-        self.full.retain(kept);
+        self.heights.retain(|height| kept(&height.output));
+        self.held.take_if(|held| !kept(&held.row));
         self.dropped.retain(|(row, _)| kept(row));
         self.cleared.take_if(|row| !kept(row));
         self.scrolled
@@ -815,8 +833,13 @@ impl Vt {
         if commands.is_empty() {
             return Layout::rows(total, cuts, &dropped);
         }
-        if let Some(allowed) = self.allowed_rows(blocks) {
-            let full: Vec<usize> = self.full.iter().filter_map(tracked_row).collect();
+        let allowed = self.allowed_rows(blocks);
+        if allowed.is_some() || !self.heights.is_empty() {
+            let heights: Vec<(usize, Option<usize>)> = self
+                .heights
+                .iter()
+                .filter_map(|height| Some((tracked_row(&height.output)?, height.rows)))
+                .collect();
             let scrolled: Vec<(usize, usize)> = self
                 .scrolled
                 .iter()
@@ -826,12 +849,15 @@ impl Vt {
                 .collect();
             for (index, command) in commands.iter().enumerate() {
                 let live = self.reading_keys && index + 1 == commands.len();
-                let Some(span) = command.output.filter(|span| {
-                    !live
-                        && span.rows() > allowed
-                        && !full.contains(&span.first)
-                        && !folds.contains(span)
-                }) else {
+                let Some(span) = command.output.filter(|span| !live && !folds.contains(span))
+                else {
+                    continue;
+                };
+                let own = heights.iter().find(|(output, _)| *output == span.first);
+                let Some(rows) = own
+                    .map_or(allowed, |(_, rows)| *rows)
+                    .filter(|rows| span.rows() > *rows)
+                else {
                     continue;
                 };
                 // The last rows are shown until it is scrolled: they come
@@ -839,16 +865,21 @@ impl Vt {
                 let top = scrolled
                     .iter()
                     .find(|(output, _)| *output == span.first)
-                    .map_or(span.last + 1 - allowed, |(_, top)| *top);
-                cuts.push(Cut::Window {
-                    span,
-                    top,
-                    rows: allowed,
-                });
+                    .map_or(span.last + 1 - rows, |(_, top)| *top);
+                cuts.push(Cut::Window { span, top, rows });
             }
         }
         let start = self.cleared.as_ref().and_then(tracked_row);
-        Layout::blocks(&commands, cuts, &dropped, start)
+        let mut layout = Layout::blocks(&commands, cuts, &dropped, start);
+        if let Some(held) = &self.held
+            && let Some(row) = tracked_row(&held.row)
+        {
+            layout.hold(Place {
+                row,
+                offset: held.offset,
+            });
+        }
+        layout
     }
 
     /// How many rows of an output are shown at most: as many as asked, but
@@ -870,19 +901,31 @@ impl Vt {
     /// Whether the output at this row of the view is taller than is
     /// allowed, and if so whether it is shown whole all the same.
     pub fn output_height_at(&self, row: u16) -> Option<OutputHeight> {
-        let allowed = self.allowed_rows(self.blocks?)?;
+        let blocks = self.blocks?;
         let y = self.pointed().rows.get(usize::from(row))?.row()?;
         if self.layout().window_at(y).is_some() {
             return Some(OutputHeight::Limited);
         }
         let output = self.output_in(row)?;
-        (output.rows() > allowed && self.is_full(output)).then_some(OutputHeight::Full)
+        let is_taller = output.rows() > self.allowed_rows(blocks)?;
+        let has_own = self
+            .heights
+            .iter()
+            .any(|height| tracked_row(&height.output) == Some(output.first));
+        (is_taller && has_own).then_some(OutputHeight::Full)
     }
 
-    fn is_full(&self, output: Span) -> bool {
-        self.full
-            .iter()
-            .any(|full| tracked_row(full) == Some(output.first))
+    /// Give the output that starts at row `output` of the screen a height of
+    /// its own, or take the one it has.
+    fn keep_height(&mut self, output: usize, height: Option<Option<usize>>) {
+        self.heights
+            .retain(|height| tracked_row(&height.output) != Some(output));
+        if let Some(rows) = height
+            && let Some(output) = self.track_row(output)
+        {
+            self.heights.push(Height { output, rows });
+        }
+        self.redraw = true;
     }
 
     /// Show all of the output at this row of the view, or only as much as
@@ -901,12 +944,61 @@ impl Vt {
             self.keep_top(Top::At(Place::row(y)));
         }
         match height {
-            OutputHeight::Limited => self.full.extend(self.track_row(output.first)),
-            OutputHeight::Full => self
-                .full
-                .retain(|full| tracked_row(full) != Some(output.first)),
+            OutputHeight::Limited => self.keep_height(output.first, Some(None)),
+            OutputHeight::Full => self.keep_height(output.first, None),
         }
-        self.redraw = true;
+    }
+
+    /// Show at most `rows` rows of the output that starts at row `output` of
+    /// the screen. With all it has it is shown whole from then on, also when
+    /// a narrower pane wraps it into more, unless it is still being printed:
+    /// what comes then scrolls in as many rows as it was given.
+    pub fn set_output_height(&mut self, output: usize, rows: usize) {
+        let commands = self.commands(self.end(self.total_rows()));
+        let Some(index) = commands
+            .iter()
+            .position(|command| command.output.is_some_and(|span| span.first == output))
+        else {
+            return;
+        };
+        let Some(span) = commands[index].output else {
+            return;
+        };
+        let rows = rows.clamp(1, span.rows());
+        let is_whole = rows == span.rows() && index + 1 < commands.len();
+        self.keep_height(output, Some((!is_whole).then_some(rows)));
+        // With its last rows shown it follows them again.
+        let last_top = span.last + 1 - rows;
+        self.scrolled.retain(|scrolled| {
+            tracked_row(&scrolled.output) != Some(output)
+                || tracked_row(&scrolled.top).is_some_and(|top| top < last_top)
+        });
+    }
+
+    /// Keep the top of the view where it is, whatever height the outputs
+    /// get, or let go of it. A view that followed the output does so again.
+    pub fn hold_view(&mut self, hold: bool) {
+        if hold == self.held.is_some() {
+            return;
+        }
+        if hold {
+            let layout = self.layout();
+            let top = layout.place(layout.view(self.rows(), self.top()).above);
+            self.held = self.track_row(top.row).map(|row| HeldTop {
+                row,
+                offset: top.offset,
+                followed: matches!(self.top, KeptTop::Bottom),
+            });
+            self.keep_top(Top::At(top));
+        } else if let Some(held) = self.held.take() {
+            let layout = self.layout();
+            let first = layout.view(self.rows(), self.top()).above;
+            self.keep_top(if held.followed {
+                Top::Bottom
+            } else {
+                layout.top(self.rows(), first)
+            });
+        }
     }
 
     /// Scroll the output at this row of the view within the rows shown of
@@ -1129,7 +1221,8 @@ impl Vt {
             terminal,
             folds,
             scrolled,
-            full,
+            heights,
+            held,
             dropped,
             top,
             checked,
@@ -1160,7 +1253,8 @@ impl Vt {
         let kept = firsts
             .into_iter()
             .chain(of_scrolled)
-            .chain(full)
+            .chain(heights.iter_mut().map(|height| &mut height.output))
+            .chain(held.as_mut().map(|held| &mut held.row))
             .chain(dropped.iter_mut().map(|(row, _)| row))
             .chain(top)
             .chain(marks.get_mut().last())
@@ -1527,6 +1621,18 @@ impl Vt {
             .map(|frame| Frame {
                 top: in_view(frame.first),
                 bottom: in_view(frame.end),
+                output: frame
+                    .block
+                    .output
+                    .filter(|output| layout.fold_at(output.first).is_none())
+                    .filter(|_| !self.reading_keys || Some(frame) != layout.frames.last())
+                    .map(|output| FrameOutput {
+                        first: output.first,
+                        rows: output.rows(),
+                        shown: layout
+                            .window_at(output.first)
+                            .map_or(output.rows(), |window| window.rows),
+                    }),
             })
             .collect();
         let windows = layout

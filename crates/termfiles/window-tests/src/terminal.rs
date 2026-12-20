@@ -736,6 +736,65 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
     assert!(painted, "a bar in the lane");
 }
 
+/// Dragged by its bottom edge, a block shows as many more or fewer rows of its
+/// output as the pointer moves by, the view staying at its top; let go of,
+/// the view follows the output again.
+#[gpui::test]
+fn the_edge_of_a_block_is_dragged(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let before = screen_of(&panel, cx);
+    let index = before.frames.len() - 2;
+    let frame = before.frames[index];
+    assert_eq!(frame.output.expect("an output").shown, 20);
+    let shown = |cx: &mut VisualTestContext| {
+        let frame = screen_of(&panel, cx).frames[index];
+        (
+            frame.top,
+            frame.bottom,
+            frame.output.expect("an output").shown,
+        )
+    };
+    // A little into the empty row under the last, whose middle this is.
+    let edge = |row: i32, cx: &mut VisualTestContext| {
+        row_point(&panel, row, cx) - gpui::point(px(0.0), px(6.0))
+    };
+    let resizes = |cx: &mut VisualTestContext| cx.update(|_, cx| panel.read(cx).resizes_output(cx));
+    let (none, left) = (Modifiers::none(), MouseButton::Left);
+
+    let last_row = row_point(&panel, frame.bottom - 1, cx);
+    cx.simulate_mouse_move(last_row, None, none);
+    assert!(!resizes(cx), "text is selected there");
+    let at = edge(frame.bottom, cx);
+    cx.simulate_mouse_move(at, None, none);
+    assert!(resizes(cx));
+
+    cx.simulate_mouse_down(at, left, none);
+    cx.run_until_parked();
+    let to = edge(frame.bottom - 8, cx);
+    cx.simulate_mouse_move(to, left, none);
+    assert_eq!(shown(cx), (frame.top, frame.bottom - 8, 12));
+    let top = row_point(&panel, 0, cx) - gpui::point(px(0.0), px(300.0));
+    cx.simulate_mouse_move(top, left, none);
+    assert_eq!(shown(cx).2, 1, "never none");
+    let to = edge(frame.bottom + 1, cx);
+    cx.simulate_mouse_move(to, left, none);
+    assert_eq!(shown(cx), (frame.top, frame.bottom + 1, 21));
+    let to = edge(frame.bottom - 5, cx);
+    cx.simulate_mouse_move(to, left, none);
+    cx.simulate_mouse_up(to, left, none);
+    settle(cx);
+    let after = screen_of(&panel, cx);
+    assert_eq!(after.scroll_below, 0);
+    let frame = after.frames[after.frames.len() - 2];
+    assert_eq!(frame.output.expect("an output").shown, 15);
+    let last = after.frames.last().expect("the prompt");
+    assert_eq!(last.bottom, before.frames.last().expect("one").bottom);
+    cx.simulate_mouse_move(top, None, none);
+    assert_eq!(screen_of(&panel, cx).frames, after.frames, "let go of");
+    let selected = cx.update(|_, cx| panel.read(cx).pane.read(cx).has_selection());
+    assert!(!selected);
+}
+
 /// A tall output fades out at its top while it is at its end, and at both
 /// edges once scrolled into its middle.
 #[gpui::test]
