@@ -16,6 +16,7 @@ use super::files::FilesPanel;
 use super::link::Member;
 use super::panel::{PaneKind, Panel};
 use super::picker::chosen::ChosenPanel;
+use super::places::PlacesPanel;
 use super::preview::PreviewPanel;
 use super::terminal::{TerminalArrived, TerminalExited, TerminalPanel, default_shell};
 use crate::pane_makers::PaneMakers;
@@ -159,6 +160,7 @@ impl Workspace {
             PaneKind::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
             PaneKind::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
             PaneKind::Preview => Panel::Preview(Self::spawn_preview(window, cx)),
+            PaneKind::Places => Panel::Places(Self::spawn_places(window, cx)),
         }
     }
 
@@ -208,6 +210,22 @@ impl Workspace {
         })
         .detach();
         preview
+    }
+
+    /// Build a places pane. It is in no directory: it feeds the folder
+    /// clicked in it (see [`super::places`]).
+    pub fn spawn_places(window: &mut Window, cx: &mut Context<Self>) -> Entity<PlacesPanel> {
+        let places = cx.new(PlacesPanel::new);
+        Self::watch_close(&places, window, cx);
+        let workspace = cx.weak_entity();
+        places.update(cx, |places, _| places.workspace = workspace);
+        let id = places.entity_id();
+        let focus = places.read(cx).focus.clone();
+        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
+            workspace.feeds.focused(id);
+        })
+        .detach();
+        places
     }
 
     /// Build a file pane showing `dir`, start reading it, and watch it for

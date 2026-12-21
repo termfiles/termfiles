@@ -105,6 +105,8 @@ mod bar_room;
 mod tab_bar;
 
 mod editing;
+/// The places pane, and what a click in it feeds.
+mod places;
 /// The preview pane, and what reaches it.
 mod preview;
 mod selection;

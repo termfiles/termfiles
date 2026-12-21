@@ -31,6 +31,9 @@ toml = "0.8"
 # A file's type, from the shared-mime-info database (`mime`), where
 # `xdg-mime query filetype` was run.
 xdg-mime = "0.4"
+# The desktop's own folders (Downloads, Documents, ...), from `user-dirs.dirs`,
+# which a places pane lists (`places`). The version already built.
+dirs = "5"
 # `termfiles file-manager serve`: org.freedesktop.FileManager1 on the session
 # bus, and the file:// URIs it is given (`file_manager`). Both are the
 # versions gpui already builds, for its portal calls.

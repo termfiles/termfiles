@@ -17,6 +17,7 @@
 pub mod actions;
 pub mod keymap;
 pub mod pane_makers;
+pub mod places;
 pub mod settings;
 pub mod work;
 

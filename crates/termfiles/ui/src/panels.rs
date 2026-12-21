@@ -59,7 +59,8 @@
 //!   asking first about a changed one;
 //! - [`saving`] turning what is on screen back into a layout;
 //! - [`preview`] a pane showing what a file holds, given it by a drop or a
-//!   file pane's cursor;
+//!   file pane's cursor; [`places`] a pane of folders to go to, which feeds
+//!   the one clicked;
 //! - [`picker`] the window as a file chooser (`termfiles pick`), with a
 //!   pane of what it has added.
 //!
@@ -101,6 +102,7 @@ pub mod opening;
 pub mod pane_menu;
 pub mod panel;
 pub mod picker;
+pub mod places;
 pub mod preview;
 pub mod prompts;
 pub mod saving;

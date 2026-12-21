@@ -1,5 +1,5 @@
-//! What every pane's right-click menu ends with, a terminal's and a file
-//! pane's alike: panes opened from it (linked, or a split), how it goes
+//! What every pane's right-click menu ends with, a terminal's, a file
+//! pane's and a places pane's alike: panes opened from it (linked, or a split), how it goes
 //! with others (its feeds, its attachments), its group zoomed in or out,
 //! and made immutable or mutable.
 
@@ -39,14 +39,17 @@ pub fn pane_items(
         Some((node, workspace.is_immutable(node), zoomed))
     });
     menu.separator()
-        .menu(
-            "Open Linked Terminal",
-            Box::new(OpenLinkedTerminal(pane.into())),
-        )
-        .menu(
-            "Open Linked File Pane",
-            Box::new(OpenLinkedFiles(pane.into())),
-        )
+        // Linked with one in no directory, they would follow nothing.
+        .when(kind.follows(), |menu| {
+            menu.menu(
+                "Open Linked Terminal",
+                Box::new(OpenLinkedTerminal(pane.into())),
+            )
+            .menu(
+                "Open Linked File Pane",
+                Box::new(OpenLinkedFiles(pane.into())),
+            )
+        })
         .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)
         .separator()
         .when(Feed::ALL.iter().any(|what| kind.feeds(*what)), |menu| {

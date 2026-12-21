@@ -41,6 +41,9 @@
 //! [bar]
 //! default-icon = "square-terminal"
 //!
+//! [places]
+//! dirs = ["~", "~/Downloads", { path = "~/src", name = "Code", icon = "code" }]
+//!
 //! [layouts.default]
 //! start = "work"
 //!
@@ -86,6 +89,7 @@ pub struct Settings {
     pub confirm: ConfirmSettings,
     pub name_taken: NameTakenSettings,
     pub bar: BarSettings,
+    pub places: PlacesSettings,
     pub layouts: LayoutSettings,
     pub theme: Theme,
     /// Bindings laid over the built-in keymap; a row here wins over a
@@ -413,6 +417,27 @@ impl Default for BarSettings {
             default_icon: "app-window".into(),
         }
     }
+}
+
+/// `[places]`: the folders a places pane lists (see `panels::places`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlacesSettings {
+    /// `dirs`, in order. `None` lists the usual ones: the home folder, those
+    /// of the desktop's own folders (Downloads, Documents, ...) that exist,
+    /// and `/`.
+    pub dirs: Option<Vec<PlaceSetting>>,
+}
+
+/// One of `dirs` in `[places]`: a path (`"~/src"`), or a table of `path`
+/// with a `name` and an `icon` to show it by.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaceSetting {
+    /// As written: `~` is the home folder.
+    pub path: String,
+    /// What it is shown as; by default, its folder's name.
+    pub name: Option<String>,
+    /// A Lucide icon; by default, a folder.
+    pub icon: Option<String>,
 }
 
 /// `[layouts]`: what is set of layouts.

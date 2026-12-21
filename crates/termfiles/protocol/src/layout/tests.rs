@@ -987,8 +987,8 @@ fn a_chosen_pane_is_written_and_saved_as_chosen() {
 
 /// What each kind of pane feeds and takes, as everything else asks it:
 /// directories go between file panes and terminals, and to previews; a
-/// cursor goes from a file pane to a preview; a file log and a chosen pane
-/// do neither.
+/// cursor goes from a file pane to a preview; a places pane feeds
+/// directories and takes nothing; a file log and a chosen pane do neither.
 #[test]
 fn each_kind_feeds_and_takes_as_its_table_says() {
     use super::{Feed, PaneKind};
@@ -1004,7 +1004,10 @@ fn each_kind_feeds_and_takes_as_its_table_says() {
             .filter(|kind| kind.takes(what))
             .collect()
     };
-    assert_eq!(feeds(Feed::Dir), [PaneKind::Files, PaneKind::Terminal]);
+    assert_eq!(
+        feeds(Feed::Dir),
+        [PaneKind::Files, PaneKind::Terminal, PaneKind::Places]
+    );
     assert_eq!(feeds(Feed::Cursor), [PaneKind::Files]);
     assert_eq!(
         takes(Feed::Dir),
@@ -1016,4 +1019,50 @@ fn each_kind_feeds_and_takes_as_its_table_says() {
         "a file pane, a terminal or a preview pane"
     );
     assert_eq!(PaneKind::takers(Feed::Cursor), "a preview pane");
+}
+
+/// A places tab is `places = {}`, in no directory, and feeds the folder
+/// clicked in it.
+#[test]
+fn a_places_tab_is_read_and_saved() {
+    let layout = parse(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+          { tabs = [{ files = { name = "files" } }] },
+        ]
+        "#,
+    );
+    let Node::Split { children, .. } = &layout.root else {
+        panic!("a split");
+    };
+    let Node::Tabs(group) = &children[0].1 else {
+        panic!("a group");
+    };
+    assert_eq!(group.tabs[0].pane, Pane::Places);
+    assert_eq!(group.tabs[0].feeds[0].to, ["files"]);
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
+    assert!(text.contains("places = {"), "{text}");
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+
+    for (root, why) in [
+        (
+            "tabs = [{ places = { dir = \"/\" } }]",
+            "a places pane is in no directory",
+        ),
+        (
+            "tabs = [{ places = { feeds = [{ cursor = [\"p\"] }] } }, { preview = { name = \"p\" } }]",
+            "a places pane has no `cursor` to feed",
+        ),
+        (
+            "tabs = [{ files = { feeds = [{ dir = [\"p\"] }] } }, { places = { name = \"p\" } }]",
+            "\"p\" is a places pane, which takes no `dir` fed",
+        ),
+    ] {
+        let err = error(&format!("version = 1\n[root]\n{root}"));
+        assert!(err.contains(why), "{root}: {err}");
+    }
 }

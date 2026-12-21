@@ -33,6 +33,7 @@ impl Settings {
             confirm: file.read_section("confirm", confirm_settings),
             name_taken: file.read_section("name-taken", name_taken_settings),
             bar: file.read_section("bar", |bar| bar_settings(bar, is_icon)),
+            places: file.read_section("places", |places| places_settings(places, is_icon)),
             layouts: file.read_section("layouts", layout_settings),
             theme: file.read_section("theme", theme),
             keymap: file.keymap("keymap"),
@@ -172,6 +173,13 @@ fn bar_settings(bar: &mut Reader, is_icon: IsIcon) -> BarSettings {
     }
 }
 
+/// `[places]`.
+fn places_settings(places: &mut Reader, is_icon: IsIcon) -> PlacesSettings {
+    PlacesSettings {
+        dirs: places.places("dirs", is_icon),
+    }
+}
+
 /// `[layouts]`.
 fn layout_settings(layouts: &mut Reader) -> LayoutSettings {
     LayoutSettings {
@@ -288,6 +296,50 @@ fn default_layouts(default: &mut Reader) -> DefaultLayouts {
             save: pick.layout("save"),
         }),
     }
+}
+
+/// One of `[places]`'s `dirs`, at `at`.
+fn place(row: &Value, at: &str, is_icon: IsIcon) -> Result<PlaceSetting, String> {
+    let text = |value: Option<&Value>, key: &str| -> Result<Option<String>, String> {
+        match value {
+            None => Ok(None),
+            Some(Value::String(text)) if !text.trim().is_empty() => Ok(Some(text.clone())),
+            Some(_) => Err(format!("`{at}{key}`: expected text, not empty")),
+        }
+    };
+    if let Value::String(_) = row {
+        let path = text(Some(row), "")?.unwrap_or_default();
+        return Ok(PlaceSetting {
+            path,
+            name: None,
+            icon: None,
+        });
+    }
+    let Some(table) = row.as_table() else {
+        return Err(format!(
+            "`{at}`: expected a path, or {{ path = ..., name = ..., icon = ... }}"
+        ));
+    };
+    if let Some(key) = table
+        .keys()
+        .find(|key| !matches!(key.as_str(), "path" | "name" | "icon"))
+    {
+        return Err(format!(
+            "`{at}.{key}` is not a setting: a place has `path`, `name` and `icon`"
+        ));
+    }
+    let Some(path) = text(table.get("path"), ".path")? else {
+        return Err(format!("`{at}` has no `path`"));
+    };
+    let icon = text(table.get("icon"), ".icon")?;
+    if let Some(icon) = &icon {
+        crate::check_icon(icon, &format!("{at}.icon"), is_icon)?;
+    }
+    Ok(PlaceSetting {
+        path,
+        name: text(table.get("name"), ".name")?,
+        icon,
+    })
 }
 
 /// Reads one table, key by key, noting what it could not use.
@@ -415,6 +467,27 @@ impl<'a, 'p> Reader<'a, 'p> {
             return None;
         }
         Some(name)
+    }
+
+    /// A list of places: each a path, or a table of `path`, `name` and
+    /// `icon`. One that is neither is left out, with a problem noted.
+    fn places(&mut self, key: &'static str, is_icon: IsIcon) -> Option<Vec<PlaceSetting>> {
+        let value = self.raw(key)?;
+        let path = self.path(key);
+        let Some(rows) = value.as_array() else {
+            self.problems.push(format!(
+                "`{path}`: expected a list of folders, each a path or {{ path = ..., name = ..., icon = ... }}"
+            ));
+            return None;
+        };
+        let mut places = Vec::new();
+        for (ix, row) in rows.iter().enumerate() {
+            match place(row, &format!("{path}[{ix}]"), is_icon) {
+                Ok(place) => places.push(place),
+                Err(problem) => self.problems.push(problem),
+            }
+        }
+        Some(places)
     }
 
     /// How opaque something is, 1 hiding what is under it. Not 0, which

@@ -28,6 +28,7 @@ use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
 use super::link::{Link, Member};
 use super::picker::chosen::ChosenPanel;
+use super::places::PlacesPanel;
 use super::preview::PreviewPanel;
 use super::terminal::TerminalPanel;
 
@@ -77,6 +78,8 @@ pub enum Panel {
     Chosen(Entity<ChosenPanel>),
     /// What a file holds (see [`super::preview`]).
     Preview(Entity<PreviewPanel>),
+    /// Folders to go to (see [`super::places`]).
+    Places(Entity<PlacesPanel>),
     /// What a kept group holds while it has no tabs: a panel only to the
     /// dock (see [`super::dock::empty`]).
     Empty(Entity<EmptyPanel>),
@@ -92,6 +95,7 @@ macro_rules! each_kind {
             Panel::FileLog($entity) => $body,
             Panel::Chosen($entity) => $body,
             Panel::Preview($entity) => $body,
+            Panel::Places($entity) => $body,
             Panel::Empty($entity) => $body,
         }
     };
@@ -120,6 +124,10 @@ impl Panel {
             Ok(preview) => return Some(Self::Preview(preview)),
             Err(view) => view,
         };
+        let view = match view.downcast::<PlacesPanel>() {
+            Ok(places) => return Some(Self::Places(places)),
+            Err(view) => view,
+        };
         view.downcast::<EmptyPanel>().ok().map(Self::Empty)
     }
 
@@ -136,6 +144,7 @@ impl Panel {
             Self::FileLog(_) => Some(PaneKind::FileLog),
             Self::Chosen(_) => Some(PaneKind::Chosen),
             Self::Preview(_) => Some(PaneKind::Preview),
+            Self::Places(_) => Some(PaneKind::Places),
             Self::Empty(_) => None,
         }
     }

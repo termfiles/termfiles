@@ -112,6 +112,7 @@ pub fn open(
     paint_dock(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
+    termfiles_ui::places::install(cx, termfiles_core::places::places(&settings.places));
     termfiles_ui::settings::install(cx, settings);
 
     install_keymap_or_exit(&layout, &source, cx);

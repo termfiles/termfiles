@@ -1,7 +1,8 @@
 //! What the app's UI and core share (see AGENTS.md, "How the crates are
 //! split"): the settings and a layout, as types, with reading them from
 //! their text and writing a layout back; a keymap's rows; and what is
-//! told by a name alone (an archive's, a new name for one taken).
+//! told by a name alone (an archive's, a new name for one taken), and
+//! the folders a places pane lists.
 //!
 //! Nothing here reads a file: the core finds the text and hands it in.
 
@@ -15,6 +16,7 @@ pub mod keymap;
 pub mod layout;
 pub mod new_names;
 pub mod picking;
+pub mod places;
 pub mod settings;
 pub mod shells;
 pub mod undo;

@@ -778,6 +778,10 @@ new-name = "{name} ({number}){extension}"  # the name asked with, or given: {nam
 [bar]                                      # the bar along the window's bottom
 default-icon = "app-window"                # a group dropped on it gets this Lucide icon
 
+[places]                                   # the folders a places pane lists (unset: the
+                                           # usual ones, see Places)
+dirs = ["~", "~/Downloads", { path = "~/src", name = "Code", icon = "code" }]
+
 [layouts.default]                          # the layout each start opens, with no --layout:
                                            # a name, or a path to a layout file
 start = "default"                          # termfiles on its own (unset: default.toml,
@@ -867,7 +871,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
@@ -1073,9 +1077,10 @@ children = [
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `feeds`
   and `shown`, or a [file log](#working-on-files), `log = {}`, a
   [chosen pane](#choosing-files), `chosen = {}`, or a
-  [preview](#previews), `preview = {}`, each of which takes `name`,
-  `attached-to` and `shown`, a preview also `path`, what it shows at the
-  start. Every field is optional, and `shell` defaults to the configured
+  [preview](#previews), `preview = {}`, or a [places pane](#places),
+  `places = {}`, each of which takes `name`, `attached-to` and `shown`, a
+  preview also `path`, what it shows at the start, and a places pane
+  `feeds`. Every field is optional, and `shell` defaults to the configured
   one.
 - Where a file pane or a terminal starts: `dir` there always, or
   `default-dir` there unless termfiles is started on a folder
@@ -1506,6 +1511,7 @@ What each kind of pane can feed, and take when another feeds it:
 | File pane | `dir`, `cursor` | `dir` (follows it) |
 | Terminal | `dir` | `dir` (follows it) |
 | Preview | nothing | `dir`, `cursor` (shows it) |
+| Places pane | `dir` (the folder clicked) | nothing |
 | File log, chosen pane | nothing | nothing |
 
 The right-click menu offers only what the pane can feed, the panes listed
@@ -1598,6 +1604,34 @@ layout places one with `preview = {}`, named for `feeds`:
 children = [
   { tabs = [{ files = { default-dir = "~", feeds = [{ cursor = ["pv"] }] } }] },
   { tabs = [{ preview = { name = "pv" } }] },
+]
+```
+
+## Places
+
+A places pane lists folders to go to, as a file manager's side panel
+does. A click on one [feeds](#feeding) it as a directory: the panes it
+feeds go there (a file pane, a terminal) or show it (a preview), as they
+would follow a pane's own directory. Choose them as for any pane:
+right-click the places pane and choose **Feed ▸ Directory To…**. Until it
+feeds one, a click says so in a notice. The folder clicked last is picked
+out.
+
+The folders are `dirs` in `[places]` in the config file, in order, each a
+path (`~` is the home folder) or a table of its `path`, the `name` it is
+shown by (its folder's name, unless given) and a Lucide `icon` (`folder`,
+unless given). Without `dirs` it lists the home folder, those of the
+desktop's own folders that exist (Desktop, Documents, Downloads, Music,
+Pictures, Videos, as `~/.config/user-dirs.dirs` names them), and `/`.
+The list is read as termfiles starts.
+
+Workspace: New Places Pane (`workspace::NewPlaces`) opens one, and a
+layout places one with `places = {}`, its `feeds` naming the panes:
+
+```toml
+children = [
+  { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+  { tabs = [{ files = { name = "files" } }] },
 ]
 ```
 
@@ -2113,6 +2147,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **Copying and selecting all take a click in the text first**, and their
   keys cannot be rebound: they are the text view's own, not termfiles'
   actions (see [Because of a library](#because-of-a-library)).
+
+### Places
+
+- **The folders are changed only in the config file**, and read as
+  termfiles starts: none can be added, removed or moved from the window.
+- **It is used by the mouse alone**: no key moves through its folders.
+- **Drives and mounts are not listed**, nor the trash, unless `dirs` names
+  their folders.
 
 ### Messages (`termfiles msg`)
 

@@ -137,7 +137,7 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>, home: Option<&Path>) -> String
                         StartPath::Given(path) => dir_value(path, home),
                     }
                 )),
-                Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } => {}
+                Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } | Pane::Places => {}
             }
             if let Some(link) = &tab.link {
                 fields.push(format!("link = {}", string_value(link)));

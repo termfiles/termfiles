@@ -159,6 +159,7 @@ impl Workspace {
             }
             layout::Pane::FileLog => Panel::FileLog(Self::spawn_file_log(window, cx)),
             layout::Pane::Chosen => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            layout::Pane::Places => Panel::Places(Self::spawn_places(window, cx)),
             layout::Pane::Preview { path } => {
                 let preview = Self::spawn_preview(window, cx);
                 preview.update(cx, |preview, cx| {

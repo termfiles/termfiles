@@ -387,3 +387,52 @@ fn the_terminals_selection_is_read() {
         assert!(problems[0].contains("theme.terminal.selection.opacity"));
     }
 }
+
+#[test]
+fn places_are_paths_or_tables() {
+    let (settings, problems) = parse(
+        r#"
+        [places]
+        dirs = ["~", { path = "~/src", name = "Code", icon = "folder" }, { path = "/srv" }]
+        "#,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    let dirs = settings.places.dirs.expect("dirs");
+    let paths: Vec<&str> = dirs.iter().map(|place| place.path.as_str()).collect();
+    assert_eq!(paths, ["~", "~/src", "/srv"]);
+    assert_eq!(dirs[1].name.as_deref(), Some("Code"));
+    assert_eq!(dirs[1].icon.as_deref(), Some("folder"));
+    assert_eq!((dirs[2].name.as_ref(), dirs[2].icon.as_ref()), (None, None));
+    assert_eq!(parse("").0.places.dirs, None, "the usual ones");
+    assert_eq!(parse("[places]\ndirs = []").0.places.dirs, Some(Vec::new()));
+}
+
+#[test]
+fn a_mistaken_place_is_refused_by_its_key() {
+    let (settings, problems) = parse(
+        r#"
+        [places]
+        dirs = ["", 3, { name = "x" }, { path = "/a", icon = "nope" }, { path = "/b", colour = 1 }, "/kept"]
+        "#,
+    );
+    let at = |key: &str| problems.iter().any(|problem| problem.contains(key));
+    for key in [
+        "`places.dirs[0]`",
+        "`places.dirs[1]`",
+        "`places.dirs[2]` has no `path`",
+        "`places.dirs[3].icon`",
+        "`places.dirs[4].colour`",
+    ] {
+        assert!(at(key), "{key}: {problems:#?}");
+    }
+    assert_eq!(problems.len(), 5, "{problems:#?}");
+    let kept: Vec<String> = settings
+        .places
+        .dirs
+        .unwrap()
+        .into_iter()
+        .map(|place| place.path)
+        .collect();
+    assert_eq!(kept, ["/kept"]);
+    assert!(parse("[places]\ndirs = \"~\"").1[0].contains("`places.dirs`"));
+}

@@ -226,21 +226,24 @@ pub enum PaneKind {
     FileLog,
     Chosen,
     Preview,
+    Places,
 }
 
 impl PaneKind {
-    pub const ALL: [PaneKind; 5] = [
+    pub const ALL: [PaneKind; 6] = [
         PaneKind::Files,
         PaneKind::Terminal,
         PaneKind::Preview,
+        PaneKind::Places,
         PaneKind::FileLog,
         PaneKind::Chosen,
     ];
 
     /// The key a layout writes it under: `files`, `terminal`, `log`,
-    /// `chosen` or `preview`.
+    /// `chosen`, `preview` or `places`.
     pub fn key(self) -> &'static str {
         match self {
+            Self::Places => "places",
             Self::Files => "files",
             Self::Terminal => "terminal",
             Self::FileLog => "log",
@@ -257,17 +260,24 @@ impl PaneKind {
             Self::FileLog => "a file log",
             Self::Chosen => "a chosen pane",
             Self::Preview => "a preview pane",
+            Self::Places => "a places pane",
         }
     }
 
-    /// Whether it can feed `what` to other panes: its directory, a file pane
-    /// or a terminal (one in no directory has none); the entry under its
-    /// cursor, a file pane.
+    /// Whether it can feed `what` to other panes: a directory, a file pane
+    /// or a terminal its own (one in no directory has none), and a places
+    /// pane the one clicked; the entry under its cursor, a file pane.
     pub fn feeds(self, what: Feed) -> bool {
         match what {
-            Feed::Dir => matches!(self, Self::Files | Self::Terminal),
+            Feed::Dir => matches!(self, Self::Files | Self::Terminal | Self::Places),
             Feed::Cursor => self == Self::Files,
         }
+    }
+
+    /// Whether it is in a directory, and follows another's: a file pane, a
+    /// terminal. A pane linked with it is one.
+    pub fn follows(self) -> bool {
+        matches!(self, Self::Files | Self::Terminal)
     }
 
     /// Whether it takes `what` when another pane feeds it: a directory, to
@@ -330,6 +340,9 @@ pub enum Pane {
     Preview {
         path: Option<StartPath>,
     },
+    /// Folders to go to, which it feeds as one is clicked (see
+    /// `panels::places`): `places = {}`.
+    Places,
 }
 
 /// What one of the paths the command line gives a layout must be: the
@@ -564,8 +577,7 @@ impl Tab {
 }
 
 impl Tab {
-    /// The key the pane is written under: `files`, `terminal`, `log`,
-    /// `chosen` or `preview`.
+    /// The key the pane is written under (see [`PaneKind::key`]).
     pub(super) fn kind(&self) -> &'static str {
         self.pane.kind().key()
     }
@@ -579,6 +591,7 @@ impl Pane {
             Pane::FileLog => PaneKind::FileLog,
             Pane::Chosen => PaneKind::Chosen,
             Pane::Preview { .. } => PaneKind::Preview,
+            Pane::Places => PaneKind::Places,
         }
     }
 }

@@ -38,6 +38,9 @@ pub mod workspace {
             /// Open a preview pane, showing what a file holds once one is
             /// dropped on it or a pane feeds it one (`panels::preview`).
             NewPreview,
+            /// Open a places pane, listing folders to go to, which it feeds
+            /// as one is clicked (`panels::places`).
+            NewPlaces,
             /// Undo the newest file operation that can be undone and has not
             /// been (`panels::undo`).
             UndoFileOperation,
@@ -576,6 +579,7 @@ pub const COMMANDS: &[Command] = &[
     command("workspace::ShowFileLog", "Workspace: Show File Log"),
     command("workspace::NewFileLog", "Workspace: Open File Log Pane"),
     command("workspace::NewPreview", "Workspace: New Preview Pane"),
+    command("workspace::NewPlaces", "Workspace: New Places Pane"),
     command(
         "workspace::UndoFileOperation",
         "Workspace: Undo Last File Operation",

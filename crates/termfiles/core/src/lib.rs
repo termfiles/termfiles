@@ -1,8 +1,9 @@
 //! The app's work (see AGENTS.md, "How the crates are split"): reading the
 //! config file and layout files, finding applications and their icons,
 //! opening a file, starting a shell, the socket `termfiles msg` talks to,
-//! the file manager service, writing out what a file chooser chose,
-//! mounting archives, and making and extracting them.
+//! the file manager service, writing out what a file chooser chose, the
+//! folders a places pane lists, mounting archives, and making and
+//! extracting them.
 
 pub mod apps;
 pub mod archives;
@@ -17,6 +18,7 @@ pub mod layout;
 pub mod mime;
 pub mod opener;
 pub mod picking;
+pub mod places;
 pub mod settings;
 pub mod shells;
 pub mod undo;

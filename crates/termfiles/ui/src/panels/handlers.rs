@@ -11,7 +11,7 @@ use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
     EqualizeSelectedGroups, FeedCursor, FeedDirectory, FloatPanel, GroupTarget, HeightenGroup,
     HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
-    MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPreview,
+    MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPlaces, NewPreview,
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
     SaveLayout, SaveLayoutAs, ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft,
@@ -90,6 +90,9 @@ impl WorkspaceActions for Div {
         }))
         .on_action(cx.listener(|workspace, _: &NewPreview, window, cx| {
             workspace.open_new(PaneKind::Preview, None, window, cx);
+        }))
+        .on_action(cx.listener(|workspace, _: &NewPlaces, window, cx| {
+            workspace.open_new(PaneKind::Places, None, window, cx);
         }))
         .on_action(
             cx.listener(|workspace, _: &UndoFileOperation, _window, cx| {

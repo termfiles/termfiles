@@ -130,6 +130,7 @@ struct RawTab {
     log: Option<RawPane>,
     chosen: Option<RawPane>,
     preview: Option<RawPane>,
+    places: Option<RawPane>,
 }
 
 /// A pane's fields, as written.
@@ -661,6 +662,7 @@ fn no_dir(kind: &str) -> Option<&'static str> {
         "log" => Some("a file log"),
         "chosen" => Some("a chosen pane"),
         "preview" => Some("a preview pane"),
+        "places" => Some("a places pane"),
         _ => None,
     }
 }
@@ -673,6 +675,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
         ("log", raw.log),
         ("chosen", raw.chosen),
         ("preview", raw.preview),
+        ("places", raw.places),
     ]
     .into_iter()
     .filter_map(|(kind, pane)| Some((kind, pane?)))
@@ -681,7 +684,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
         1 => given.remove(0),
         0 => {
             return Err(format!(
-                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}`, `chosen = {{}}` or `preview = {{}}`"
+                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}`, `chosen = {{}}`, `preview = {{}}` or `places = {{}}`"
             ));
         }
         _ => {
@@ -704,8 +707,8 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
              with `only = \"last-focused\"` in it for what `send = \"last-focused\"` did"
         ));
     }
-    // A file log, a chosen pane or a preview is in no directory, and follows
-    // none.
+    // A file log, a chosen pane, a preview or a places pane is in no
+    // directory, and follows none.
     if let Some(what) = no_dir(kind) {
         let refused = [
             ("dir", raw.dir.is_some()),
@@ -817,6 +820,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
         "log" => Pane::FileLog,
         "chosen" => Pane::Chosen,
         "preview" => Pane::Preview { path: start_path },
+        "places" => Pane::Places,
         _ => Pane::Terminal {
             dir,
             shell: raw.shell,
