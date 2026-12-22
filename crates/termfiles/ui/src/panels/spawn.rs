@@ -14,7 +14,7 @@ use crate::work::Core;
 use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
 use super::link::Member;
-use super::panel::{PaneKind, Panel};
+use super::panel::{PaneKind, Panel, WindowPanel};
 use super::picker::chosen::ChosenPanel;
 use super::places::PlacesPanel;
 use super::preview::PreviewPanel;
@@ -172,12 +172,7 @@ impl Workspace {
         Self::watch_close(&log, window, cx);
         let workspace = cx.weak_entity();
         log.update(cx, |log, _| log.workspace = workspace);
-        let id = log.entity_id();
-        let focus = log.read(cx).focus.clone();
-        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.feeds.focused(id);
-        })
-        .detach();
+        Self::note_focus(&log, window, cx);
         log
     }
 
@@ -187,12 +182,7 @@ impl Workspace {
         let workspace = cx.entity();
         let chosen = cx.new(|cx| ChosenPanel::new(workspace, cx));
         Self::watch_close(&chosen, window, cx);
-        let id = chosen.entity_id();
-        let focus = chosen.read(cx).focus.clone();
-        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.feeds.focused(id);
-        })
-        .detach();
+        Self::note_focus(&chosen, window, cx);
         chosen
     }
 
@@ -203,12 +193,7 @@ impl Workspace {
         Self::watch_close(&preview, window, cx);
         let workspace = cx.weak_entity();
         preview.update(cx, |preview, _| preview.workspace = workspace);
-        let id = preview.entity_id();
-        let focus = preview.read(cx).focus.clone();
-        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.feeds.focused(id);
-        })
-        .detach();
+        Self::note_focus(&preview, window, cx);
         preview
     }
 
@@ -219,12 +204,7 @@ impl Workspace {
         Self::watch_close(&places, window, cx);
         let workspace = cx.weak_entity();
         places.update(cx, |places, _| places.workspace = workspace);
-        let id = places.entity_id();
-        let focus = places.read(cx).focus.clone();
-        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.feeds.focused(id);
-        })
-        .detach();
+        Self::note_focus(&places, window, cx);
         places
     }
 
@@ -268,6 +248,18 @@ impl Workspace {
             for panel in workspace.attachments.closed(id) {
                 workspace.remove_panel(panel, window, cx);
             }
+        })
+        .detach();
+    }
+
+    /// Note when `panel`, in no directory, gains focus: for a save to say
+    /// where focus was. One in a directory feeds it too; see
+    /// [`Self::watch_focus`].
+    fn note_focus<T: WindowPanel>(panel: &Entity<T>, window: &mut Window, cx: &mut Context<Self>) {
+        let id = panel.entity_id();
+        let focus = panel.read(cx).focus_handle(cx);
+        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
+            workspace.feeds.focused(id);
         })
         .detach();
     }
