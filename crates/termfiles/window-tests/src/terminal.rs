@@ -741,7 +741,8 @@ fn the_wheel_beside_a_tall_output_scrolls_the_view(cx: &mut TestAppContext) {
     assert!(painted, "a bar in the lane");
 }
 
-/// The time beside a command is drawn again for as long as it runs.
+/// The time beside a command is drawn again for as long as it runs, and its
+/// block has an edge in the color for that once it has for a moment.
 #[gpui::test]
 fn a_running_command_is_timed(cx: &mut TestAppContext) {
     let (panel, cx) = tall_outputs(cx);
@@ -765,10 +766,25 @@ fn a_running_command_is_timed(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert!(is_timing(cx), "drawn again, and to be once more");
     }
+    // How long it has run goes by the real clock.
+    std::thread::sleep(Duration::from_millis(350));
+    cx.executor().advance_clock(Duration::from_millis(100));
+    cx.run_until_parked();
+    let shown_running = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let theme = &termfiles_ui::settings::get(cx).theme;
+            let running: gpui::Hsla = gpui::rgba(theme.terminal_command_running).into();
+            { window.painted_quads().into_iter() }
+                .filter(|quad| quad.border_color == running)
+                .count()
+        })
+    };
+    assert_eq!(shown_running(cx), 1);
     feed("\x1b]133;D;0\x07", cx);
     cx.executor().advance_clock(Duration::from_millis(100));
     cx.run_until_parked();
     assert!(!is_timing(cx));
+    assert_eq!(shown_running(cx), 0, "it has ended");
 }
 
 /// The block under the pointer has buttons for what can be done with it,

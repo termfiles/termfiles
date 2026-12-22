@@ -27,6 +27,14 @@ pub struct TerminalStyle {
     pub selection: Hsla,
     /// The corners of a selection.
     pub selection_radius: Pixels,
+    /// The frame around a command in a block while it runs, once it has
+    /// succeeded and once it has failed, as opaque as each is; what is
+    /// written in the frame's bottom edge is in the same color, opaque.
+    pub running: Hsla,
+    pub succeeded: Hsla,
+    pub failed: Hsla,
+    /// The same of the other blocks; `None` for the foreground, faintly.
+    pub other: Option<Hsla>,
 }
 
 impl Default for TerminalStyle {
@@ -41,6 +49,10 @@ impl Default for TerminalStyle {
             cursor_blink: Duration::ZERO,
             selection: rgba(0x7cb0ff4d).into(),
             selection_radius: px(4.0),
+            running: rgba(0xedb21d99).into(),
+            succeeded: rgba(0x43b26259).into(),
+            failed: rgba(0xd94e4e59).into(),
+            other: None,
         }
     }
 }

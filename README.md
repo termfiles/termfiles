@@ -276,7 +276,11 @@ In a terminal:
   it failed with and the signal that status stands for, if any, and how long
   it took: `exit 130 (SIGINT) 3.2s`. While the command runs, once that has
   taken a moment, it has the time passed and dots that a light goes round.
-  Nothing is there in a pane too narrow for it.
+  Nothing is there in a pane too narrow for it. That and the whole frame are
+  in amber while the command runs, in green once it has succeeded and in red
+  if it failed. `[theme.terminal.command]` sets these colors, and that of the
+  other blocks: a prompt with no command run yet, and a command the shell does
+  not say the end of.
 - The block under the pointer has buttons at its top right: Copy Command,
   Copy Output, Show Whole Output or Limit Output Height, and Fold Output or
   Unfold Output, each while there is something for it to do. A button that
@@ -812,6 +816,16 @@ cursor = "#7cb0ff"
 color = "#7cb0ff"
 opacity = 0.3                              # above 0, up to 1
 radius = 4                                 # px, its corners; 0 for square ones
+
+[theme.terminal.command]                   # a command's frame, and how it ended or how
+                                           # long it has run; "#rrggbbaa", whose alpha
+                                           # is the frame's alone, or "#rrggbb"
+running = "#edb21d99"
+succeeded = "#43b26259"
+failed = "#d94e4e59"
+# other = "#e8e8e81f"                      # the other blocks, a prompt with no command run
+                                           # yet among them; default: terminal.foreground,
+                                           # faintly
 
 [theme.files]                              # the file pane
 directory = "#7cb0ff"

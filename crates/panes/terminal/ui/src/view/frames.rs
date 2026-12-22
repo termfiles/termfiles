@@ -3,8 +3,10 @@
 //! of, and the command kept at the top. Where each of them goes is worked out
 //! in [`crate::blocks`].
 
+use std::time::Duration;
+
 use gpui::{Bounds, FontWeight, Hsla, PaintQuad, Pixels, TextRun, Window, fill, point, px, size};
-use termfiles_terminal_protocol::Screen;
+use termfiles_terminal_protocol::{Frame, Screen};
 
 use super::rows::{RowToLay, RunBuilder, ShapedRow};
 use super::{TerminalElement, hsla};
@@ -22,21 +24,10 @@ pub(super) struct PaintedRun {
 }
 
 /// The size of the text of how a command ended, of the terminal's, how opaque it
-/// is, and the space at its sides.
+/// is where the status is not known, and the space at its sides.
 const RUN_SIZE: f32 = 0.8;
 const RUN: f32 = 0.5;
-/// How opaque the brightest of the dots is.
-const DOTS: f32 = 0.5;
 const RUN_PADDING: Pixels = px(6.0);
-
-/// The color of a status that says a command failed: a red to be read on a
-/// light background and on a dark one.
-const FAILED: Hsla = Hsla {
-    h: 0.0,
-    s: 0.65,
-    l: 0.58,
-    a: 1.0,
-};
 
 /// The command kept at the top of the view, over the first row, laid out.
 pub(super) struct PaintedPinned {
@@ -54,16 +45,44 @@ impl TerminalElement {
         if self.only_moving {
             return Vec::new();
         }
-        let frames = (0..screen.frames.len()).map(|index| {
+        let frames = screen.frames.iter().enumerate().map(|(index, frame)| {
             blocks::frame(
                 grid,
                 self.metrics,
                 self.frame_rows(screen, index),
                 hsla(screen.foreground),
+                self.tint(frame),
                 self.hovered == Some(index),
             )
         });
         frames.collect()
+    }
+
+    /// The color of a block, by how its command goes, if it has one other than
+    /// the foreground.
+    fn tint(&self, frame: &Frame) -> Option<Hsla> {
+        self.tint_of_command(frame).or(self.style.other)
+    }
+
+    /// The color for how the command of a block goes: none while that has only
+    /// just started, or if the shell did not say how it ended.
+    fn tint_of_command(&self, frame: &Frame) -> Option<Hsla> {
+        if !frame.command {
+            return None;
+        }
+        if frame.running.is_some() {
+            let shown = self.run_for(frame).is_some_and(blocks::shows_running);
+            return shown.then_some(self.style.running);
+        }
+        Some(match frame.run?.status? {
+            0 => self.style.succeeded,
+            _ => self.style.failed,
+        })
+    }
+
+    /// How long the command of a block has run, if it still does.
+    fn run_for(&self, frame: &Frame) -> Option<Duration> {
+        Some(self.now?.saturating_duration_since(frame.running?))
     }
 
     /// The rows a frame is drawn around.
@@ -82,8 +101,9 @@ impl TerminalElement {
         (top, bottom)
     }
 
-    /// How the commands ended, or how long one has run, in the bottom edges of their blocks: there it
-    /// is in the way of no text, a prompt's right side included.
+    /// How the commands ended, or how long one has run, in the bottom edges of
+    /// their blocks: there it is in the way of no text, a prompt's right side
+    /// included.
     pub(super) fn lay_runs(
         &self,
         grid: Bounds<Pixels>,
@@ -101,18 +121,20 @@ impl TerminalElement {
                 if !frame.command {
                     return None;
                 }
-                let failed = frame.run.and_then(|run| run.status).unwrap_or(0) != 0;
                 let passed = match frame.running {
-                    Some(since) => Some(self.now?.saturating_duration_since(since)),
+                    Some(_) => Some(self.run_for(frame)?),
                     None => None,
                 };
                 let (status, took) = match passed {
                     Some(passed) => (String::new(), blocks::running_label(passed)?),
                     None => blocks::run_label(frame.run?),
                 };
-                let faint = hsla(screen.foreground).opacity(RUN);
-                let of_status = if failed { FAILED } else { faint };
-                let part = |text: &str, color| TextRun {
+                let color = match self.tint(frame) {
+                    Some(tint) => tint.alpha(1.0),
+                    None => hsla(screen.foreground).opacity(RUN),
+                };
+                let text = status + &took;
+                let run = TextRun {
                     len: text.len(),
                     font: build_font(self.style.font_family.clone(), FontWeight::NORMAL, false),
                     color,
@@ -120,12 +142,10 @@ impl TerminalElement {
                     underline: None,
                     strikethrough: None,
                 };
-                let mut parts = vec![part(&status, of_status), part(&took, faint)];
-                parts.retain(|part| part.len > 0);
                 let line = window.text_system().shape_line(
-                    (status + &took).into(),
+                    text.into(),
                     self.style.font_size * RUN_SIZE,
-                    &parts,
+                    &[run],
                     None,
                 );
                 let (_, bottom) = self.frame_rows(screen, index);
@@ -149,7 +169,6 @@ impl TerminalElement {
                         window.pixel_snap(quad.left() + RUN_PADDING),
                         window.pixel_snap(quad.center().y - dots / 2.0),
                     );
-                    let color = hsla(screen.foreground).opacity(DOTS);
                     blocks::turning_dots(corner, dots, passed, color).collect()
                 });
                 Some(PaintedRun {
@@ -298,5 +317,81 @@ impl TerminalElement {
             backgrounds,
             lines,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use termfiles_terminal_protocol::Run;
+
+    use crate::metrics::{CellMetrics, TerminalStyle};
+
+    /// The edge around a command says by its color whether it runs, once it
+    /// has for a moment, and whether it succeeded or failed.
+    #[test]
+    fn the_edge_around_a_command_says_how_it_goes() {
+        let started = Instant::now();
+        let ended = |status| {
+            let took = Duration::from_millis(5);
+            (None, Some(Run { took, status }))
+        };
+        let commands = [
+            ended(None),
+            ended(Some(0)),
+            ended(Some(1)),
+            (Some(started), None),
+        ];
+        let mut screen = Screen::new(10, 12);
+        screen.frames = { commands.into_iter().zip([0, 3, 6, 9]) }
+            .map(|((running, run), top)| Frame {
+                top,
+                bottom: top + 2,
+                output: None,
+                block: 0,
+                command: true,
+                uses: None,
+                running,
+                run,
+            })
+            .collect();
+        let grid = Bounds::new(point(px(0.0), px(0.0)), size(px(80.0), px(240.0)));
+        let metrics = CellMetrics {
+            advance: px(8.0),
+            line_height: px(20.0),
+        };
+        let edges_in = |style: &TerminalStyle, millis, hovered| -> Vec<Hsla> {
+            let shared = Arc::new(Mutex::new(screen.clone()));
+            let element = TerminalElement::new(shared, style.clone(), metrics)
+                .with_now(Some(started + Duration::from_millis(millis)))
+                .with_hovered(hovered);
+            let frames = element.lay_frames(grid, &screen).into_iter();
+            frames.map(|quad| quad.border_color).collect()
+        };
+        let style = TerminalStyle::default();
+        let edges = |millis, hovered| edges_in(&style, millis, hovered);
+
+        let at_first = edges(100, None);
+        assert_eq!(at_first[3], at_first[0], "it may be over at once");
+        let later = edges(400, None);
+        assert_eq!(later[0], at_first[0], "the status is not known");
+        assert_eq!(later[1..], [style.succeeded, style.failed, style.running]);
+        for (index, plain) in later.iter().enumerate() {
+            let hovered = edges(400, Some(index))[index];
+            assert!(hovered.a > plain.a, "{index} stands out");
+        }
+
+        // The rest can have a color too.
+        let other = hsla(screen.foreground).alpha(0.7);
+        let colored = TerminalStyle {
+            other: Some(other),
+            ..style.clone()
+        };
+        let at_first = edges_in(&colored, 100, None);
+        assert_eq!([at_first[0], at_first[3]], [other, other]);
+        assert_eq!(edges_in(&colored, 400, None)[1..], later[1..]);
     }
 }

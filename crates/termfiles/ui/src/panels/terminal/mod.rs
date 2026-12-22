@@ -87,8 +87,9 @@ fn rgb8(color: u32) -> Rgb8 {
     Rgb8::new(r, g, b)
 }
 
-/// The terminal's font and how its cursor blinks, from `[terminal]`, and how
-/// its selection looks, from `[theme.terminal.selection]`.
+/// The terminal's font and how its cursor blinks, from `[terminal]`, how its
+/// selection looks, from `[theme.terminal.selection]`, and the colors of
+/// commands' blocks, from `[theme.terminal.command]`.
 fn terminal_style(
     Settings {
         terminal: settings,
@@ -104,6 +105,10 @@ fn terminal_style(
         selection: Hsla::from(rgb(theme.terminal_selection))
             .opacity(theme.terminal_selection_opacity),
         selection_radius: px(theme.terminal_selection_radius),
+        running: gpui::rgba(theme.terminal_command_running).into(),
+        succeeded: gpui::rgba(theme.terminal_command_succeeded).into(),
+        failed: gpui::rgba(theme.terminal_command_failed).into(),
+        other: { theme.terminal_command_other }.map(|color| gpui::rgba(color).into()),
         ..TerminalStyle::default()
     }
 }

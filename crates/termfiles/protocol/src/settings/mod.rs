@@ -503,7 +503,8 @@ impl PickLayouts {
 /// are in its table (`[theme.terminal]`, `[theme.files]`, `[theme.pane]`,
 /// `[theme.title]`, `[theme.button]`), the fields named for it.
 ///
-/// Written in the file as `"#rrggbb"`.
+/// Written in the file as `"#rrggbb"`, and kept so; one said to have an alpha
+/// may be written as `"#rrggbbaa"`, and is kept as that.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
     /// Text drawn over the window rather than in a pane: the palette,
@@ -522,6 +523,16 @@ pub struct Theme {
     pub terminal_selection_opacity: f32,
     /// Its corners, in pixels.
     pub terminal_selection_radius: f32,
+    /// The frame around a command in a block, and what is written in its
+    /// bottom edge, while the command runs and once it has succeeded or
+    /// failed. Each has an alpha, which is the frame's alone.
+    pub terminal_command_running: u32,
+    pub terminal_command_succeeded: u32,
+    pub terminal_command_failed: u32,
+    /// The same of every other block: a prompt no command was run at yet, a
+    /// command only just started, one the shell did not say the end of.
+    /// `None` for the terminal's foreground, faintly.
+    pub terminal_command_other: Option<u32>,
     // The file pane.
     pub files_directory: u32,
     pub files_executable: u32,
@@ -571,6 +582,10 @@ impl Default for Theme {
             terminal_selection: 0x7cb0ff,
             terminal_selection_opacity: 0.3,
             terminal_selection_radius: 4.0,
+            terminal_command_running: 0xedb21d99,
+            terminal_command_succeeded: 0x43b26259,
+            terminal_command_failed: 0xd94e4e59,
+            terminal_command_other: None,
             files_directory: 0x7cb0ff,
             files_executable: 0x7ee0a1,
             files_selection: 0x1f1f1f,

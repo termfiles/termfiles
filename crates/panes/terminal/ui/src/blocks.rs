@@ -4,7 +4,9 @@
 //! their colors.
 //!
 //! All of it is drawn in the terminal's own colors, its foreground faintly
-//! over its background, so that it suits any theme.
+//! over its background, so that it suits any theme; but for the edge around a
+//! command and what is written in it, whose color says how the command goes
+//! and is the [`TerminalStyle`](crate::TerminalStyle)'s.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -111,12 +113,14 @@ fn edges(grid: Point<Pixels>, metrics: CellMetrics, top: f32, bottom: f32) -> (P
     (grid.y + line * top - reach, grid.y + line * bottom + reach)
 }
 
-/// A frame around `rows` of the grid drawn from `grid`, `width` wide.
+/// A frame around the rows from `top` to `bottom` of the grid drawn in `grid`.
+/// Its edge is in the color `tint`, if there is one.
 pub(crate) fn frame(
     grid: Bounds<Pixels>,
     metrics: CellMetrics,
     (top, bottom): (f32, f32),
     foreground: Hsla,
+    tint: Option<Hsla>,
     hovered: bool,
 ) -> PaintQuad {
     let (top, bottom) = edges(grid.origin, metrics, top, bottom);
@@ -124,17 +128,19 @@ pub(crate) fn frame(
         point(grid.left() - OUTSET, top),
         point(grid.right() + OUTSET, bottom.max(top)),
     );
-    let (fill, edge) = if hovered {
-        (FILL_HOVERED, EDGE_HOVERED)
-    } else {
-        (FILL, EDGE)
+    let fill = if hovered { FILL_HOVERED } else { FILL };
+    let edge = match tint {
+        // Halfway from there to opaque.
+        Some(tint) if hovered => tint.alpha((1.0 + tint.a) / 2.0),
+        Some(tint) => tint,
+        None => foreground.opacity(if hovered { EDGE_HOVERED } else { EDGE }),
     };
     quad(
         bounds,
         RADIUS,
         foreground.opacity(fill),
         px(1.0),
-        foreground.opacity(edge),
+        edge,
         BorderStyle::Solid,
     )
 }
@@ -214,13 +220,18 @@ pub(crate) fn turning_dots(
     })
 }
 
-/// How long a command runs before its edge says so: most are over by then,
+/// How long a command runs before its block shows it: most are over by then,
 /// and it would only flicker.
 const RUNS_FROM: Duration = Duration::from_millis(300);
 
+/// Whether a block shows that its command runs, once it has for `passed`.
+pub(crate) fn shows_running(passed: Duration) -> bool {
+    passed >= RUNS_FROM
+}
+
 /// What a block's bottom edge says while its command has run for `passed`.
 pub(crate) fn running_label(passed: Duration) -> Option<String> {
-    if passed < RUNS_FROM {
+    if !shows_running(passed) {
         return None;
     }
     // Tenths at once, as milliseconds would only be a blur.

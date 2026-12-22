@@ -391,6 +391,38 @@ fn the_terminals_selection_is_read() {
 }
 
 #[test]
+fn the_colors_of_commands_may_have_an_alpha() {
+    let (settings, problems) = parse(
+        r##"
+        [theme.terminal.command]
+        running = "#11223344"
+        failed = "#AABBCC"
+        other = "#55667788"
+        "##,
+    );
+    assert_eq!(problems, Vec::<String>::new());
+    let (theme, usual) = (settings.theme, Theme::default());
+    assert_eq!(theme.terminal_command_running, 0x11223344);
+    assert_eq!(theme.terminal_command_failed, 0xaabbccff, "opaque");
+    assert_eq!(theme.terminal_command_other, Some(0x55667788));
+    assert_eq!(
+        theme.terminal_command_succeeded,
+        usual.terminal_command_succeeded
+    );
+
+    for color in ["\"#1122334\"", "\"11223344\"", "\"#1122334g\"", "3"] {
+        let text = format!("[theme.terminal.command]\nrunning = {color}");
+        let (settings, problems) = parse(&text);
+        assert_eq!(settings.theme, usual, "{color}");
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        assert!(problems[0].contains("`theme.terminal.command.running`"));
+    }
+    // No other color has one.
+    let (_, problems) = parse("[theme]\naccent = \"#11223344\"");
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+}
+
+#[test]
 fn places_are_paths_or_tables() {
     let (settings, problems) = parse(
         r#"

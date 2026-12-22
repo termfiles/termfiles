@@ -212,6 +212,18 @@ fn theme(theme: &mut Reader) -> Theme {
                 t.terminal_selection_radius = radius;
             }
         });
+        terminal.read_section("command", |command| {
+            for (key, slot) in [
+                ("running", &mut t.terminal_command_running),
+                ("succeeded", &mut t.terminal_command_succeeded),
+                ("failed", &mut t.terminal_command_failed),
+            ] {
+                if let Some(color) = command.color_with_alpha(key) {
+                    *slot = color;
+                }
+            }
+            t.terminal_command_other = command.color_with_alpha("other");
+        });
     });
     theme.read_section("files", |files| {
         colors(
@@ -285,6 +297,13 @@ fn colors<const N: usize>(table: &mut Reader, slots: [(&'static str, &mut u32); 
             *slot = color;
         }
     }
+}
+
+/// The number after the `#` of `text`, if it is of `count` hexadecimal digits.
+fn hex_digits(text: &str, count: usize) -> Option<u32> {
+    let hex = text.strip_prefix('#')?;
+    let is_hex = hex.len() == count && hex.chars().all(|c| c.is_ascii_hexdigit());
+    is_hex.then(|| u32::from_str_radix(hex, 16).ok()).flatten()
 }
 
 /// `[layouts.default]`: the layout each way of starting opens.
@@ -516,16 +535,28 @@ impl<'a, 'p> Reader<'a, 'p> {
     /// A `"#rrggbb"` color.
     fn color(&mut self, key: &'static str) -> Option<u32> {
         let value = self.raw(key)?;
-        let parsed = value.as_str().and_then(|text| {
-            let hex = text.strip_prefix('#')?;
-            (hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()))
-                .then(|| u32::from_str_radix(hex, 16).ok())
-                .flatten()
-        });
+        let parsed = value.as_str().and_then(|text| hex_digits(text, 6));
         if parsed.is_none() {
             let path = self.path(key);
             self.problems.push(format!(
                 "`{path}`: expected a color like \"#1a2b3c\", got {value}"
+            ));
+        }
+        parsed
+    }
+
+    /// A `"#rrggbbaa"` color, or a `"#rrggbb"` one, which is opaque.
+    fn color_with_alpha(&mut self, key: &'static str) -> Option<u32> {
+        let value = self.raw(key)?;
+        let parsed = value.as_str().and_then(|text| {
+            let opaque = || Some(hex_digits(text, 6)? << 8 | 0xff);
+            hex_digits(text, 8).or_else(opaque)
+        });
+        if parsed.is_none() {
+            let path = self.path(key);
+            self.problems.push(format!(
+                "`{path}`: expected a color like \"#1a2b3c\", or \"#1a2b3c80\" with \
+                 how opaque it is, got {value}"
             ));
         }
         parsed
