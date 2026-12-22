@@ -410,6 +410,7 @@ impl Workspace {
             self.refresh_combined(cx);
             self.fit_combined(window, cx);
             self.note_locked(cx);
+            self.refocus_covered(window, cx);
         }
         if let DockEvent::DragDrop { item, target } = event
             && let Some(drag) = item.value().downcast_ref::<FloatingDrag>()

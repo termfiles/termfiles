@@ -407,6 +407,63 @@ fn a_tab_is_dragged_in_and_out_of_a_combined_tab(cx: &mut TestAppContext) {
     assert_eq!(sizes(cx), [2, 1]);
 }
 
+/// A pane dropped in front of the one with focus takes focus: that one is not
+/// drawn any more, and no key would reach the window through it. Dragged by the
+/// grip of a group with no bar, it has not taken focus by being pressed.
+#[gpui::test]
+fn a_pane_dropped_over_the_one_with_focus_takes_focus(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_hide_alone = true;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    // Within the window's dock, into a combined tab, and out of one.
+    for (from, to, over, dropped) in [
+        ("right", "left", "a", "c"),
+        ("right", "in", "d", "c"),
+        ("in", "left", "a", "d"),
+    ] {
+        let (workspace, _, cx) = workspace_from(
+            cx,
+            r#"
+            version = 1
+            [root]
+            split = "horizontal"
+            children = [
+              { name = "left", tabs = [{ files = { dir = "/", name = "a" } }] },
+              { name = "right", tabs = [{ files = { dir = "/", name = "c" } }] },
+              { tabs = [{ split = "vertical", children = [
+                { name = "in", tabs = [{ files = { dir = "/", name = "d" } }] },
+                { tabs = [{ files = { dir = "/", name = "e" } }] },
+              ] }] },
+            ]
+            "#,
+        );
+        cx.update(|window, _| window.activate_window());
+        let id = pane(over, &workspace, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| {
+                let pane = workspace.panel(id, cx).expect("a pane");
+                workspace.focus_panel(&pane, window, cx)
+            })
+        });
+        redraw(cx);
+        let grip = drawn_at(from, &workspace, cx);
+        let grip = gpui::point(grip.center().x, grip.top() + px(6.0));
+        let at = drawn_at(to, &workspace, cx).center();
+        drag_and_release(cx, grip, at, Modifiers::none());
+        redraw(cx);
+        assert!(!in_view(&workspace, cx).contains(&over.to_string()));
+        cx.simulate_keystrokes("ctrl-shift-p");
+        assert!(
+            cx.update(|_, cx| workspace.read(cx).palette().is_some()),
+            "a key reaches the window, {dropped} over {over}"
+        );
+        cx.simulate_keystrokes("escape");
+        assert_eq!(focused(&workspace, cx).as_deref(), Some(dropped));
+    }
+}
+
 /// At the edge of a combined tab, a tab goes out of it, beside its group.
 #[gpui::test]
 fn a_tab_dropped_at_the_edge_of_a_combined_tab_goes_beside_it(cx: &mut TestAppContext) {

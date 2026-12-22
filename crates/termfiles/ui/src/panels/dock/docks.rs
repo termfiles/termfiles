@@ -261,6 +261,25 @@ impl Workspace {
         panel.focus(cx).focus(window, cx);
     }
 
+    /// Give focus to the tab now in front of the pane that has it, if one is: a
+    /// tab dropped in its group, say. Keys go to the window through what has
+    /// focus, and reach nothing through a pane that is not drawn.
+    pub fn refocus_covered(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(focused) = self.focused_panel(window, cx) else {
+            return;
+        };
+        let id = PanelId::from(focused.id());
+        let around = self.around(id, cx).into_iter().rev();
+        let outer_first = around.map(|combined| PanelId::from(combined.entity_id()));
+        let front = { outer_first.chain([id]) }.find_map(|id| {
+            let shown = self.shown_in(self.group_of(id, cx)?, cx)?;
+            (shown != id).then_some(shown)
+        });
+        if let Some(front) = front.and_then(|front| self.docked_panel(front, cx)) {
+            self.focus_panel(&front, window, cx);
+        }
+    }
+
     /// Bring `panel` on screen, out of a hidden group and from behind a zoomed
     /// one too, and give it focus.
     pub fn reveal(&mut self, panel: &Panel, window: &mut Window, cx: &mut Context<Self>) {
