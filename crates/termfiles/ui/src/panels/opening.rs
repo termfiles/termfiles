@@ -10,7 +10,6 @@ use termfiles_files_ui::home_dir;
 
 use crate::actions::workspace::PaneTarget;
 
-use super::dock::insert_panel;
 use super::files::FilesPanel;
 use super::link::join;
 use super::panel::{PaneKind, Panel};
@@ -91,9 +90,7 @@ impl Workspace {
         }
         let panel = Self::spawn(kind, self.new_panel_dir(cx), window, cx);
         let landing = beside.and_then(|beside| self.landing_at(beside, None, cx));
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, panel.handle(), landing, window, cx);
-        });
+        self.insert_docked(panel.handle(), landing, window, cx);
     }
 
     /// A pane of `kind` as a tab beside the pane `target` names

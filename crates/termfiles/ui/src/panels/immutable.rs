@@ -73,7 +73,9 @@ impl Workspace {
         for panel in self.all_panels(cx) {
             panel.notify(cx);
         }
-        self.dock.update(cx, |_, cx| cx.notify());
+        for dock in self.docks(cx) {
+            dock.update(cx, |_, cx| cx.notify());
+        }
         cx.notify();
     }
 }

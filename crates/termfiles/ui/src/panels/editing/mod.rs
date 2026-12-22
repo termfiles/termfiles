@@ -32,7 +32,6 @@ use gpui::prelude::*;
 use gpui::{App, Axis, Bounds, Context, EntityId, Pixels, SharedString, div, px};
 use gpui_kit::component::dock::NodeId;
 
-use super::dock::{active_panel_of, tab_groups};
 use super::workspace::Workspace;
 
 pub use controls::edit_controls;
@@ -164,7 +163,7 @@ impl Workspace {
     pub fn show_edit_controls(&self, cx: &App) {
         let controls = self.is_editing().then(|| {
             let chosen = self.selection(cx);
-            tab_groups(self.dock.read(cx))
+            self.all_groups(cx)
                 .into_iter()
                 .filter(|node| !self.groups.is_hidden(*node))
                 .map(|node| {
@@ -198,7 +197,7 @@ impl Workspace {
 
     fn group_edit(&self, node: NodeId, cx: &App) -> GroupEdit {
         let info = self.groups.at(node);
-        let pane = active_panel_of(self.dock.read(cx), node)
+        let pane = { self.shown_in(node, cx) }
             .and_then(|panel| self.docked_panel(panel, cx))
             .filter(|panel| !panel.is_empty());
         GroupEdit {
@@ -220,7 +219,7 @@ impl Workspace {
     /// that overlaps it across, the one overlapping most of those as near.
     pub fn beside(&self, node: NodeId, toward: Direction, cx: &App) -> Option<NodeId> {
         let from = self.dock_shared.bounds(node)?;
-        tab_groups(self.dock.read(cx))
+        self.all_groups(cx)
             .into_iter()
             .filter(|other| *other != node && !self.groups.is_hidden(*other))
             .filter_map(|other| {

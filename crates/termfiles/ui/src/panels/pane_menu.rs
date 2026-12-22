@@ -39,7 +39,7 @@ pub fn pane_items(
     let attached = workspace.is_some_and(|workspace| workspace.attachments.has_any(pane));
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
-        let zoomed = workspace.dock.read(cx).zoomed_group() == Some(node);
+        let zoomed = workspace.is_zoomed(node, cx);
         Some((node, workspace.is_immutable(node), zoomed))
     });
     menu.separator()

@@ -131,7 +131,7 @@ impl Workspace {
         let dock_shared = DockShared::default();
         let dock = dock_area("termfiles", &dock_shared, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
-        let groups = Groups::numbered(dock.read(cx), &built.groups);
+        let groups = Groups::numbered(std::slice::from_ref(&dock), &built.groups, cx);
 
         // Focus starts on the tab the group with `focus` shows, or
         // else the first terminal, or else the first file pane, in reading
@@ -205,8 +205,10 @@ impl Workspace {
     /// drops. Split out so a test that assembles a workspace by hand wires the
     /// same path a real drag travels.
     pub fn watch_dock(&self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.subscribe_in(&self.dock, window, Workspace::on_dock_event)
-            .detach();
+        for dock in self.docks(cx) {
+            cx.subscribe_in(&dock, window, Workspace::on_dock_event)
+                .detach();
+        }
     }
 
     /// Whether the palette or a dialog is open over the window: each takes
@@ -218,23 +220,13 @@ impl Workspace {
     /// Every pane in the window, docked (each tab of each group, in reading
     /// order) and then floating.
     pub fn all_panels(&self, cx: &App) -> Vec<Panel> {
-        let dock = self.dock.read(cx);
-        let mut views = Vec::new();
-        if let Some(tree) = dock.layout(DockPlacement::Center) {
-            tree.root().walk(&mut |node| {
-                if let PaneRef::Tabs { panels, .. } = node.kind() {
-                    views.extend(
-                        panels
-                            .iter()
-                            .filter_map(|panel| Some(dock.panel(*panel)?.view())),
-                    );
-                }
-            });
-        }
-        views.extend(self.floating.iter().map(|floating| floating.handle.view()));
-        views
-            .into_iter()
-            .filter_map(Panel::of)
+        let docked = { self.all_groups(cx).into_iter() }
+            .flat_map(|node| self.group_contents(node, cx).unwrap_or_default())
+            .filter_map(|panel| self.docked_panel(panel, cx));
+        let floating =
+            { self.floating.iter() }.filter_map(|floating| Panel::of(floating.handle.view()));
+        docked
+            .chain(floating)
             // An empty group's stand-in is no pane to the user.
             .filter(|panel| !panel.is_empty())
             .collect()
@@ -293,8 +285,9 @@ impl Workspace {
 
     /// The view of a panel, docked or floating.
     pub fn panel_view(&self, panel: EntityId, cx: &App) -> Option<AnyView> {
-        if let Some(handle) = self.dock.read(cx).panel(PanelId::from(panel)) {
-            return Some(handle.view());
+        let id = PanelId::from(panel);
+        if let Some(dock) = self.dock_of_panel(id, cx) {
+            return Some(dock.read(cx).panel(id)?.view());
         }
         self.floating
             .iter()
@@ -309,7 +302,8 @@ impl Workspace {
 
     /// A docked pane.
     pub fn docked_panel(&self, panel: PanelId, cx: &App) -> Option<Panel> {
-        Panel::of(self.dock.read(cx).panel(panel)?.view())
+        let dock = self.dock_of_panel(panel, cx)?;
+        Panel::of(dock.read(cx).panel(panel)?.view())
     }
 
     /// Run `steps` in order, each from where focus is, as its key

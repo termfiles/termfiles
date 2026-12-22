@@ -16,7 +16,7 @@ use super::super::panel::Panel;
 use super::super::workspace::Workspace;
 use super::chrome::floating_title_suffix;
 use super::tab_bar;
-use super::{DropLanding, insert_panel, remove_from_dock};
+use super::{DropLanding, remove_from_dock};
 
 /// A panel lifted out of the dock, drawn over the layout instead.
 ///
@@ -85,9 +85,8 @@ impl Workspace {
             return;
         }
         self.hold_group(PanelId::from(panel), window, cx);
-        let Some(handle) = self
-            .dock
-            .update(cx, |dock, cx| remove_from_dock(dock, panel, window, cx))
+        let Some(handle) = { self.dock_of_panel(PanelId::from(panel), cx) }
+            .and_then(|dock| dock.update(cx, |dock, cx| remove_from_dock(dock, panel, window, cx)))
         else {
             return;
         };
@@ -112,9 +111,7 @@ impl Workspace {
             return;
         };
         let handle = self.floating.remove(ix).handle;
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, handle, Some(landing), window, cx);
-        });
+        self.insert_docked(handle, Some(landing), window, cx);
         cx.notify();
     }
 }

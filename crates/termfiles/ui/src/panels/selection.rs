@@ -11,11 +11,11 @@
 //! after a swap, the places chosen are still chosen. A group the dock no
 //! longer has, or hidden, drops out of it; leaving the mode deselects all.
 
-use gpui::{App, Context, Pixels, Window};
-use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef};
+use gpui::{App, Context, Entity, Pixels, Window};
+use gpui_kit::component::dock::{DockArea, InsertTarget, NodeId, PaneNode, PaneRef};
 
+use super::dock::docks::tree_of;
 use super::dock::shares::Shares;
-use super::dock::tab_groups;
 use super::workspace::Workspace;
 
 /// What the bar over the window shows of the groups chosen.
@@ -37,7 +37,7 @@ impl Workspace {
     /// The groups chosen, as the dock has them now: shown, in the order
     /// they were chosen.
     pub fn selection(&self, cx: &App) -> Vec<NodeId> {
-        let groups = tab_groups(self.dock.read(cx));
+        let groups = self.all_groups(cx);
         self.editing
             .iter()
             .flat_map(|editing| &editing.selected)
@@ -95,40 +95,21 @@ impl Workspace {
             let _ = self.show_notice(Err(error.into()), cx);
             return;
         }
-        self.dock.update(cx, |dock, cx| {
-            for (split, sizes) in shares {
-                dock.set_split_sizes(split, sizes, window, cx);
+        for (split, sizes) in shares {
+            if let Some(dock) = self.dock_of_node(split, cx) {
+                dock.update(cx, |dock, cx| {
+                    dock.set_split_sizes(split, sizes, window, cx);
+                });
             }
-        });
+        }
     }
 
     /// The sizes [`Self::equalize_selected`] gives each split that changes,
     /// with `chosen` the groups chosen.
     fn equal_shares(&self, chosen: &[NodeId], cx: &App) -> Vec<(NodeId, Vec<Pixels>)> {
-        let dock = self.dock.read(cx);
-        let Some(tree) = dock.layout(DockPlacement::Center) else {
-            return Vec::new();
-        };
-        let measured = Shares::measure(dock, cx);
-        let mut shares = Vec::new();
-        tree.root().walk(&mut |node| {
-            let PaneRef::Split { children, .. } = node.kind() else {
-                return;
-            };
-            let slots: Vec<usize> = (0..children.len())
-                .filter(|ix| holds_any(&children[*ix], chosen))
-                .collect();
-            if slots.len() < 2 {
-                return;
-            }
-            let Some(sizes) = measured.sizes_of(node.id()) else {
-                return;
-            };
-            if let Some(evened) = evened(sizes, &slots) {
-                shares.push((node.id(), evened));
-            }
-        });
-        shares
+        { self.docks(cx).into_iter() }
+            .flat_map(|dock| equal_shares_in(&dock, chosen, cx))
+            .collect()
     }
 
     /// Trade the places of the two groups chosen.
@@ -170,16 +151,12 @@ impl Workspace {
                     continue;
                 }
                 self.hold_group(panel, window, cx);
-                self.dock.update(cx, |dock, cx| {
-                    let before = Shares::measure(dock, cx);
-                    let target = InsertTarget::Tabs {
-                        node: into,
-                        ix: None,
-                        activate: false,
-                    };
-                    dock.move_panel(panel, target, window, cx);
-                    before.restore(dock, window, cx);
-                });
+                let target = InsertTarget::Tabs {
+                    node: into,
+                    ix: None,
+                    activate: false,
+                };
+                self.move_docked(panel, target, window, cx);
             }
         }
         self.clear_selection(cx);
@@ -274,6 +251,38 @@ impl Workspace {
             .at(node)
             .is_some_and(|group| group.icon.is_some() || group.name.is_some())
     }
+}
+
+/// The sizes that share the room of `dock`'s splits out evenly between the
+/// groups `chosen`: see [`Workspace::equalize_selected`].
+fn equal_shares_in(
+    dock: &Entity<DockArea>,
+    chosen: &[NodeId],
+    cx: &App,
+) -> Vec<(NodeId, Vec<Pixels>)> {
+    let Some(tree) = tree_of(dock, cx) else {
+        return Vec::new();
+    };
+    let measured = Shares::measure(dock.read(cx), cx);
+    let mut shares = Vec::new();
+    tree.root().walk(&mut |node| {
+        let PaneRef::Split { children, .. } = node.kind() else {
+            return;
+        };
+        let slots: Vec<usize> = (0..children.len())
+            .filter(|ix| holds_any(&children[*ix], chosen))
+            .collect();
+        if slots.len() < 2 {
+            return;
+        }
+        let Some(sizes) = measured.sizes_of(node.id()) else {
+            return;
+        };
+        if let Some(evened) = evened(sizes, &slots) {
+            shares.push((node.id(), evened));
+        }
+    });
+    shares
 }
 
 /// Whether `node` holds any of the groups `chosen`, or is one.

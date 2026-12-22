@@ -1,10 +1,11 @@
 //! Closing panes, and the window once none is left.
 
 use gpui::{App, Context, EntityId, Window};
-use gpui_kit::component::dock::{DockPlacement, NodeId, PanelId};
+use gpui_kit::component::dock::{NodeId, PanelId};
 
+use super::dock::docks::tree_of;
 use super::dock::shares::heir_of;
-use super::dock::{active_panel_of, remove_from_dock, tab_groups};
+use super::dock::{active_panel_of, remove_from_dock};
 use super::workspace::Workspace;
 
 impl Workspace {
@@ -20,19 +21,22 @@ impl Workspace {
             cx.notify();
             return;
         }
+        let Some(dock) = self.dock_of_panel(PanelId::from(panel), cx) else {
+            return;
+        };
         if self.in_immutable(PanelId::from(panel), cx) {
             self.refuse_immutable(cx);
             return;
         }
         let heir = self.heir_if_focused(PanelId::from(panel), window, cx);
         self.hold_group(PanelId::from(panel), window, cx);
-        self.dock.update(cx, |dock, cx| {
+        dock.update(cx, |dock, cx| {
             remove_from_dock(dock, panel, window, cx);
         });
         // After the dock's own handoff, which goes by the order groups are
         // listed in rather than by where they are.
         let shown = heir
-            .and_then(|node| active_panel_of(self.dock.read(cx), node))
+            .and_then(|node| self.shown_in(node, cx))
             .and_then(|panel| self.docked_panel(panel, cx));
         if let Some(panel) = shown {
             panel.focus(cx).focus(window, cx);
@@ -52,13 +56,13 @@ impl Workspace {
         if !focused || self.tab_count(group, cx) != Some(1) {
             return None;
         }
-        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+        let dock = self.dock_of_node(group, cx)?;
         let usable = |node: NodeId| {
-            active_panel_of(self.dock.read(cx), node)
+            active_panel_of(dock.read(cx), node)
                 .and_then(|panel| self.docked_panel(panel, cx))
                 .is_some_and(|panel| !panel.is_empty() && !panel.hidden(cx))
         };
-        heir_of(tree.root(), group, &usable)
+        heir_of(tree_of(&dock, cx)?.root(), group, &usable)
     }
 
     /// Close the window if neither a docked nor a floating panel is left.
@@ -67,7 +71,7 @@ impl Workspace {
     /// whose every group is hidden would close; what counts here is whether
     /// there is any pane at all.
     pub fn close_window_if_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let docked = tab_groups(self.dock.read(cx)).into_iter().any(|node| {
+        let docked = self.all_groups(cx).into_iter().any(|node| {
             self.group_contents(node, cx)
                 .is_some_and(|panels| !panels.is_empty())
         });

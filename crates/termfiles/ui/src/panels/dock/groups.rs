@@ -7,14 +7,15 @@
 //! and a kept group is held with an [`EmptyPanel`] whenever it has no tabs.
 
 use gpui::{App, AppContext, Context, Entity, EntityId, KeyContext, SharedString, Window};
-use gpui_kit::component::dock::{DockArea, DockPlacement, NodeId, PaneRef, PanelId};
+use gpui_kit::component::dock::{DockArea, NodeId, PaneRef, PanelId};
 
 use crate::actions::context;
 
 use super::super::panel::{PaneKind, Panel};
 use super::super::workspace::Workspace;
+use super::DropLanding;
+use super::docks::tree_of;
 use super::empty::EmptyPanel;
-use super::{DropLanding, active_panel_of, insert_panel};
 
 /// A tab group a layout named, or keeps when its tabs have all closed.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,15 +59,18 @@ pub struct Groups {
 impl Groups {
     /// The groups `planned` asks for, as the dock numbered them: each found
     /// by a panel the layout put in it.
-    pub fn numbered(dock: &DockArea, planned: &[(EntityId, PlannedGroup)]) -> Self {
-        let Some(tree) = dock.layout(DockPlacement::Center) else {
-            return Self::default();
-        };
+    pub fn numbered(
+        docks: &[Entity<DockArea>],
+        planned: &[(EntityId, PlannedGroup)],
+        cx: &App,
+    ) -> Self {
+        let node_of =
+            |panel| { docks.iter() }.find_map(|dock| tree_of(dock, cx)?.find_panel_node(panel));
         let live = planned
             .iter()
             .filter_map(|(panel, planned)| {
                 Some(GroupInfo {
-                    node: tree.find_panel_node(PanelId::from(*panel))?,
+                    node: node_of(PanelId::from(*panel))?,
                     name: planned.name.clone().map(SharedString::from),
                     keep: planned.keep,
                     hidden: planned.hidden,
@@ -182,8 +186,8 @@ impl Workspace {
 
     /// The panels in the tab group `node`, if the dock still has it.
     pub fn group_contents(&self, node: NodeId, cx: &App) -> Option<Vec<PanelId>> {
-        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
-        match tree.find_node(node)?.kind() {
+        let dock = self.dock_of_node(node, cx)?;
+        match tree_of(&dock, cx)?.find_node(node)?.kind() {
             PaneRef::Tabs { panels, .. } => Some(panels.to_vec()),
             PaneRef::Split { .. } => None,
         }
@@ -191,10 +195,7 @@ impl Workspace {
 
     /// The tab group `panel` is in.
     pub fn group_of(&self, panel: PanelId, cx: &App) -> Option<NodeId> {
-        self.dock
-            .read(cx)
-            .layout(DockPlacement::Center)?
-            .find_panel_node(panel)
+        tree_of(&self.dock_of_panel(panel, cx)?, cx)?.find_panel_node(panel)
     }
 
     pub fn is_empty_panel(&self, panel: PanelId, cx: &App) -> bool {
@@ -251,15 +252,7 @@ impl Workspace {
             node,
             placement: None,
         };
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(
-                dock,
-                Panel::Empty(empty).handle(),
-                Some(landing),
-                window,
-                cx,
-            );
-        });
+        self.insert_docked(Panel::Empty(empty).handle(), Some(landing), window, cx);
     }
 
     /// After the dock's layout changed: a kept group that has tabs again
@@ -284,8 +277,7 @@ impl Workspace {
         self.groups.forget(&gone);
         for panel in spare {
             if let Some(Panel::Empty(empty)) = self.docked_panel(panel, cx) {
-                self.dock
-                    .update(cx, |dock, cx| dock.remove_panel(empty, window, cx));
+                self.remove_empty(empty, window, cx);
             }
         }
         self.hide_empty_groups(window, cx);
@@ -341,11 +333,12 @@ impl Workspace {
             panel.set_hidden(hidden, cx);
         }
         self.groups.set_hidden(node, hidden);
-        self.dock.update(cx, |_, cx| cx.notify());
+        if let Some(dock) = self.dock_of_node(node, cx) {
+            dock.update(cx, |_, cx| cx.notify());
+        }
 
         if !hidden {
-            let shown = active_panel_of(self.dock.read(cx), node)
-                .and_then(|panel| self.docked_panel(panel, cx));
+            let shown = { self.shown_in(node, cx) }.and_then(|panel| self.docked_panel(panel, cx));
             if let Some(shown) = shown {
                 shown.focus(cx).focus(window, cx);
             }
@@ -375,11 +368,20 @@ impl Workspace {
         }
     }
 
+    /// Whether the group `node` fills its dock.
+    pub fn is_zoomed(&self, node: NodeId, cx: &App) -> bool {
+        self.dock_of_node(node, cx)
+            .is_some_and(|dock| dock.read(cx).zoomed_group() == Some(node))
+    }
+
     /// Fill the dock with the group `node`, or, if it does, put it back among
     /// the others: what the zoom in its bar's menu does, for a group that has
     /// no bar (`[theme.title] hide-alone`).
     pub fn toggle_zoom(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        self.dock.update(cx, |dock, cx| {
+        let Some(dock) = self.dock_of_node(node, cx) else {
+            return;
+        };
+        dock.update(cx, |dock, cx| {
             if dock.zoomed_group() == Some(node) {
                 dock.set_zoomed_out(window, cx)
             } else {
@@ -428,9 +430,7 @@ impl Workspace {
             node: group.node,
             placement: None,
         };
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, panel.handle(), Some(landing), window, cx);
-        });
+        self.insert_docked(panel.handle(), Some(landing), window, cx);
         if !group.hidden {
             panel.focus(cx).focus(window, cx);
         }

@@ -3,12 +3,13 @@
 //! beside, and naming and hiding a group.
 
 use gpui::{App, Axis, Context, EntityId, Pixels, SharedString, Window, px};
-use gpui_kit::component::dock::{DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef, PanelId};
+use gpui_kit::component::dock::{InsertTarget, NodeId, PaneNode, PaneRef, PanelId};
 
 use crate::layout;
 
+use super::super::dock::DropLanding;
+use super::super::dock::docks::tree_of;
 use super::super::dock::shares::Shares;
-use super::super::dock::{DropLanding, active_panel_of, insert_panel};
 use super::super::panel::Panel;
 use super::super::workspace::Workspace;
 use super::Direction;
@@ -25,7 +26,8 @@ impl Workspace {
     /// it that lays its children out that way, and which of its slots
     /// `node` is in.
     pub fn slot_along(&self, node: NodeId, axis: Axis, cx: &App) -> Option<(NodeId, usize)> {
-        let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
+        let dock = self.dock_of_node(node, cx)?;
+        let tree = tree_of(&dock, cx)?;
         let mut path = Vec::new();
         if !path_to(tree.root(), node, &mut path) {
             return None;
@@ -55,7 +57,10 @@ impl Workspace {
             );
             return;
         };
-        self.dock.update(cx, |dock, cx| {
+        let Some(dock) = self.dock_of_node(split, cx) else {
+            return;
+        };
+        dock.update(cx, |dock, cx| {
             let shares = Shares::measure(dock, cx);
             if let Some(sizes) = shares
                 .sizes_of(split)
@@ -105,40 +110,32 @@ impl Workspace {
         ) else {
             return;
         };
-        let shown = [node, other].map(|group| active_panel_of(self.dock.read(cx), group));
+        let shown = [node, other].map(|group| self.shown_in(group, cx));
         let holds = [node, other].map(|_| Self::spawn_empty(None, cx));
-        self.dock.update(cx, |dock, cx| {
-            for (hold, group) in holds.iter().zip([node, other]) {
-                let landing = DropLanding {
-                    node: group,
-                    placement: None,
-                };
-                insert_panel(
-                    dock,
-                    Panel::Empty(hold.clone()).handle(),
-                    Some(landing),
-                    window,
-                    cx,
-                );
-            }
-            let into = |node| InsertTarget::Tabs {
-                node,
-                ix: None,
-                activate: false,
+        for (hold, group) in holds.iter().zip([node, other]) {
+            let landing = DropLanding {
+                node: group,
+                placement: None,
             };
-            for panel in ours {
-                dock.move_panel(panel, into(other), window, cx);
+            let hold = Panel::Empty(hold.clone()).handle();
+            self.insert_docked(hold, Some(landing), window, cx);
+        }
+        for (panels, into) in [(ours, other), (theirs, node)] {
+            for panel in panels {
+                let target = InsertTarget::Tabs {
+                    node: into,
+                    ix: None,
+                    activate: false,
+                };
+                self.move_docked(panel, target, window, cx);
             }
-            for panel in theirs {
-                dock.move_panel(panel, into(node), window, cx);
-            }
-            for hold in holds {
-                dock.remove_panel(hold, window, cx);
-            }
-            for panel in shown.into_iter().flatten() {
-                dock.select_panel(panel, window, cx);
-            }
-        });
+        }
+        for hold in holds {
+            self.remove_empty(hold, window, cx);
+        }
+        for panel in shown.into_iter().flatten() {
+            self.select_docked(panel, window, cx);
+        }
         self.groups.swap_nodes(node, other);
         cx.notify();
     }
@@ -169,17 +166,12 @@ impl Workspace {
             return;
         }
         self.hold_group(id, window, cx);
-        self.dock.update(cx, |dock, cx| {
-            // The group it leaves may go, its space to its neighbour.
-            let before = Shares::measure(dock, cx);
-            let target = InsertTarget::Tabs {
-                node: other,
-                ix: None,
-                activate: true,
-            };
-            dock.move_panel(id, target, window, cx);
-            before.restore(dock, window, cx);
-        });
+        let target = InsertTarget::Tabs {
+            node: other,
+            ix: None,
+            activate: true,
+        };
+        self.move_docked(id, target, window, cx);
     }
 
     /// Ask a name for the group `node`, its own to start from.

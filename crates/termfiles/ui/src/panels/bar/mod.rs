@@ -125,12 +125,7 @@ impl Workspace {
     /// default-icon`, as a tab dropped on the bar does. One there already
     /// stays as it is.
     pub fn add_to_bar(&mut self, panel: PanelId, cx: &mut Context<Self>) {
-        let Some(node) = self
-            .dock
-            .read(cx)
-            .layout(DockPlacement::Center)
-            .and_then(|tree| tree.find_panel_node(panel))
-        else {
+        let Some(node) = self.group_of(panel, cx) else {
             return;
         };
         if self.is_immutable(node) {

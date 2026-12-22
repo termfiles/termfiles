@@ -285,7 +285,8 @@ fn drop_on(
 ) {
     cx.update(|window, cx| {
         workspace.update(cx, |workspace, cx| {
-            workspace.drag.before_drop = Some(Shares::measure(workspace.dock.read(cx), cx));
+            let shares = Shares::measure(workspace.dock.read(cx), cx);
+            workspace.drag.before_drop = vec![(workspace.dock.clone(), shares)];
             let target = target(workspace.dock.read(cx));
             workspace.dock.update(cx, |dock, cx| {
                 dock.move_panel(PanelId::from(panel), target, window, cx)

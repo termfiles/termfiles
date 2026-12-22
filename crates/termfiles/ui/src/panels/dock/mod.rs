@@ -6,6 +6,7 @@
 //!
 //! - [`chrome`] the dock's look and the panels' title-bar controls, and
 //!   [`tab_bar`] a group's tabs, or its one pane's title;
+//! - [`docks`] which dock holds a group or a pane;
 //! - [`groups`] the tab groups a layout names or keeps, with [`empty`]
 //!   holding a kept one;
 //! - [`shares`] keeping the window's proportions (and who takes focus) when
@@ -15,6 +16,7 @@
 //! - [`shared`] what the workspace and the dock's renderer share.
 
 pub mod chrome;
+pub mod docks;
 pub mod empty;
 pub mod floating;
 pub mod groups;
@@ -70,9 +72,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let landing = self.landing_at(beside, Some(Placement::Right), cx);
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, handle, landing, window, cx);
-        });
+        self.insert_docked(handle, landing, window, cx);
     }
 
     /// Put a new `panel` in the group of `beside`, as the tab after it, and
@@ -94,16 +94,14 @@ impl Workspace {
         let ix = { tabs.iter() }
             .position(|each| *each == PanelId::from(beside))
             .map(|ix| ix + 1);
-        self.dock.update(cx, |dock, cx| {
-            insert_panel(dock, panel.handle(), Some(landing), window, cx);
-            // It is the last tab by now, so none before it moves.
-            let target = InsertTarget::Tabs {
-                node: landing.node,
-                ix,
-                activate: true,
-            };
-            dock.move_panel(PanelId::from(panel.id()), target, window, cx);
-        });
+        self.insert_docked(panel.handle(), Some(landing), window, cx);
+        // It is the last tab by now, so none before it moves.
+        let target = InsertTarget::Tabs {
+            node: landing.node,
+            ix,
+            activate: true,
+        };
+        self.move_docked(PanelId::from(panel.id()), target, window, cx);
         if !hidden {
             panel.focus(cx).focus(window, cx);
         }

@@ -15,7 +15,6 @@ use gpui_kit::component::dock::{NodeId, PanelId};
 
 use crate::actions::workspace::{GroupTarget, PaneTarget};
 
-use super::dock::active_panel_of;
 use super::panel::Panel;
 use super::workspace::Workspace;
 
@@ -83,7 +82,7 @@ impl Workspace {
                 if group.hidden {
                     return Err(format!("the group {name:?} is hidden"));
                 }
-                active_panel_of(self.dock.read(cx), group.node)
+                self.shown_in(group.node, cx)
                     .filter(|panel| !self.is_empty_panel(*panel, cx))
                     .and_then(|panel| self.docked_panel(panel, cx))
                     .map(|panel| panel.id())

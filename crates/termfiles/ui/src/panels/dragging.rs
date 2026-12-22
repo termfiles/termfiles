@@ -33,9 +33,9 @@ pub struct Drags {
     /// The wide drop shown for the drag, if the pointer is in one's band.
     /// See [`super::dock::wide_drop`].
     pub wide: Option<(WideDrop, Dragged)>,
-    /// The slots as drawn when the drag was released, until the dock has
-    /// acted on the drop. See [`Workspace::measure_before_drop`].
-    pub before_drop: Option<Shares>,
+    /// Each dock's slots as drawn when the drag was released, until the dock
+    /// has acted on the drop. See [`Workspace::measure_before_drop`].
+    pub before_drop: Vec<(Entity<DockArea>, Shares)>,
     /// The tab whose drop is being made, until the drop is done: it is
     /// still in its old group while the dock moves it, which must not count
     /// as that group having a tab. See [`Workspace::tidy_kept`].
@@ -122,10 +122,15 @@ impl Workspace {
         if !cx.has_active_drag() {
             return;
         }
-        self.drag.before_drop = Some(Shares::measure(self.dock.read(cx), cx));
+        self.drag.before_drop = { self.docks(cx).into_iter() }
+            .map(|dock| {
+                let shares = Shares::measure(dock.read(cx), cx);
+                (dock, shares)
+            })
+            .collect();
         let workspace = cx.weak_entity();
         window.on_next_frame(move |_window, cx| {
-            let _ = workspace.update(cx, |workspace, _cx| workspace.drag.before_drop = None);
+            let _ = workspace.update(cx, |workspace, _cx| workspace.drag.before_drop.clear());
         });
     }
 
@@ -276,8 +281,9 @@ impl Workspace {
                     placement: wide.placement,
                     size: None,
                 };
-                self.dock
-                    .update(cx, |dock, cx| dock.move_panel(panel, target, window, cx));
+                if let Some(dock) = self.dock_of_panel(panel, cx) {
+                    dock.update(cx, |dock, cx| dock.move_panel(panel, target, window, cx));
+                }
             }
             Dragged::Floating(panel) => {
                 let landing = DropLanding {
@@ -301,15 +307,16 @@ impl Workspace {
     /// can leave the dock many ways and only the dock sees all of them.
     pub fn on_dock_event(
         &mut self,
-        _dock: &Entity<DockArea>,
+        dock: &Entity<DockArea>,
         event: &DockEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if matches!(event, DockEvent::LayoutChanged) {
-            if let Some(before) = self.drag.before_drop.take() {
-                self.dock
-                    .update(cx, |dock, cx| before.restore(dock, window, cx));
+            let measured = { self.drag.before_drop.iter() }.position(|(each, _)| each == dock);
+            if let Some(ix) = measured {
+                let (_, before) = self.drag.before_drop.remove(ix);
+                dock.update(cx, |dock, cx| before.restore(dock, window, cx));
             }
             self.tidy_kept(window, cx);
         }
