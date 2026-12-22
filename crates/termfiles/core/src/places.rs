@@ -215,6 +215,18 @@ fn edited(mut places: Vec<Place>, edit: Edit, home: Option<&Path>) -> Vec<Place>
             }
             (vec![place], before)
         }
+        Edit::Rename { place, name } => {
+            let name = match name.trim() {
+                "" => name_of(&place.path, home),
+                name => name.to_string(),
+            };
+            replace(&mut places, &place, |known| known.name = name.clone());
+            return places;
+        }
+        Edit::SetIcon { place, icon } => {
+            replace(&mut places, &place, |known| known.icon = icon.clone());
+            return places;
+        }
         Edit::Remove(place) => {
             places.retain(|known| *known != place);
             return places;
@@ -233,6 +245,13 @@ fn edited(mut places: Vec<Place>, edit: Edit, home: Option<&Path>) -> Vec<Place>
     places.extend(moved);
     places.append(&mut after);
     places
+}
+
+/// Do `change` to `place` in `places`, if it is still there.
+fn replace(places: &mut [Place], place: &Place, change: impl Fn(&mut Place)) {
+    for known in places.iter_mut().filter(|known| *known == place) {
+        change(known);
+    }
 }
 
 /// The text of a file listing `places`: `[[places.dirs]]` for each, with a
@@ -385,6 +404,32 @@ mod tests {
         assert_eq!(to("/b", Some("/b")), ["a", "b", "c"]);
         assert_eq!(to("/gone", None), ["a", "b", "c"]);
         assert_eq!(after(Edit::Remove(one("/b"))), ["a", "c"]);
+    }
+
+    #[test]
+    fn a_place_is_given_a_name_and_an_icon() {
+        let rename = |place: &str, name: &str| {
+            after(Edit::Rename {
+                place: one(place),
+                name: name.into(),
+            })
+        };
+        assert_eq!(rename("/b", " Code "), ["a", "Code", "c"]);
+        assert_eq!(rename("/gone", "Code"), ["a", "b", "c"]);
+        let named = Place {
+            name: "Code".into(),
+            ..one("/b")
+        };
+        let blank = Edit::Rename {
+            place: named.clone(),
+            name: " ".into(),
+        };
+        assert_eq!(edited(vec![named], blank, None), [one("/b")]);
+        let icon = Edit::SetIcon {
+            place: one("/a"),
+            icon: "star".into(),
+        };
+        assert_eq!(edited(vec![one("/a")], icon, None)[0].icon, "star");
     }
 
     #[test]

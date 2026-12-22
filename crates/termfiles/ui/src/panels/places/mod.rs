@@ -11,12 +11,17 @@
 //! another pane is only gone to, shown or typed there (see
 //! [`Origin::Places`]): the folder is never moved.
 //!
+//! A place's name is typed in its row ([`renaming`]), and its icon chosen in
+//! the palette, as the bar's are.
+//!
 //! While it has focus, a cursor is on one of the places, which the keys move
 //! and act on (the `Places` context in [`crate::keymap`]).
 //!
 //! The pane is in no directory of its own, so it follows
 //! none and takes nothing fed. A layout places one with `places = {}`, and
 //! Workspace: New Places Pane (`workspace::NewPlaces`) opens one.
+
+mod renaming;
 
 use std::path::PathBuf;
 
@@ -88,6 +93,8 @@ pub struct PlacesPanel {
     /// The place right-clicked, for the menu.
     pointed: Option<Place>,
     scroll: ScrollHandle,
+    /// The name being typed in a row, if one is.
+    renaming: Option<renaming::Renaming>,
 }
 
 impl PlacesPanel {
@@ -101,6 +108,7 @@ impl PlacesPanel {
             gap: None,
             pointed: None,
             scroll: ScrollHandle::new(),
+            renaming: None,
         }
     }
 
@@ -201,23 +209,56 @@ impl PlacesPanel {
         }
     }
 
-    /// The items for editing the list: taking off the place right-clicked,
-    /// and listing what the config file says again.
-    fn edit_items(&self, menu: PopupMenu, cx: &Context<Self>) -> PopupMenu {
-        let item = |label: String, edit: Edit| {
-            let panel = cx.entity().downgrade();
-            PopupMenuItem::new(label).on_click(move |_, window, cx| {
-                let edit = edit.clone();
-                let _ = panel.update(cx, |panel, cx| panel.edit(edit, window, cx));
-            })
-        };
-        let remove = self.pointed.clone().map(|place| {
-            let label = format!("Remove “{}” from Places", place.name);
-            item(label, Edit::Remove(place))
+    /// Choose another icon for `place`.
+    fn change_icon(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) {
+        let (panel, workspace) = (cx.entity().downgrade(), self.workspace.clone());
+        // The workspace asks, once this pane is done.
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                let now = place.icon.clone();
+                let give = move |_: &mut Workspace,
+                                 icon: String,
+                                 window: &mut Window,
+                                 cx: &mut Context<Workspace>| {
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.edit(Edit::SetIcon { place, icon }, window, cx);
+                    });
+                };
+                workspace.ask_icon("Icon for the place", Some(&now), window, cx, give);
+            });
         });
-        let reset = item("Reset Places".into(), Edit::Reset).disabled(!crate::places::edited(cx));
-        menu.when_some(remove, |menu, remove| menu.item(remove))
-            .item(reset)
+    }
+
+    /// The items for editing the list: what is done to the place
+    /// right-clicked, and listing what the config file says again.
+    fn edit_items(&self, menu: PopupMenu, cx: &Context<Self>) -> PopupMenu {
+        type Act = fn(&mut PlacesPanel, Place, &mut Window, &mut Context<PlacesPanel>);
+        let panel = cx.entity().downgrade();
+        let menu = match self.pointed.clone() {
+            Some(place) => {
+                let item = |label: String, act: Act| {
+                    let (panel, place) = (panel.clone(), place.clone());
+                    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        let (panel, place) = (panel.clone(), place.clone());
+                        // Once the menu has closed, which gives focus back.
+                        window.defer(cx, move |window, cx| {
+                            let _ = panel.update(cx, |panel, cx| act(panel, place, window, cx));
+                        });
+                    })
+                };
+                menu.item(item("Rename".into(), Self::rename))
+                    .item(item("Change Icon…".into(), Self::change_icon))
+                    .item(item(
+                        format!("Remove “{}” from Places", place.name),
+                        |panel, place, window, cx| panel.edit(Edit::Remove(place), window, cx),
+                    ))
+            }
+            None => menu,
+        };
+        let reset = PopupMenuItem::new("Reset Places").on_click(move |_, window, cx| {
+            let _ = panel.update(cx, |panel, cx| panel.edit(Edit::Reset, window, cx));
+        });
+        menu.item(reset.disabled(!crate::places::edited(cx)))
     }
 
     /// Feed `path`, a folder clicked.
@@ -284,6 +325,8 @@ impl Render for PlacesPanel {
             theme.accent,
         );
         let style = files_style(theme);
+        let mut name_field = self.name_field(cx);
+        let typing = self.rename_focused(window, cx);
         let id = cx.entity_id();
         let rows = crate::places::get(cx)
             .iter()
@@ -292,6 +335,10 @@ impl Render for PlacesPanel {
                 let chosen = self.chosen.as_ref() == Some(&place.path);
                 let path = place.path.clone();
                 let pointed = place.clone();
+                let field = name_field
+                    .take_if(|(row, _)| *row == ix)
+                    .map(|(_, field)| field);
+                let named = field.is_some();
                 div()
                     .id(("place", ix))
                     .debug_selector(move || format!("place {ix}"))
@@ -304,7 +351,9 @@ impl Render for PlacesPanel {
                     .rounded(px(5.0))
                     .border_1()
                     .border_color(gpui::transparent_black())
-                    .when(cursor == Some(ix), |row| row.border_color(rgb(accent)))
+                    .when(cursor == Some(ix) || named, |row| {
+                        row.border_color(rgb(accent))
+                    })
                     .cursor_pointer()
                     .text_color(rgb(if chosen { text } else { muted }))
                     .when(chosen, |row| row.bg(rgb(hover)))
@@ -323,20 +372,26 @@ impl Render for PlacesPanel {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .child(place.name.clone()),
+                            .child(field.unwrap_or_else(|| place.name.clone().into_any_element())),
                     )
-                    .on_click(cx.listener(move |panel, _, window, cx| {
-                        panel.cursor = ix;
-                        panel.choose(path.clone(), window, cx);
-                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |panel, _, _window, _cx| {
                             panel.pointed = Some(pointed.clone());
                         }),
                     )
-                    .on_drag(dragged(place), move |dragged, begun, _window, cx| {
-                        cx.new(|_| DragPreview::new(dragged, begun, style))
+                    // In the name being typed, the mouse is the field's.
+                    .when(!named, |row| {
+                        row.on_click(cx.listener(move |panel, _, window, cx| {
+                            panel.cursor = ix;
+                            panel.choose(path.clone(), window, cx);
+                        }))
+                        .on_drag(
+                            dragged(place),
+                            move |dragged, begun, _window, cx| {
+                                cx.new(|_| DragPreview::new(dragged, begun, style))
+                            },
+                        )
                     })
             });
         // Where a drag would drop, while there is one: it may have ended
@@ -361,7 +416,8 @@ impl Render for PlacesPanel {
         div()
             .id(("places", id))
             .debug_selector(move || format!("places {id:?}"))
-            .key_context(context::PLACES)
+            // Its keys would take the field's while a name is typed.
+            .when(!typing, |pane| pane.key_context(context::PLACES))
             .track_focus(&self.focus)
             .on_action(cx.listener(|panel, _: &actions::SelectPrevious, _, cx| {
                 panel.move_cursor(-1, cx);
@@ -383,6 +439,24 @@ impl Render for PlacesPanel {
             }))
             .on_action(cx.listener(|panel, _: &actions::MoveDown, window, cx| {
                 panel.move_under_cursor(true, window, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::Rename, window, cx| {
+                if let Some((_, place)) = panel.cursor(cx) {
+                    panel.rename(place, window, cx);
+                }
+            }))
+            .on_action(
+                cx.listener(|panel, _: &actions::ConfirmRename, window, cx| {
+                    panel.finish_rename(true, window, cx);
+                }),
+            )
+            .on_action(cx.listener(|panel, _: &actions::CancelRename, window, cx| {
+                panel.finish_rename(false, window, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::ChangeIcon, window, cx| {
+                if let Some((_, place)) = panel.cursor(cx) {
+                    panel.change_icon(place, window, cx);
+                }
             }))
             .on_action(cx.listener(|panel, _: &actions::Remove, window, cx| {
                 if let Some((_, place)) = panel.cursor(cx) {

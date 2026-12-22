@@ -159,15 +159,34 @@ impl Workspace {
             return;
         }
         let now = self.groups.at(node).and_then(|group| group.icon.clone());
+        self.ask_icon(
+            "Icon for the button",
+            now.as_deref(),
+            window,
+            cx,
+            move |this, icon, _, cx| this.give_icon(node, &icon, cx),
+        );
+    }
+
+    /// Ask for one of the icons there are, under `prompt`, the one it is
+    /// `now` first; `then` gets the one chosen, if one was.
+    pub fn ask_icon(
+        &mut self,
+        prompt: &'static str,
+        now: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, String, &mut Window, &mut Context<Self>) + 'static,
+    ) {
         let mut icons = all_icons();
-        if let Some(now) = &now {
-            icons.retain(|icon| *icon != now.as_ref());
+        if let Some(now) = now {
+            icons.retain(|icon| *icon != now);
             icons.insert(0, now.to_string());
         }
         let rows: Vec<(String, Option<RowIcon>)> = icons
             .iter()
             .map(|icon| {
-                let title = if now.as_deref() == Some(icon.as_str()) {
+                let title = if now == Some(icon.as_str()) {
                     format!("{icon} (now)")
                 } else {
                     icon.clone()
@@ -175,17 +194,11 @@ impl Workspace {
                 (title, Some(RowIcon::Svg(icon_path(icon).into())))
             })
             .collect();
-        self.ask_pick(
-            "Icon for the button",
-            rows,
-            window,
-            cx,
-            move |this, ix, _, cx| {
-                if let Some(icon) = ix.and_then(|ix| icons.get(ix)) {
-                    this.give_icon(node, icon, cx);
-                }
-            },
-        );
+        self.ask_pick(prompt, rows, window, cx, move |this, ix, window, cx| {
+            if let Some(icon) = ix.and_then(|ix| icons.into_iter().nth(ix)) {
+                then(this, icon, window, cx);
+            }
+        });
     }
 
     /// Give the button of the group `node` the `icon` chosen.

@@ -296,7 +296,7 @@ fn a_place_is_removed_and_the_list_reset_by_the_menu(cx: &mut TestAppContext) {
     let dir = TempDir::new("places-remove");
     let (_workspace, cx) = editing(&dir, cx);
     let at = row(0, 0.0, cx);
-    choose_in_menu(at, 1, cx);
+    choose_in_menu(at, 3, cx);
     assert_eq!(names(cx), ["b"]);
     assert!(dir.join("a").is_dir(), "only off the list");
 
@@ -373,4 +373,89 @@ fn keys_move_and_remove_the_place_under_the_cursor(cx: &mut TestAppContext) {
     assert_eq!(names(cx), Vec::<String>::new());
     cx.dispatch_action(termfiles_ui::actions::places::Reset);
     assert_eq!(names(cx), ["a", "b"]);
+}
+
+/// Whether a name is being typed in a row.
+fn typing(cx: &mut VisualTestContext) -> bool {
+    redraw(cx);
+    cx.debug_bounds("place-name-field").is_some()
+}
+
+#[gpui::test]
+fn a_place_is_renamed_in_its_row(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-rename");
+    let (_workspace, cx) = editing(&dir, cx);
+    // A field hears that focus left it only in an active window.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    focus_places(cx);
+    cx.simulate_keystrokes("down f2");
+    assert!(typing(cx));
+    // All of the old name is selected, and the list's keys are the field's.
+    cx.simulate_input("Codex");
+    cx.simulate_keystrokes("backspace home delete alt-up");
+    assert_eq!(names(cx), ["a", "b"], "not set yet, and none moved");
+    cx.simulate_keystrokes("enter");
+    assert!(!typing(cx));
+    assert_eq!(names(cx), ["a", "ode"]);
+    assert!(dir.join("b").is_dir(), "the folder keeps its name");
+    let kept = fs::read_to_string(dir.join("kept.toml")).unwrap();
+    assert!(kept.contains("name = \"ode\""), "{kept}");
+
+    // Escape leaves it, and gives the list its keys back.
+    cx.simulate_keystrokes("f2");
+    cx.simulate_input("other");
+    cx.simulate_keystrokes("escape");
+    assert!(!typing(cx));
+    assert_eq!(names(cx), ["a", "ode"]);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(names(cx), ["ode", "a"]);
+
+    // Empty, it is the folder's name again; a click elsewhere sets it.
+    cx.simulate_keystrokes("f2 backspace");
+    let at = row(1, 60.0, cx);
+    cx.simulate_click(at, Modifiers::none());
+    assert!(!typing(cx));
+    assert_eq!(names(cx), ["b", "a"]);
+
+    // From the menu too, on the place right-clicked.
+    let at = row(1, 0.0, cx);
+    choose_in_menu(at, 1, cx);
+    assert!(typing(cx));
+    cx.simulate_input("last");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(names(cx), ["b", "last"]);
+}
+
+#[gpui::test]
+fn a_place_is_given_another_icon(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-icon");
+    let (workspace, cx) = editing(&dir, cx);
+    let icons = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.update(|_, cx| {
+            { termfiles_ui::places::get(cx).iter() }
+                .map(|place| place.icon.clone())
+                .collect()
+        })
+    };
+    let at = row(1, 0.0, cx);
+    choose_in_menu(at, 2, cx);
+    let first = cx.update(|_, cx| {
+        let palette = workspace.read(cx).palette().expect("the icons asked");
+        palette.titles(cx).swap_remove(0)
+    });
+    assert_eq!(first, "folder (now)");
+    cx.simulate_input("hard-drive");
+    cx.simulate_keystrokes("enter");
+    redraw(cx);
+    let now = icons(cx);
+    assert_eq!(now[0], "folder");
+    assert!(now[1].starts_with("hard-drive"), "{now:?}");
+
+    // Of the one under the cursor, by its action; Escape changes nothing.
+    focus_places(cx);
+    cx.dispatch_action(termfiles_ui::actions::places::ChangeIcon);
+    redraw(cx);
+    cx.simulate_keystrokes("escape");
+    assert_eq!(icons(cx), now);
 }

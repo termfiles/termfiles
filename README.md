@@ -875,10 +875,11 @@ The actions a keymap row can name:
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
-| `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Remove`, `places::Reset` |
+| `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
+| `PlacesRename > Input` | the name being typed in a places pane's row (F2); its defaults bind Enter to `places::ConfirmRename` and Escape to `places::CancelRename`. `Places` does not hold there |
 | `FilesPath > Input` | the path being typed in a file pane's address bar (Ctrl+L); its defaults bind Enter to `files::GoToPath` and Escape to `files::CancelEditPath`. `Files` does not hold there either |
 | `Files && vim` | a file pane while `[files] vim-keys` is on and neither its search bar nor a name being typed has focus: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
@@ -1635,6 +1636,11 @@ They can be edited in the pane:
 - **Open elsewhere**: drag one onto another pane. A file pane goes into the
   folder, a preview shows it, and a terminal types its path. The folder is
   never moved or copied, whichever keys are held.
+- **Rename**: right-click it and choose **Rename**, and type in its row the
+  name to show. Enter or a click elsewhere sets it, and Escape leaves it. Left
+  empty, it is the folder's own name again. The folder itself is not renamed.
+- **Change Icon…**, in the same menu, lists every Lucide icon, to search by
+  name.
 - **Remove**: right-click it and choose **Remove … from Places**. The folder
   itself is not touched.
 
@@ -1646,6 +1652,7 @@ While the pane has focus, one of the places is outlined, and keys act on it:
 | Home, End | To the first, the last |
 | Enter | Feed it, as a click does |
 | Alt+↑, Alt+↓ | Move it up or down the list |
+| F2 | Rename it, as shown here |
 | Delete | Take it off the list; the folder itself is not touched |
 
 The config file is not written. The list goes to
@@ -2181,8 +2188,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Places
 
-- **A folder's name and icon are changed only in a file**, the config file or
-  `places.toml` once the list was edited, and read as termfiles starts.
+- **An edit of `places.toml` by hand is read as termfiles starts**, or at the
+  next edit in the window.
 - **Another termfiles already open does not show an edit** until it is
   started again, or edits the list itself, which it does from the list as it
   is by then.

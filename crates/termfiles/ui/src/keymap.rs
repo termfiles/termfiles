@@ -130,6 +130,7 @@ pub const DEFAULT: &[Binding] = &[
     bind("enter", "places::Open", context::PLACES),
     bind("alt-up", "places::MoveUp", context::PLACES),
     bind("alt-down", "places::MoveDown", context::PLACES),
+    bind("f2", "places::Rename", context::PLACES),
     bind("delete", "places::Remove", context::PLACES),
     // vim's keys, as yazi has them, while `[files] vim-keys` is on (see
     // `crate::actions::context::VIM`). Listed after the plain ones, so on
@@ -181,6 +182,8 @@ pub const DEFAULT: &[Binding] = &[
     // as it was, ahead of the listing's Enter (open) and Escape.
     bind("enter", "files::ConfirmRename", "FilesRename > Input"),
     bind("escape", "files::CancelRename", "FilesRename > Input"),
+    bind("enter", "places::ConfirmRename", "PlacesRename > Input"),
+    bind("escape", "places::CancelRename", "PlacesRename > Input"),
     // The same of the path being typed in the address bar.
     bind("enter", "files::GoToPath", "FilesPath > Input"),
     bind("escape", "files::CancelEditPath", "FilesPath > Input"),

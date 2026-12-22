@@ -546,6 +546,15 @@ pub mod places {
             MoveUp,
             /// Move the place under the cursor down the list.
             MoveDown,
+            /// Give the place under the cursor a name to be shown by, typed in
+            /// its row.
+            Rename,
+            /// Set the name being typed in a row.
+            ConfirmRename,
+            /// Leave the name being typed in a row as it was.
+            CancelRename,
+            /// Choose another icon for the place under the cursor.
+            ChangeIcon,
             /// Take the place under the cursor off the list.
             Remove,
             /// List what the config file says again.
@@ -563,6 +572,9 @@ pub mod context {
     pub const EDITING: &str = "Editing";
     pub const FILES: &str = "Files";
     pub const PLACES: &str = "Places";
+    /// The name being typed in a places pane's row, where `Places` does not
+    /// hold.
+    pub const PLACES_RENAME: &str = "PlacesRename";
     /// The window while it is a file chooser (`termfiles pick`), inside
     /// `Workspace`.
     pub const PICKING: &str = "Picking";
@@ -780,6 +792,10 @@ pub const COMMANDS: &[Command] = &[
     command("places::Open", "Places: Open"),
     command("places::MoveUp", "Places: Move Up"),
     command("places::MoveDown", "Places: Move Down"),
+    command("places::Rename", "Places: Rename"),
+    command("places::ConfirmRename", "Places: Confirm Rename"),
+    command("places::CancelRename", "Places: Cancel Rename"),
+    command("places::ChangeIcon", "Places: Change Icon…"),
     command("places::Remove", "Places: Remove from Places"),
     command("places::Reset", "Places: Reset"),
 ];

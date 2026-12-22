@@ -35,6 +35,10 @@ pub enum Edit {
     },
     /// Move `place` before `before`, or last.
     Move { place: Place, before: Option<Place> },
+    /// Show `place` as `name`, or by its folder's name if that is blank.
+    Rename { place: Place, name: String },
+    /// Show `place` with this Lucide icon.
+    SetIcon { place: Place, icon: String },
     /// List this one no more. The folder itself stays.
     Remove(Place),
     /// List what the config file says again.
