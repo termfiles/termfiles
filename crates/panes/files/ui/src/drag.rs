@@ -31,6 +31,8 @@ pub enum Origin {
     Files,
     /// A link in a terminal's text, which any program can have printed.
     Terminal,
+    /// The list of a places pane: folders to go to.
+    Places,
     /// Another application, or another window.
     Outside,
 }
@@ -38,9 +40,10 @@ pub enum Origin {
 impl Origin {
     /// Whether files from here are moved or copied into the folder they are
     /// dropped on. One a terminal names is only gone to: it was picked out
-    /// to be looked at, and by its name alone, which a program chose.
+    /// to be looked at, and by its name alone, which a program chose. So is
+    /// one a places pane lists, which is there to go to.
     pub fn files_are_moved(self) -> bool {
-        self != Self::Terminal
+        !matches!(self, Self::Terminal | Self::Places)
     }
 }
 

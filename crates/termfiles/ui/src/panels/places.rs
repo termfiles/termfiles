@@ -7,9 +7,9 @@
 //! The folders are `[places]` in the config file, or the usual ones, until
 //! they are edited here (see [`crate::places`]): a folder dropped on the pane
 //! is listed where a line shows, one listed is dragged elsewhere in the list,
-//! and its right-click menu takes it off. A place dragged is a
-//! [`DraggedPlace`], not files: dropped on a file pane, those would be moved
-//! there.
+//! and its right-click menu takes it off. A place dragged to
+//! another pane is only gone to, shown or typed there (see
+//! [`Origin::Places`]): the folder is never moved.
 //!
 //! The pane is in no directory of its own, so it follows
 //! none and takes nothing fed. A layout places one with `places = {}`, and
@@ -20,11 +20,12 @@ use std::path::PathBuf;
 use gpui::prelude::*;
 use gpui::{
     App, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable, IntoElement,
-    MouseButton, Pixels, Point, Render, ScrollHandle, WeakEntity, Window, div, px, rgb, svg,
+    MouseButton, Render, ScrollHandle, WeakEntity, Window, div, px, rgb, svg,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
-use termfiles_files_ui::Dragged;
+use termfiles_files_protocol::{Entry, Kind};
+use termfiles_files_ui::{DragPreview, Dragged, Origin};
 
 use crate::layout;
 use crate::places::{Edit, Place};
@@ -33,6 +34,7 @@ use super::bar::icon_path;
 use super::dock::chrome::docked_title_suffix;
 use super::drops::drop_area;
 use super::feeds::Feed;
+use super::files::render::files_style;
 use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
@@ -43,32 +45,19 @@ const ROW_HEIGHT: f32 = 28.0;
 /// The room around the rows, in pixels.
 const PADDING: f32 = 4.0;
 
-/// One of the places, being dragged to elsewhere in the list.
-struct DraggedPlace(Place);
-
-/// What follows the pointer as a place is dragged: its name, at the pointer.
-struct PlacePreview {
-    name: String,
-    /// Where in the row the drag began: gpui draws this where the row was,
-    /// moved as far as the pointer.
-    pointer: Point<Pixels>,
-}
-
-impl Render for PlacePreview {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = &crate::settings::get(cx).theme;
-        div().pl(self.pointer.x).pt(self.pointer.y).child(
-            div()
-                .px_2()
-                .py_1()
-                .rounded(px(5.0))
-                .shadow_md()
-                .whitespace_nowrap()
-                .text_sm()
-                .bg(rgb(theme.files_selection))
-                .text_color(rgb(theme.files_text))
-                .child(self.name.clone()),
-        )
+/// `place` as it is dragged. It is not looked up on the disk: a folder on a
+/// drive not mounted now can still be moved in the list.
+fn dragged(place: &Place) -> Dragged {
+    Dragged::Files {
+        entries: vec![Entry {
+            path: place.path.clone(),
+            name: place.name.clone(),
+            kind: Kind::Directory,
+            len: 0,
+            ok: true,
+            modified: None,
+        }],
+        from: Origin::Places,
     }
 }
 
@@ -111,6 +100,16 @@ impl PlacesPanel {
     pub fn add(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.take_gap(cx);
         self.edit(Edit::Add { paths, before }, window, cx);
+    }
+
+    /// Move the place dropped, by its path in `paths`, to where it was
+    /// dropped.
+    pub fn move_place(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let before = self.take_gap(cx);
+        let place = { crate::places::get(cx).iter() }.find(|place| paths.contains(&place.path));
+        if let Some(place) = place.cloned() {
+            self.edit(Edit::Move { place, before }, window, cx);
+        }
     }
 
     /// The place after the gap dropped into, if it is not the last.
@@ -230,6 +229,7 @@ impl Render for PlacesPanel {
             theme.files_selection,
             theme.accent,
         );
+        let style = files_style(theme);
         let id = cx.entity_id();
         let rows = crate::places::get(cx)
             .iter()
@@ -237,7 +237,7 @@ impl Render for PlacesPanel {
             .map(|(ix, place)| {
                 let chosen = self.chosen.as_ref() == Some(&place.path);
                 let path = place.path.clone();
-                let (dragged, pointed) = (place.clone(), place.clone());
+                let pointed = place.clone();
                 div()
                     .id(("place", ix))
                     .debug_selector(move || format!("place {ix}"))
@@ -277,9 +277,8 @@ impl Render for PlacesPanel {
                             panel.pointed = Some(pointed.clone());
                         }),
                     )
-                    .on_drag(DraggedPlace(dragged), |dragged, pointer, _window, cx| {
-                        let name = dragged.0.name.clone();
-                        cx.new(|_| PlacePreview { name, pointer })
+                    .on_drag(dragged(place), move |dragged, begun, _window, cx| {
+                        cx.new(|_| DragPreview::new(dragged, begun, style))
                     })
             });
         // Where a drag would drop, while there is one: it may have ended
@@ -309,13 +308,8 @@ impl Render for PlacesPanel {
             .size_full()
             .bg(rgb(theme.pane_background))
             .text_sm()
-            .on_drag_move(cx.listener(Self::drag_moved::<DraggedPlace>))
             .on_drag_move(cx.listener(Self::drag_moved::<Dragged>))
             .on_drag_move(cx.listener(Self::drag_moved::<ExternalPaths>))
-            .on_drop(cx.listener(|panel, dragged: &DraggedPlace, window, cx| {
-                let (place, before) = (dragged.0.clone(), panel.take_gap(cx));
-                panel.edit(Edit::Move { place, before }, window, cx);
-            }))
             // Before a row notes that it is the one.
             .capture_any_mouse_down(cx.listener(|panel, _, _window, _cx| panel.pointed = None))
             .child(

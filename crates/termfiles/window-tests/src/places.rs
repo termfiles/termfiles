@@ -245,12 +245,50 @@ fn a_place_is_dragged_along_the_list(cx: &mut TestAppContext) {
     drag_to_gap(from, to, 0, cx);
     assert_eq!(names(cx), ["a", "b"]);
 
-    // Onto the file pane, it does not move the folder there.
-    let files = format!("files-header {}", dir.join("from").display());
-    drag("place 0".into(), files, Modifiers::none(), cx);
-    assert!(dir.join("a").is_dir());
-    assert_eq!(names(cx), ["a", "b"]);
+    // One that is not there now is moved too.
+    fs::remove_dir(dir.join("a")).unwrap();
+    let (from, to) = (row(0, 0.0, cx), row(1, 8.0, cx));
+    drag_to_gap(from, to, 2, cx);
+    assert_eq!(names(cx), ["b", "a"]);
     assert_eq!(notice(&workspace, cx), None, "a drag is no click");
+}
+
+/// On its header, on a folder's row, and with Ctrl, which copies files.
+#[gpui::test]
+fn a_file_pane_goes_into_a_place_dropped_on_it(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-go");
+    let (workspace, cx) = editing(&dir, cx);
+    let files = file_panels(&workspace, cx).remove(0);
+    let from = dir.join("from");
+    for (onto, modifiers) in [
+        (
+            format!("files-header {}", from.display()),
+            Modifiers::none(),
+        ),
+        (
+            format!("file-row {}", from.join("c").display()),
+            Modifiers::none(),
+        ),
+        (
+            format!("file-row {}", from.join("c").display()),
+            Modifiers::control(),
+        ),
+    ] {
+        drag("place 0".into(), onto.clone(), modifiers, cx);
+        wait_until("the file pane went to a", cx, |cx| {
+            cwd_of(&files, cx) == dir.join("a")
+        });
+        assert!(dir.join("a").is_dir(), "{onto}: not moved");
+        assert!(
+            !from.join("a").exists() && !from.join("c/a").exists(),
+            "{onto}"
+        );
+        files.update(cx, |files, cx| files.navigate_to(from.clone(), cx));
+        cx.run_until_parked();
+        redraw(cx);
+    }
+    assert_eq!(names(cx), ["a", "b"]);
+    assert_eq!(notice(&workspace, cx), None);
 }
 
 #[gpui::test]

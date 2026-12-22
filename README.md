@@ -1631,6 +1631,9 @@ They can be edited in the pane:
   line shows where it goes. One listed already is moved there. The folder
   itself is not moved.
 - **Move**: drag one up or down the list.
+- **Open elsewhere**: drag one onto another pane. A file pane goes into the
+  folder, a preview shows it, and a terminal types its path. The folder is
+  never moved or copied, whichever keys are held.
 - **Remove**: right-click it and choose **Remove … from Places**. The folder
   itself is not touched.
 
@@ -2174,7 +2177,7 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   is by then.
 - **A folder in an archive cannot be added**: it is there only while the
   archive is mounted.
-- **A place cannot be dragged to another pane**, only within the list.
+- **A place cannot be dragged out of the window.**
 - **It is used by the mouse alone**: no key moves through its folders.
 - **Drives and mounts are not listed**, nor the trash, unless `dirs` names
   their folders.
