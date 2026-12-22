@@ -386,6 +386,27 @@ fn typing(cx: &mut VisualTestContext) -> bool {
 }
 
 #[gpui::test]
+fn a_name_being_typed_is_where_the_name_was(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-rename-at");
+    let (workspace, cx) = editing(&dir, cx);
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    focus_places(cx);
+    cx.simulate_keystrokes("down f2");
+    redraw(cx);
+    let row = cx.debug_bounds("place 1").expect("the row");
+    let typed = cx.update(|_, cx| {
+        let panels = workspace.read(cx).all_panels(cx);
+        { panels.into_iter() }.find_map(|panel| match panel {
+            Panel::Places(places) => places.read(cx).typed_at(cx),
+            _ => None,
+        })
+    });
+    let typed = typed.expect("a name being typed");
+    assert_eq!(typed.center().y, row.center().y, "{typed:?} in {row:?}");
+}
+
+#[gpui::test]
 fn a_place_is_renamed_in_its_row(cx: &mut TestAppContext) {
     let dir = TempDir::new("places-rename");
     let (_workspace, cx) = editing(&dir, cx);

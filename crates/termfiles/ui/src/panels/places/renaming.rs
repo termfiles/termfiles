@@ -78,6 +78,13 @@ impl PlacesPanel {
         })
     }
 
+    /// Where the first letter of the name being typed is drawn.
+    #[cfg(feature = "testing")]
+    pub fn typed_at(&self, cx: &App) -> Option<gpui::Bounds<gpui::Pixels>> {
+        let input = &self.renaming.as_ref()?.input;
+        input.read(cx).range_to_bounds(&(0..1))
+    }
+
     /// The row whose name is being typed, and the field it is typed in.
     pub fn name_field(&self, cx: &App) -> Option<(usize, AnyElement)> {
         let renaming = self.renaming.as_ref()?;
@@ -86,13 +93,18 @@ impl PlacesPanel {
             .key_context(context::PLACES_RENAME)
             .debug_selector(|| "place-name-field".to_string())
             .w_full()
+            // One line tall, with the `Input` centered on it: that is taller,
+            // whatever height it is given, and would put the text lower than
+            // the name was.
+            .h(px(LINE))
+            .flex()
+            .items_center()
             .child(
                 Input::new(&renaming.input)
                     .appearance(false)
                     .p_0()
                     .w_full()
                     .min_w_0()
-                    .h(px(LINE))
                     .line_height(px(LINE))
                     .text_size(px(TEXT)),
             );
