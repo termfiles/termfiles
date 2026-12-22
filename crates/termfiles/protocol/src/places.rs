@@ -14,6 +14,27 @@ pub struct Place {
     pub icon: String,
 }
 
+/// How full a file system is, in bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Space {
+    pub used: u64,
+    /// What the user can still write: less than what is not used, where some
+    /// is kept for the system.
+    pub free: u64,
+    pub total: u64,
+}
+
+impl Space {
+    /// How much of what the user can fill is full, 0 to 1, as `df` counts it.
+    pub fn fullness(self) -> f32 {
+        let whole = self.used as f64 + self.free as f64;
+        if whole == 0.0 {
+            return 1.0;
+        }
+        (self.used as f64 / whole) as f32
+    }
+}
+
 /// The folders listed, in order.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Listed {

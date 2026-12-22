@@ -16,6 +16,7 @@ use termfiles_protocol::places::{Edit, Listed};
 use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
+use crate::drives::space_at;
 use crate::picking::{self, PickRequest};
 use crate::places::PlacesFile;
 use crate::{apps, change, compress, extract, ipc, layout, opener, shells, undo};
@@ -180,6 +181,7 @@ impl Core {
             Command::RemoveChosen(path) => self.chosen().remove(&path),
             Command::ClearChosen => self.chosen().clear(),
             Command::EditPlaces(edit, answer) => answer.give(self.edit_places(edit)),
+            Command::Space(folder, answer) => answer.give(space_at(&folder)),
             Command::Record {
                 logged,
                 failed,

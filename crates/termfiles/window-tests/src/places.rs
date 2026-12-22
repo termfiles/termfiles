@@ -567,3 +567,44 @@ fn a_drive_is_not_edited_until_it_is_made_a_place(cx: &mut TestAppContext) {
     mount(&[], &dir, cx);
     assert_eq!(names(cx), ["a", "stick", "b"], "a place, mounted or not");
 }
+
+/// The row of a folder where a file system is mounted says what is free on it,
+/// beside its name where both fit; the row of any other folder says nothing.
+#[gpui::test]
+fn a_row_says_what_is_free_where_a_drive_is_mounted(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-space");
+    let (_workspace, cx) = editing(&dir, cx);
+    let place = |name: &str, path: &Path| Place {
+        name: name.into(),
+        path: path.into(),
+        icon: "folder".into(),
+    };
+    let list = |name: &str, cx: &mut VisualTestContext| {
+        let places = vec![place(name, Path::new("/")), place("a", &dir.join("a"))];
+        cx.update(|_, cx| {
+            termfiles_ui::places::install(
+                cx,
+                Listed {
+                    places,
+                    edited: false,
+                },
+            )
+        });
+        redraw(cx);
+        cx.run_until_parked();
+        redraw(cx);
+    };
+    // Whether what is free on row `ix` is on the row's line, if it is said.
+    let beside = |ix: usize, cx: &mut VisualTestContext| {
+        let row = cx
+            .debug_bounds(format!("place {ix}").leak())
+            .expect("a row");
+        cx.debug_bounds(format!("place-free {ix}").leak())
+            .map(|free| row.contains(&free.center()) && free.right() <= row.right())
+    };
+    list("/", cx);
+    assert_eq!(beside(0, cx), Some(true));
+    assert_eq!(beside(1, cx), None, "a folder on it");
+    list(&"a long name ".repeat(40), cx);
+    assert_eq!(beside(0, cx), Some(false), "out of sight, for the name");
+}

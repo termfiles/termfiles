@@ -1,10 +1,11 @@
 //! The drives a places pane lists under its folders: those mounted now that
 //! can be taken out (a USB stick, an external disk, a card, a disc), and
-//! hearing of it as they come and go ([`watch`]).
+//! hearing of it as they come and go ([`watch`]); and how full what is mounted at
+//! a folder is ([`space_at`]).
 //!
 //! What is mounted is in the kernel's own list, and what kind of disk it is on
 //! in `/sys`. Neither looks at the drive itself, which may be slow to answer,
-//! or gone. A drive that is plugged in and not mounted is in neither: that
+//! or gone; asking how full it is does. A drive that is plugged in and not mounted is in neither: that
 //! is for the desktop, or `udisksctl`, to do.
 
 use std::fs::File;
@@ -14,8 +15,9 @@ use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
-use termfiles_files_core::mounts::{MOUNT_TABLE, Mount, read_mounts};
-use termfiles_protocol::places::Place;
+use nix::sys::statvfs::statvfs;
+use termfiles_files_core::mounts::{MOUNT_TABLE, Mount, mounts, read_mounts};
+use termfiles_protocol::places::{Place, Space};
 
 /// Where desktops mount what a user plugs in, each in a folder named by its
 /// label.
@@ -112,6 +114,34 @@ fn drives_in(mounts: &[Mount], disk_of: impl Fn(&Mount) -> Option<Disk>) -> Vec<
         });
     }
     drives
+}
+
+/// How full the file system mounted at `folder` is, if one is mounted there
+/// that is told apart from that of `/` (see `mounted_at`). Blocks for as long
+/// as the drive does not answer.
+pub fn space_at(folder: &Path) -> Option<Space> {
+    // The kernel lists where things are mounted with no links in it.
+    let folder = folder.canonicalize().ok()?;
+    mounted_at(&mounts().ok()?, &folder)?;
+    let of = statvfs(&folder).ok()?;
+    let bytes = |blocks: u64| blocks.saturating_mul(of.fragment_size());
+    // One that keeps no files, or does not say.
+    (of.blocks() > 0).then(|| Space {
+        used: bytes(of.blocks().saturating_sub(of.blocks_free())),
+        free: bytes(of.blocks_available()),
+        total: bytes(of.blocks()),
+    })
+}
+
+/// What is mounted at `folder`: `/`, or a file system other than its. A part of
+/// the disk `/` is on that is mounted once more (a btrfs subvolume, a bind
+/// mount) is as full as `/` is, which would be said twice.
+fn mounted_at<'a>(mounts: &'a [Mount], folder: &Path) -> Option<&'a Mount> {
+    // The last mounted there is the one seen.
+    let at = |path: &Path| mounts.iter().rev().find(|mount| mount.at == path);
+    let root = Path::new("/");
+    at(folder)
+        .filter(|mount| folder == root || at(root).is_none_or(|root| root.device != mount.device))
 }
 
 /// The disk `mount` is on, as `/sys` says, if it is on one.
@@ -217,6 +247,31 @@ mod tests {
             mount("8:33", "/srv/disk", "ext4", "/dev/sdc1"),
         ];
         assert_eq!(listed(&mounts), [said("disk", "usb")]);
+    }
+
+    #[test]
+    fn only_a_file_system_of_its_own_is_as_full_as_it_says() {
+        let mounts = [
+            mount("0:30", "/", "btrfs", "/dev/sda1"),
+            mount("0:30", "/home", "btrfs", "/dev/sda1"),
+            mount("8:17", "/mnt/data", "ext4", "/dev/sdb1"),
+            mount("8:33", "/mnt/data", "ext4", "/dev/sdc1"),
+        ];
+        let at = |folder| mounted_at(&mounts, Path::new(folder)).map(|mount| &*mount.device);
+        assert_eq!(at("/"), Some("0:30"));
+        assert_eq!(at("/home"), None, "the disk of `/` again");
+        assert_eq!(at("/mnt/data"), Some("8:33"), "the one over the other");
+        assert_eq!(at("/mnt"), None, "a folder");
+    }
+
+    #[test]
+    fn the_space_of_the_root_is_read_and_a_folder_has_none() {
+        let space = space_at(Path::new("/")).expect("space");
+        assert!(space.total > 0 && space.used <= space.total);
+        assert!((0.0..=1.0).contains(&space.fullness()));
+        let dir = crate::scratch::TempDir::new("space");
+        assert_eq!(space_at(&dir), None);
+        assert_eq!(space_at(&dir.join("missing")), None);
     }
 
     /// Whatever this machine has mounted, reading it does not fail, and what

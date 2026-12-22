@@ -11,10 +11,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use crate::actions::context;
 use crate::places::{Edit, Place};
 
-use super::PlacesPanel;
+use super::{LINE, PlacesPanel};
 
-/// How tall the field is, and the size of its text, which is the row's.
-const LINE: f32 = 20.0;
+/// The size of the field's text, which is the row's.
 const TEXT: f32 = 14.0;
 
 /// A name being typed in a row.

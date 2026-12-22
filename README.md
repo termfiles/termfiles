@@ -1645,6 +1645,14 @@ or taken off. Drag one up among the folders to keep it as one of them, which
 stays there once it is unmounted. A drive that is a folder listed already is not
 listed again.
 
+The row of a drive, and of any folder a file system is mounted on (`/`, a disk
+mounted on `/mnt/data`), says how full it is: what is free, at the right, where
+the name leaves room for it, and a bar under it as long as the drive is full,
+in the color of an error (`[theme.files]` `error`) once more than 90% is. Hold
+the pointer over the row for what is used and the whole. Another folder says
+nothing, nor does another part of the disk `/` is on (a btrfs subvolume). It is
+read again every 30 seconds while the pane is on screen.
+
 They can be edited in the pane:
 
 - **Add**: drop a folder on it, from a file pane or another application. A

@@ -15,7 +15,7 @@ use crate::apps::{Choices, DesktopApp};
 use crate::archives::{Mount, MountError};
 use crate::change::{Change, Changed};
 use crate::extract::{Failed, Unpacked};
-use crate::places::{Edit, Listed};
+use crate::places::{Edit, Listed, Space};
 use crate::shells::Start;
 use crate::undo::Undo;
 
@@ -140,6 +140,10 @@ pub enum Command {
     /// Edit the list and save it: the list as it is then, or why it is as it
     /// was. Writes a small file.
     EditPlaces(Edit, Answer<Result<Listed, String>>),
+    /// How full the file system mounted at this folder is; `None` for a
+    /// folder that is not where one is mounted, or is where the disk of `/`
+    /// is mounted again. Can block for as long as the drive does not answer.
+    Space(PathBuf, Answer<Option<Space>>),
 
     // ---- the file log, and taking an operation back ----
     /// Note an operation in the file log, an entry of `kind`: done, or

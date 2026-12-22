@@ -1,11 +1,11 @@
 //! The folders a places pane lists (see `panels::places`), as the core
 //! says them, in a gpui global, beside the settings: every places pane shows
-//! the same. The drives mounted, which nobody lists, are told apart from them.
+//! the same. The     { mounted(cx).iter() } mounted, which nobody lists, are told apart from them.
 
 use gpui::{App, Global};
 use termfiles_protocol::work::Command;
 
-pub use termfiles_protocol::places::{Edit, Listed, Place};
+pub use termfiles_protocol::places::{Edit, Listed, Place, Space};
 
 /// The places installed.
 struct Installed(Listed);
@@ -56,6 +56,11 @@ pub fn drives(cx: &App) -> Vec<Place> {
         .filter(|drive| !places.iter().any(|place| place.path == drive.path))
         .cloned()
         .collect()
+}
+
+/// Every drive mounted now, those that are places too.
+pub fn mounted(cx: &App) -> &[Place] {
+    cx.try_global::<Drives>().map_or(&[], |drives| &drives.0)
 }
 
 /// List `drives` in every places pane, in place of those listed.
