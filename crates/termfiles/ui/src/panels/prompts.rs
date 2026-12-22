@@ -18,6 +18,7 @@ use gpui::{App, Context, EntityId, IntoElement, MouseButton, MouseDownEvent, Win
 
 use crate::palette::{Choices, Chosen, Palette, RowsFor};
 
+use super::attach::When;
 use super::feeds::{Feed, Reach};
 use super::panel::Panel;
 use super::workspace::Workspace;
@@ -42,11 +43,14 @@ pub enum PickFor {
 /// The ways one pane can be fed, as [`Workspace::ask_feed_reach`] lists them.
 const REACHES: [Option<Reach>; 3] = [Some(Reach::All), Some(Reach::LastFocused), None];
 
+/// The ways one pane can close with another, as [`Workspace::ask_attach_when`]
+/// lists them.
+const WHENS: [Option<When>; 3] = [Some(When::Any), Some(When::All), None];
+
 impl Workspace {
-    /// Offer the other panes for `pane` to attach to, or to feed: for
-    /// attaching, each marked when it is already, and choosing one adds or
-    /// removes it; for feeding, the panes that take what is fed, each with
-    /// how it is fed, and choosing one asks how it is to be.
+    /// Offer the other panes for `pane` to attach to, or to feed (those
+    /// that take what is fed), each marked with how it is already; choosing
+    /// one asks how it is to be.
     pub fn ask_panel_pick(
         &mut self,
         purpose: PickFor,
@@ -74,13 +78,11 @@ impl Workspace {
                 continue;
             }
             let state = match purpose {
-                PickFor::Attach => {
-                    if self.attachments.is_attached(panel, other) {
-                        "✓"
-                    } else {
-                        "  "
-                    }
-                }
+                PickFor::Attach => match self.attachments.when(panel, other) {
+                    Some(When::Any) => "✓",
+                    Some(When::All) => "◐",
+                    None => "  ",
+                },
                 PickFor::Feed(what) => match self.feeds.reach(panel, what, other) {
                     Some(Reach::All) => "✓",
                     Some(Reach::LastFocused) => "◐",
@@ -91,7 +93,7 @@ impl Workspace {
             choices.push(format!("{state} {}", each.description(cx)));
         }
         let prompt = match purpose {
-            PickFor::Attach => "Close with which pane?",
+            PickFor::Attach => "Close with which pane? (✓ as it closes, ◐ once all of them have)",
             PickFor::Feed(Feed::Dir) => {
                 "Feed the directory to which pane? (✓ always, ◐ when focused last)"
             }
@@ -104,8 +106,46 @@ impl Workspace {
                 return;
             };
             match purpose {
-                PickFor::Attach => this.attachments.toggle(panel, to),
+                PickFor::Attach => this.ask_attach_when(panel, to, window, cx),
                 PickFor::Feed(what) => this.ask_feed_reach(panel, what, to, window, cx),
+            }
+        });
+    }
+
+    /// Ask when `panel` is to close with `to`: as soon as that does, once it
+    /// and the others chosen so all have, or not at all.
+    fn ask_attach_when(
+        &mut self,
+        panel: EntityId,
+        to: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = self.attachments.when(panel, to);
+        let others: Vec<String> = { self.attachments.attached_to(panel, When::All) }
+            .filter(|each| *each != to)
+            .filter_map(|each| Some(self.panel(each, cx)?.description(cx)))
+            .collect();
+        let once_all = if others.is_empty() {
+            "Once it and every pane split from it have closed".to_string()
+        } else {
+            format!("Once it and {} have all closed", others.join(", "))
+        };
+        let choices: Vec<String> = { WHENS.iter() }
+            .map(|when| {
+                let mark = if *when == now { "✓" } else { "  " };
+                let label = match when {
+                    Some(When::Any) => "As soon as it closes",
+                    Some(When::All) => once_all.as_str(),
+                    None => "Not at all",
+                };
+                format!("{mark} {label}")
+            })
+            .collect();
+        let prompt = "Close with that pane when?";
+        self.ask_pick(prompt, choices, window, cx, move |this, row, _, _| {
+            if let Some(when) = row.and_then(|row| WHENS.get(row)) {
+                this.attachments.set(panel, to, *when);
             }
         });
     }

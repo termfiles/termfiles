@@ -151,6 +151,8 @@ struct RawPane {
     #[serde(default)]
     attached_to: Vec<String>,
     #[serde(default)]
+    attached_to_all: Vec<String>,
+    #[serde(default)]
     feeds: Vec<RawFeed>,
     // The keys `feeds` replaced, read only to say so.
     sends_to: Option<toml::Value>,
@@ -293,7 +295,8 @@ fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> R
 
 /// The checks that need the whole layout: every link name is on two panes
 /// or more (one alone links nothing, and is most likely a misspelling of
-/// another), no two panes have the same `name`, and every `attached-to` and
+/// another), no two panes have the same `name`, and every `attached-to`,
+/// `attached-to-all` and
 /// `feeds` entry names another pane, one that takes what is fed.
 fn check_tabs(root: &Node) -> Result<(), String> {
     check_group_names(root, "root", &mut Vec::new())?;
@@ -333,15 +336,27 @@ fn check_tabs(root: &Node) -> Result<(), String> {
             .map(|(other, _)| *other)
     };
     for (tab, at) in &tabs {
-        let lists = std::iter::once(("attached-to".to_string(), None, &tab.attached_to)).chain(
-            tab.feeds.iter().enumerate().map(|(ix, feed)| {
+        for (ix, to) in tab.attached_to_all.iter().enumerate() {
+            if tab.attached_to.contains(to) {
+                return Err(format!(
+                    "`{at}.attached-to-all[{ix}]`: {to:?} is in `attached-to` too; \
+                     the pane closes either as soon as it does, or once all have"
+                ));
+            }
+        }
+        let attached = [
+            ("attached-to".to_string(), None, &tab.attached_to),
+            ("attached-to-all".to_string(), None, &tab.attached_to_all),
+        ];
+        let lists = attached
+            .into_iter()
+            .chain(tab.feeds.iter().enumerate().map(|(ix, feed)| {
                 (
                     format!("feeds[{ix}].{}", feed.what.key()),
                     Some(feed.what),
                     &feed.to,
                 )
-            }),
-        );
+            }));
         for (key, fed, names) in lists {
             for (ix, to) in names.iter().enumerate() {
                 if tab.name.as_ref() == Some(to) {
@@ -835,6 +850,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
             .collect::<Result<Vec<_>, _>>()
     };
     let attached_to = names(raw.attached_to, "attached-to")?;
+    let attached_to_all = names(raw.attached_to_all, "attached-to-all")?;
     let mut feeds = Vec::new();
     for (ix, feed) in raw.feeds.into_iter().enumerate() {
         let at = format!("{at}.feeds[{ix}]");
@@ -870,6 +886,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
         link: tab_name(raw.link, &format!("{at}.link"))?,
         name: tab_name(raw.name, &format!("{at}.name"))?,
         attached_to,
+        attached_to_all,
         feeds,
     };
     Ok((tab, raw.shown.unwrap_or(false)))

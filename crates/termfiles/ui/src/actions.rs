@@ -247,7 +247,8 @@ pub mod workspace {
     pub struct OpenLinkedTerminal(pub PaneTarget);
 
     /// Choose the panes the pane closes with: it is attached to
-    /// each, and closes when any of them does.
+    /// each, and closes as soon as that one does, or once all of several
+    /// have.
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct AttachTo(pub PaneTarget);

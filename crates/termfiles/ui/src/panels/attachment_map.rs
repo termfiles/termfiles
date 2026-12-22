@@ -1,12 +1,14 @@
 //! What the cards over the panes ([`super::pane_cards`]) say of attachments
 //! ([`super::attach`]): which panes close when the pane chosen does, and
 //! which close it, through others too, since each close sets off the next.
+//! One that waits for others to close too is given with those it waits for.
 //! A pane in an immutable group stays, and what is attached to it with it,
 //! so the cards say that.
 
 use gpui::{App, EntityId};
 use gpui_kit::component::dock::PanelId;
 
+use super::attach::When;
 use super::pane_cards::{Lines, Ways};
 use super::workspace::Workspace;
 
@@ -56,15 +58,26 @@ impl Workspace {
         cx: &App,
     ) -> Option<String> {
         let stays = |pane| self.in_immutable(PanelId::from(pane), cx);
-        let between = self.attachments.way(closed, pane, stays)?;
+        let names = |panes: Vec<EntityId>| {
+            { panes.into_iter() }
+                .filter_map(|pane| Some(self.panel(pane, cx)?.description(cx)))
+                .collect::<Vec<_>>()
+        };
+        let Some(between) = self.attachments.way(closed, pane, stays) else {
+            // Attached to it, and to others that stay open.
+            self.attachments.when(pane, closed)?;
+            let others = { self.attachments.attached_to(pane, When::All) }
+                .filter(|other| *other != closed)
+                .collect();
+            return Some(format!(
+                "{attached}, but only once these have closed too: {}",
+                names(others).join(", ")
+            ));
+        };
         let how = if between.is_empty() {
             attached.to_string()
         } else {
-            let names = between
-                .into_iter()
-                .filter_map(|pane| Some(self.panel(pane, cx)?.description(cx)))
-                .collect::<Vec<_>>();
-            format!("Through {}", names.join(", then "))
+            format!("Through {}", names(between).join(", then "))
         };
         Some(if stays(pane) {
             format!("{how}, but kept open while its group is immutable")

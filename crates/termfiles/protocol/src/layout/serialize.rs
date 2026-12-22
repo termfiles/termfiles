@@ -149,8 +149,13 @@ fn tabs_value(tabs: &[Tab], shown: Option<usize>, home: Option<&Path>) -> String
                 let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
                 format!("[{}]", names.join(", "))
             };
-            if !tab.attached_to.is_empty() {
-                fields.push(format!("attached-to = {}", names_value(&tab.attached_to)));
+            for (key, names) in [
+                ("attached-to", &tab.attached_to),
+                ("attached-to-all", &tab.attached_to_all),
+            ] {
+                if !names.is_empty() {
+                    fields.push(format!("{key} = {}", names_value(names)));
+                }
             }
             let feeds: Vec<String> = tab
                 .feeds

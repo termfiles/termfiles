@@ -151,7 +151,8 @@ impl Workspace {
     /// Open a pane like `pane`, in its directory, beside it, and have every
     /// feed reaching `pane` reach the new one too, the one of the two
     /// focused last, and the new one feed what `pane` does (see
-    /// [`Feeds::split`](super::feeds::Feeds::split)). A terminal starts the
+    /// [`Feeds::split`](super::feeds::Feeds::split)). A pane that closes once
+    /// `pane` and others have waits for the new one too. A terminal starts the
     /// shell `pane`'s layout named,
     /// if any; a file pane shows its rows as `pane` does (hidden names,
     /// order, columns). Nothing happens when it cannot be split.
@@ -183,6 +184,7 @@ impl Workspace {
             Panel::Empty(_) => return,
         };
         self.feeds.split(panel, new.id());
+        self.attachments.split(panel, new.id());
         self.open_beside(new.handle(), panel, window, cx);
     }
 }

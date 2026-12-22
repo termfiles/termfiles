@@ -20,8 +20,8 @@
 //! A split's child may have a `size`: pixels, or a percentage of that split.
 //! Children without one share what is left. A pane may have a `link`: the
 //! panes with the same name are linked, following each other's directory.
-//! A pane may have a `name`, `attached-to` names the panes it closes with, and
-//! `feeds` what it feeds which panes: `{ dir = [..] }` its directory, which
+//! A pane may have a `name`, `attached-to` names the panes it closes with any
+//! of, `attached-to-all` those it closes with the last of, and `feeds` what it feeds which panes: `{ dir = [..] }` its directory, which
 //! they follow, `{ cursor = [..] }` the entry under its cursor, which
 //! previews show, either with `only = "last-focused"` to feed only the one
 //! of them focused last. A file pane may say how it shows its rows, with the keys
@@ -180,11 +180,14 @@ pub struct Tab {
     /// The link this pane is in: the panes with the same name follow each
     /// other's directory. A name is only a label within one layout.
     pub link: Option<String>,
-    /// A name for `attached_to` and `feeds` to refer to this pane by.
+    /// A name for the lists below to refer to this pane by.
     pub name: Option<String>,
     /// The names of the panes this one closes with: when any of them
     /// closes, so does this.
     pub attached_to: Vec<String>,
+    /// The names of the panes this one closes after: once all of them have
+    /// closed, so does this.
+    pub attached_to_all: Vec<String>,
     /// What this pane feeds other panes, and which, in the order written.
     pub feeds: Vec<FeedTo>,
 }
@@ -571,6 +574,7 @@ impl Tab {
             link: None,
             name: None,
             attached_to: Vec::new(),
+            attached_to_all: Vec::new(),
             feeds: Vec::new(),
         }
     }

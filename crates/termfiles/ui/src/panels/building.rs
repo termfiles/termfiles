@@ -10,7 +10,7 @@ use gpui_kit::component::dock::{DockLayout, panel_handle};
 
 use crate::layout;
 
-use super::attach::Attachments;
+use super::attach::{Attachments, When};
 use super::dock::groups::PlannedGroup;
 use super::feeds::{Feeds, Reach};
 use super::files::FilesPanel;
@@ -29,7 +29,7 @@ pub struct Built {
     /// Each named pane, and each pane's `attached-to`, by name: put
     /// together once every pane is built, since a pane can name one after it.
     pub names: Vec<(String, EntityId)>,
-    pub attached: Vec<(EntityId, String)>,
+    pub attached: Vec<(EntityId, String, When)>,
     /// The command line's paths, which a layout's `"$args.N"` names.
     pub given: Vec<PathBuf>,
     /// Each pane's `feeds`, the panes by name.
@@ -229,25 +229,29 @@ fn note_tab(tab: &layout::Tab, panel: &Panel, built: &mut Built) {
     if let Some(name) = &tab.name {
         built.names.push((name.clone(), id));
     }
-    for to in &tab.attached_to {
-        built.attached.push((id, to.clone()));
+    for (when, names) in [
+        (When::Any, &tab.attached_to),
+        (When::All, &tab.attached_to_all),
+    ] {
+        let attached = names.iter().map(|to| (id, to.clone(), when));
+        built.attached.extend(attached);
     }
     for feed in &tab.feeds {
         built.feeds.push((id, feed.clone()));
     }
 }
 
-/// The attachments a layout asked for: each pane's `attached-to` names, as
-/// the panes given those names. The layout has made sure each name is one
+/// The attachments a layout asked for: each pane's `attached-to` and
+/// `attached-to-all` names, as the panes given those names. The layout has made sure each name is one
 /// pane's.
 pub fn attachments_by_name(
     names: &[(String, EntityId)],
-    attached: &[(EntityId, String)],
+    attached: &[(EntityId, String, When)],
 ) -> Attachments {
     let mut attachments = Attachments::default();
-    for (panel, to) in attached {
+    for (panel, to, when) in attached {
         if let Some((_, to)) = names.iter().find(|(name, _)| name == to) {
-            attachments.attach(*panel, *to);
+            attachments.set(*panel, *to, Some(*when));
         }
     }
     attachments

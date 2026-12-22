@@ -12,7 +12,7 @@ use termfiles_protocol::work::Command;
 use crate::layout;
 use crate::work::Core;
 
-use super::attach::Attachments;
+use super::attach::{Attachments, When};
 use super::dock::groups::Groups;
 use super::feeds::{Feeds, Reach};
 use super::link::Link;
@@ -76,12 +76,14 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     let mut targets: Vec<String> = Vec::new();
     each_tab(root, &mut |tab| {
         tab.attached_to.retain(|to| panes.contains(to));
+        tab.attached_to_all.retain(|to| panes.contains(to));
         for feed in &mut tab.feeds {
             feed.to.retain(|to| panes.contains(to));
         }
         tab.feeds.retain(|feed| !feed.to.is_empty());
         let fed = tab.feeds.iter().flat_map(|feed| &feed.to);
-        for to in tab.attached_to.iter().chain(fed) {
+        let attached = tab.attached_to.iter().chain(&tab.attached_to_all);
+        for to in attached.chain(fed) {
             if !targets.contains(to) {
                 targets.push(to.clone());
             }
@@ -129,11 +131,11 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     each_tab(root, &mut |tab| {
         tab.link = tab.link.take().and_then(|id| rename(&link_names, &id));
         tab.name = tab.name.take().and_then(|id| rename(&pane_names, &id));
-        tab.attached_to = tab
-            .attached_to
-            .iter()
-            .filter_map(|id| rename(&pane_names, id))
-            .collect();
+        for names in [&mut tab.attached_to, &mut tab.attached_to_all] {
+            *names = { names.iter() }
+                .filter_map(|id| rename(&pane_names, id))
+                .collect();
+        }
         for feed in &mut tab.feeds {
             feed.to = feed
                 .to
@@ -192,15 +194,17 @@ fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::
     let panel = Panel::of(view)?;
     let pane = panel.layout_pane(cx)?;
     let link = link_id(panel.link(cx).as_ref(), id);
+    let attached = |when| {
+        { relations.attachments.attached_to(id, when) }
+            .map(|to| to.as_u64().to_string())
+            .collect()
+    };
     Some(layout::Tab {
         pane,
         link,
         name: Some(id.as_u64().to_string()),
-        attached_to: relations
-            .attachments
-            .attached_to(id)
-            .map(|to| to.as_u64().to_string())
-            .collect(),
+        attached_to: attached(When::Any),
+        attached_to_all: attached(When::All),
         feeds: relations
             .feeds
             .of(id)

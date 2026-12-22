@@ -863,6 +863,16 @@ fn attachments_and_feeds_name_other_panes() {
         "",
         "`root.children[0].tabs[0].files.attached-to[0]` is empty",
     );
+    refused(
+        r#"attached-to-all = ["x"]"#,
+        r#"name = "t""#,
+        "`root.children[0].tabs[0].files.attached-to-all[0]`: no pane is named \"x\"",
+    );
+    refused(
+        r#"attached-to = ["t"], attached-to-all = ["t"]"#,
+        r#"name = "t""#,
+        "`root.children[0].tabs[0].files.attached-to-all[0]`: \"t\" is in `attached-to` too",
+    );
     refused(r#"shell = "/bin/sh""#, "", "a file pane runs no shell");
     refused(
         r#"feeds = [{ dir = ["x"] }]"#,
@@ -925,6 +935,10 @@ fn attachments_and_feeds_name_other_panes() {
         Tab {
             name: Some("1".into()),
             ..Tab::terminal("/", None)
+        },
+        Tab {
+            attached_to_all: vec!["1".into()],
+            ..Tab::files("/")
         },
     ]));
     let text = super::replace_root(BUILTIN, &root, crate::test_icons, home()).unwrap();

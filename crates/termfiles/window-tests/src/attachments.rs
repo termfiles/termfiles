@@ -5,8 +5,9 @@ use super::file_drops::notice;
 use super::*;
 use termfiles_protocol::layout;
 use termfiles_ui::actions::workspace::{
-    AttachTo, ShowAttachments, ShowFeeds, ToggleImmutableGroup,
+    AttachTo, ShowAttachments, ShowFeeds, SplitPane, ToggleImmutableGroup,
 };
+use termfiles_ui::panels::attach::When;
 
 /// A file pane attached to the terminal beside it, and an unattached
 /// file pane.
@@ -75,44 +76,151 @@ fn a_ring_closes_together(cx: &mut TestAppContext) {
 }
 
 /// Attach To… lists the other panes, marking the ones attached already;
-/// choosing one attaches it, and choosing it again detaches it.
+/// choosing one asks when to close with it.
 #[gpui::test]
-fn attach_to_toggles_the_chosen_pane(cx: &mut TestAppContext) {
+fn attach_to_asks_when_to_close_with_the_chosen_pane(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, HELPER);
     let [helper, terminal, other] = group_panels(&workspace, cx)[..] else {
         panic!("three panes");
     };
-    let offered = |cx: &mut VisualTestContext| {
+    let titles = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
         cx.update(|_window, cx| {
-            workspace
-                .read(cx)
-                .palette()
-                .map(|palette| palette.titles(cx))
+            let palette = workspace.read(cx).palette();
+            palette.map(|palette| palette.titles(cx))
+        })
+        .expect("the palette is open")
+    };
+    let choose = |row: usize, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |workspace, cx| workspace.run_palette(row, window, cx))
         })
     };
-    let attached = |to: EntityId, cx: &mut VisualTestContext| {
-        cx.update(|_window, cx| workspace.read(cx).attachments.is_attached(helper, to))
+    let when = |to: EntityId, cx: &mut VisualTestContext| {
+        cx.update(|_window, cx| workspace.read(cx).attachments.when(helper, to))
     };
 
     cx.dispatch_action(AttachTo(helper.into()));
-    cx.run_until_parked();
-    let titles = offered(cx).expect("the palette is open");
-    assert_eq!(titles.len(), 2, "the others: {titles:?}");
-    assert!(titles[0].starts_with("✓ Terminal"), "{titles:?}");
-    assert!(titles[1].starts_with("   File pane in /"), "{titles:?}");
+    let offered = titles(cx);
+    assert_eq!(offered.len(), 2, "the others: {offered:?}");
+    assert!(offered[0].starts_with("✓ Terminal"), "{offered:?}");
+    assert!(offered[1].starts_with("   File pane in /"), "{offered:?}");
 
-    cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| workspace.run_palette(1, window, cx))
-    });
-    assert!(attached(other, cx), "attached to the other file pane");
-    assert!(attached(terminal, cx), "and still to the terminal");
+    choose(1, cx);
+    assert_eq!(
+        titles(cx),
+        [
+            "   As soon as it closes",
+            "   Once it and every pane split from it have closed",
+            "✓ Not at all",
+        ]
+    );
+    choose(1, cx);
+    assert_eq!(when(other, cx), Some(When::All));
+    assert_eq!(when(terminal, cx), Some(When::Any), "as it was");
 
     cx.dispatch_action(AttachTo(helper.into()));
+    assert!(titles(cx)[1].starts_with("◐ File pane in /"));
+    choose(0, cx);
+    let asked = titles(cx);
+    assert!(asked[0].starts_with("✓ "), "{asked:?}");
+    assert_eq!(asked[1], "   Once it and File pane in / have all closed");
+    choose(2, cx);
+    assert_eq!(when(terminal, cx), None, "not at all");
+}
+
+/// A file manager: folders to go to at the side, and a file pane they feed.
+const SIDE: &str = r#"
+    version = 1
+    [root]
+    split = "horizontal"
+    children = [
+      { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }], attached-to-all = ["files"] } }] },
+      { tabs = [{ files = { dir = "/", name = "files" } }] },
+    ]
+"#;
+
+/// Split `pane`, and give the pane that made.
+fn split(workspace: &Entity<Workspace>, pane: EntityId, cx: &mut VisualTestContext) -> EntityId {
+    let before = group_panels(workspace, cx);
+    cx.dispatch_action(SplitPane(pane.into()));
     cx.run_until_parked();
+    let after = group_panels(workspace, cx);
+    let new = after.into_iter().find(|pane| !before.contains(pane));
+    new.expect("a pane was made")
+}
+
+/// The side pane stays for as long as a file pane does, whichever those are
+/// by then, and goes with the last.
+#[gpui::test]
+fn a_side_pane_closes_with_the_last_of_the_panes_split(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, SIDE);
+    let [places, first] = group_panels(&workspace, cx)[..] else {
+        panic!("two panes");
+    };
+    let second = split(&workspace, first, cx);
+    close(&workspace, first, cx);
+    assert_eq!(group_panels(&workspace, cx), [places, second]);
+
+    let third = split(&workspace, second, cx);
+    // Floating is not closed.
     cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| workspace.run_palette(0, window, cx))
+        workspace.update(cx, |workspace, cx| workspace.float_panel(third, window, cx))
     });
-    assert!(!attached(terminal, cx), "chosen again, detached");
+    cx.run_until_parked();
+    close(&workspace, second, cx);
+    assert_eq!(group_panels(&workspace, cx), [places], "a file pane floats");
+
+    assert_eq!(cx.windows().len(), 1);
+    close(&workspace, third, cx);
+    assert!(cx.windows().is_empty(), "nothing is left in the window");
+}
+
+/// Closing the side pane leaves the file panes, and a save keeps what it
+/// waits for, a pane split off included.
+#[gpui::test]
+fn what_a_side_pane_waits_for_is_saved_and_shown(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, SIDE);
+    let [places, first] = group_panels(&workspace, cx)[..] else {
+        panic!("two panes");
+    };
+    let alone = shown(&workspace, first, cx);
+    let line = "Attached to the pane chosen";
+    assert_eq!(
+        alone[1],
+        (places, names(&["Closes with the pane chosen", line]))
+    );
+
+    let second = split(&workspace, first, cx);
+    let waiting = cards(&workspace, cx);
+    assert_eq!(waiting.len(), 2, "not {second}: {waiting:?}");
+    let line = format!("{line}, but only once these have closed too: File pane in /");
+    assert_eq!(
+        waiting[1],
+        (places, names(&["Closes with the pane chosen", &line]))
+    );
+
+    let root = cx
+        .update(|_window, cx| workspace.read(cx).layout_root(cx))
+        .expect("a root");
+    let mut waits_for = Vec::new();
+    root.each_tab("root", &mut |tab, _| {
+        waits_for.push((tab.name.clone(), tab.attached_to_all.clone()));
+        Ok(())
+    })
+    .expect("no error");
+    let name = |name: &str| Some(name.to_string());
+    assert_eq!(
+        waits_for,
+        [
+            (None, names(&["files", "1"])),
+            (name("files"), vec![]),
+            (name("1"), vec![]),
+        ]
+    );
+
+    close(&workspace, places, cx);
+    assert_eq!(group_panels(&workspace, cx), [first, second]);
 }
 
 /// The attachments, as a save writes them: each pane's name and what

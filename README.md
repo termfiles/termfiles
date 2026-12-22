@@ -1078,11 +1078,11 @@ children = [
   they are shares of its part, not of the window. Children without a size
   share what is left.
 - A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
-  shell = ... }`, each also taking `link`, `name`, `attached-to`, `feeds`
+  shell = ... }`, each also taking `link`, `name`, `attached-to`, `attached-to-all`, `feeds`
   and `shown`, or a [file log](#working-on-files), `log = {}`, a
   [chosen pane](#choosing-files), `chosen = {}`, or a
   [preview](#previews), `preview = {}`, or a [places pane](#places),
-  `places = {}`, each of which takes `name`, `attached-to` and `shown`, a
+  `places = {}`, each of which takes `name`, `attached-to`, `attached-to-all` and `shown`, a
   preview also `path`, what it shows at the start, and a places pane
   `feeds`. Every field is optional, and `shell` defaults to the configured
   one.
@@ -1127,11 +1127,12 @@ children = [
   linked, however many and of whichever kind, and each name is a link of its
   own. The name is only a label within the file. Each pane starts in its own
   `dir`, and they follow each other from the first move on.
-- `name` gives a pane a name for `attached-to` and `feeds` to use, and
+- `name` gives a pane a name for `attached-to`, `attached-to-all` and `feeds` to use, and
   for a key to [act on it](#a-pane-or-a-group-to-act-on) by.
   `attached-to` lists the panes it [closes with](#attached-panes):
   `files = { attached-to = ["shell"] }` closes when the pane with
-  `name = "shell"` does. `feeds` lists what it [feeds](#feeding) which
+  `name = "shell"` does. `attached-to-all` lists the panes it closes after,
+  once all of them have closed. `feeds` lists what it [feeds](#feeding) which
   panes, one entry per feed: `{ dir = ["term"] }` its directory, which a
   file pane or a terminal follows and a preview shows, and, from a file
   pane, `{ cursor = ["pv"] }` the entry under its cursor, which a preview
@@ -1152,7 +1153,8 @@ entry that is not `"dir"`, `"file"` or `"path"`, a `"$args.N"` that `args`
 does not name or that is not a folder where a folder goes, a `path` on a
 pane that is not a preview, a `shell` on a file pane, an empty `link`,
 `name` or name in a list, a `link` name on one pane alone, two panes
-with one `name`, an `attached-to` or `feeds` entry naming no other pane,
+with one `name`, an `attached-to`, `attached-to-all` or `feeds` entry naming no other pane,
+one pane in both `attached-to` and `attached-to-all`,
 a feed with both or neither of `dir` and `cursor`, or naming no pane,
 `cursor` fed by a terminal or to anything but a preview, `dir` fed to
 a file log or a chosen pane, `sends-to` or `send` (the keys `feeds`
@@ -1392,7 +1394,7 @@ Linked panes get a `link`, numbered `"1"`, `"2"`, ... in reading order; a
 link whose other panes are floating is left out, since they are. A pane
 its layout gave a `name` keeps it, for the keys that name it; one that
 others are attached to and has none gets a `name`, numbered the same way
-past the names kept, and each pane its `attached-to`; an attachment to a floating pane is left out. Feeds
+past the names kept, and each pane its `attached-to` and `attached-to-all`; an attachment to a floating pane is left out. Feeds
 are saved the same way, with `feeds`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
 saved as `tabs = []`. A hidden group is saved `hidden = true`. The tab each
@@ -1708,24 +1710,35 @@ layout places one with `places = {}`, its `feeds` naming the panes:
 
 ```toml
 children = [
-  { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+  { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }], attached-to-all = ["files"] } }] },
   { tabs = [{ files = { name = "files" } }] },
 ]
 ```
 
+With `attached-to-all` it stays while the file pane, or any pane split from it,
+is open, and closes with the last (see [Attached panes](#attached-panes)).
+
 ## Attached panes
 
-A pane can be attached to others, so it closes when any of them does: a
-small file pane kept beside a terminal goes when the terminal does.
-Right-click the pane and choose **Attach To…**: the other panes are listed,
-the ones it is attached to already marked ✓, and choosing one attaches it,
-or detaches it if it was.
+A pane can be attached to others, so that it closes with them: a small file
+pane kept beside a terminal goes when the terminal does. Right-click the pane
+and choose **Attach To…**, one of the other panes, and when to close with it:
+
+- **As soon as it closes** (marked ✓ in the list of panes).
+- **Once it and the others have all closed** (marked ◐): the pane stays for as
+  long as any pane marked so does, and goes with the last. A pane
+  [split](#feeding) from one of them is waited for too.
+- **Not at all**.
+
+The second is for a pane that is of no use by itself, such as a
+[places pane](#places) beside the file panes it feeds: split one, close either,
+and it stays, and closing the last file pane closes it too.
 
 **Show Attachments**, under it (**Workspace: Show Attachments** for the focused
 pane; `workspace::ShowAttachments`), shows what closes with what: the pane is
 tinted, and each pane that closes when it does, or that it closes with, is
 outlined, with a card saying which. A pane that goes only because another one
-does says through which, and one that stays, its group being
+does says through which, one that waits for others says for which, and one that stays, its group being
 [immutable](#immutable-groups), says so. A pane that is not on screen is named
 on the card of the pane chosen. Esc or a click anywhere takes it all away, as
 does choosing it again.
@@ -1737,7 +1750,7 @@ a) and closing any one closes all three, since each close sets off the next.
 A pane closes with what it is attached to however that closes: its ×, its
 shell exiting, or as part of another attachment.
 
-A layout keeps attachments with `name` and `attached-to` (see
+A layout keeps attachments with `name`, `attached-to` and `attached-to-all` (see
 [Layouts](#layouts)).
 
 ## Messages
@@ -2201,8 +2214,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 - **What is attached to what is shown a pane at a time.** Show Attachments shows
   what goes with one pane, and only while called up. In a layout file they are
-  spread over the panes' `name` and `attached-to`, so the more there are, the
-  harder they are to follow.
+  spread over the panes' `name`, `attached-to` and `attached-to-all`, so the
+  more there are, the harder they are to follow.
+- **A pane that closes after others waits only for those named and those split
+  from them.** A file pane opened another way (a tab's `+`, a new or a linked
+  pane) is not waited for until it is chosen in Attach To….
 - **Every attachment is made one by one.** Panes that should all close
   together need a ring through all of them, or every pair attached both
   ways; there is no "these close together" in one step.
