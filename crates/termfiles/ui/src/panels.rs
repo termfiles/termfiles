@@ -76,6 +76,7 @@
 //! [`Panel`]: gpui_kit::component::dock::Panel
 
 pub mod attach;
+pub mod attachment_map;
 pub mod bar;
 pub mod building;
 pub mod closing;
@@ -100,6 +101,7 @@ pub mod name_taken;
 pub mod notice;
 pub mod open_with;
 pub mod opening;
+pub mod pane_cards;
 pub mod pane_menu;
 pub mod panel;
 pub mod picker;

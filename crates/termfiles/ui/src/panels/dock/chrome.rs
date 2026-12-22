@@ -23,7 +23,7 @@ use crate::actions::workspace::{ClosePanel, FloatPanel, ToggleImmutableGroup};
 use crate::settings::Theme;
 
 use super::super::editing::{CONTROLS_PRIORITY, edit_controls};
-use super::super::feed_map::feed_card;
+use super::super::pane_cards::pane_card;
 use super::shared::DockShared;
 use super::tab_bar::{self, Now, TabStrip};
 
@@ -177,15 +177,15 @@ impl TabGroupRenderer for ShiftGatedTabs {
                 ))
             })
             // While the window is being edited, the group's controls, and
-            // while feeds are shown, the card about its pane's (see
-            // `super::super::editing` and `super::super::feed_map`).
+            // while a pane's feeds or attachments are shown, its card (see
+            // `super::super::editing` and `super::super::pane_cards`).
             .when_some(self.shared.editing(node), |frame, edit| {
                 frame.child(over_card(
                     edit_controls(node, &edit, &theme).into_any_element(),
                 ))
             })
-            .when_some(self.shared.feed_card(node), |frame, card| {
-                frame.child(over_card(feed_card(&card, &theme).into_any_element()))
+            .when_some(self.shared.pane_card(node), |frame, card| {
+                frame.child(over_card(pane_card(&card, &theme).into_any_element()))
             })
             // gpui reports the origin inside the padding but the size of the
             // whole frame: the zone is the frame itself.

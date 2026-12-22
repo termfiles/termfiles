@@ -238,8 +238,8 @@ In a terminal:
   Paste and Select All, Fold Output or Unfold Output there, Show Whole
   Output or Limit Output Height over a tall one, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
-  Split, Feed ▸ Directory To… (see [Feeding](#feeding)) and Attach To… (see
-  [Attached panes](#attached-panes)).
+  Split, Feed ▸ Directory To… (see [Feeding](#feeding)), Attach To…
+  and Show Attachments (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback, three rows per notch, gliding there
   over a few frames. A touchpad scrolls smoothly, pixel by pixel. With
   `[terminal] scroll = "rows"` a notch jumps its three rows, and a touchpad
@@ -349,8 +349,8 @@ with `vim-keys`, whose keys act on the row under the cursor: a config file
 with both is refused.
 Right click puts the cursor on the row and opens a menu with Open With…,
 Open in Preview (on a file), Open Linked Terminal, Open Linked File Pane,
-Split, Feed ▸ (Directory To…, Entry Under Cursor To…, Show Feeds) and
-Attach To….
+Split, Feed ▸ (Directory To…, Entry Under Cursor To…, Show Feeds),
+Attach To… and Show Attachments.
 
 Open With… (also `files::OpenWith` in the palette) asks which application to
 open the row under the cursor with: those the desktop has for the file's type
@@ -873,7 +873,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
@@ -1721,6 +1721,15 @@ Right-click the pane and choose **Attach To…**: the other panes are listed,
 the ones it is attached to already marked ✓, and choosing one attaches it,
 or detaches it if it was.
 
+**Show Attachments**, under it (**Workspace: Show Attachments** for the focused
+pane; `workspace::ShowAttachments`), shows what closes with what: the pane is
+tinted, and each pane that closes when it does, or that it closes with, is
+outlined, with a card saying which. A pane that goes only because another one
+does says through which, and one that stays, its group being
+[immutable](#immutable-groups), says so. A pane that is not on screen is named
+on the card of the pane chosen. Esc or a click anywhere takes it all away, as
+does choosing it again.
+
 An attachment goes one way. A file pane attached to a terminal closes with
 it, and closing the file pane leaves the terminal. Attach the two to each
 other and they close together; attach three in a ring (a to b, b to c, c to
@@ -2171,7 +2180,7 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   of one pane, and only while called up; nothing shows every feed in the
   window at once. In a layout file they are spread over the panes' `name` and
   `feeds`, so the more there are, the harder they are to follow.
-- **A card shown for a feed can be covered**: one over a docked pane is
+- **A card shown for a feed, or an attachment, can be covered**: one over a docked pane is
   under any pane floating in front of it.
 - **Every feed is set up one by one**, a pane at a time: there is no way to
   make a whole arrangement of them in one step.
@@ -2190,10 +2199,10 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Attached panes
 
-- **What is attached to what is hard to see.** Nothing on screen shows an
-  attachment; only Attach To… does, one pane at a time. In a layout file
-  they are spread over the panes' `name` and `attached-to`, so the more
-  there are, the harder they are to follow.
+- **What is attached to what is shown a pane at a time.** Show Attachments shows
+  what goes with one pane, and only while called up. In a layout file they are
+  spread over the panes' `name` and `attached-to`, so the more there are, the
+  harder they are to follow.
 - **Every attachment is made one by one.** Panes that should all close
   together need a ring through all of them, or every pair attached both
   ways; there is no "these close together" in one step.

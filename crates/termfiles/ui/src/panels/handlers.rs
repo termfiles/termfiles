@@ -14,14 +14,15 @@ use crate::actions::workspace::{
     MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPlaces, NewPreview,
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
-    SaveLayout, SaveLayoutAs, ShortenGroup, ShowFeeds, ShowFileLog, SplitPane, SwapGroupDown,
-    SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup,
-    ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable,
-    ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
+    SaveLayout, SaveLayoutAs, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane,
+    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
+    ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
 
 use super::editing::Direction;
 use super::feeds::Feed;
+use super::pane_cards::Relation;
 use super::panel::PaneKind;
 use super::prompts::PickFor;
 use super::workspace::Workspace;
@@ -201,7 +202,14 @@ impl WorkspaceActions for Div {
         )
         .on_pane(
             |action: &ShowFeeds| &action.0,
-            |workspace, panel, _window, cx| workspace.toggle_feeds_shown(panel, cx),
+            |workspace, panel, _window, cx| workspace.toggle_cards(Relation::Feeds, panel, cx),
+            cx,
+        )
+        .on_pane(
+            |action: &ShowAttachments| &action.0,
+            |workspace, panel, _window, cx| {
+                workspace.toggle_cards(Relation::Attachments, panel, cx)
+            },
             cx,
         )
         .edit_actions(cx)

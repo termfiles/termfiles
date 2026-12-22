@@ -419,7 +419,7 @@ pub fn bare_workspace(
         editing: None,
         attachments: Default::default(),
         feeds: Default::default(),
-        feeds_shown: None,
+        cards_shown: None,
         pane_names: Default::default(),
         heard: None,
         clipboard: None,
@@ -463,4 +463,34 @@ fn click_selector(selector: String, cx: &mut VisualTestContext) {
         .center();
     cx.simulate_click(at, Modifiers::none());
     redraw(cx);
+}
+
+/// What the card over each pane says, a heading and then its lines, the
+/// pane chosen first; none while none are shown.
+pub fn cards(
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Vec<(EntityId, Vec<String>)> {
+    redraw(cx);
+    cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .pane_cards(cx)
+            .into_iter()
+            .map(|card| {
+                let said = card.sections.into_iter().flat_map(|section| {
+                    std::iter::once(section.heading)
+                        .chain(section.lines)
+                        .map(|line| line.to_string())
+                });
+                (card.pane, said.collect())
+            })
+            .collect()
+    })
+}
+
+/// Whether a card is drawn over `pane`.
+pub fn drawn(pane: EntityId, cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds(format!("pane-card {pane}").leak())
+        .is_some()
 }

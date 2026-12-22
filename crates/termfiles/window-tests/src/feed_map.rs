@@ -33,36 +33,6 @@ fn layout(behind: bool) -> String {
     )
 }
 
-/// What the card over each pane says, a heading and then its lines, the
-/// pane chosen first; none while no feeds are shown.
-fn cards(
-    workspace: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> Vec<(EntityId, Vec<String>)> {
-    redraw(cx);
-    cx.update(|_, cx| {
-        workspace
-            .read(cx)
-            .feed_cards(cx)
-            .into_iter()
-            .map(|card| {
-                let said = card.sections.into_iter().flat_map(|section| {
-                    std::iter::once(section.heading)
-                        .chain(section.lines)
-                        .map(|line| line.to_string())
-                });
-                (card.pane, said.collect())
-            })
-            .collect()
-    })
-}
-
-/// Whether a card is drawn over `pane`.
-fn drawn(pane: EntityId, cx: &mut VisualTestContext) -> bool {
-    cx.debug_bounds(format!("feed-card {pane}").leak())
-        .is_some()
-}
-
 fn show(pane: EntityId, cx: &mut VisualTestContext) {
     cx.dispatch_action(ShowFeeds(pane.into()));
     cx.run_until_parked();
@@ -148,7 +118,7 @@ fn esc_a_click_or_the_palette_takes_them_away(cx: &mut TestAppContext) {
 
     show(f, cx);
     let card = cx
-        .debug_bounds(format!("feed-card {other}").leak())
+        .debug_bounds(format!("pane-card {other}").leak())
         .expect("a card");
     cx.simulate_click(card.center(), Modifiers::none());
     redraw(cx);

@@ -142,7 +142,7 @@ impl Workspace {
             None => Some(Editing::default()),
         };
         // Both are drawn over the groups.
-        self.feeds_shown = None;
+        self.cards_shown = None;
         cx.notify();
     }
 

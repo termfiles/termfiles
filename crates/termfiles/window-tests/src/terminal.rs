@@ -273,10 +273,10 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item (Attach To…), and four more Ups reach Select All (Split, off
-/// for a terminal no workspace made, is passed over), and
-/// Enter runs it — which can only select the
-/// terminal's text if the menu dispatched to the terminal it was opened on.
+/// last item that is on (Attach To…), and four more Ups reach Select All,
+/// passing over what is off for a terminal no workspace made (Show
+/// Attachments, Split). Enter runs it, which can only select the terminal's
+/// text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
 fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext) {
     let (panel, cx) = terminal_showing(cx, b"hello world");

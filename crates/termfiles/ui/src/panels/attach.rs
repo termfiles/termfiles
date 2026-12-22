@@ -49,6 +49,49 @@ impl Attachments {
             .map(|(_, to)| *to)
     }
 
+    /// Whether `pane` is attached to another, or another to it.
+    pub fn has_any(&self, pane: EntityId) -> bool {
+        { self.edges.iter() }.any(|(panel, to)| *panel == pane || *to == pane)
+    }
+
+    /// Whether `pane` closes when `closed` does, and through which panes: each
+    /// closes with the one before it, `closed` first, and `pane` with the
+    /// last. None are given for a pane attached to `closed` itself, and the
+    /// fewest where there are several ways. Nothing closes through a pane
+    /// that `stays`, though that pane itself is found.
+    pub fn way(
+        &self,
+        closed: EntityId,
+        pane: EntityId,
+        stays: impl Fn(EntityId) -> bool,
+    ) -> Option<Vec<EntityId>> {
+        // Each pane reached, with the one it closes with; nearest first.
+        let mut reached = vec![(closed, closed)];
+        let mut next = 0;
+        while let Some((at, _)) = reached.get(next).copied() {
+            next += 1;
+            if at != closed && stays(at) {
+                continue;
+            }
+            for (panel, to) in &self.edges {
+                if *to == at && !reached.iter().any(|(known, _)| known == panel) {
+                    reached.push((*panel, at));
+                }
+            }
+        }
+        let before = |pane| {
+            let (_, before) = reached.iter().find(|(known, _)| *known == pane)?;
+            Some(*before)
+        };
+        let mut between = Vec::new();
+        let mut at = before(pane)?;
+        while at != closed {
+            between.insert(0, at);
+            at = before(at)?;
+        }
+        Some(between)
+    }
+
     /// `closed` has closed: forget every attachment it was in, and hand back
     /// the panes attached to it, which are to close too. Each of those is
     /// closed in turn, and asked about in turn, so a chain closes to its end
@@ -72,6 +115,34 @@ mod tests {
 
     fn id(n: u64) -> EntityId {
         EntityId::from(n)
+    }
+
+    #[test]
+    fn the_way_a_close_goes_is_the_shortest_and_stops_at_a_pane_that_stays() {
+        let mut attachments = Attachments::default();
+        // 4 closes with 3, that with 2, and that with 1.
+        for (panel, to) in [(4, 3), (3, 2), (2, 1)] {
+            attachments.attach(id(panel), id(to));
+        }
+        let none = |_| false;
+        assert_eq!(attachments.way(id(1), id(2), none), Some(vec![]));
+        assert_eq!(
+            attachments.way(id(1), id(4), none),
+            Some(vec![id(2), id(3)])
+        );
+        assert_eq!(attachments.way(id(4), id(1), none), None, "one way");
+        let third = |pane| pane == id(3);
+        assert_eq!(attachments.way(id(1), id(3), third), Some(vec![id(2)]));
+        assert_eq!(attachments.way(id(1), id(4), third), None);
+        attachments.attach(id(3), id(1));
+        assert_eq!(attachments.way(id(1), id(4), none), Some(vec![id(3)]));
+        attachments.attach(id(1), id(4));
+        assert_eq!(
+            attachments.way(id(4), id(3), none),
+            Some(vec![id(1)]),
+            "a ring"
+        );
+        assert!(attachments.has_any(id(1)) && !attachments.has_any(id(5)));
     }
 
     #[test]

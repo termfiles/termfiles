@@ -1,6 +1,6 @@
 //! What every pane's right-click menu ends with, a terminal's, a file
-//! pane's and a places pane's alike: panes opened from it (linked, or a split), how it goes
-//! with others (its feeds, its attachments), its group zoomed in or out,
+//! pane's and a places pane's alike: panes opened from it (linked, or a
+//! split), how it goes with others (its feeds, its attachments), its group zoomed in or out,
 //! and made immutable or mutable.
 
 use gpui::prelude::*;
@@ -9,8 +9,8 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
-    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, ShowFeeds, SplitPane,
-    ToggleImmutableGroup, ToggleZoomGroup,
+    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, ShowAttachments,
+    ShowFeeds, SplitPane, ToggleImmutableGroup, ToggleZoomGroup,
 };
 
 use super::feeds::Feed;
@@ -22,7 +22,7 @@ use super::workspace::Workspace;
 /// feeds the pane, and the group's lock on the group as it is, both of
 /// which the workspace keeps. Feed holds what a pane of its `kind` can feed
 /// (see [`PaneKind::feeds`]), and Show Feeds, which is off for a pane no feed
-/// joins to another.
+/// joins to another, as Show Attachments is for one no attachment does.
 pub fn pane_items(
     menu: PopupMenu,
     pane: EntityId,
@@ -35,6 +35,7 @@ pub fn pane_items(
     let workspace = workspace.as_ref().map(|workspace| workspace.read(cx));
     let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
     let has_feeds = workspace.is_some_and(|workspace| workspace.feeds.has_any(pane));
+    let attached = workspace.is_some_and(|workspace| workspace.attachments.has_any(pane));
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
         let zoomed = workspace.dock.read(cx).zoomed_group() == Some(node);
@@ -72,6 +73,11 @@ pub fn pane_items(
             })
         })
         .menu("Attach To…", Box::new(AttachTo(pane.into())))
+        .menu_with_disabled(
+            "Show Attachments",
+            Box::new(ShowAttachments(pane.into())),
+            !attached,
+        )
         .when_some(group_lock, |menu, (node, immutable, zoomed)| {
             menu.separator()
                 .menu(

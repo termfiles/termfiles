@@ -10,7 +10,7 @@ use gpui::{Bounds, Pixels, Point};
 use gpui_kit::component::dock::NodeId;
 
 use super::super::editing::GroupEdit;
-use super::super::feed_map::FeedCard;
+use super::super::pane_cards::PaneCard;
 
 /// What the dock's renderer and the workspace share: where each node was
 /// drawn, whether a wide drop is being shown, which groups are immutable,
@@ -37,9 +37,9 @@ struct Shared {
     /// Each group's controls while the window is being edited; `None`
     /// while it is not (see [`super::super::editing`]).
     editing: RefCell<Option<HashMap<NodeId, GroupEdit>>>,
-    /// The card over each group concerned while a pane's feeds are shown
-    /// (see [`super::super::feed_map`]).
-    feed_cards: RefCell<HashMap<NodeId, FeedCard>>,
+    /// The card over each group concerned while a pane's feeds or
+    /// attachments are shown (see [`super::super::pane_cards`]).
+    pane_cards: RefCell<HashMap<NodeId, PaneCard>>,
 }
 
 impl DockShared {
@@ -91,15 +91,15 @@ impl DockShared {
         self.0.editing.borrow().as_ref()?.get(&node).cloned()
     }
 
-    /// Note the card over each group concerned by the feeds shown; none
+    /// Note the card over each group concerned while cards are shown; none
     /// while none are.
-    pub fn set_feed_cards(&self, cards: HashMap<NodeId, FeedCard>) {
-        *self.0.feed_cards.borrow_mut() = cards;
+    pub fn set_pane_cards(&self, cards: HashMap<NodeId, PaneCard>) {
+        *self.0.pane_cards.borrow_mut() = cards;
     }
 
-    /// The card to draw over `node`, while feeds are shown.
-    pub fn feed_card(&self, node: NodeId) -> Option<FeedCard> {
-        self.0.feed_cards.borrow().get(&node).cloned()
+    /// The card to draw over `node`, while cards are shown.
+    pub fn pane_card(&self, node: NodeId) -> Option<PaneCard> {
+        self.0.pane_cards.borrow().get(&node).cloned()
     }
 
     /// Note which groups are immutable.

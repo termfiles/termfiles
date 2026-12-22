@@ -1,9 +1,12 @@
 //! Panes attached to others: what closes with what, choosing them, and
 //! keeping them in a layout.
 
+use super::file_drops::notice;
 use super::*;
 use termfiles_protocol::layout;
-use termfiles_ui::actions::workspace::AttachTo;
+use termfiles_ui::actions::workspace::{
+    AttachTo, ShowAttachments, ShowFeeds, ToggleImmutableGroup,
+};
 
 /// A file pane attached to the terminal beside it, and an unattached
 /// file pane.
@@ -168,4 +171,120 @@ fn an_attachment_to_a_floating_pane_is_not_saved(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert_eq!(saved(&workspace, cx), [(None, vec![]), (None, vec![])]);
+}
+
+/// Show Attachments, for `pane`, and what the cards over the panes then say.
+fn shown(
+    workspace: &Entity<Workspace>,
+    pane: EntityId,
+    cx: &mut VisualTestContext,
+) -> Vec<(EntityId, Vec<String>)> {
+    cx.dispatch_action(ShowAttachments(pane.into()));
+    cx.run_until_parked();
+    cards(workspace, cx)
+}
+
+#[gpui::test]
+fn each_pane_an_attachment_joins_says_what_closes_with_what(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, HELPER);
+    let [helper, terminal, apart] = group_panels(&workspace, cx)[..] else {
+        panic!("three panes");
+    };
+    let chosen = names(&["The pane chosen"]);
+    let goes = names(&["Closes with the pane chosen", "Attached to the pane chosen"]);
+    assert_eq!(
+        shown(&workspace, terminal, cx),
+        [(terminal, chosen.clone()), (helper, goes)]
+    );
+    assert!(drawn(terminal, cx) && drawn(helper, cx) && !drawn(apart, cx));
+
+    let takes = names(&[
+        "Closes the pane chosen with it",
+        "The pane chosen is attached to this pane",
+    ]);
+    assert_eq!(
+        shown(&workspace, helper, cx),
+        [(helper, chosen), (terminal, takes)]
+    );
+    assert_eq!(shown(&workspace, helper, cx), [], "asked for again");
+
+    assert_eq!(shown(&workspace, apart, cx), []);
+    assert_eq!(
+        notice(&workspace, cx).as_deref(),
+        Some("File pane in / is attached to no pane, and no pane is attached to it")
+    );
+}
+
+/// Closing one of a ring sets off the next, which the cards follow: through
+/// which panes each closes, unless one on the way is kept open.
+#[gpui::test]
+fn the_cards_follow_a_close_from_pane_to_pane(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, RING);
+    let [a, b, c, _] = group_panels(&workspace, cx)[..] else {
+        panic!("four panes");
+    };
+    let shown_first = shown(&workspace, a, cx);
+    let ids: Vec<_> = shown_first.iter().map(|(pane, _)| *pane).collect();
+    assert_eq!(ids, [a, b, c], "not the pane apart");
+    let (of_b, of_c) = (&shown_first[1].1, &shown_first[2].1);
+    // `c` is attached to `a`, and `b` to `c`.
+    assert_eq!(of_c[1], "Attached to the pane chosen");
+    assert!(of_c[3].starts_with("Through Terminal"), "{of_c:?}");
+    assert!(of_b[1].starts_with("Through Terminal"), "{of_b:?}");
+    assert_eq!(of_b[3], "The pane chosen is attached to this pane");
+
+    let group = cx.update(|_, cx| workspace.read(cx).group_of(PanelId::from(c), cx));
+    cx.dispatch_action(ToggleImmutableGroup(group.expect("c's group").into()));
+    let kept = cards(&workspace, cx);
+    assert_eq!(
+        kept[2].1[1],
+        "Attached to the pane chosen, but kept open while its group is immutable"
+    );
+    assert_eq!(
+        kept[1].1,
+        names(&[
+            "Closes the pane chosen with it",
+            "The pane chosen is attached to this pane"
+        ]),
+        "it no longer closes, since `c` does not"
+    );
+}
+
+/// A pane behind another tab is named on the card of the pane chosen, and
+/// showing feeds takes the attachments' cards away.
+#[gpui::test]
+fn an_attached_pane_off_the_screen_is_named(cx: &mut TestAppContext) {
+    let layout = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/", name = "f", feeds = [{ dir = ["g"] }], attached-to = ["t"] } }] },
+          { tabs = [
+              { files = { dir = "/usr", name = "g" } },
+              { terminal = { dir = "/", shell = "@cat@", name = "t" } },
+          ] },
+        ]
+    "#;
+    let (workspace, _, cx) = workspace_from(cx, layout);
+    let ids = group_panels(&workspace, cx);
+    let (f, g) = (ids[0], ids[1]);
+    let said = shown(&workspace, f, cx);
+    assert_eq!(said.len(), 1, "{said:?}");
+    let said = &said[0].1;
+    assert_eq!(said[1], "Also close this pane with them, not on screen");
+    assert!(said[2].starts_with("Terminal"), "{said:?}");
+    assert!(
+        said[2].ends_with(": This pane is attached to it"),
+        "{said:?}"
+    );
+
+    cx.dispatch_action(ShowFeeds(f.into()));
+    let said = cards(&workspace, cx);
+    let ids: Vec<_> = said.iter().map(|(pane, _)| *pane).collect();
+    assert_eq!(ids, [f, g]);
+    assert_eq!(
+        said[1].1,
+        names(&["Fed by the pane chosen", "The directory"])
+    );
 }

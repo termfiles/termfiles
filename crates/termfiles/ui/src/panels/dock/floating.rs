@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_kit::component::dock::{AnyDrag, BasePanelView, PanelId};
 
-use super::super::feed_map::{FeedCard, feed_card};
+use super::super::pane_cards::{PaneCard, pane_card};
 use super::super::panel::Panel;
 use super::super::workspace::Workspace;
 use super::chrome::floating_title_suffix;
@@ -128,13 +128,13 @@ impl Workspace {
 /// put. The listeners find the panel by id, not by its place in the list, so a
 /// panel closed or docked in between can never steer another one.
 ///
-/// `feeds` is the card over it while feeds are shown, if it is concerned.
+/// `card` is the one over it while cards are shown, if it is concerned.
 ///
 /// `use<>` because the element borrows nothing from `cx`; without it the
 /// result would capture `cx`'s lifetime and could not be collected.
 pub fn floating_panel(
     floating: &FloatingPanel,
-    feeds: Option<&FeedCard>,
+    card: Option<&PaneCard>,
     cx: &mut Context<Workspace>,
 ) -> impl IntoElement + use<> {
     let id = floating.id();
@@ -224,12 +224,12 @@ pub fn floating_panel(
             }),
         )
         .child(div().flex_1().min_h_0().child(view))
-        .children(feeds.map(|card| {
+        .children(card.map(|card| {
             div()
                 .absolute()
                 .top_0()
                 .left_0()
                 .size_full()
-                .child(feed_card(card, &theme))
+                .child(pane_card(card, &theme))
         }))
 }
