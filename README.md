@@ -779,7 +779,8 @@ new-name = "{name} ({number}){extension}"  # the name asked with, or given: {nam
 default-icon = "app-window"                # a group dropped on it gets this Lucide icon
 
 [places]                                   # the folders a places pane lists (unset: the
-                                           # usual ones, see Places)
+                                           # usual ones, see Places), until they are
+                                           # edited in the window
 dirs = ["~", "~/Downloads", { path = "~/src", name = "Code", icon = "code" }]
 
 [layouts.default]                          # the layout each start opens, with no --layout:
@@ -1623,7 +1624,23 @@ shown by (its folder's name, unless given) and a Lucide `icon` (`folder`,
 unless given). Without `dirs` it lists the home folder, those of the
 desktop's own folders that exist (Desktop, Documents, Downloads, Music,
 Pictures, Videos, as `~/.config/user-dirs.dirs` names them), and `/`.
-The list is read as termfiles starts.
+
+They can be edited in the pane:
+
+- **Add**: drop a folder on it, from a file pane or another application. A
+  line shows where it goes. One listed already is moved there. The folder
+  itself is not moved.
+- **Move**: drag one up or down the list.
+- **Remove**: right-click it and choose **Remove … from Places**. The folder
+  itself is not touched.
+
+The config file is not written. The list goes to
+`~/.local/share/termfiles/places.toml` (under `$XDG_DATA_HOME`, if set), and
+from then on it is what is listed, whatever `dirs` says. It is written as
+`[places]` is in the config file, so it can be copied there, for the names
+and icons too. **Reset Places** in the right-click menu goes back to the
+config file's folders, and keeps the edited list beside it as
+`places.toml.old`.
 
 Workspace: New Places Pane (`workspace::NewPlaces`) opens one, and a
 layout places one with `places = {}`, its `feeds` naming the panes:
@@ -2150,8 +2167,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Places
 
-- **The folders are changed only in the config file**, and read as
-  termfiles starts: none can be added, removed or moved from the window.
+- **A folder's name and icon are changed only in a file**, the config file or
+  `places.toml` once the list was edited, and read as termfiles starts.
+- **Another termfiles already open does not show an edit** until it is
+  started again, or edits the list itself, which it does from the list as it
+  is by then.
+- **A folder in an archive cannot be added**: it is there only while the
+  archive is mounted.
+- **A place cannot be dragged to another pane**, only within the list.
 - **It is used by the mouse alone**: no key moves through its folders.
 - **Drives and mounts are not listed**, nor the trash, unless `dirs` names
   their folders.

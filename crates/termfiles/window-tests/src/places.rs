@@ -1,13 +1,15 @@
 //! The places pane: a click on one of its folders feeds it to the panes it
-//! feeds its directory, and says how to name them where it feeds none.
+//! feeds its directory, and says how to name them where it feeds none; and
+//! the list is edited in it.
 
 use std::fs;
 
-use super::file_drops::notice;
+use super::file_drops::{drag, notice};
 use super::preview::{shown, the_preview};
 use super::*;
+use gpui::{Modifiers, MouseButton, point, px};
 use termfiles_ui::actions::workspace::FeedDirectory;
-use termfiles_ui::places::Place;
+use termfiles_ui::places::{Listed, Place};
 
 /// Two folders listed, `a` and `b`, in `dir`.
 fn list(dir: &TempDir, cx: &mut VisualTestContext) -> (PathBuf, PathBuf) {
@@ -21,7 +23,15 @@ fn list(dir: &TempDir, cx: &mut VisualTestContext) -> (PathBuf, PathBuf) {
         icon: icon.into(),
     };
     let places = vec![place(&a, "folder"), place(&b, "download")];
-    cx.update(|_, cx| termfiles_ui::places::install(cx, places));
+    cx.update(|_, cx| {
+        termfiles_ui::places::install(
+            cx,
+            Listed {
+                places,
+                edited: false,
+            },
+        )
+    });
     redraw(cx);
     (a, b)
 }
@@ -108,4 +118,153 @@ fn a_places_pane_feeding_nothing_says_how_to_feed(cx: &mut TestAppContext) {
     });
     assert_eq!(rows.len(), 1, "the file pane, not the log: {rows:?}");
     assert!(rows[0].contains("File pane"), "{rows:?}");
+}
+
+/// A places pane listing `a` and `b`, kept in `kept.toml`, beside a file pane
+/// on a folder holding `c`, `d` and the file `note`, all in `dir`.
+fn editing<'a>(
+    dir: &TempDir,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    for each in ["a", "b", "from/c", "from/d"] {
+        fs::create_dir_all(dir.join(each)).unwrap();
+    }
+    fs::write(dir.join("from/note"), "").unwrap();
+    let place = |name: &str| Place {
+        name: name.into(),
+        path: dir.join(name),
+        icon: "folder".into(),
+    };
+    let places = vec![place("a"), place("b")];
+    cx.update(|cx| install_places(dir.join("kept.toml"), places, cx));
+    let layout = format!(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          {{ tabs = [{{ places = {{}} }}] }},
+          {{ tabs = [{{ files = {{ dir = {:?} }} }}] }},
+        ]
+        "#,
+        dir.join("from")
+    );
+    let (workspace, _, cx) = workspace_from(cx, &layout);
+    redraw(cx);
+    (workspace, cx)
+}
+
+/// The names listed.
+fn names(cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(|_, cx| {
+        { termfiles_ui::places::get(cx).iter() }
+            .map(|place| place.name.clone())
+            .collect()
+    })
+}
+
+/// Where row `ix` is, and `down` from its middle.
+fn row(ix: usize, down: f32, cx: &mut VisualTestContext) -> gpui::Point<gpui::Pixels> {
+    let bounds = cx
+        .debug_bounds(format!("place {ix}").leak())
+        .expect("a row");
+    bounds.center() + point(px(0.0), px(down))
+}
+
+/// Drag from `from` to `to`, and look for the line at gap `gap` on the way.
+fn drag_to_gap(
+    from: gpui::Point<gpui::Pixels>,
+    to: gpui::Point<gpui::Pixels>,
+    gap: usize,
+    cx: &mut VisualTestContext,
+) {
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    // The first move begins the drag; the pane hears of the next.
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    cx.simulate_mouse_move(to, Some(MouseButton::Left), Modifiers::none());
+    redraw(cx);
+    assert!(
+        cx.debug_bounds(format!("places-gap {gap}").leak())
+            .is_some(),
+        "a line at {gap}"
+    );
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    redraw(cx);
+}
+
+/// Right-click `at`, and choose the item `down` rows into the menu by keys.
+fn choose_in_menu(at: gpui::Point<gpui::Pixels>, down: usize, cx: &mut VisualTestContext) {
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    redraw(cx);
+    for _ in 0..down {
+        cx.simulate_keystrokes("down");
+    }
+    cx.simulate_keystrokes("enter");
+    redraw(cx);
+}
+
+#[gpui::test]
+fn a_folder_dropped_is_listed_where_the_line_shows(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-add");
+    let (workspace, cx) = editing(&dir, cx);
+    let entry = |name: &str| format!("file-row {}", dir.join("from").join(name).display());
+    let at = |name: &str, cx: &mut VisualTestContext| {
+        cx.debug_bounds(entry(name).leak())
+            .expect("an entry")
+            .center()
+    };
+
+    let (from, to) = (at("c", cx), row(1, -8.0, cx));
+    drag_to_gap(from, to, 1, cx);
+    assert_eq!(names(cx), ["a", "c", "b"]);
+    let (from, to) = (at("d", cx), row(2, 60.0, cx));
+    drag_to_gap(from, to, 3, cx);
+    assert_eq!(names(cx), ["a", "c", "b", "d"]);
+    assert!(dir.join("from/c").is_dir(), "only listed");
+
+    // A file is no place to go to.
+    let note = entry("note");
+    drag(note, "place 0".into(), Modifiers::none(), cx);
+    assert_eq!(names(cx), ["a", "c", "b", "d"]);
+    let said = notice(&workspace, cx).expect("a notice");
+    assert!(said.contains("folders only"), "{said}");
+
+    let kept = fs::read_to_string(dir.join("kept.toml")).expect("the list kept");
+    assert_eq!(kept.matches("[[places.dirs]]").count(), 4, "{kept}");
+}
+
+#[gpui::test]
+fn a_place_is_dragged_along_the_list(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-move");
+    let (workspace, cx) = editing(&dir, cx);
+    let (from, to) = (row(0, 0.0, cx), row(1, 8.0, cx));
+    drag_to_gap(from, to, 2, cx);
+    assert_eq!(names(cx), ["b", "a"]);
+    let (from, to) = (row(1, 0.0, cx), row(0, -8.0, cx));
+    drag_to_gap(from, to, 0, cx);
+    assert_eq!(names(cx), ["a", "b"]);
+
+    // Onto the file pane, it does not move the folder there.
+    let files = format!("files-header {}", dir.join("from").display());
+    drag("place 0".into(), files, Modifiers::none(), cx);
+    assert!(dir.join("a").is_dir());
+    assert_eq!(names(cx), ["a", "b"]);
+    assert_eq!(notice(&workspace, cx), None, "a drag is no click");
+}
+
+#[gpui::test]
+fn a_place_is_removed_and_the_list_reset_by_the_menu(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-remove");
+    let (_workspace, cx) = editing(&dir, cx);
+    let at = row(0, 0.0, cx);
+    choose_in_menu(at, 1, cx);
+    assert_eq!(names(cx), ["b"]);
+    assert!(dir.join("a").is_dir(), "only off the list");
+
+    // Beside the rows, the menu has no place to remove.
+    let at = row(0, 60.0, cx);
+    choose_in_menu(at, 1, cx);
+    assert_eq!(names(cx), ["a", "b"]);
+    assert!(!dir.join("kept.toml").exists());
 }

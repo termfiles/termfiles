@@ -15,6 +15,7 @@ use crate::apps::{Choices, DesktopApp};
 use crate::archives::{Mount, MountError};
 use crate::change::{Change, Changed};
 use crate::extract::{Failed, Unpacked};
+use crate::places::{Edit, Listed};
 use crate::shells::Start;
 use crate::undo::Undo;
 
@@ -134,6 +135,11 @@ pub enum Command {
     RemoveChosen(PathBuf),
     /// Take back everything added.
     ClearChosen,
+
+    // ---- the folders a places pane lists ----
+    /// Edit the list and save it: the list as it is then, or why it is as it
+    /// was. Writes a small file.
+    EditPlaces(Edit, Answer<Result<Listed, String>>),
 
     // ---- the file log, and taking an operation back ----
     /// Note an operation in the file log, an entry of `kind`: done, or

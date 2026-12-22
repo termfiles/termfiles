@@ -32,6 +32,17 @@ pub fn install_core(archives: Option<termfiles_core::archives::Archives>, cx: &m
         .install(cx);
 }
 
+/// Install the app's core, keeping the places edited in `file`, `configured`
+/// until then, and list them.
+pub fn install_places(file: PathBuf, configured: Vec<termfiles_ui::places::Place>, cx: &mut App) {
+    let places =
+        termfiles_core::places::PlacesFile::new(Some(file), configured, termfiles_ui::is_icon);
+    termfiles_ui::places::install(cx, places.read().expect("a places file"));
+    let core = termfiles_core::Core::new(None).with_places(places);
+    termfiles_ui::work::Core::new(std::sync::Arc::new(move |command| core.handle(command)))
+        .install(cx);
+}
+
 /// A terminal panel in its own window, showing `text`.
 ///
 /// The child is `cat`, which waits quietly; the text is fed straight into

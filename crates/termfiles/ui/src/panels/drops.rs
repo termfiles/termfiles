@@ -11,6 +11,7 @@
 //!   they are dropped on, or from a terminal, only gone to.
 //! - A terminal ([`TerminalPanel`]) takes files and addresses, and types them.
 //! - A preview ([`PreviewPanel`]) takes files, and shows the first.
+//! - A places pane ([`PlacesPanel`]) takes files, and lists the folders.
 //!
 //! A file pane's listing hears its drops itself, as it knows which row they
 //! are over; the others put a [`drop_area`] over what they show.
@@ -22,6 +23,7 @@ use gpui::{App, Context, IntoElement, Window, div, rgb};
 use termfiles_files_ui::{Carried, CarriedKind, Dropped, mark_drops, take_drops};
 
 use super::files::FilesPanel;
+use super::places::PlacesPanel;
 use super::preview::PreviewPanel;
 use super::terminal::TerminalPanel;
 
@@ -100,6 +102,16 @@ impl TakesDrops for PreviewPanel {
             && let Some(path) = paths.into_iter().next()
         {
             self.show(path, cx);
+        }
+    }
+}
+
+impl TakesDrops for PlacesPanel {
+    const TAKES: &'static [CarriedKind] = &[CarriedKind::Files];
+
+    fn take_drop(&mut self, dropped: Dropped, window: &mut Window, cx: &mut Context<Self>) {
+        if let Carried::Files(paths) = dropped.what {
+            self.add(paths, window, cx);
         }
     }
 }

@@ -25,10 +25,12 @@ use gpui::{
 };
 
 use termfiles_core::archives::Archives;
+use termfiles_core::places::PlacesFile;
 
 use termfiles_core::{ipc, layout};
 use termfiles_protocol::layout::{Edge, Keyboard, LayerShell, Layout, ShellLayer, Source};
 use termfiles_protocol::picking::PickRequest;
+use termfiles_protocol::places::Place;
 use termfiles_protocol::settings::Settings;
 use termfiles_ui::actions::workspace::{NewFiles, NewTerminal};
 use termfiles_ui::pane_makers::PaneMakers;
@@ -112,7 +114,7 @@ pub fn open(
     paint_dock(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
-    termfiles_ui::places::install(cx, termfiles_core::places::places(&settings.places));
+    let places = termfiles_core::places::places(&settings.places);
     termfiles_ui::settings::install(cx, settings);
 
     install_keymap_or_exit(&layout, &source, cx);
@@ -141,7 +143,7 @@ pub fn open(
     // from that window going away, not from the platform's own count.
     cx.set_quit_mode(QuitMode::LastWindowClosed);
 
-    install_core(cx);
+    let places_problem = install_core(places, cx).err();
     pane_makers().register(cx);
 
     // Every pane without a `dir` of its own starts where it was asked to.
@@ -164,6 +166,11 @@ pub fn open(
         Ok(window) => window,
         Err(err) => window_failed(err),
     };
+    if let Some(problem) = places_problem {
+        let _ = window.update(cx, |workspace, _window, cx| {
+            let _ = workspace.show_notice(Err(problem), cx);
+        });
+    }
     if let Some(request) = picking {
         let _ = window.update(cx, |workspace, window, cx| {
             workspace.start_picking(request, window, cx);
@@ -374,12 +381,26 @@ pub fn pane_makers() -> PaneMakers {
 /// runtime directory, ones a termfiles that has exited left there are
 /// unmounted (in the background), and this one's are unmounted at quit,
 /// which writes back what was changed in them.
-fn install_core(cx: &mut App) {
+///
+/// `places` are the folders the config file has a places pane list. They are
+/// listed as they were last edited in the window; where the file that says so
+/// cannot be used, as they are here, and why is the error.
+fn install_core(places: Vec<Place>, cx: &mut App) -> Result<(), String> {
     let archives = Archives::for_this_process();
     if archives.is_none() {
         log::warn!("XDG_RUNTIME_DIR is not set, so archives open as files");
     }
-    let core = Arc::new(termfiles_core::Core::new(archives));
+    let places = PlacesFile::new(
+        termfiles_core::places::path(),
+        places,
+        termfiles_ui::is_icon,
+    );
+    let (listed, outcome) = match places.read() {
+        Ok(listed) => (listed, Ok(())),
+        Err(problem) => (places.configured(), Err(problem)),
+    };
+    termfiles_ui::places::install(cx, listed);
+    let core = Arc::new(termfiles_core::Core::new(archives).with_places(places));
     let cleaning = core.clone();
     cx.background_executor()
         .spawn(async move { cleaning.clean_up_after_others() })
@@ -391,6 +412,7 @@ fn install_core(cx: &mut App) {
     })
     .detach();
     termfiles_ui::work::Core::new(Arc::new(move |command| core.handle(command))).install(cx);
+    outcome
 }
 
 #[cfg(test)]

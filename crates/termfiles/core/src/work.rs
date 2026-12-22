@@ -12,10 +12,12 @@ use termfiles_chosen_core::Added;
 use termfiles_file_log_core::FileLog;
 use termfiles_files_core as files;
 use termfiles_files_protocol::Entry;
+use termfiles_protocol::places::{Edit, Listed};
 use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
 use crate::picking::{self, PickRequest};
+use crate::places::PlacesFile;
 use crate::{apps, change, compress, extract, ipc, layout, opener, shells, undo};
 
 /// The app's core.
@@ -26,6 +28,8 @@ pub struct Core {
     chosen: Mutex<Added>,
     /// What this termfiles has done to files.
     log: Mutex<FileLog<Undo>>,
+    /// Where the folders of a places pane are kept as they are edited.
+    places: Mutex<PlacesFile>,
 }
 
 impl Core {
@@ -35,6 +39,16 @@ impl Core {
             archives: Mutex::new(archives),
             log: Mutex::default(),
             chosen: Mutex::default(),
+            places: Mutex::default(),
+        }
+    }
+
+    /// The same, keeping the folders of a places pane in `places`. Without
+    /// it they cannot be edited.
+    pub fn with_places(self, places: PlacesFile) -> Self {
+        Self {
+            places: Mutex::new(places),
+            ..self
         }
     }
 
@@ -165,6 +179,7 @@ impl Core {
             Command::ChosenWith(paths, answer) => answer.give(self.chosen().with(paths)),
             Command::RemoveChosen(path) => self.chosen().remove(&path),
             Command::ClearChosen => self.chosen().clear(),
+            Command::EditPlaces(edit, answer) => answer.give(self.edit_places(edit)),
             Command::Record {
                 logged,
                 failed,
@@ -238,6 +253,24 @@ impl Core {
                 answer.give(layout::path_for_name(&dir, &name));
             }
         }
+    }
+
+    /// Edit the folders of a places pane. One in an archive is refused: it
+    /// is there only while the archive is mounted.
+    fn edit_places(&self, edit: Edit) -> Result<Listed, String> {
+        if let Edit::Add { paths, .. } = &edit
+            && let Some(inside) = paths.iter().find(|path| {
+                self.archives(|archives| archives.mount_holding(path).is_some()) == Some(true)
+            })
+        {
+            let name = inside.file_name().unwrap_or(inside.as_os_str());
+            return Err(format!(
+                "{} is in an archive, so it cannot be kept in Places",
+                name.to_string_lossy()
+            ));
+        }
+        let places = self.places.lock().unwrap_or_else(PoisonError::into_inner);
+        places.edit(edit)
     }
 
     /// Mount `archive`, noting what it holds with `remember` unless it is
