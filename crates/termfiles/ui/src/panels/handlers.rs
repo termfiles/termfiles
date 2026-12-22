@@ -9,10 +9,10 @@ use gpui_kit::component::dock::NodeId;
 
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
-    CombineSelectedGroups, EqualizeSelectedGroups, FeedCursor, FeedDirectory, FloatPanel,
-    GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown,
-    MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn,
-    NewFilesTab, NewPlaces, NewPreview, NewTerminal, NewTerminalIn, NewTerminalTab,
+    CombineSelectedGroups, DuplicateCombinedTab, EqualizeSelectedGroups, FeedCursor, FeedDirectory,
+    FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups,
+    MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFileLog, NewFiles,
+    NewFilesIn, NewFilesTab, NewPlaces, NewPreview, NewTerminal, NewTerminalIn, NewTerminalTab,
     OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RedoFileOperation,
     RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SeparateCombinedTab,
     ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane, SplitPaneInTab,
@@ -275,6 +275,11 @@ impl WorkspaceActions for Div {
         .on_group(
             |action: &SeparateCombinedTab| &action.0,
             |workspace, node, window, cx| workspace.separate_combined(node, window, cx),
+            cx,
+        )
+        .on_group(
+            |action: &DuplicateCombinedTab| &action.0,
+            |workspace, node, window, cx| workspace.duplicate_combined(node, window, cx),
             cx,
         )
         .on_group(

@@ -362,31 +362,237 @@ fn groups_are_edited_across_a_combined_tab(cx: &mut TestAppContext) {
     assert!(combined(&workspace, cx).is_empty());
 }
 
-/// A tab dragged in it moves in it, and one dragged out of it, or into it,
-/// stays where it was.
-#[gpui::test]
-fn a_tab_is_dragged_within_its_combined_tab(cx: &mut TestAppContext) {
-    let (workspace, _, cx) = workspace_from(cx, &beside());
-    let main = drawn_at("main", &workspace, cx);
-    let side = drawn_at("side", &workspace, cx);
-    let right = drawn_at("right", &workspace, cx);
-    let before = open(&workspace, cx);
-    // Its first tab.
-    let from = main.origin + gpui::point(gpui::px(30.0), gpui::px(24.0));
-    drag_and_release(cx, from, right.center(), Modifiers::none());
+/// Drag the first tab of the group `from` to `to`.
+fn drag_tab(
+    from: &str,
+    to: gpui::Point<gpui::Pixels>,
+    workspace: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) {
+    let at = drawn_at(from, workspace, cx).origin + gpui::point(px(30.0), px(24.0));
+    drag_and_release(cx, at, to, Modifiers::none());
     redraw(cx);
-    assert_eq!(open(&workspace, cx), before, "not out of it");
-    let from_right = right.origin + gpui::point(gpui::px(30.0), gpui::px(24.0));
-    drag_and_release(cx, from_right, main.center(), Modifiers::none());
-    redraw(cx);
-    assert_eq!(open(&workspace, cx), before, "nor into it");
+}
 
-    drag_and_release(cx, from, side.center(), Modifiers::none());
-    redraw(cx);
+/// A tab is dragged within its combined tab, out of it, and into it, onto a
+/// group's pane or beside it.
+#[gpui::test]
+fn a_tab_is_dragged_in_and_out_of_a_combined_tab(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &beside());
+    cx.update(|window, _| window.activate_window());
+    let center = |name: &str, cx: &mut VisualTestContext| drawn_at(name, &workspace, cx).center();
+    let sizes = |cx: &mut VisualTestContext| {
+        let tab = combined(&workspace, cx).remove(0);
+        cx.update(|_, cx| group_sizes(tab.read(cx).dock.read(cx)))
+    };
+    let to = center("side", cx);
+    drag_tab("main", to, &workspace, cx);
     assert_eq!(open(&workspace, cx), ["p", "a", "b", "c", "d"]);
-    let tab = combined(&workspace, cx).remove(0);
-    let sizes = cx.update(|_, cx| group_sizes(tab.read(cx).dock.read(cx)));
-    assert_eq!(sizes, [2, 1]);
+    assert_eq!(sizes(cx), [2, 1], "within it");
+
+    let to = center("right", cx);
+    drag_tab("main", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), ["p", "a", "c", "d", "b"], "out of it");
+    assert_eq!(sizes(cx), [2], "its group went");
+
+    let to = center("side", cx);
+    drag_tab("right", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), ["p", "a", "d", "c", "b"], "into it");
+    assert_eq!(sizes(cx), [3]);
+
+    // At the right of the group's pane, but not its edge: beside it.
+    let side = drawn_at("side", &workspace, cx);
+    let right = gpui::point(side.right() - side.size.width * 0.25, side.center().y);
+    drag_tab("side", right, &workspace, cx);
+    assert_eq!(sizes(cx), [2, 1]);
+}
+
+/// At the edge of a combined tab, a tab goes out of it, beside its group.
+#[gpui::test]
+fn a_tab_dropped_at_the_edge_of_a_combined_tab_goes_beside_it(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, COMBINED);
+    let main = drawn_at("main", &workspace, cx);
+    let edge = gpui::point(main.right() - px(12.0), main.center().y);
+    drag_tab("main", edge, &workspace, cx);
+    assert_eq!(open(&workspace, cx), ["p", "b", "c", "a"]);
+    let outer = cx.update(|_, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+    assert_eq!(outer, [2, 1], "the combined tab and `c`, and `a` beside");
+    assert_share(share_of("all", &workspace, cx), (0.5, 1.0), "all");
+}
+
+/// Onto the tabs of a group on the other side, a tab goes before the one it is
+/// let go over.
+#[gpui::test]
+fn a_tab_is_dropped_on_the_tabs_of_another_dock(cx: &mut TestAppContext) {
+    let text = beside().replace(
+        r#"{ files = { dir = "/var", name = "d" } }"#,
+        r#"{ files = { dir = "/var", name = "d" } }, { files = { dir = "/var", name = "e" } }"#,
+    );
+    let (workspace, _, cx) = workspace_from(cx, &text);
+    let right = drawn_at("right", &workspace, cx);
+    let first = right.origin + gpui::point(px(20.0), px(20.0));
+    drag_tab("main", first, &workspace, cx);
+    assert_eq!(open(&workspace, cx), ["p", "b", "c", "a", "d", "e"]);
+
+    // A whole combined tab too: the first of the outer group.
+    drag_tab("all", first, &workspace, cx);
+    let outer = cx.update(|_, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+    assert_eq!(outer, [1, 4]);
+    assert_eq!(open(&workspace, cx), ["c", "p", "b", "a", "d", "e"]);
+    assert_eq!(combined(&workspace, cx).len(), 1);
+}
+
+/// A combined tab is not dropped into itself, but splits off its group at its
+/// edge.
+#[gpui::test]
+fn a_combined_tab_is_dragged_whole(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, COMBINED);
+    let before = open(&workspace, cx);
+    let to = drawn_at("main", &workspace, cx).center();
+    drag_tab("all", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), before);
+    assert_eq!(combined(&workspace, cx).len(), 1);
+
+    let main = drawn_at("main", &workspace, cx);
+    let edge = gpui::point(main.right() - px(12.0), main.center().y);
+    drag_tab("all", edge, &workspace, cx);
+    let outer = cx.update(|_, cx| group_sizes(workspace.read(cx).dock.read(cx)));
+    assert_eq!(outer, [1, 1]);
+    assert_eq!(open(&workspace, cx), ["c", "p", "a", "b"]);
+}
+
+/// The copy has a pane like each, that go with each other as the first ones do,
+/// and none of their names.
+#[gpui::test]
+fn a_combined_tab_is_duplicated_with_what_joins_its_panes(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, COMBINED);
+    cx.update(|window, _| window.activate_window());
+    let main = group("main", &workspace, cx);
+    cx.dispatch_action(termfiles_ui::actions::workspace::DuplicateCombinedTab(
+        main.into(),
+    ));
+    redraw(cx);
+    assert_eq!(
+        open(&workspace, cx),
+        ["p", "a", "b", "?", "?", "?", "c"],
+        "right after it"
+    );
+    // Not the panes themselves: one still held does not close what is attached.
+    let ids: Vec<EntityId> = cx.update(|_, cx| {
+        { workspace.read(cx).all_panels(cx).into_iter() }
+            .map(|panel| panel.id())
+            .collect()
+    });
+    let (places, a, b) = (ids[3], ids[4], ids[5]);
+    assert_eq!(
+        cx.update(|window, cx| Some(workspace.read(cx).focused_panel(window, cx)?.id())),
+        Some(a)
+    );
+    let dirs: Vec<_> = { file_panels(&workspace, cx).into_iter() }
+        .map(|files| cx.update(|_, cx| files.read(cx).cwd(cx)))
+        .collect();
+    assert_eq!(dirs[2..4], dirs[..2], "each where its first is");
+    cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        assert_eq!(workspace.feeds.receivers(places, layout::Feed::Dir), [a]);
+        assert_eq!(
+            workspace.feeds.receivers(ids[0], layout::Feed::Dir),
+            [ids[1]]
+        );
+    });
+    let copy = combined(&workspace, cx).remove(1);
+    let widths = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        let groups = tab_groups(copy.read(cx).dock.read(cx));
+        let width = |node| workspace.dock_shared.bounds(node).unwrap().size.width;
+        width(groups[0]) / (width(groups[0]) + width(groups[1]))
+    });
+    assert!((widths - 0.2).abs() < 0.02, "{widths}");
+
+    // Its file panes closed, its places go, and the first tab stays.
+    close(&workspace, a, cx);
+    close(&workspace, b, cx);
+    assert_eq!(open(&workspace, cx), ["p", "a", "b", "c"]);
+}
+
+/// A combined tab in the one copied is copied too, with what its groups keep.
+#[gpui::test]
+fn a_combined_tab_is_duplicated_with_those_in_it(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        tabs = [
+          { split = "horizontal", children = [
+            { name = "one", tabs = [
+              { split = "vertical", children = [
+                { name = "in", keep = true, tabs = [{ files = { dir = "/", name = "a" } }] },
+                { tabs = [{ files = { dir = "/tmp", name = "b" } }] },
+              ] },
+            ] },
+            { name = "two", tabs = [{ files = { dir = "/usr", name = "c" } }] },
+          ] },
+        ]
+        "#,
+    );
+    let two = group("two", &workspace, cx);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.duplicate_combined(two, window, cx)
+        })
+    });
+    redraw(cx);
+    assert_eq!(open(&workspace, cx), ["a", "b", "c", "?", "?", "?"]);
+    assert_eq!(combined(&workspace, cx).len(), 4);
+    let kept = cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        { workspace.all_groups(cx).into_iter() }
+            .filter(|node| workspace.groups.at(*node).is_some_and(|group| group.keep))
+            .count()
+    });
+    assert_eq!(kept, 2, "the first and its copy");
+}
+
+/// An immutable group takes no tab from another dock, gives none, and takes no
+/// copy of its combined tab.
+#[gpui::test]
+fn an_immutable_group_keeps_out_what_is_across(cx: &mut TestAppContext) {
+    let text = beside().replace(r#"name = "right","#, r#"name = "right", immutable = true,"#);
+    let (workspace, _, cx) = workspace_from(cx, &text);
+    let before = open(&workspace, cx);
+    let to = drawn_at("right", &workspace, cx).center();
+    drag_tab("main", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), before, "onto it");
+    let to = drawn_at("main", &workspace, cx).center();
+    drag_tab("right", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), before, "from it");
+
+    let (main, all) = (group("main", &workspace, cx), group("all", &workspace, cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.groups.set_immutable(all, true);
+            workspace.duplicate_combined(main, window, cx);
+        })
+    });
+    redraw(cx);
+    assert_eq!(open(&workspace, cx), before, "no copy");
+}
+
+/// With its last pane dragged out, a combined tab goes.
+#[gpui::test]
+fn the_last_pane_dragged_out_closes_the_combined_tab(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &beside());
+    for name in ["p", "b"] {
+        let id = pane(name, &workspace, cx);
+        close(&workspace, id, cx);
+    }
+    redraw(cx);
+    assert_eq!(open(&workspace, cx), ["a", "c", "d"]);
+    let to = drawn_at("right", &workspace, cx).center();
+    drag_tab("main", to, &workspace, cx);
+    assert_eq!(open(&workspace, cx), ["c", "d", "a"]);
+    assert!(combined(&workspace, cx).is_empty());
 }
 
 /// The lock of the group it is a tab of keeps what is in it; one of a group in

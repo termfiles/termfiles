@@ -46,6 +46,9 @@ pub fn drop_indicator_visible(drag_session: u64, shift: bool) -> bool {
 /// only place the rule can go. Every other hook is passed straight through.
 struct ShiftGatedSkin {
     shared: DockShared,
+    /// Whether it is a combined tab's dock, which may be left empty: the tab
+    /// then goes.
+    in_combined: bool,
     inner: Rc<DockSkin>,
 }
 
@@ -116,6 +119,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
     fn tab_group_renderer(&self) -> Rc<dyn TabGroupRenderer> {
         Rc::new(ShiftGatedTabs {
             shared: self.shared.clone(),
+            in_combined: self.in_combined,
             inner: self.inner.tab_group_renderer(),
             strip: TabStrip::default(),
             takes_drops: Cell::default(),
@@ -126,10 +130,12 @@ impl DockAreaRenderer for ShiftGatedSkin {
 /// One group's appearance: a card, with termfiles' own bar along its top.
 struct ShiftGatedTabs {
     shared: DockShared,
+    /// As [`ShiftGatedSkin::in_combined`].
+    in_combined: bool,
     inner: Rc<dyn TabGroupRenderer>,
     strip: TabStrip,
-    /// Whether its pane shows where a drop would go, as of the last frame.
-    takes_drops: Cell<bool>,
+    /// The group, as of the last frame, if its pane shows where a drop would go.
+    takes_drops: Cell<Option<NodeId>>,
 }
 
 impl TabGroupRenderer for ShiftGatedTabs {
@@ -139,15 +145,16 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let (backdrop, radius, gap) = (theme.pane_gap, theme.pane_radius, px(theme.card_gap()));
         let collapsed = group.is_collapsed();
         let bare = tab_bar::hidden(group, &theme, cx);
-        let grip = tab_bar::grip(group, &theme, cx);
+        let grip = tab_bar::grip(group, self.in_combined, &theme, cx);
         // The groups of a combined tab are islands of their own, each with its
         // margin: the group round them is none, and only its tab bar is one.
         let combined = tab_bar::shows_combined(group);
         let gap = if combined { px(0.0) } else { gap };
         // A drop over a combined tab goes to the group in it that is under the
         // pointer.
-        self.takes_drops
-            .set(!combined && self.shared.takes_drag(node));
+        let takes_drops = !combined && self.shared.takes_drag(node);
+        self.takes_drops.set(takes_drops.then_some(node));
+        self.shared.show_drop(node, None);
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::super::bar::room`).
         let below = gap + self.shared.room_under(node);
@@ -248,6 +255,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
             theme.pane_radius,
         );
         let now = Now {
+            shared: &self.shared,
+            in_combined: self.in_combined,
             mutable: !self.shared.is_locked(group.node()),
             elsewhere: self.shared.wide_shown() || !self.shared.takes_drag(group.node()),
         };
@@ -288,12 +297,16 @@ impl TabGroupRenderer for ShiftGatedTabs {
         cx: &mut App,
     ) -> Option<AnyElement> {
         // None over an immutable group, which takes no drop.
-        if !self.takes_drops.get()
-            || self.shared.wide_shown()
+        let node = self.takes_drops.get()?;
+        if self.shared.wide_shown()
             || self.shared.locked_at(indicator.bounds().center()).is_some()
             || !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift)
         {
             return None;
+        }
+        if indicator.drag_session_id() != HOST_DRAG_SESSION {
+            let shown = (indicator.bounds(), indicator.placement());
+            self.shared.show_drop(node, Some(shown));
         }
         self.inner.render_drop_indicator(indicator, window, cx)
     }
@@ -340,11 +353,28 @@ pub fn dock_area(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<DockArea> {
+    skinned(id.into(), shared, false, window, cx)
+}
+
+/// The dock of a combined tab, as [`dock_area`] builds the window's.
+pub fn combined_dock(shared: &DockShared, window: &mut Window, cx: &mut App) -> Entity<DockArea> {
+    skinned("combined".into(), shared, true, window, cx)
+}
+
+fn skinned(
+    id: SharedString,
+    shared: &DockShared,
+    in_combined: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<DockArea> {
     cx.new(|cx| {
-        let inner = DockSkin::new(cx);
-        let shared = shared.clone();
-        DockArea::new(id, Some(1), window, cx)
-            .with_renderer(Rc::new(ShiftGatedSkin { inner, shared }))
+        let skin = ShiftGatedSkin {
+            inner: DockSkin::new(cx),
+            shared: shared.clone(),
+            in_combined,
+        };
+        DockArea::new(id, Some(1), window, cx).with_renderer(Rc::new(skin))
     })
 }
 

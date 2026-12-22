@@ -1,7 +1,8 @@
 //! What every pane's right-click menu ends with, a terminal's, a file
 //! pane's and a places pane's alike: panes opened from it (linked, or a
 //! split), how it goes with others (its feeds, its attachments), its group zoomed in or out,
-//! and made immutable or mutable, and the combined tab it is in taken apart.
+//! and made immutable or mutable, and the combined tab it is in duplicated
+//! or taken apart.
 
 use gpui::prelude::*;
 use gpui::{Action, Context, EntityId, WeakEntity, Window};
@@ -9,8 +10,9 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
-    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, SeparateCombinedTab,
-    ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab, ToggleImmutableGroup, ToggleZoomGroup,
+    AttachTo, DuplicateCombinedTab, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal,
+    SeparateCombinedTab, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab,
+    ToggleImmutableGroup, ToggleZoomGroup,
 };
 
 use super::feeds::Feed;
@@ -40,7 +42,8 @@ pub fn pane_items(
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
         let zoomed = workspace.is_zoomed(node, cx);
-        let combined = !workspace.around_group(node, cx).is_empty();
+        let combined = { !workspace.around_group(node, cx).is_empty() }
+            .then(|| workspace.can_duplicate(node, cx));
         Some((node, workspace.is_immutable(node, cx), zoomed, combined))
     });
     menu.separator()
@@ -95,8 +98,13 @@ pub fn pane_items(
                     lock_label(immutable),
                     Box::new(ToggleImmutableGroup(node.into())),
                 )
-                .when(combined, |menu| {
+                .when_some(combined, |menu, can_duplicate| {
                     menu.menu_with_disabled(
+                        "Duplicate Combined Tab",
+                        Box::new(DuplicateCombinedTab(node.into())),
+                        !can_duplicate,
+                    )
+                    .menu_with_disabled(
                         "Separate Combined Tab",
                         Box::new(SeparateCombinedTab(node.into())),
                         immutable,

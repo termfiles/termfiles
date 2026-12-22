@@ -244,6 +244,12 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct MergeSelectedGroups(pub GroupTarget);
 
+    /// Open a copy of the combined tab the group is in, as the tab after it
+    /// (`panels::dock::copying`).
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct DuplicateCombinedTab(pub GroupTarget);
+
     /// Take the combined tab the group is in apart into groups again
     /// (`panels::dock::combining`).
     #[derive(Clone, PartialEq, Action)]
@@ -736,6 +742,10 @@ pub const COMMANDS: &[Command] = &[
     command(
         "workspace::CombineSelectedGroups",
         "Workspace: Combine Chosen Groups into Tab",
+    ),
+    command(
+        "workspace::DuplicateCombinedTab",
+        "Workspace: Duplicate Combined Tab",
     ),
     command(
         "workspace::SeparateCombinedTab",

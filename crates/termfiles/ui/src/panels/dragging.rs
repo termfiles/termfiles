@@ -15,8 +15,9 @@ use gpui_kit::component::dock::{AnyDrag, DockArea, DockEvent, DragPanel, InsertT
 
 use super::dock::docks::tree_of;
 use super::dock::floating::FloatingDrag;
+use super::dock::shared::TabDrag;
 use super::dock::shares::Shares;
-use super::dock::wide_drop::{WideDrop, wide_drop};
+use super::dock::wide_drop::{WideDrop, edge_at, half, wide_drop};
 use super::dock::{DropLanding, tab_groups};
 use super::workspace::Workspace;
 
@@ -107,7 +108,7 @@ impl Workspace {
         self.drag.floating = false;
         self.drag.wide = None;
         self.dock_shared.set_wide_shown(false);
-        self.dock_shared.set_drag_groups(None);
+        self.dock_shared.set_drag(None);
     }
 
     /// Measure the slots as a drag is released, before the dock acts on it.
@@ -142,8 +143,12 @@ impl Workspace {
         // `super::bar`).
         if self.drag.tab.is_none() {
             let dock = self.dock_of_panel(panel, cx);
-            let groups = dock.map(|dock| tab_groups(dock.read(cx)));
-            self.dock_shared.set_drag_groups(groups);
+            let dragged = self.docked_panel(panel, cx).map(|panel| panel.id());
+            let within = { self.all_groups(cx).into_iter() }
+                .filter(|node| dragged.is_some_and(|dragged| self.is_around(dragged, *node, cx)))
+                .collect();
+            let home = dock.map_or_else(Vec::new, |dock| tab_groups(dock.read(cx)));
+            self.dock_shared.set_drag(Some(TabDrag { home, within }));
             cx.notify();
         }
         self.drag.tab = Some(panel);
@@ -177,30 +182,101 @@ impl Workspace {
         dragged: Option<Dragged>,
         cx: &mut Context<Self>,
     ) {
-        let wide = dragged.and_then(|dragged| {
-            // A hidden group is not drawn, and the bounds it was last drawn
-            // at are not where anything is now.
-            let hidden = |node| self.groups.is_hidden(node);
-            let bounds = |node| {
-                (!hidden(node))
-                    .then(|| self.dock_shared.bounds(node))
-                    .flatten()
-            };
-            // A tab moves within its dock. A floating pane goes into any: the
-            // innermost there.
-            let docks = match dragged {
-                Dragged::Docked(panel) => vec![self.dock_of_panel(panel, cx)?],
-                Dragged::Floating(panel) => self.docks_in_view_but(panel, cx),
-            };
-            let wide = { docks.iter().rev() }
-                .find_map(|dock| wide_drop(tree_of(dock, cx)?.root(), bounds, at))?;
-            Some((wide, dragged))
-        });
+        let wide = dragged.and_then(|dragged| Some((self.wide_drop_at(at, dragged, cx)?, dragged)));
         if wide != self.drag.wide {
             self.dock_shared.set_wide_shown(wide.is_some());
             self.drag.wide = wide;
             cx.notify();
         }
+    }
+
+    /// The wide drop at `at` for what is `dragged`: in the innermost dock there
+    /// that has one, or out of the combined tab that dock is in, at its edge.
+    fn wide_drop_at(
+        &self,
+        at: gpui::Point<Pixels>,
+        dragged: Dragged,
+        cx: &App,
+    ) -> Option<WideDrop> {
+        let id = match dragged {
+            Dragged::Docked(panel) => self.docked_panel(panel, cx)?.id(),
+            Dragged::Floating(panel) => panel,
+        };
+        // A hidden group is not drawn, and the bounds it was last drawn
+        // at are not where anything is now.
+        let bounds = |node| {
+            (!self.groups.is_hidden(node))
+                .then(|| self.dock_shared.bounds(node))
+                .flatten()
+        };
+        { self.docks_in_view(cx).into_iter().rev() }.find_map(|dock| {
+            let root = tree_of(&dock, cx)?.root();
+            let around = self.combined_with(&dock, cx);
+            // Not in the combined tab being dragged, but maybe beside it.
+            let within = { tab_groups(dock.read(cx)).into_iter().next() }
+                .is_some_and(|node| self.is_around(id, node, cx));
+            if within && around.as_ref().map(Entity::entity_id) != Some(id) {
+                return None;
+            }
+            { (!within).then(|| wide_drop(root, bounds, at)).flatten() }.or_else(|| {
+                let tab = PanelId::from(around?.entity_id());
+                let content = bounds(root.id()).filter(|content| content.contains(&at))?;
+                let placement = edge_at(content, at)?;
+                let node = self.group_of(tab, cx)?;
+                // Beside itself, it would be where it is.
+                if tab == PanelId::from(id) && self.group_contents(node, cx)?.len() == 1 {
+                    return None;
+                }
+                Some(WideDrop {
+                    node,
+                    placement,
+                    zone: half(bounds(node)?, placement),
+                })
+            })
+        })
+    }
+
+    /// Make the drop of the tab `panel`, let go at `at`, if it goes into
+    /// another dock than its own, which the dock would ignore. Whether it was
+    /// one, over a group's pane; on a group's tabs, the group says so itself, a
+    /// little later (see [`DockShared::land`]).
+    ///
+    /// [`DockShared::land`]: super::dock::shared::DockShared::land
+    fn drop_across(
+        &mut self,
+        panel: PanelId,
+        at: gpui::Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let shown = self.dock_shared.shown_drop(at);
+        let crossing = shown.filter(|(node, _)| self.dock_shared.is_crossing(*node));
+        let this = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.dock_shared.set_drag(None);
+                if let Some((panel, target)) = workspace.dock_shared.take_landed() {
+                    workspace.move_docked(panel, target, window, cx);
+                }
+            });
+        });
+        let Some((node, placement)) = crossing else {
+            return false;
+        };
+        let target = match placement {
+            Some(placement) => InsertTarget::Split {
+                node,
+                placement,
+                size: None,
+            },
+            None => InsertTarget::Tabs {
+                node,
+                ix: None,
+                activate: true,
+            },
+        };
+        self.move_docked(panel, target, window, cx);
+        true
     }
 
     /// A mouse button was released, seen in the capture phase, ahead of the
@@ -219,9 +295,10 @@ impl Workspace {
         // tab it is holds an empty panel first. The empty panel itself is
         // not dragged anywhere: it is what keeps its group, and nothing else
         // to the user.
-        self.dock_shared.set_drag_groups(None);
-        if let Some(panel) = self.drag.tab.take() {
+        let tab = self.drag.tab.take();
+        if let Some(panel) = tab {
             if self.is_empty_panel(panel, cx) {
+                self.dock_shared.set_drag(None);
                 self.track_wide_drop(Default::default(), None, cx);
                 cx.stop_propagation();
                 return;
@@ -244,7 +321,9 @@ impl Workspace {
         }
         // Taken here, ahead of the group under the pointer, which would
         // otherwise split itself.
-        if self.drop_wide(window, cx) {
+        let taken = self.drop_wide(window, cx);
+        if taken || tab.is_some_and(|panel| self.drop_across(panel, at, window, cx)) {
+            self.dock_shared.set_drag(None);
             cx.stop_propagation();
         }
     }
@@ -291,9 +370,7 @@ impl Workspace {
                     placement: wide.placement,
                     size: None,
                 };
-                if let Some(dock) = self.dock_of_panel(panel, cx) {
-                    dock.update(cx, |dock, cx| dock.move_panel(panel, target, window, cx));
-                }
+                self.move_docked(panel, target, window, cx);
             }
             Dragged::Floating(panel) => {
                 let landing = DropLanding {

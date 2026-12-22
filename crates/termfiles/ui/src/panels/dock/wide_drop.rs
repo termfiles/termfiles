@@ -8,6 +8,10 @@
 //! edge of that split too, or the pane would land somewhere other than where
 //! the pointer is.
 //!
+//! A combined tab is one more level: near its edge, where no split in it goes
+//! out further, a pane goes out of the tab, beside the group it is a tab of
+//! (see `Workspace::wide_drop_at`).
+//!
 //! The dock has no hook for choosing a drop's target, so the workspace takes
 //! the release itself while a wide drop is shown (see `Workspace`'s mouse-up
 //! handling), and draws the zone itself; [`super::shared::DockShared`]
@@ -89,7 +93,7 @@ fn group_at<'a>(
 
 /// The edge of `group` that `at` is within the band of, the nearest one if
 /// it is near two (a corner).
-fn edge_at(group: Bounds<Pixels>, at: Point<Pixels>) -> Option<Placement> {
+pub fn edge_at(group: Bounds<Pixels>, at: Point<Pixels>) -> Option<Placement> {
     let across = EDGE_BAND.min(group.size.width / 6.0);
     let down = EDGE_BAND.min(group.size.height / 6.0);
     [
@@ -127,7 +131,7 @@ fn split_beside(path: &[Step<'_>], placement: Placement) -> Option<NodeId> {
 
 /// The half of `bounds` on `placement`'s side: where a pane split off there
 /// goes, as the dock's own drop zone shows it.
-fn half(bounds: Bounds<Pixels>, placement: Placement) -> Bounds<Pixels> {
+pub fn half(bounds: Bounds<Pixels>, placement: Placement) -> Bounds<Pixels> {
     let mut zone = bounds;
     match placement {
         Placement::Left => zone.size.width = bounds.size.width / 2.0,

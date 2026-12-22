@@ -66,7 +66,11 @@ impl Workspace {
 
     /// The combined tab whose groups are in `dock`; `None` for the window's
     /// own.
-    fn combined_with(&self, dock: &Entity<DockArea>, cx: &App) -> Option<Entity<CombinedPanel>> {
+    pub fn combined_with(
+        &self,
+        dock: &Entity<DockArea>,
+        cx: &App,
+    ) -> Option<Entity<CombinedPanel>> {
         { self.combined_panels(cx).into_iter() }.find(|combined| combined.read(cx).dock == *dock)
     }
 
@@ -145,15 +149,12 @@ impl Workspace {
             .collect()
     }
 
-    /// The docks in view, one before those in it, but the one of the floating
-    /// combined tab `panel` and those in it.
-    pub fn docks_in_view_but(&self, panel: EntityId, cx: &App) -> Vec<Entity<DockArea>> {
+    /// The docks in view, one before those in it.
+    pub fn docks_in_view(&self, cx: &App) -> Vec<Entity<DockArea>> {
         { self.docks(cx).into_iter() }
             .filter(|dock| {
-                let first = { tab_groups(dock.read(cx)).first().copied() };
-                first.is_some_and(|node| {
-                    self.is_tab_in_view(node, cx) && !self.is_around(panel, node, cx)
-                })
+                { tab_groups(dock.read(cx)).into_iter().next() }
+                    .is_some_and(|node| self.is_tab_in_view(node, cx))
             })
             .collect()
     }

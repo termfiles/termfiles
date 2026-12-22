@@ -62,6 +62,12 @@ impl Member {
         }
     }
 
+    /// Which link the member is in, while it has another open member.
+    pub fn link_id(&self, cx: &App) -> Option<u32> {
+        let link = self.link(cx)?;
+        link.is_live(self.id()).then_some(link.id)
+    }
+
     /// Give the member `link`, and redraw it, since its title shows it.
     fn set_link(&self, link: Link, cx: &mut App) {
         match self {

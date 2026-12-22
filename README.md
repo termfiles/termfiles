@@ -875,7 +875,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
@@ -1209,6 +1209,15 @@ right-click menu of a pane in it and among a group's edit controls
 groups go where the tab was, or right of its group, if that has other tabs.
 The groups keep their names, icons and sizes either way.
 
+**Duplicate Combined Tab**, in the same menu
+(`workspace::DuplicateCombinedTab`), opens a copy of the innermost one as the
+tab after it: a pane like each in it, as a split opens one, in groups of the
+same sizes. What the panes in it have between them (feeds, links,
+attachments), the copies have between themselves, so a copy's places feed the
+copy's file pane. To panes outside, a copy is as a split's new pane is. The
+copy's panes and groups have no names, and its groups no icons, which are the
+first's, and none of its groups is immutable.
+
 Everything a group can do it can do in one: it has any number of tabs, one of
 which may be a combined tab again, a name, an icon in [the bar](#the-bar), and
 can be kept, hidden or made immutable. A tab written this way takes `shown` as
@@ -1220,6 +1229,9 @@ in it.
 - Its `×` closes everything in it. Closing the last pane in it closes the tab.
 - It can be floated by the button beside its `×`, and docked, dragged to
   another group and split off as any tab can.
+- A tab is dragged into it, out of it, and from one to another, onto a group's
+  tabs or beside a group. Let go close to the edge of a combined tab, it goes
+  out of it, beside the group it is a tab of.
 - A pane split in it stays in it. In [edit mode](#editing-on-screen), the
   controls are over the groups in it, and swap, merge and move across its
   edge: a pane moved into a group outside leaves the combined tab.
@@ -2202,15 +2214,15 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Combined tabs
 
-- **One cannot be duplicated whole yet**: each pane in it is split on its own.
+- **One that a pane outside feeds along with others cannot be duplicated**, as
+  such a pane cannot be split: the copy would be fed at the same time. Nor can
+  one that floats, or one in an immutable group.
+- **A copy's groups are all shown**, a hidden group's too: with no name or
+  icon, nothing could show it.
 - **One that floats cannot be taken apart**: dock it first. Nor can one with
   an immutable group in it, or in one.
 - **The name and icon of the group it was the only tab of are lost** when it
   is taken apart, unless that group is kept, since the group goes.
-- **A tab cannot be dragged into or out of a combined tab**, but only within
-  it: dropped on a group on the other side, it stays where it was. The moves
-  and the merge of [edit mode](#editing-on-screen) go across. A floating pane
-  docks into one.
 - **The group it is a tab of has no controls in edit mode** while it shows it,
   since those of the groups in it are there. With another of its tabs shown,
   it has them.
@@ -2478,9 +2490,10 @@ the limit may be gone, and the workaround with it.
   A way to say which slot takes a change of size would let the bar sit
   under the dock.
 - **A dock takes no tab from another dock.** A [combined tab](#combined-tabs)
-  is a dock in a tab, and a tab dropped on a group of another dock is taken
-  and ignored. So termfiles draws no drop zone there
-  (`DockShared::takes_drag`, `crates/termfiles/ui/src/panels/dock/shared.rs`),
+  is a dock in a tab, and gpui-base 0.7.3 takes a tab dropped on a group of
+  another dock and ignores it. So termfiles sees to such a drop itself, where
+  the group showed it would go (`Workspace::drop_across`,
+  `crates/termfiles/ui/src/panels/dragging.rs`),
   and moves a pane across by taking it out of the one and adding it to the
   other (`Workspace::move_docked`,
   `crates/termfiles/ui/src/panels/dock/docks.rs`).

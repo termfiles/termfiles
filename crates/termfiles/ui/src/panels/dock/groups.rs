@@ -152,6 +152,11 @@ impl Groups {
         self.entry(node).name = Some(name);
     }
 
+    /// Keep the group `node` when its last tab goes.
+    pub fn keep(&mut self, node: NodeId) {
+        self.entry(node).keep = true;
+    }
+
     /// The groups `a` and `b` traded their tabs: what is noted of each goes
     /// with its tabs.
     pub fn swap_nodes(&mut self, a: NodeId, b: NodeId) {

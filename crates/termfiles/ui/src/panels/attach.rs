@@ -75,6 +75,22 @@ impl Attachments {
         self.edges.extend(waiting);
     }
 
+    /// Panes were copied together, each pair one and its copy: a copy closes with
+    /// the copies of those its first closes with. A pane that was not copied is
+    /// as [`Self::split`] has it.
+    pub fn copy(&mut self, copies: &[(EntityId, EntityId)]) {
+        let copy_of =
+            |pane| { copies.iter() }.find_map(|(each, copy)| (*each == pane).then_some(*copy));
+        let added: Vec<_> = { self.edges.iter() }
+            .filter_map(|(pane, to, when)| match (copy_of(*pane), copy_of(*to)) {
+                (Some(pane), Some(to)) => Some((pane, to, *when)),
+                (None, Some(to)) if *when == When::All => Some((*pane, to, *when)),
+                _ => None,
+            })
+            .collect();
+        self.edges.extend(added);
+    }
+
     /// Whether `pane` is attached to another, or another to it.
     pub fn has_any(&self, pane: EntityId) -> bool {
         { self.edges.iter() }.any(|(each, to, _)| *each == pane || *to == pane)
@@ -184,6 +200,19 @@ mod tests {
         assert_eq!(attachments.way(id(2), id(1), none), Some(vec![id(3)]));
         let third = |pane| pane == id(3);
         assert_eq!(attachments.way(id(2), id(1), third), None, "3 stays");
+    }
+
+    #[test]
+    fn panes_copied_together_close_with_each_other() {
+        let mut attachments = Attachments::default();
+        attachments.set(id(1), id(2), Some(When::All));
+        attachments.set(id(2), id(9), Some(When::Any));
+        attachments.copy(&[(id(1), id(11)), (id(2), id(12))]);
+        assert_eq!(attachments.when(id(11), id(12)), Some(When::All));
+        assert_eq!(attachments.when(id(1), id(12)), None, "each its own");
+        assert_eq!(attachments.when(id(12), id(9)), None, "not copied");
+        assert_eq!(attachments.closed(id(2)), [id(1)]);
+        assert_eq!(attachments.closed(id(12)), [id(11)]);
     }
 
     #[test]

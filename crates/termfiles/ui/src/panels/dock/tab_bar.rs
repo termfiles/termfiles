@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::dock::{
-    AnyDrag, BasePanelView, DragPanel, PanelHandle, TabGroupContext, ToggleZoom,
+    AnyDrag, BasePanelView, DragPanel, InsertTarget, PanelHandle, TabGroupContext, ToggleZoom,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName, Sizable as _};
@@ -27,6 +27,7 @@ use crate::actions::workspace::{ClosePanel, NewFilesTab, NewTerminalTab};
 use crate::settings::Theme;
 
 use super::super::panel::Panel;
+use super::shared::DockShared;
 
 /// The height of the bar, and of a floating panel's title bar: a tab, with
 /// [`INSET`] above and below.
@@ -108,7 +109,12 @@ pub fn shows_combined(group: &TabGroupContext) -> bool {
 /// Along the top of a group with no bar, a strip that drags its pane as its
 /// title would. A grip shows on it under the pointer; the rest of the time
 /// it is not seen, and the pane under it takes no click there.
-pub fn grip(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+pub fn grip(
+    group: &TabGroupContext,
+    in_combined: bool,
+    theme: &Theme,
+    cx: &mut App,
+) -> Option<AnyElement> {
     // Along the top of a combined tab are the grips of the groups in it.
     if shows_combined(group) {
         return None;
@@ -141,16 +147,20 @@ pub fn grip(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<AnyE
                 .invisible()
                 .group_hover("pane-grip", |grip| grip.visible()),
         );
-    Some(draggable(strip, group, ix, theme, cx).into_any_element())
+    Some(draggable(strip, group, ix, in_combined, theme, cx).into_any_element())
 }
 
 /// What the window says of a group as its bar is drawn.
 #[derive(Clone, Copy)]
-pub struct Now {
+pub struct Now<'a> {
+    /// Told of a tab dropped here from another dock.
+    pub shared: &'a DockShared,
+    /// The group is in a combined tab (see [`draggable`]).
+    pub in_combined: bool,
     /// Tabs can be opened and closed in it: it is not immutable.
     pub mutable: bool,
     /// The drag under way would not land among its tabs, though it is over
-    /// them (see [`super::wide_drop`]), or is of another dock's tab.
+    /// them (see [`super::wide_drop`]), or is of the combined tab it is in.
     pub elsewhere: bool,
 }
 
@@ -176,7 +186,7 @@ impl TabStrip {
             .collect();
         let names = match visible.as_slice() {
             [] => return Empty.into_any_element(),
-            [only] => title(group, *only, now.mutable, theme, window, cx).into_any_element(),
+            [only] => title(group, *only, now, theme, window, cx).into_any_element(),
             many => self
                 .tabs(group, many, now, theme, window, cx)
                 .into_any_element(),
@@ -241,16 +251,8 @@ impl TabStrip {
             .iter()
             .enumerate()
             .map(|(place, ix)| {
-                let tab = tab(
-                    group,
-                    *ix,
-                    Some(place) == shown,
-                    now.mutable,
-                    theme,
-                    window,
-                    cx,
-                );
-                takes_tabs(tab, group, Some(*ix), now.elsewhere, theme, window)
+                let tab = tab(group, *ix, Some(place) == shown, now, theme, window, cx);
+                takes_tabs(tab, group, Some(*ix), now, theme, window)
             })
             .collect();
         let opens = now
@@ -282,7 +284,7 @@ impl TabStrip {
                 after_tabs(opens),
                 group,
                 None,
-                now.elsewhere,
+                now,
                 theme,
                 window,
             ))
@@ -295,7 +297,7 @@ impl TabStrip {
 fn title(
     group: &TabGroupContext,
     ix: usize,
-    mutable: bool,
+    now: Now,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
@@ -327,34 +329,34 @@ fn title(
         .min_w_0()
         .h_full()
         .gap(px(CLOSE_GAP))
-        .child(draggable(title, group, ix, theme, cx))
+        .child(draggable(title, group, ix, now.in_combined, theme, cx))
         .children(
-            mutable
+            now.mutable
                 .then(|| closable(&group.panels()[ix]))
                 .flatten()
                 .map(|panel| close_button(panel, theme)),
         )
         .children(
-            mutable
+            now.mutable
                 .then(|| takes_new_tab(&group.panels()[ix], theme))
                 .flatten()
                 .map(|panel| div().ml(px(TAB_GAP)).child(new_tab_button(panel))),
         )
-        .child(draggable(rest, group, ix, theme, cx))
+        .child(draggable(rest, group, ix, now.in_combined, theme, cx))
 }
 
 fn tab(
     group: &TabGroupContext,
     ix: usize,
     shown: bool,
-    mutable: bool,
+    now: Now,
     theme: &Theme,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
     let (hover, hover_text) = (theme.files_selection, theme.title_text);
     let panel = &group.panels()[ix];
-    let close = mutable.then(|| closable(panel)).flatten();
+    let close = now.mutable.then(|| closable(panel)).flatten();
     // The name drags the tab, and not the ×, which a pointer that moves a
     // little as it clicks would drag instead.
     let name = div()
@@ -369,7 +371,7 @@ fn tab(
             TAB_PADDING
         }))
         .child(name(panel, window, cx));
-    let name = draggable(name, group, ix, theme, cx);
+    let name = draggable(name, group, ix, now.in_combined, theme, cx);
     div()
         .id(("tab", ix))
         .debug_selector(move || format!("tab-{ix}"))
@@ -490,16 +492,17 @@ fn name(panel: &Arc<dyn BasePanelView>, window: &mut Window, cx: &mut App) -> An
 }
 
 /// Have `element` drag the pane at `ix` out of `group`, where the dock lets
-/// it go: not the last pane of the last group.
+/// it go: not the last pane of the last group, but in a combined tab, which goes
+/// once empty.
 fn draggable(
     element: Stateful<Div>,
     group: &TabGroupContext,
     ix: usize,
+    in_combined: bool,
     theme: &Theme,
     cx: &App,
 ) -> Stateful<Div> {
-    let drag = group
-        .is_draggable()
+    let drag = (group.is_draggable() || in_combined)
         .then(|| group.drag_panel(ix, cx))
         .flatten();
     let Some(drag) = drag else {
@@ -519,12 +522,12 @@ fn draggable(
 
 /// Have `element` take a dragged tab, and a floating pane dragged with
 /// Shift, into `group`: before the tab at `ix`, which `element` is, or last.
-/// A line before it says so, unless the drag would land `elsewhere`.
+/// A line before it says so, unless the drag would land [`elsewhere`](Now::elsewhere).
 fn takes_tabs(
     element: Stateful<Div>,
     group: &TabGroupContext,
     ix: Option<usize>,
-    elsewhere: bool,
+    now: Now,
     theme: &Theme,
     window: &Window,
 ) -> Stateful<Div> {
@@ -553,10 +556,18 @@ fn takes_tabs(
         });
     element
         .group(UNDER_DRAG)
-        .children((!elsewhere).then_some(mark))
+        .children((!now.elsewhere).then_some(mark))
         .on_drop({
-            let group = group.clone();
+            let (group, shared) = (group.clone(), now.shared.clone());
             move |drag: &DragPanel, window, cx| {
+                if shared.is_crossing(group.node()) {
+                    let target = InsertTarget::Tabs {
+                        node: group.node(),
+                        ix,
+                        activate: ix.is_some(),
+                    };
+                    return shared.land(drag.panel(), target);
+                }
                 // Past the last tab, one of the group's own goes last, and
                 // one from elsewhere is added without being shown.
                 let to = ix

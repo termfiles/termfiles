@@ -154,6 +154,41 @@ impl Feeds {
         }
     }
 
+    /// Whether the panes `panes` can be copied together: as [`Self::can_split`],
+    /// for what others feed them.
+    pub fn can_copy(&self, panes: &[EntityId]) -> bool {
+        { self.groups.iter() }
+            .filter(|group| !panes.contains(&group.from))
+            .filter(|group| group.to.iter().any(|to| panes.contains(to)))
+            .all(|group| group.reach == Reach::LastFocused || group.to.len() < 2)
+    }
+
+    /// Panes were copied together, each pair one and its copy. What one feeds
+    /// another of them, its copy feeds the other's; what goes between them and
+    /// panes that were not copied is as [`Self::split`] has it.
+    pub fn copy(&mut self, copies: &[(EntityId, EntityId)]) {
+        let copy_of =
+            |pane| { copies.iter() }.find_map(|(each, copy)| (*each == pane).then_some(*copy));
+        let mut added = Vec::new();
+        for group in &mut self.groups {
+            if let Some(from) = copy_of(group.from) {
+                let to = { group.to.iter() }
+                    .map(|to| copy_of(*to).unwrap_or(*to))
+                    .collect();
+                added.push((from, group.what, to, group.reach));
+                continue;
+            }
+            let new: Vec<EntityId> = { group.to.iter() }.filter_map(|to| copy_of(*to)).collect();
+            if !new.is_empty() {
+                group.to.extend(new);
+                group.reach = Reach::LastFocused;
+            }
+        }
+        for (from, what, to, reach) in added {
+            self.add(from, what, to, reach);
+        }
+    }
+
     /// Of the panes `among` allows, the one that had focus most
     /// recently, if any has.
     pub fn most_recent(&self, among: impl Fn(EntityId) -> bool) -> Option<EntityId> {
@@ -290,6 +325,28 @@ mod tests {
         feeds.add(other, Feed::Dir, vec![a, term], Reach::All);
         assert!(!feeds.can_split(a), "other feeds two at once");
         assert!(feeds.can_split(id(9)), "nothing feeds it");
+    }
+
+    #[test]
+    fn panes_copied_together_feed_each_other_as_the_first_do() {
+        let (places, files, term, outside) = (id(1), id(2), id(3), id(4));
+        let (places2, files2) = (id(11), id(12));
+        let mut feeds = Feeds::default();
+        feeds.add(places, Feed::Dir, vec![files], Reach::All);
+        feeds.add(files, Feed::Dir, vec![term], Reach::All);
+        feeds.add(outside, Feed::Dir, vec![files], Reach::All);
+        assert!(feeds.can_copy(&[places, files]));
+        feeds.copy(&[(places, places2), (files, files2)]);
+        assert_eq!(feeds.receivers(places, Feed::Dir), [files], "as before");
+        assert_eq!(feeds.receivers(places2, Feed::Dir), [files2]);
+        assert_eq!(feeds.receivers(files2, Feed::Dir), [term], "not copied");
+        let from_outside: Vec<_> = feeds.of(outside).collect();
+        assert_eq!(from_outside[0].to, [files, files2]);
+        assert_eq!(from_outside[0].reach, Reach::LastFocused);
+
+        feeds.add(outside, Feed::Dir, vec![places, term], Reach::All);
+        assert!(!feeds.can_copy(&[places, files]), "it feeds two at once");
+        assert!(feeds.can_copy(&[outside, places, term]), "all of them");
     }
 
     #[test]

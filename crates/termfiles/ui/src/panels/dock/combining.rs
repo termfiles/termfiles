@@ -24,7 +24,7 @@ use gpui_kit::component::dock::{
 
 use super::super::panel::Panel;
 use super::super::workspace::Workspace;
-use super::chrome::dock_area;
+use super::chrome::combined_dock;
 use super::combined::CombinedPanel;
 use super::docks::tree_of;
 use super::shares::Shares;
@@ -98,18 +98,14 @@ impl Workspace {
         let room = { chosen.iter().filter_map(|node| places.get(node).copied()) }
             .reduce(|room, place| room.union(&place))
             .unwrap_or_default();
-        let inner = dock_area("combined", &self.dock_shared, window, cx);
-        cx.subscribe_in(&inner, window, Self::on_dock_event)
-            .detach();
-        let viewport = window.viewport_size();
         let extent = (f32::from(room.size.width), f32::from(room.size.height));
-        let combined = cx.new(|cx| CombinedPanel::new(inner.clone(), extent, viewport, cx));
+        let combined = self.new_combined(extent, window, cx);
         // Into the first group ahead of its panels leaving, so the group stays.
         let landing = DropLanding {
             node: arranged.first_group(),
             placement: None,
         };
-        let handle = Panel::Combined(combined).handle();
+        let handle = Panel::Combined(combined.clone()).handle();
         self.insert_docked(handle, Some(landing), window, cx);
 
         let mut panels = Vec::new();
@@ -130,6 +126,7 @@ impl Workspace {
             .map(|panel| (PanelId::from(panel.id()), panel))
             .collect();
         let layout = arranged.layout(&panels, cx);
+        let inner = combined.read(cx).dock.clone();
         inner.update(cx, |inner, cx| inner.set_center(layout, window, cx));
 
         let mut renumbered = Vec::new();
@@ -138,6 +135,49 @@ impl Workspace {
             renumbered.extend(now.map(|now| (node, now)));
         });
         self.groups_moved(&renumbered, focused, window, cx);
+    }
+
+    /// A combined tab with nothing in it yet, `extent` being the size to lay out
+    /// for. It is closed again if nothing is put in it before the workspace
+    /// next hears from its dock.
+    pub fn new_combined(
+        &self,
+        extent: (f32, f32),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CombinedPanel> {
+        let inner = combined_dock(&self.dock_shared, window, cx);
+        cx.subscribe_in(&inner, window, Self::on_dock_event)
+            .detach();
+        let viewport = window.viewport_size();
+        cx.new(|cx| CombinedPanel::new(inner, extent, viewport, cx))
+    }
+
+    /// Arrange `combined` as `like` is, with the panels `panels` has for those
+    /// in it.
+    pub fn fill_combined(
+        &self,
+        combined: &Entity<CombinedPanel>,
+        like: &Entity<DockArea>,
+        panels: &HashMap<PanelId, Panel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut places = Places::new();
+        let (dock, (width, height)) = {
+            let combined = combined.read(cx);
+            (combined.dock.clone(), combined.planned)
+        };
+        let Some(arranged) = tree_of(like, cx).and_then(|tree| {
+            let shares = Shares::measure(like.read(cx), cx);
+            let room = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
+            lay_out(tree.root(), &shares, room, &mut places);
+            arranged(tree.root(), None, &places)
+        }) else {
+            return;
+        };
+        let layout = arranged.layout(panels, cx);
+        dock.update(cx, |dock, cx| dock.set_center(layout, window, cx));
     }
 
     /// Take the innermost combined tab that the group `node` is in apart: its

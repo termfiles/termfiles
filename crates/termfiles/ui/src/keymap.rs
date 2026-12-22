@@ -20,13 +20,13 @@ use gpui::{
 
 use crate::actions::context;
 use crate::actions::workspace::{
-    AttachTo, ChangeBarIcon, ClosePanel, FeedCursor, FeedDirectory, FloatPanel, GroupTarget,
-    HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
-    MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
-    OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
-    SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab, Step,
-    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
-    ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
+    AttachTo, ChangeBarIcon, ClosePanel, DuplicateCombinedTab, FeedCursor, FeedDirectory,
+    FloatPanel, GroupTarget, HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown,
+    MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn,
+    NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup,
+    RunSteps, SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, SplitPane,
+    SplitPaneInTab, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup,
+    ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -327,6 +327,7 @@ pub fn build_action(
         "workspace::MovePaneDown" => Ok(Box::new(MovePaneDown(pane()?))),
         "workspace::ToggleGroupSelection" => Ok(Box::new(ToggleGroupSelection(whole_group()?))),
         "workspace::MergeSelectedGroups" => Ok(Box::new(MergeSelectedGroups(whole_group()?))),
+        "workspace::DuplicateCombinedTab" => Ok(Box::new(DuplicateCombinedTab(whole_group()?))),
         "workspace::SeparateCombinedTab" => Ok(Box::new(SeparateCombinedTab(whole_group()?))),
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),

@@ -11,7 +11,7 @@ use gpui_kit::component::dock::{DockLayout, panel_handle};
 use crate::layout;
 
 use super::attach::{Attachments, When};
-use super::dock::chrome::dock_area;
+use super::dock::chrome::combined_dock;
 use super::dock::combined::CombinedPanel;
 use super::dock::groups::PlannedGroup;
 use super::dock::shared::DockShared;
@@ -149,7 +149,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Entity<CombinedPanel> {
         let tree = Self::build(node, extent, built, window, cx);
-        let dock = dock_area("combined", &built.dock_shared, window, cx);
+        let dock = combined_dock(&built.dock_shared, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
         let viewport = window.viewport_size();
         cx.new(|cx| CombinedPanel::new(dock, extent, viewport, cx))

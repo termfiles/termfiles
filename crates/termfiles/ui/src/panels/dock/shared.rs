@@ -7,10 +7,27 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{Bounds, Pixels, Point};
-use gpui_kit::component::dock::NodeId;
+use gpui_kit::base::Placement;
+use gpui_kit::component::dock::{InsertTarget, NodeId, PanelId};
 
 use super::super::editing::GroupEdit;
 use super::super::pane_cards::PaneCard;
+
+/// A tab being dragged.
+pub struct TabDrag {
+    /// The groups of the dock it is in.
+    pub home: Vec<NodeId>,
+    /// The groups in it, when it is a combined tab.
+    pub within: Vec<NodeId>,
+}
+
+/// Where the pane of the group `node`, drawn `over`, shows a drop would go.
+#[derive(Clone, Copy)]
+struct ShownDrop {
+    node: NodeId,
+    over: Bounds<Pixels>,
+    placement: Option<Placement>,
+}
 
 /// What the dock's renderer and the workspace share: where each node was
 /// drawn, whether a wide drop is being shown, which groups are immutable,
@@ -27,9 +44,14 @@ pub struct DockShared(Rc<Shared>);
 struct Shared {
     bounds: RefCell<HashMap<NodeId, Bounds<Pixels>>>,
     wide: Cell<bool>,
-    /// While a tab is dragged, the groups of the dock it is in: the others take
-    /// no drop of it.
-    drag_groups: RefCell<Option<Vec<NodeId>>>,
+    /// The tab being dragged, while one is.
+    drag: RefCell<Option<TabDrag>>,
+    /// Where the pane of a group shows that a dragged tab would go, as last
+    /// drawn.
+    shown_drop: Cell<Option<ShownDrop>>,
+    /// The drop of a tab on the tabs of another dock's group, until the
+    /// workspace makes it.
+    landed: Cell<Option<(PanelId, InsertTarget)>>,
     /// The immutable groups in view, over which no drop is shown (see
     /// [`super::super::immutable`]).
     locked: RefCell<Vec<NodeId>>,
@@ -66,16 +88,62 @@ impl DockShared {
         self.0.wide.set(shown);
     }
 
-    /// Note the groups of the dock a dragged tab is in; `None` once none is
-    /// dragged.
-    pub fn set_drag_groups(&self, groups: Option<Vec<NodeId>>) {
-        *self.0.drag_groups.borrow_mut() = groups;
+    /// Note the tab being dragged; `None` once none is.
+    pub fn set_drag(&self, drag: Option<TabDrag>) {
+        if drag.is_none() {
+            self.0.shown_drop.set(None);
+        }
+        *self.0.drag.borrow_mut() = drag;
     }
 
-    /// Whether the group `node` takes the drag under way.
+    /// Whether the group `node` takes the drag under way: not one in the
+    /// combined tab being dragged, which does not go into itself.
     pub fn takes_drag(&self, node: NodeId) -> bool {
-        let groups = self.0.drag_groups.borrow();
-        groups.as_ref().is_none_or(|groups| groups.contains(&node))
+        let drag = self.0.drag.borrow();
+        { drag.as_ref() }.is_none_or(|drag| !drag.within.contains(&node))
+    }
+
+    /// Whether the group `node` is in another dock than the tab being dragged,
+    /// which the dock then takes no drop of (gpui-base 0.7.3).
+    pub fn is_crossing(&self, node: NodeId) -> bool {
+        let drag = self.0.drag.borrow();
+        { drag.as_ref() }.is_some_and(|drag| !drag.home.contains(&node))
+    }
+
+    /// Note where the group `node` shows a dragged tab would go; `None` as it
+    /// is drawn anew, showing nothing yet.
+    pub fn show_drop(&self, node: NodeId, shown: Option<(Bounds<Pixels>, Option<Placement>)>) {
+        if let Some((over, placement)) = shown {
+            self.0.shown_drop.set(Some(ShownDrop {
+                node,
+                over,
+                placement,
+            }));
+        } else if self
+            .0
+            .shown_drop
+            .get()
+            .is_some_and(|shown| shown.node == node)
+        {
+            self.0.shown_drop.set(None);
+        }
+    }
+
+    /// Where a tab let go at `at` was shown to go, and on which side of the
+    /// group there, if it was over the pane of one.
+    pub fn shown_drop(&self, at: Point<Pixels>) -> Option<(NodeId, Option<Placement>)> {
+        let shown = self.0.shown_drop.get()?;
+        (shown.over.contains(&at)).then_some((shown.node, shown.placement))
+    }
+
+    /// A tab was dropped on the tabs of a group of another dock.
+    pub fn land(&self, panel: PanelId, target: InsertTarget) {
+        self.0.landed.set(Some((panel, target)));
+    }
+
+    /// That drop, once.
+    pub fn take_landed(&self) -> Option<(PanelId, InsertTarget)> {
+        self.0.landed.take()
     }
 
     /// Note which nodes leave `room` under them for the bar.

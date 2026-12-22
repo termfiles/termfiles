@@ -161,15 +161,43 @@ impl Workspace {
         self.can_split(panel) && group.is_some_and(|node| !self.is_immutable(node, cx))
     }
 
+    /// A new pane like `source`, in its directory: a terminal with the shell its
+    /// layout named, a file pane showing its rows as it does. `None` for what is
+    /// no pane.
+    pub fn pane_like(
+        &self,
+        source: &Panel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Panel> {
+        let dir = source.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
+        Some(match source {
+            Panel::Terminal(terminal) => {
+                let shell = terminal.read(cx).layout_shell.clone();
+                Panel::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
+            }
+            Panel::Files(files) => {
+                // The new pane shows its rows as this one does, not as
+                // `[files]` starts one.
+                let view = files.read(cx).view_options(cx);
+                let new = Self::spawn_files(dir, window, cx);
+                new.update(cx, |new, cx| new.set_view_options(view, cx));
+                Panel::Files(new)
+            }
+            Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
+            Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
+            Panel::Preview(_) => Panel::Preview(Self::spawn_preview(window, cx)),
+            Panel::Places(_) => Panel::Places(Self::spawn_places(window, cx)),
+            Panel::Combined(_) | Panel::Empty(_) => return None,
+        })
+    }
+
     /// Open a pane like `pane`, in its directory, beside it or as a tab next
     /// to it, as `to` says, and have every
     /// feed reaching `pane` reach the new one too, the one of the two
     /// focused last, and the new one feed what `pane` does (see
     /// [`Feeds::split`](super::feeds::Feeds::split)). A pane that closes once
-    /// `pane` and others have waits for the new one too. A terminal starts the
-    /// shell `pane`'s layout named,
-    /// if any; a file pane shows its rows as `pane` does (hidden names,
-    /// order, columns). Nothing happens when it cannot be split.
+    /// `pane` and others have waits for the new one too. Nothing happens when it cannot be split.
     pub fn split(
         &mut self,
         panel: EntityId,
@@ -193,26 +221,8 @@ impl Workspace {
             }
             return;
         }
-        let dir = source.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
-        let new = match &source {
-            Panel::Terminal(terminal) => {
-                let shell = terminal.read(cx).layout_shell.clone();
-                Panel::Terminal(Self::spawn_terminal(&dir, shell.as_deref(), window, cx))
-            }
-            Panel::Files(files) => {
-                // The new pane shows its rows as this one does, not as
-                // `[files]` starts one.
-                let view = files.read(cx).view_options(cx);
-                let new = Self::spawn_files(dir, window, cx);
-                new.update(cx, |new, cx| new.set_view_options(view, cx));
-                Panel::Files(new)
-            }
-            Panel::FileLog(_) => Panel::FileLog(Self::spawn_file_log(window, cx)),
-            Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
-            Panel::Preview(_) => Panel::Preview(Self::spawn_preview(window, cx)),
-            Panel::Places(_) => Panel::Places(Self::spawn_places(window, cx)),
-            // It has no feeds of its own to be split by.
-            Panel::Combined(_) | Panel::Empty(_) => return,
+        let Some(new) = self.pane_like(&source, window, cx) else {
+            return;
         };
         self.feeds.split(panel, new.id());
         self.attachments.split(panel, new.id());
