@@ -22,10 +22,11 @@ use gpui::{Context, Task, div, px, relative, rgb};
 use termfiles_files_ui::format_size;
 use termfiles_protocol::work::Command;
 
-use crate::places::{Place, Space};
+use crate::places::Space;
 use crate::settings::Theme;
 
 use super::PlacesPanel;
+use super::row::Row;
 
 /// How long what was read is shown before it is read again.
 const EVERY: Duration = Duration::from_secs(30);
@@ -47,18 +48,21 @@ pub struct Spaces {
 }
 
 impl Spaces {
-    pub fn get(&self, place: &Place) -> Option<Space> {
-        self.known.get(&place.path).copied()
+    pub fn get(&self, row: &Row) -> Option<Space> {
+        self.known.get(row.path()?).copied()
     }
 }
 
 impl PlacesPanel {
     /// Ask how full each of `rows` is, if it is time to.
-    pub fn read_spaces(&mut self, rows: &[Place], cx: &mut Context<Self>) {
-        let paths = |places: &[Place]| -> Vec<PathBuf> {
-            places.iter().map(|place| place.path.clone()).collect()
-        };
-        let of = (paths(rows), paths(crate::places::mounted(cx)));
+    pub fn read_spaces(&mut self, rows: &[Row], cx: &mut Context<Self>) {
+        let of: (Vec<PathBuf>, Vec<PathBuf>) = (
+            rows.iter().filter_map(Row::path).cloned().collect(),
+            crate::places::all_drives(cx)
+                .iter()
+                .filter_map(|drive| drive.at.clone())
+                .collect(),
+        );
         if self.spaces.of.as_ref() == Some(&of) {
             return;
         }

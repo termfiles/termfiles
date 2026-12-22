@@ -1,10 +1,11 @@
 //! The folders a places pane lists (see `panels::places`), as the core
 //! says them, in a gpui global, beside the settings: every places pane shows
-//! the same. The     { mounted(cx).iter() } mounted, which nobody lists, are told apart from them.
+//! the same. The drives, which nobody lists, are told apart from them.
 
 use gpui::{App, Global};
 use termfiles_protocol::work::Command;
 
+pub use termfiles_protocol::drives::Drive;
 pub use termfiles_protocol::places::{Edit, Listed, Place, Space};
 
 /// The places installed.
@@ -42,29 +43,29 @@ pub fn edit(edit: Edit, cx: &mut App) -> Result<(), String> {
 }
 
 /// The drives installed.
-struct Drives(Vec<Place>);
+struct Drives(Vec<Drive>);
 
 impl Global for Drives {}
 
-/// The drives mounted now, to list after the places; not one that is a place
-/// already.
-pub fn drives(cx: &App) -> Vec<Place> {
+/// The drives to list after the places: not one mounted on a folder that is a
+/// place already.
+pub fn drives(cx: &App) -> Vec<Drive> {
     let places = get(cx);
-    cx.try_global::<Drives>()
-        .map_or(&[][..], |drives| &drives.0)
-        .iter()
-        .filter(|drive| !places.iter().any(|place| place.path == drive.path))
+    let is_place =
+        |drive: &Drive| { places.iter() }.any(|place| drive.at.as_ref() == Some(&place.path));
+    { all_drives(cx).iter() }
+        .filter(|drive| !is_place(drive))
         .cloned()
         .collect()
 }
 
-/// Every drive mounted now, those that are places too.
-pub fn mounted(cx: &App) -> &[Place] {
+/// Every drive, those mounted on a folder that is a place too.
+pub fn all_drives(cx: &App) -> &[Drive] {
     cx.try_global::<Drives>().map_or(&[], |drives| &drives.0)
 }
 
 /// List `drives` in every places pane, in place of those listed.
-pub fn install_drives(cx: &mut App, drives: Vec<Place>) {
+pub fn install_drives(cx: &mut App, drives: Vec<Drive>) {
     cx.set_global(Drives(drives));
     cx.refresh_windows();
 }

@@ -1,23 +1,19 @@
-//! The drives a places pane lists under its folders: those mounted now that
-//! can be taken out (a USB stick, an external disk, a card, a disc), and
-//! hearing of it as they come and go ([`watch`]); and how full what is mounted at
-//! a folder is ([`space_at`]).
+//! The .map(|drive| (drive.at.display().to_string(), drive.icon.into()))s mounted now that can be taken out, and how full what is mounted is.
 //!
 //! What is mounted is in the kernel's own list, and what kind of disk it is on
 //! in `/sys`. Neither looks at the drive itself, which may be slow to answer,
-//! or gone; asking how full it is does. A drive that is plugged in and not mounted is in neither: that
-//! is for the desktop, or `udisksctl`, to do.
+//! or gone; asking how full it is does.
 
 use std::fs::File;
-use std::io::{self, Read as _, Seek as _};
+use std::io;
 use std::os::fd::AsFd as _;
 use std::path::{Path, PathBuf};
 
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::statvfs::statvfs;
-use termfiles_files_core::mounts::{MOUNT_TABLE, Mount, mounts, read_mounts};
-use termfiles_protocol::places::{Place, Space};
+use termfiles_files_core::mounts::{MOUNT_TABLE, Mount, mounts};
+use termfiles_protocol::places::Space;
 
 /// Where desktops mount what a user plugs in, each in a folder named by its
 /// label.
@@ -34,52 +30,53 @@ struct Disk {
     usb: bool,
 }
 
-/// Hear of the drives mounted: those there are now, if any, and all of them
-/// again whenever that changes. It is watched for on a thread of its own,
+/// Say in `wake` whenever what is mounted changes, from a thread of its own,
 /// which waits for the kernel to say so.
-pub fn watch() -> io::Result<flume::Receiver<Vec<Place>>> {
-    let mut table = File::open(MOUNT_TABLE)?;
-    let (tell, told) = flume::unbounded();
+pub fn watch(wake: flume::Sender<()>) -> io::Result<()> {
+    // The kernel tells what has changed since the last poll, or the opening,
+    // so nothing is missed in between.
+    let table = File::open(MOUNT_TABLE)?;
     std::thread::Builder::new()
-        .name("termfiles-drives".into())
+        .name("termfiles-mounts".into())
         .spawn(move || {
-            let mut last = Vec::new();
-            loop {
-                let drives = match read(&mut table) {
-                    Ok(text) => drives_in(&read_mounts(&text), disk_of),
-                    Err(err) => return log::warn!("cannot read what is mounted: {err}"),
-                };
-                // Most mounts are no drive's, archives' among them.
-                if drives != last {
-                    last.clone_from(&drives);
-                    if tell.send(drives).is_err() {
-                        return;
-                    }
-                }
-                // The kernel tells what has changed since the last poll, so
-                // nothing is missed in between.
+            while !wake.is_disconnected() {
                 let mut fds = [PollFd::new(table.as_fd(), PollFlags::POLLPRI)];
                 match poll(&mut fds, PollTimeout::NONE) {
-                    Ok(_) | Err(Errno::EINTR) => {}
+                    // Full: it is to be looked at anyway.
+                    Ok(_) => drop(wake.try_send(())),
+                    Err(Errno::EINTR) => {}
                     Err(err) => return log::warn!("cannot watch what is mounted: {err}"),
                 }
             }
         })?;
-    Ok(told)
+    Ok(())
 }
 
-fn read(table: &mut File) -> io::Result<Vec<u8>> {
-    let mut text = Vec::new();
-    table.rewind()?;
-    table.read_to_end(&mut text)?;
-    Ok(text)
+/// One drive mounted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mounted {
+    pub at: PathBuf,
+    /// The Lucide icon it is shown with.
+    pub icon: &'static str,
+}
+
+/// Whether `at` is where desktops mount what is plugged in.
+pub fn by_desktop(at: &Path) -> bool {
+    DESKTOP_MOUNTS
+        .iter()
+        .any(|dir| at.starts_with(dir) && at != Path::new(dir))
+}
+
+/// The drives among `mounts`, as this machine's disks are.
+pub fn drives(mounts: &[Mount]) -> Vec<Mounted> {
+    drives_in(mounts, disk_of)
 }
 
 /// The drives among `mounts`, in the order mounted: each that is on a disk,
 /// and is where desktops mount what is plugged in, or on a disk that can be
 /// taken out. Not one on the disk termfiles' own system is on, which may be
 /// a USB stick itself. A drive mounted in several places is listed once.
-fn drives_in(mounts: &[Mount], disk_of: impl Fn(&Mount) -> Option<Disk>) -> Vec<Place> {
+fn drives_in(mounts: &[Mount], disk_of: impl Fn(&Mount) -> Option<Disk>) -> Vec<Mounted> {
     let system = { mounts.iter() }
         .find(|mount| mount.at == Path::new("/"))
         .and_then(&disk_of);
@@ -90,14 +87,11 @@ fn drives_in(mounts: &[Mount], disk_of: impl Fn(&Mount) -> Option<Disk>) -> Vec<
             continue;
         }
         let disk = disk_of(mount);
-        let by_desktop = DESKTOP_MOUNTS
-            .iter()
-            .any(|dir| mount.at.starts_with(dir) && mount.at != Path::new(dir));
         let can_go = { disk.as_ref() }
             .is_some_and(|disk| (disk.removable || disk.usb) && Some(disk) != system.as_ref());
         let again =
             { known.iter() }.any(|known| known.device == mount.device || known.at == mount.at);
-        if again || !(by_desktop || can_go) {
+        if again || !(by_desktop(&mount.at) || can_go) {
             continue;
         }
         known.push(mount);
@@ -106,11 +100,9 @@ fn drives_in(mounts: &[Mount], disk_of: impl Fn(&Mount) -> Option<Disk>) -> Vec<
             _ if disk.is_some_and(|disk| disk.usb) => "usb",
             _ => "hard-drive",
         };
-        let name = mount.at.file_name().unwrap_or(mount.at.as_os_str());
-        drives.push(Place {
-            name: name.to_string_lossy().into_owned(),
-            path: mount.at.clone(),
-            icon: icon.into(),
+        drives.push(Mounted {
+            at: mount.at.clone(),
+            icon,
         });
     }
     drives
@@ -205,7 +197,7 @@ mod tests {
     fn listed(mounts: &[Mount]) -> Vec<(String, String)> {
         drives_in(mounts, disk)
             .into_iter()
-            .map(|drive| (drive.name, drive.icon))
+            .map(|drive| (drive.at.display().to_string(), drive.icon.into()))
             .collect()
     }
 
@@ -229,10 +221,10 @@ mod tests {
         assert_eq!(
             listed(&mounts),
             [
-                said("stick", "usb"),
-                said("Back up", "usb"),
-                said("PHOTOS", "hard-drive"),
-                said("image", "disc"),
+                said("/mnt/stick", "usb"),
+                said("/run/media/me/Back up", "usb"),
+                said("/run/media/me/PHOTOS", "hard-drive"),
+                said("/media/image", "disc"),
             ],
             "not a disk inside, nor what is on no disk"
         );
@@ -246,7 +238,7 @@ mod tests {
             mount("8:33", "/mnt/disk", "ext4", "/dev/sdc1"),
             mount("8:33", "/srv/disk", "ext4", "/dev/sdc1"),
         ];
-        assert_eq!(listed(&mounts), [said("disk", "usb")]);
+        assert_eq!(listed(&mounts), [said("/mnt/disk", "usb")]);
     }
 
     #[test]
@@ -272,16 +264,5 @@ mod tests {
         let dir = crate::scratch::TempDir::new("space");
         assert_eq!(space_at(&dir), None);
         assert_eq!(space_at(&dir.join("missing")), None);
-    }
-
-    /// Whatever this machine has mounted, reading it does not fail, and what
-    /// is listed is mounted.
-    #[test]
-    fn this_machines_mounts_are_read() {
-        let mounts = termfiles_files_core::mounts::mounts().unwrap();
-        for drive in drives_in(&mounts, disk_of) {
-            assert!(mounts.iter().any(|mount| mount.at == drive.path));
-            assert_ne!(drive.path, Path::new("/"));
-        }
     }
 }

@@ -14,6 +14,7 @@ use termfiles_files_protocol::Entry;
 use crate::apps::{Choices, DesktopApp};
 use crate::archives::{Mount, MountError};
 use crate::change::{Change, Changed};
+use crate::drives::{EjectError, Ejected};
 use crate::extract::{Failed, Unpacked};
 use crate::places::{Edit, Listed, Space};
 use crate::shells::Start;
@@ -144,6 +145,12 @@ pub enum Command {
     /// folder that is not where one is mounted, or is where the disk of `/`
     /// is mounted again. Can block for as long as the drive does not answer.
     Space(PathBuf, Answer<Option<Space>>),
+    /// Mount the drive udisks calls this; where it is then, or why it is not.
+    /// Can wait for the user to give a password.
+    MountDrive(String, Answer<Result<PathBuf, String>>),
+    /// Unmount the drive udisks calls this, and turn it off or put it out. Can
+    /// take minutes, until all that was written to it is on it.
+    EjectDrive(String, Answer<Result<Ejected, EjectError>>),
 
     // ---- the file log, and taking an operation back ----
     /// Note an operation in the file log, an entry of `kind`: done, or

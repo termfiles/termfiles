@@ -17,10 +17,11 @@
 //! While it has focus, a cursor is on one of the places, which the keys move
 //! and act on (the `Places` context in [`crate::keymap`]).
 //!
-//! Under the places are the drives mounted now (see
+//! Under the places are the drives plugged in (see
 //! [`crate::places::drives`]), which come and go by themselves. A drive is
-//! gone to as a place is, but is nobody's to edit: dragged up among the places,
-//! it is listed as one of them, and stays there once it is unmounted.
+//! gone to as a place is, mounted first if it is not, and ejected
+//! ([`drives`]). It is nobody's to edit: dragged up among the places, it is
+//! listed as one of them, and stays there once it is unmounted.
 //!
 //! The row of a drive, or of a folder one is mounted on, says how full it is
 //! ([`space`]).
@@ -29,15 +30,18 @@
 //! none and takes nothing fed. A layout places one with `places = {}`, and
 //! Workspace: New Places Pane (`workspace::NewPlaces`) opens one.
 
+mod drives;
 mod renaming;
+mod row;
 mod space;
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use gpui::prelude::*;
 use gpui::{
-    App, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable, IntoElement,
-    MouseButton, Render, ScrollHandle, WeakEntity, Window, div, px, rgb, svg,
+    AnyElement, App, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
+    IntoElement, MouseButton, Render, ScrollHandle, WeakEntity, Window, div, px, rgb, svg,
 };
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -57,6 +61,7 @@ use super::files::render::files_style;
 use super::pane_menu::pane_items;
 use super::panel::{PaneKind, WindowPanel};
 use super::workspace::Workspace;
+use row::{Row, rows};
 
 /// A row's height, in pixels.
 const ROW_HEIGHT: f32 = 28.0;
@@ -70,13 +75,13 @@ const PADDING: f32 = 4.0;
 /// The room the line between the places and the drives takes, in pixels.
 const DIVIDER: f32 = 9.0;
 
-/// `place` as it is dragged. It is not looked up on the disk: a folder on a
+/// A row, called `name`, as it is dragged. The folder is not looked up on the disk: a folder on a
 /// drive not mounted now can still be moved in the list.
-fn dragged(place: &Place) -> Dragged {
+fn dragged(name: String, path: PathBuf) -> Dragged {
     Dragged::Files {
         entries: vec![Entry {
-            path: place.path.clone(),
-            name: place.name.clone(),
+            path,
+            name,
             kind: Kind::Directory,
             len: 0,
             ok: true,
@@ -84,13 +89,6 @@ fn dragged(place: &Place) -> Dragged {
         }],
         from: Origin::Places,
     }
-}
-
-/// The rows, top to bottom: the places, and then the drives.
-fn rows(cx: &App) -> Vec<Place> {
-    let mut rows = crate::places::get(cx).to_vec();
-    rows.extend(crate::places::drives(cx));
-    rows
 }
 
 /// The gap between rows nearest to `y`, down from the top of the first of
@@ -114,13 +112,15 @@ pub struct PlacesPanel {
     cursor: usize,
     /// The gap between rows a drag over the pane would drop into.
     gap: Option<usize>,
-    /// The place right-clicked, for the menu; not a drive.
-    pointed: Option<Place>,
+    /// The row right-clicked, for the menu.
+    pointed: Option<Row>,
     scroll: ScrollHandle,
     /// The name being typed in a row, if one is.
     renaming: Option<renaming::Renaming>,
     /// How full the rows' drives are.
     spaces: space::Spaces,
+    /// The drives being mounted or ejected, by what udisks calls them.
+    working: HashSet<String>,
 }
 
 impl PlacesPanel {
@@ -136,12 +136,12 @@ impl PlacesPanel {
             scroll: ScrollHandle::new(),
             renaming: None,
             spaces: space::Spaces::default(),
+            working: HashSet::new(),
         }
     }
 
-    /// The row under the cursor and the place or drive there; `None` with
-    /// none.
-    pub fn cursor(&self, cx: &App) -> Option<(usize, Place)> {
+    /// The row under the cursor and its number; `None` with none.
+    pub fn cursor(&self, cx: &App) -> Option<(usize, Row)> {
         let mut rows = rows(cx);
         let ix = self.cursor.min(rows.len().checked_sub(1)?);
         Some((ix, rows.swap_remove(ix)))
@@ -154,13 +154,14 @@ impl PlacesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<(usize, Place)> {
-        let (ix, place) = self.cursor(cx)?;
-        if ix < crate::places::get(cx).len() {
+        let (ix, row) = self.cursor(cx)?;
+        if let Row::Place(place) = row {
             return Some((ix, place));
         }
         let why = format!(
-            "{} is listed for as long as it is mounted: drag it up among the places to keep it",
-            place.name
+            "{} is listed for as long as it is plugged in: once it is mounted, drag it up \
+             among the places to keep it",
+            row.name()
         );
         self.say(why, window, cx);
         None
@@ -230,8 +231,8 @@ impl PlacesPanel {
     fn edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         let under_cursor = self.cursor(cx);
         let Err(why) = crate::places::edit(edit, cx) else {
-            if let Some((ix, place)) = under_cursor {
-                let now = rows(cx).iter().position(|known| *known == place);
+            if let Some((ix, row)) = under_cursor {
+                let now = rows(cx).iter().position(|known| *known == row);
                 self.put_cursor(now.unwrap_or(ix), cx);
             }
             return;
@@ -293,7 +294,7 @@ impl PlacesPanel {
     fn edit_items(&self, menu: PopupMenu, cx: &Context<Self>) -> PopupMenu {
         type Act = fn(&mut PlacesPanel, Place, &mut Window, &mut Context<PlacesPanel>);
         let panel = cx.entity().downgrade();
-        let menu = match self.pointed.clone() {
+        let menu = match self.pointed.as_ref().and_then(Row::place).cloned() {
             Some(place) => {
                 let item = |label: String, act: Act| {
                     let (panel, place) = (panel.clone(), place.clone());
@@ -313,6 +314,17 @@ impl PlacesPanel {
                     ))
             }
             None => menu,
+        };
+        let menu = match self.pointed.clone() {
+            Some(row) if row.drive(cx).is_some() => {
+                let known = row.drive(cx).is_some_and(|drive| drive.id.is_some());
+                let panel = panel.clone();
+                let eject = PopupMenuItem::new("Eject").on_click(move |_, window, cx| {
+                    let _ = panel.update(cx, |panel, cx| panel.eject(&row, window, cx));
+                });
+                menu.item(eject.disabled(!known))
+            }
+            _ => menu,
         };
         let reset = PopupMenuItem::new("Reset Places").on_click(move |_, window, cx| {
             let _ = panel.update(cx, |panel, cx| panel.edit(Edit::Reset, window, cx));
@@ -379,123 +391,19 @@ impl Render for PlacesPanel {
             .map(|(ix, _)| ix)
             .filter(|_| self.focus.is_focused(window));
         let theme = &crate::settings::get(cx).theme;
-        let (text, muted, hover, accent, border) = (
-            theme.files_text,
-            theme.files_text_muted,
-            theme.files_selection,
-            theme.accent,
-            theme.files_border,
-        );
-        let style = files_style(theme);
+        let (muted, accent, border) = (theme.files_text_muted, theme.accent, theme.files_border);
         let mut name_field = self.name_field(cx);
         let typing = self.rename_focused(window, cx);
         let id = cx.entity_id();
         let places = crate::places::get(cx).len();
-        let mut rows: Vec<_> =
-            listed
-                .iter()
-                .enumerate()
-                .map(|(ix, place)| {
-                    let chosen = self.chosen.as_ref() == Some(&place.path);
-                    let path = place.path.clone();
-                    let pointed = place.clone();
-                    let field = name_field
-                        .take_if(|(row, _)| *row == ix)
-                        .map(|(_, field)| field);
-                    let named = field.is_some();
-                    let space = self.spaces.get(place);
-                    div()
-                        .id(("place", ix))
-                        .debug_selector(move || format!("place {ix}"))
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .flex_none()
-                        .h(px(ROW_HEIGHT))
-                        .px_2()
-                        .rounded(px(5.0))
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .when(cursor == Some(ix) || named, |row| {
-                            row.border_color(rgb(accent))
-                        })
-                        .cursor_pointer()
-                        .text_color(rgb(if chosen { text } else { muted }))
-                        .when(chosen, |row| row.bg(rgb(hover)))
-                        .hover(move |row| row.bg(rgb(hover)).text_color(rgb(text)))
-                        .child(
-                            svg()
-                                .flex_none()
-                                .path(icon_path(&place.icon))
-                                .size(px(16.0))
-                                .text_color(rgb(if chosen { accent } else { muted })),
-                        )
-                        .child(
-                            // The name goes first: what is free wraps to a line
-                            // of its own, out of sight, where both do not fit.
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(LINE))
-                                .flex()
-                                .flex_wrap()
-                                .content_start()
-                                .gap_x_2()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .child(
-                                    div()
-                                        .flex_grow_1()
-                                        .min_w_0()
-                                        .max_w_full()
-                                        .h(px(LINE))
-                                        .line_height(px(LINE))
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(field.unwrap_or_else(|| {
-                                            place.name.clone().into_any_element()
-                                        })),
-                                )
-                                .children(space.filter(|_| !named).map(|space| {
-                                    div()
-                                        .debug_selector(move || format!("place-free {ix}"))
-                                        .flex_none()
-                                        .h(px(LINE))
-                                        .line_height(px(LINE))
-                                        .text_xs()
-                                        .text_color(rgb(muted))
-                                        .child(space::free(space))
-                                })),
-                        )
-                        .children(space.map(|space| space::bar(space, theme)))
-                        .when_some(space, |row, space| {
-                            row.tooltip(move |window, cx| {
-                                Tooltip::new(space::in_full(space)).build(window, cx)
-                            })
-                        })
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |panel, _, _window, _cx| {
-                                panel.pointed = (ix < places).then(|| pointed.clone());
-                            }),
-                        )
-                        // In the name being typed, the mouse is the field's.
-                        .when(!named, |row| {
-                            row.on_click(cx.listener(move |panel, _, window, cx| {
-                                panel.cursor = ix;
-                                panel.choose(path.clone(), window, cx);
-                            }))
-                            .on_drag(
-                                dragged(place),
-                                move |dragged, begun, _window, cx| {
-                                    cx.new(|_| DragPreview::new(dragged, begun, style))
-                                },
-                            )
-                        })
-                        .into_any_element()
-                })
-                .collect();
+        let mut rows: Vec<_> = { listed.iter().enumerate() }
+            .map(|(ix, listed)| {
+                let field = name_field
+                    .take_if(|(row, _)| *row == ix)
+                    .map(|(_, field)| field);
+                self.draw_row(ix, listed, cursor == Some(ix), field, cx)
+            })
+            .collect();
         let empty = rows.is_empty().then(|| {
             div()
                 .p_2()
@@ -543,8 +451,13 @@ impl Render for PlacesPanel {
                 panel.put_cursor(usize::MAX, cx);
             }))
             .on_action(cx.listener(|panel, _: &actions::Open, window, cx| {
-                if let Some((_, place)) = panel.cursor(cx) {
-                    panel.choose(place.path, window, cx);
+                if let Some((_, row)) = panel.cursor(cx) {
+                    panel.open(&row, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|panel, _: &actions::Eject, window, cx| {
+                if let Some((_, row)) = panel.cursor(cx) {
+                    panel.eject(&row, window, cx);
                 }
             }))
             .on_action(cx.listener(|panel, _: &actions::MoveUp, window, cx| {
@@ -609,6 +522,121 @@ impl Render for PlacesPanel {
                 };
                 pane_items(menu, id, PaneKind::Places, &workspace, window, cx)
             })
+    }
+}
+
+impl PlacesPanel {
+    /// Row `ix`, `listed`, outlined if it is under the `cursor`, and with
+    /// `field` in place of its name while that is typed.
+    fn draw_row(
+        &self,
+        ix: usize,
+        listed: &Row,
+        cursor: bool,
+        field: Option<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let theme = &crate::settings::get(cx).theme;
+        let (text, muted, hover, accent) = (
+            theme.files_text,
+            theme.files_text_muted,
+            theme.files_selection,
+            theme.accent,
+        );
+        let style = files_style(theme);
+        let path = listed.path().cloned();
+        let chosen = path.is_some() && self.chosen == path;
+        let (pointed, opened) = (listed.clone(), listed.clone());
+        let named = field.is_some();
+        let space = self.spaces.get(listed);
+        div()
+            .id(("place", ix))
+            .debug_selector(move || format!("place {ix}"))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .flex_none()
+            .h(px(ROW_HEIGHT))
+            .px_2()
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(gpui::transparent_black())
+            .when(cursor || named, |row| row.border_color(rgb(accent)))
+            // Not mounted yet.
+            .when(path.is_none(), |row| row.opacity(0.6))
+            .cursor_pointer()
+            .text_color(rgb(if chosen { text } else { muted }))
+            .when(chosen, |row| row.bg(rgb(hover)))
+            .hover(move |row| row.bg(rgb(hover)).text_color(rgb(text)))
+            .child(
+                svg()
+                    .flex_none()
+                    .path(icon_path(listed.icon()))
+                    .size(px(16.0))
+                    .text_color(rgb(if chosen { accent } else { muted })),
+            )
+            .child(
+                // The name goes first: what is free wraps to a line
+                // of its own, out of sight, where both do not fit.
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h(px(LINE))
+                    .flex()
+                    .flex_wrap()
+                    .content_start()
+                    .gap_x_2()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .flex_grow_1()
+                            .min_w_0()
+                            .max_w_full()
+                            .h(px(LINE))
+                            .line_height(px(LINE))
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(field.unwrap_or_else(|| listed.name().into_any_element())),
+                    )
+                    .children(space.filter(|_| !named).map(|space| {
+                        div()
+                            .debug_selector(move || format!("place-free {ix}"))
+                            .flex_none()
+                            .h(px(LINE))
+                            .line_height(px(LINE))
+                            .text_xs()
+                            .text_color(rgb(muted))
+                            .child(space::free(space))
+                    })),
+            )
+            .children(space.map(|space| space::bar(space, theme)))
+            .when_some(space, |row, space| {
+                row.tooltip(move |window, cx| Tooltip::new(space::in_full(space)).build(window, cx))
+            })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |panel, _, _window, _cx| {
+                    panel.pointed = Some(pointed.clone());
+                }),
+            )
+            // In the name being typed, the mouse is the field's.
+            .when(!named, |row| {
+                row.on_click(cx.listener(move |panel, _, window, cx| {
+                    panel.cursor = ix;
+                    panel.open(&opened, window, cx);
+                }))
+                .when_some(path, |row, path| {
+                    row.on_drag(
+                        dragged(listed.name(), path),
+                        move |dragged, begun, _window, cx| {
+                            cx.new(|_| DragPreview::new(dragged, begun, style))
+                        },
+                    )
+                })
+            })
+            .into_any_element()
     }
 }
 

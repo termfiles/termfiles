@@ -12,11 +12,12 @@ use termfiles_chosen_core::Added;
 use termfiles_file_log_core::FileLog;
 use termfiles_files_core as files;
 use termfiles_files_protocol::Entry;
+use termfiles_protocol::drives::EjectError;
 use termfiles_protocol::places::{Edit, Listed};
 use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
-use crate::drives::space_at;
+use crate::drives::{Udisks, space_at};
 use crate::picking::{self, PickRequest};
 use crate::places::PlacesFile;
 use crate::{apps, change, compress, extract, ipc, layout, opener, shells, undo};
@@ -182,6 +183,14 @@ impl Core {
             Command::ClearChosen => self.chosen().clear(),
             Command::EditPlaces(edit, answer) => answer.give(self.edit_places(edit)),
             Command::Space(folder, answer) => answer.give(space_at(&folder)),
+            Command::MountDrive(id, answer) => {
+                let udisks = Udisks::new().map_err(|err| no_udisks(&err));
+                answer.give(udisks.and_then(|udisks| udisks.mount(&id)));
+            }
+            Command::EjectDrive(id, answer) => {
+                let udisks = Udisks::new().map_err(|err| EjectError::Failed(no_udisks(&err)));
+                answer.give(udisks.and_then(|udisks| udisks.eject(&id)));
+            }
             Command::Record {
                 logged,
                 failed,
@@ -304,4 +313,9 @@ impl Core {
         }
         done
     }
+}
+
+/// Why udisks cannot be asked anything.
+fn no_udisks(err: &zbus::Error) -> String {
+    format!("cannot reach udisks: {err}")
 }

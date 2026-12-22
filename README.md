@@ -876,7 +876,7 @@ The actions a keymap row can name:
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
-| `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Reset` |
+| `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
@@ -1636,14 +1636,28 @@ unless given). Without `dirs` it lists the home folder, those of the
 desktop's own folders that exist (Desktop, Documents, Downloads, Music,
 Pictures, Videos, as `~/.config/user-dirs.dirs` names them), and `/`.
 
-Under them, after a line, are the drives mounted now that can be taken out:
-USB sticks, external disks, cards and discs, and whatever else the desktop
-mounted under `/run/media` or `/media` from a disk. They come and go by
-themselves as they are mounted and unmounted. A drive is clicked, dragged onto
+Under them, after a line, are the drives that can be taken out: USB sticks,
+external disks, cards and discs, and whatever else the desktop mounted under
+`/run/media` or `/media` from a disk. They come and go by themselves. One that
+is plugged in and not mounted is fainter, and a click on it mounts it and goes
+there. A drive with no name is shown by its size. A drive is clicked, dragged onto
 another pane and gone to by keys as a folder is, but it is not renamed, moved
 or taken off. Drag one up among the folders to keep it as one of them, which
 stays there once it is unmounted. A drive that is a folder listed already is not
 listed again.
+
+**Eject**, in a drive's right-click menu (`places::Eject`, for the outlined one),
+unmounts it, and turns it off, or puts the disc or card out. A notice says to
+wait, and then that it can be unplugged: what was written to a slow drive can
+take minutes to be on it. Where another part of the same drive is still
+mounted, the notice says so, and the drive stays on. A drive in use is left as
+it is, and the notice names the terminals in it, or else the programs that
+have a file on it open. An encrypted drive is locked again. Eject is there for
+a folder of the list that a drive is mounted on, too.
+
+Mounting and ejecting are done by udisks2, the service desktops use for it,
+which may ask for a password. Without it, only drives already mounted are
+listed, and Eject is off.
 
 The row of a drive, and of any folder a file system is mounted on (`/`, a disk
 mounted on `/mnt/data`), says how full it is: what is free, at the right, where
@@ -2226,14 +2240,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **A place cannot be dragged out of the window.**
 - **`[files] vim-keys` does not apply to it**: `j` and `k` move through it only
   with `[[keymap]]` rows for `places::SelectNext` and `places::SelectPrevious`.
-- **A drive has to be mounted to be listed.** Many desktops mount one as it is
-  plugged in; elsewhere, `udiskie` or `udisksctl mount` does. Places neither
-  mounts nor unmounts one, so unmount it elsewhere before unplugging it.
+- **An encrypted drive is listed only once it is unlocked**, which Places does
+  not do: `udisksctl unlock` does.
 - **Disks inside the computer and network shares are not listed**, nor the
   trash, unless `dirs` names their folders. A disk inside is listed when it
   is mounted under `/run/media` or `/media`.
-- **A drive is shown by the name of the folder it is mounted on**, which is
-  its label, or a long number where it has none.
+- **Ejecting one part of a drive leaves the others mounted**: eject each in turn.
+- **Without udisks2, a drive is shown by the name of the folder it is mounted
+  on**, which can be a long number.
 
 ### Messages (`termfiles msg`)
 
@@ -2298,6 +2312,10 @@ output is parsed; where there is one, it is named.
   and the `.desktop` files (`crates/termfiles/core/src/apps.rs`), which leaves
   running the chosen application's `Exec` line, as `freedesktop-desktop-entry`
   could, to take it away.
+- **udisks2**, optional, is the service that mounts and ejects the drives a
+  places pane lists, asked over D-Bus
+  (`crates/termfiles/core/src/drives/udisks.rs`). No crate can stand in for it:
+  a user may mount a drive only through a service that runs as root.
 - **libghostty-vt** is Ghostty's terminal engine, in Zig, built and linked
   in statically by its crate's build script; it is the emulator by design
   (see the Terminal notes), not a stand-in for a crate.

@@ -563,6 +563,8 @@ pub mod places {
             ChangeIcon,
             /// Take the place under the cursor off the list.
             Remove,
+            /// Eject the drive under the cursor, so that it can be unplugged.
+            Eject,
             /// List what the config file says again.
             Reset,
         ]
@@ -804,5 +806,6 @@ pub const COMMANDS: &[Command] = &[
     command("places::CancelRename", "Places: Cancel Rename"),
     command("places::ChangeIcon", "Places: Change Icon…"),
     command("places::Remove", "Places: Remove from Places"),
+    command("places::Eject", "Places: Eject Drive"),
     command("places::Reset", "Places: Reset"),
 ];

@@ -2,7 +2,7 @@
 //! split"): the settings and a layout, as types, with reading them from
 //! their text and writing a layout back; a keymap's rows; and what is
 //! told by a name alone (an archive's, a new name for one taken), and
-//! the folders a places pane lists.
+//! the folders and drives a places pane lists.
 //!
 //! Nothing here reads a file: the core finds the text and hands it in.
 
@@ -11,6 +11,7 @@ pub mod archive_names;
 pub mod archives;
 pub mod change;
 pub mod compress;
+pub mod drives;
 pub mod extract;
 pub mod keymap;
 pub mod layout;

@@ -3,13 +3,16 @@
 //! the list is edited in it.
 
 use std::fs;
+use std::sync::{Arc, Mutex};
 
 use super::file_drops::{drag, notice};
 use super::preview::{shown, the_preview};
 use super::*;
 use gpui::{Modifiers, MouseButton, point, px};
+use termfiles_protocol::drives::{EjectError, Ejected};
+use termfiles_protocol::work::Command;
 use termfiles_ui::actions::workspace::FeedDirectory;
-use termfiles_ui::places::{Listed, Place};
+use termfiles_ui::places::{Drive, Listed, Place};
 
 /// Two folders listed, `a` and `b`, in `dir`.
 fn list(dir: &TempDir, cx: &mut VisualTestContext) -> (PathBuf, PathBuf) {
@@ -460,17 +463,24 @@ fn a_place_is_given_another_icon(cx: &mut TestAppContext) {
     assert_eq!(icons(cx), now);
 }
 
+/// A drive called `name`, mounted `at` a folder if it is.
+fn drive(name: &str, at: Option<PathBuf>) -> Drive {
+    Drive {
+        label: Some(name.into()),
+        size: 0,
+        icon: "usb".into(),
+        at,
+        id: Some(format!("id-{name}")),
+    }
+}
+
 /// List `names`, folders in `dir`, as the drives mounted.
 fn mount(names: &[&str], dir: &TempDir, cx: &mut VisualTestContext) {
     let drives = { names.iter() }
         .map(|name| {
             let path = dir.join(name);
             fs::create_dir_all(&path).unwrap();
-            Place {
-                name: name.to_string(),
-                path,
-                icon: "usb".into(),
-            }
+            drive(name, Some(path))
         })
         .collect();
     cx.update(|_, cx| termfiles_ui::places::install_drives(cx, drives));
@@ -549,8 +559,8 @@ fn a_drive_is_not_edited_until_it_is_made_a_place(cx: &mut TestAppContext) {
     assert!(!typing(cx));
     assert_eq!(names(cx), ["a", "b"]);
 
-    // A place's menu begins with Rename; a drive's with Reset Places, which is
-    // off here.
+    // A place's menu begins with Rename; a drive's with Eject, of a drive that
+    // is not there.
     let at = row(2, 0.0, cx);
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
@@ -607,4 +617,123 @@ fn a_row_says_what_is_free_where_a_drive_is_mounted(cx: &mut TestAppContext) {
     assert_eq!(beside(1, cx), None, "a folder on it");
     list(&"a long name ".repeat(40), cx);
     assert_eq!(beside(0, cx), Some(false), "out of sight, for the name");
+}
+
+/// Have the core answer the mounting and ejecting of a drive as these say,
+/// and note which are asked for.
+fn answer_drives(
+    mounted: Result<PathBuf, String>,
+    ejected: Result<Ejected, EjectError>,
+    cx: &mut VisualTestContext,
+) -> Arc<Mutex<Vec<String>>> {
+    let asked = Arc::<Mutex<Vec<String>>>::default();
+    let noted = asked.clone();
+    let core = termfiles_core::Core::new(None);
+    let answering = termfiles_ui::work::Core::new(Arc::new(move |command| match command {
+        Command::MountDrive(id, answer) => {
+            noted.lock().unwrap().push(format!("mount {id}"));
+            answer.give(mounted.clone());
+        }
+        Command::EjectDrive(id, answer) => {
+            noted.lock().unwrap().push(format!("eject {id}"));
+            answer.give(ejected.clone());
+        }
+        command => core.handle(command),
+    }));
+    cx.update(|_, cx| answering.install(cx));
+    asked
+}
+
+/// A places pane feeding a file pane, and a terminal in `terminal`.
+fn with_terminal<'a>(
+    terminal: &Path,
+    cx: &'a mut TestAppContext,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let layout = format!(
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          {{ tabs = [{{ places = {{ feeds = [{{ dir = ["files"] }}] }} }}] }},
+          {{ tabs = [{{ files = {{ name = "files", dir = "/" }} }}] }},
+          {{ tabs = [{{ terminal = {{ dir = {terminal:?}, shell = "@cat@" }} }}] }},
+        ]
+        "#
+    );
+    let (workspace, _, cx) = workspace_from(cx, &layout);
+    (workspace, cx)
+}
+
+#[gpui::test]
+fn a_drive_that_is_not_mounted_is_mounted_and_gone_to(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-mount");
+    let (workspace, cx) = with_terminal(Path::new("/"), cx);
+    let files = file_panels(&workspace, cx).remove(0);
+    let (a, _) = list(&dir, cx);
+    cx.update(|_, cx| termfiles_ui::places::install_drives(cx, vec![drive("stick", None)]));
+    redraw(cx);
+
+    let asked = answer_drives(Ok(a.clone()), Ok(Ejected::Safe), cx);
+    click_place(2, cx);
+    wait_until("the file pane went to it", cx, |cx| cwd_of(&files, cx) == a);
+    assert_eq!(*asked.lock().unwrap(), ["mount id-stick"]);
+    assert_eq!(notice(&workspace, cx), None, "nothing waited for any more");
+
+    answer_drives(Err("no such luck".into()), Ok(Ejected::Safe), cx);
+    click_place(2, cx);
+    cx.run_until_parked();
+    assert_eq!(
+        notice(&workspace, cx).as_deref(),
+        Some("stick is not mounted: no such luck")
+    );
+}
+
+/// Eject says when a drive can be unplugged, or what keeps it from being: from
+/// its menu, by the action, and for a place that a drive is mounted on.
+#[gpui::test]
+fn a_drive_is_ejected_and_what_comes_of_it_is_said(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-eject");
+    let stick = dir.join("stick");
+    fs::create_dir_all(&stick).unwrap();
+    let (workspace, cx) = with_terminal(&stick, cx);
+    let (a, _) = list(&dir, cx);
+    let drives = vec![drive("on-a", Some(a)), drive("stick", Some(stick.clone()))];
+    cx.update(|_, cx| termfiles_ui::places::install_drives(cx, drives));
+    redraw(cx);
+
+    // `on-a` is the place `a`, so `stick` is after `b`.
+    let asked = answer_drives(Err(String::new()), Ok(Ejected::Safe), cx);
+    let at = row(2, 0.0, cx);
+    choose_in_menu(at, 1, cx);
+    cx.run_until_parked();
+    assert_eq!(*asked.lock().unwrap(), ["eject id-stick"]);
+    assert_eq!(
+        notice(&workspace, cx).as_deref(),
+        Some("stick can be unplugged")
+    );
+
+    let eject = |key: &str, ejected, cx: &mut VisualTestContext| {
+        let asked = answer_drives(Err(String::new()), ejected, cx);
+        cx.simulate_keystrokes(key);
+        cx.dispatch_action(termfiles_ui::actions::places::Eject);
+        cx.run_until_parked();
+        let asked = asked.lock().unwrap().clone();
+        (asked, notice(&workspace, cx).expect("a notice"))
+    };
+    focus_places(cx);
+    let (asked, said) = eject("home", Ok(Ejected::PartStillMounted(vec!["/x".into()])), cx);
+    assert_eq!(asked, ["eject id-on-a"], "the drive the place is on");
+    assert_eq!(
+        said,
+        "on-a is unmounted. Do not unplug it yet: /x is on the same drive"
+    );
+    let in_use = Err(EjectError::InUse(vec!["mpv".into()]));
+    let (_, said) = eject("home", in_use.clone(), cx);
+    assert_eq!(said, "on-a is in use by mpv");
+    let (_, said) = eject("end", in_use, cx);
+    assert!(said.starts_with("stick is in use by Terminal"), "{said}");
+    let (asked, said) = eject("home down", Ok(Ejected::Safe), cx);
+    assert_eq!(asked, Vec::<String>::new());
+    assert_eq!(said, "b is not a drive that can be ejected");
 }

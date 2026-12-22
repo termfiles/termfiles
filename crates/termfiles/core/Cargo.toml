@@ -45,3 +45,6 @@ url = "2"
 [dev-dependencies]
 # Each shell started through a real pty (`shells::real_shells`).
 termfiles-terminal-core = { path = "../../panes/terminal/core" }
+# A udisks of the tests' own at the other end of a socket, with no bus between
+# (`drives::udisks`).
+zbus = { version = "5", features = ["p2p"] }
