@@ -24,8 +24,8 @@ use crate::actions::workspace::{
     HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
     MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
     OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
-    ShortenGroup, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab, Step, SwapGroupDown,
-    SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
+    SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab, Step,
+    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
     ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
 };
 
@@ -327,6 +327,7 @@ pub fn build_action(
         "workspace::MovePaneDown" => Ok(Box::new(MovePaneDown(pane()?))),
         "workspace::ToggleGroupSelection" => Ok(Box::new(ToggleGroupSelection(whole_group()?))),
         "workspace::MergeSelectedGroups" => Ok(Box::new(MergeSelectedGroups(whole_group()?))),
+        "workspace::SeparateCombinedTab" => Ok(Box::new(SeparateCombinedTab(whole_group()?))),
         "workspace::NewTerminalIn" => Ok(Box::new(NewTerminalIn { group: group()? })),
         "workspace::NewFilesIn" => Ok(Box::new(NewFilesIn { group: group()? })),
         "workspace::ToggleGroup" => Ok(Box::new(ToggleGroup { group: group()? })),

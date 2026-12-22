@@ -58,6 +58,9 @@ pub mod workspace {
             EqualizeSelectedGroups,
             /// Trade the places of the two groups chosen, wherever they are.
             SwapSelectedGroups,
+            /// Put the groups chosen together into one tab, arranged as they are
+            /// (`panels::dock::combining`).
+            CombineSelectedGroups,
             /// Hide the groups chosen, those that can be shown again.
             HideSelectedGroups,
             /// Make the groups chosen immutable, or all mutable again once they
@@ -240,6 +243,12 @@ pub mod workspace {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = workspace, no_json)]
     pub struct MergeSelectedGroups(pub GroupTarget);
+
+    /// Take the combined tab the group is in apart into groups again
+    /// (`panels::dock::combining`).
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SeparateCombinedTab(pub GroupTarget);
 
     /// Open a terminal linked with the pane, beside it.
     #[derive(Clone, PartialEq, Action)]
@@ -723,6 +732,14 @@ pub const COMMANDS: &[Command] = &[
     command(
         "workspace::MergeSelectedGroups",
         "Workspace: Merge Chosen Groups into Group",
+    ),
+    command(
+        "workspace::CombineSelectedGroups",
+        "Workspace: Combine Chosen Groups into Tab",
+    ),
+    command(
+        "workspace::SeparateCombinedTab",
+        "Workspace: Separate Combined Tab",
     ),
     command(
         "workspace::HideSelectedGroups",

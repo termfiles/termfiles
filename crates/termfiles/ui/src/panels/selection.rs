@@ -1,6 +1,7 @@
 //! Groups chosen while the window is being edited, to act on together
 //! (see [`super::editing`]): sharing the room of their splits out evenly,
 //! trading the places of two anywhere in the window, merging them into one,
+//! putting them together into a combined tab (see [`super::dock`]),
 //! and hiding, locking or closing them all at once.
 //!
 //! A group is chosen by a click on it, off its buttons, or its box, and
@@ -27,6 +28,8 @@ pub struct SelectionEdit {
     pub first: Option<NodeId>,
     /// Whether evening them out would change any split.
     pub can_equalize: bool,
+    /// Whether they can be put together into one tab.
+    pub can_combine: bool,
     /// Whether every one is immutable, so the lock makes them mutable.
     pub all_immutable: bool,
     /// Whether any can be hidden and shown again.
@@ -52,6 +55,7 @@ impl Workspace {
             count: chosen.len(),
             first: chosen.first().copied(),
             can_equalize: !self.equal_shares(&chosen, cx).is_empty(),
+            can_combine: self.can_combine(&chosen, cx),
             all_immutable: !chosen.is_empty()
                 && chosen.iter().all(|node| self.is_immutable(*node, cx)),
             any_hideable: chosen.iter().any(|node| self.can_show_again(*node)),

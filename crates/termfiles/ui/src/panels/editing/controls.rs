@@ -12,11 +12,12 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _};
 
 use crate::actions::workspace::{
-    ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups, EqualizeSelectedGroups,
-    FloatPanel, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown,
-    MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, RenameGroup, ShortenGroup, SplitPane,
-    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode,
-    ToggleGroupSelection, ToggleSelectedImmutable, WidenGroup,
+    ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups, CombineSelectedGroups,
+    EqualizeSelectedGroups, FloatPanel, HeightenGroup, HideGroup, HideSelectedGroups,
+    MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
+    RenameGroup, SeparateCombinedTab, ShortenGroup, SplitPane, SwapGroupDown, SwapGroupLeft,
+    SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroupSelection,
+    ToggleSelectedImmutable, WidenGroup,
 };
 use crate::settings::Theme;
 
@@ -90,6 +91,8 @@ const CONTROL_ICONS: &[&str] = &[
     "equal",
     "arrow-left-right",
     "merge",
+    "combine",
+    "ungroup",
     "lock",
     "lock-open",
     "circle-x",
@@ -243,11 +246,22 @@ fn strip(theme: &Theme) -> gpui::Div {
 }
 
 /// The buttons for the group itself: choosing it, naming it, its icon,
-/// hiding it.
+/// hiding it, and taking the combined tab it is in apart.
 fn group_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
     let selected = edit.chosen.is_some();
     let mutable = !edit.immutable;
-    vec![
+    let separate = edit.in_combined.then(|| {
+        Control::new(
+            "separate",
+            "ungroup",
+            "Separate combined tab",
+            "Take the combined tab the group is in apart: its groups go where the tab \
+             was, or beside the other tabs of its group.",
+            mutable,
+            Box::new(SeparateCombinedTab(node.into())),
+        )
+    });
+    let mut controls = vec![
         if selected {
             Control::new(
                 "select",
@@ -295,7 +309,9 @@ fn group_controls(node: NodeId, edit: &GroupEdit) -> Vec<Control> {
             edit.icon.is_some() || edit.name.is_some(),
             Box::new(HideGroup(node.into())),
         ),
-    ]
+    ];
+    controls.extend(separate);
+    controls
 }
 
 /// The buttons trading places with the group beside, each way.
@@ -595,6 +611,15 @@ pub fn selection_bar(chosen: &SelectionEdit, theme: &Theme) -> impl IntoElement 
             Box::new(SwapSelectedGroups),
         ),
         merge,
+        Control::new(
+            "combine",
+            "combine",
+            "Combine chosen",
+            "Put the groups chosen together into one tab, arranged as they are, where the \
+             first of them is.",
+            chosen.can_combine,
+            Box::new(CombineSelectedGroups),
+        ),
         Control::new(
             "hide-chosen",
             "eye-off",

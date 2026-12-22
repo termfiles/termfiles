@@ -113,6 +113,8 @@ pub struct GroupEdit {
     pub can_split: bool,
     /// Whether there is a group beside it, each way of [`Direction::ALL`].
     pub beside: [bool; 4],
+    /// Whether it is in a combined tab, which can be taken apart.
+    pub in_combined: bool,
     /// Whether it can be resized across, then along, the window.
     pub resizable: [bool; 2],
     /// Where it is in the order the groups were chosen, to act on together
@@ -208,6 +210,7 @@ impl Workspace {
                 .is_some_and(|panel| self.can_split(panel.id())),
             pane: pane.map(|panel| (panel.id(), panel.floating_title(cx).into())),
             beside: Direction::ALL.map(|toward| self.beside(node, toward, cx).is_some()),
+            in_combined: !self.around_group(node, cx).is_empty(),
             resizable: [Axis::Horizontal, Axis::Vertical]
                 .map(|axis| self.slot_along(node, axis, cx).is_some()),
             chosen: None,

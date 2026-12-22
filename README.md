@@ -875,7 +875,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
@@ -1201,6 +1201,14 @@ tabs = [
 ]
 ```
 
+One is made on screen too: in [edit mode](#editing-on-screen), **Combine**
+puts the groups chosen together into one tab, arranged as they are, where the
+first of them is in reading order. **Separate Combined Tab**, in the
+right-click menu of a pane in it and among a group's edit controls
+(`workspace::SeparateCombinedTab`), takes the innermost one apart again: its
+groups go where the tab was, or right of its group, if that has other tabs.
+The groups keep their names, icons and sizes either way.
+
 Everything a group can do it can do in one: it has any number of tabs, one of
 which may be a combined tab again, a name, an icon in [the bar](#the-bar), and
 can be kept, hidden or made immutable. A tab written this way takes `shown` as
@@ -1363,7 +1371,8 @@ strips:
   it (a pencil: letters, digits and `_` as in a layout, for a key and a
   condition to find it by; another group's name is refused), its button's
   icon in [the bar](#the-bar) (giving it a button if it had none), and
-  hide it (if its button or a key can show it again). Its name and icon,
+  hide it (if its button or a key can show it again), and take the
+  [combined tab](#combined-tabs) it is in, if any, apart. Its name and icon,
   and a lock if it is immutable, are shown above.
 - **Swap**, double chevrons ← ↑ ↓ →: trades places with the group beside
   it that way, tabs, name, icon and all; each place keeps its size.
@@ -1401,6 +1410,9 @@ after it that stops editing:
 - **Merge**: every tab of the groups chosen goes into the one chosen
   first, numbered 1; a group so emptied goes, its place to the groups
   beside it (a kept one stays, empty).
+- **Combine**, with two or more chosen: puts them together into one
+  [combined tab](#combined-tabs). They must be in the same combined tab
+  already, or in none.
 - **Hide**, **lock** (or unlock, once all are immutable), **close** (asked
   first) act on every one chosen; the last deselects them all.
 
@@ -1410,6 +1422,7 @@ deselects all. These are actions too (`workspace::ToggleGroupSelection`,
 `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`,
 `workspace::SwapSelectedGroups`, `workspace::MergeSelectedGroups` into
 the group it names, the bar's into the one chosen first,
+`workspace::CombineSelectedGroups`,
 `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`,
 `workspace::CloseSelectedGroups`).
 
@@ -2189,8 +2202,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Combined tabs
 
-- **Only a layout makes one.** There is no command yet that puts panes
-  together into a tab, or that duplicates one whole.
+- **One cannot be duplicated whole yet**: each pane in it is split on its own.
+- **One that floats cannot be taken apart**: dock it first. Nor can one with
+  an immutable group in it, or in one.
+- **The name and icon of the group it was the only tab of are lost** when it
+  is taken apart, unless that group is kept, since the group goes.
 - **A tab cannot be dragged into or out of a combined tab**, but only within
   it: dropped on a group on the other side, it stays where it was. The moves
   and the merge of [edit mode](#editing-on-screen) go across. A floating pane
@@ -2200,7 +2216,7 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   it has them.
 - **With `[theme.title] hide-alone`, one that is the only tab of its group has
   no bar**, and so nothing to drag, float or close it by; its panes have
-  theirs.
+  theirs, and it can be taken apart from their menu.
 
 ### Kept and hidden groups
 

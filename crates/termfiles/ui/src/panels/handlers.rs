@@ -9,14 +9,15 @@ use gpui_kit::component::dock::NodeId;
 
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
-    EqualizeSelectedGroups, FeedCursor, FeedDirectory, FloatPanel, GroupTarget, HeightenGroup,
-    HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
-    MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPlaces, NewPreview,
-    NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
-    OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
-    SaveLayout, SaveLayoutAs, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane,
-    SplitPaneInTab, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups,
-    ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
+    CombineSelectedGroups, EqualizeSelectedGroups, FeedCursor, FeedDirectory, FloatPanel,
+    GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups, MovePaneDown,
+    MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn,
+    NewFilesTab, NewPlaces, NewPreview, NewTerminal, NewTerminalIn, NewTerminalTab,
+    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RedoFileOperation,
+    RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SeparateCombinedTab,
+    ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane, SplitPaneInTab,
+    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
     ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
 
@@ -242,6 +243,11 @@ impl WorkspaceActions for Div {
             }),
         )
         .on_action(
+            cx.listener(|workspace, _: &CombineSelectedGroups, window, cx| {
+                workspace.combine_selected(window, cx);
+            }),
+        )
+        .on_action(
             cx.listener(|workspace, _: &HideSelectedGroups, window, cx| {
                 workspace.hide_selected(window, cx);
             }),
@@ -264,6 +270,11 @@ impl WorkspaceActions for Div {
         .on_group(
             |action: &MergeSelectedGroups| &action.0,
             |workspace, node, window, cx| workspace.merge_selected_into(node, window, cx),
+            cx,
+        )
+        .on_group(
+            |action: &SeparateCombinedTab| &action.0,
+            |workspace, node, window, cx| workspace.separate_combined(node, window, cx),
             cx,
         )
         .on_group(

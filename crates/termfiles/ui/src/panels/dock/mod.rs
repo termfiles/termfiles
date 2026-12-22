@@ -7,7 +7,7 @@
 //! - [`chrome`] the dock's look and the panels' title-bar controls, and
 //!   [`tab_bar`] a group's tabs, or its one pane's title;
 //! - [`combined`] a tab that holds groups of its own, in a dock of its own,
-//!   and [`docks`] which dock holds a group or a pane;
+//!   made and taken apart by [`combining`], and [`docks`] which dock holds a group or a pane;
 //! - [`groups`] the tab groups a layout names or keeps, with [`empty`]
 //!   holding a kept one;
 //! - [`shares`] keeping the window's proportions (and who takes focus) when
@@ -18,6 +18,7 @@
 
 pub mod chrome;
 pub mod combined;
+mod combining;
 pub mod docks;
 pub mod empty;
 pub mod floating;

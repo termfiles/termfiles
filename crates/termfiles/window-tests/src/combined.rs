@@ -550,3 +550,196 @@ fn an_only_combined_tab_has_no_bar_when_alone_ones_are_hidden(cx: &mut TestAppCo
         "{side:?} in {all:?}"
     );
 }
+
+/// Four groups: `a` and `b` one over the other, `c` with two tabs, and `d`.
+const APART: &str = r#"
+    version = 1
+    [root]
+    split = "horizontal"
+    children = [
+      { size = "20%", split = "vertical", children = [
+        { size = "30%", name = "ga", icon = "folder", tabs = [{ files = { dir = "/", name = "a" } }] },
+        { name = "gb", tabs = [{ files = { dir = "/", name = "b" } }] },
+      ] },
+      { size = "50%", name = "gc", tabs = [{ files = { dir = "/", name = "c1" } }, { files = { dir = "/", name = "c2", shown = true } }] },
+      { name = "gd", tabs = [{ files = { dir = "/", name = "d" } }] },
+    ]
+"#;
+
+/// Choose the groups named `names`, in edit mode.
+fn choose(names: &[&str], workspace: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    if !cx.update(|_, cx| workspace.read(cx).is_editing()) {
+        toggle_editing(workspace, cx);
+    }
+    for name in names {
+        let node = group(name, workspace, cx);
+        cx.update(|_, cx| {
+            workspace.update(cx, |workspace, cx| workspace.toggle_selected(node, cx))
+        });
+    }
+    redraw(cx);
+}
+
+/// How wide and tall the group named `name` is drawn, as shares of the window.
+fn share_of(name: &str, workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> (f32, f32) {
+    let drawn = drawn_at(name, workspace, cx).size;
+    let window = cx.update(|window, _| window.viewport_size());
+    (drawn.width / window.width, drawn.height / window.height)
+}
+
+fn assert_share(got: (f32, f32), want: (f32, f32), what: &str) {
+    let near = |got: f32, want: f32| (got - want).abs() < 0.03;
+    assert!(
+        near(got.0, want.0) && near(got.1, want.1),
+        "{what}: {got:?}, not {want:?}"
+    );
+}
+
+/// The groups chosen become one tab, arranged as they were, names, icons and
+/// tabs along, in the place they had; taken apart, all is as it was.
+#[gpui::test]
+fn chosen_groups_are_combined_and_separated_again(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, APART);
+    cx.update(|window, _| window.activate_window());
+    let c2 = pane("c2", &workspace, cx);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            let c2 = workspace.panel(c2, cx).expect("a pane");
+            workspace.focus_panel(&c2, window, cx)
+        })
+    });
+    let before = saved(&workspace, cx);
+    let was = ["ga", "gb", "gc", "gd"].map(|name| share_of(name, &workspace, cx));
+
+    choose(&["gc", "gb", "ga"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(open(&workspace, cx), ["a", "b", "c1", "c2", "d"]);
+    let tab = combined(&workspace, cx);
+    assert_eq!(tab.len(), 1);
+    let sizes = cx.update(|_, cx| group_sizes(tab[0].read(cx).dock.read(cx)));
+    assert_eq!(sizes, [1, 1, 2]);
+    assert_eq!(focused(&workspace, cx).as_deref(), Some("c2"));
+    assert_share(share_of("gd", &workspace, cx), was[3], "gd is as it was");
+    // Under the tab's own bar, so not as tall as before.
+    assert!((share_of("ga", &workspace, cx).0 - was[0].0).abs() < 0.03);
+    assert_share(
+        (share_of("gc", &workspace, cx).0, 1.0),
+        (was[2].0, 1.0),
+        "gc",
+    );
+    let icon = cx.update(|_, cx| {
+        let group = workspace.read(cx).named_group("ga", cx).expect("ga");
+        group.icon
+    });
+    assert_eq!(icon.as_deref(), Some("folder"));
+    assert!(cx.update(|_, cx| workspace.read(cx).selection(cx).is_empty()));
+
+    let gb = group("gb", &workspace, cx);
+    click_control("separate", gb, cx);
+    assert!(combined(&workspace, cx).is_empty());
+    assert_eq!(open(&workspace, cx), ["a", "b", "c1", "c2", "d"]);
+    assert_eq!(focused(&workspace, cx).as_deref(), Some("c2"));
+    for (name, was) in ["ga", "gb", "gc", "gd"].into_iter().zip(was) {
+        assert_share(share_of(name, &workspace, cx), was, name);
+    }
+    // The splits as well, all but rounding.
+    let after = saved(&workspace, cx);
+    let shape = |root: &layout::Node| {
+        let mut names = Vec::new();
+        let _ = root.each_group("root", &mut |group, at| {
+            names.push((
+                at.to_string(),
+                group.name.clone(),
+                group.tabs.len(),
+                group.shown,
+            ));
+            Ok(())
+        });
+        names
+    };
+    assert_eq!(shape(&after), shape(&before));
+}
+
+/// All of them combined, they fill the window as one tab.
+#[gpui::test]
+fn every_group_of_the_window_is_combined(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, APART);
+    choose(&["ga", "gb", "gc", "gd"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(open(&workspace, cx), ["a", "b", "c1", "c2", "d"]);
+    let outer = cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx)));
+    assert_eq!(outer.len(), 1);
+    let drawn = cx.update(|window, cx| {
+        let drawn = workspace.read(cx).dock_shared.bounds(outer[0]).unwrap();
+        drawn.size.width / window.viewport_size().width
+    });
+    assert!(drawn > 0.98, "{drawn}");
+
+    // Combined again in it, one is in the other.
+    choose(&["gc", "gd"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(combined(&workspace, cx).len(), 2);
+    assert_eq!(open(&workspace, cx), ["a", "b", "c1", "c2", "d"]);
+    let gd = group("gd", &workspace, cx);
+    click_control("separate", gd, cx);
+    assert_eq!(combined(&workspace, cx).len(), 1, "the innermost");
+}
+
+/// Beside other tabs, its groups go beside the group those stay in.
+#[gpui::test]
+fn a_combined_tab_with_other_tabs_beside_it_is_separated_beside_them(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, COMBINED);
+    toggle_editing(&workspace, cx);
+    let side = group("side", &workspace, cx);
+    click_control("separate", side, cx);
+    assert!(combined(&workspace, cx).is_empty());
+    assert_eq!(open(&workspace, cx), ["c", "p", "a", "b"]);
+    assert_share(share_of("all", &workspace, cx), (0.5, 1.0), "all");
+    assert_share(share_of("side", &workspace, cx), (0.1, 1.0), "side");
+    assert_share(share_of("main", &workspace, cx), (0.4, 1.0), "main");
+}
+
+/// A kept group with none, a hidden one and a locked one: the first goes along,
+/// the others keep it from being done, or stay hidden.
+#[gpui::test]
+fn kept_hidden_and_locked_groups_are_combined_as_they_can_be(cx: &mut TestAppContext) {
+    let text = APART
+        .replace(
+            r#"name = "gd", tabs = [{ files = { dir = "/", name = "d" } }]"#,
+            r#"name = "gd", keep = true, tabs = []"#,
+        )
+        .replace(r#"name = "gb","#, r#"name = "gb", immutable = true,"#);
+    let (workspace, _, cx) = workspace_from(cx, &text);
+    choose(&["gb", "gc"], &workspace, cx);
+    let combine = |cx: &mut VisualTestContext| {
+        cx.dispatch_action(termfiles_ui::actions::workspace::CombineSelectedGroups);
+        redraw(cx);
+    };
+    combine(cx);
+    assert!(combined(&workspace, cx).is_empty(), "one is locked");
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.clear_selection(cx)));
+
+    choose(&["gc", "gd"], &workspace, cx);
+    combine(cx);
+    let kept = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let workspace = workspace.read(cx);
+            let gd = workspace.named_group("gd", cx).expect("still there");
+            gd.keep && workspace.holds_only_empty(gd.node, cx)
+        })
+    };
+    assert!(kept(cx));
+
+    // Hidden in it, it comes out hidden.
+    cx.dispatch_action(ToggleGroup { group: "gc".into() });
+    redraw(cx);
+    let gd = group("gd", &workspace, cx);
+    click_control("separate", gd, cx);
+    assert!(combined(&workspace, cx).is_empty());
+    assert!(kept(cx));
+    let gc = group("gc", &workspace, cx);
+    assert!(cx.update(|_, cx| workspace.read(cx).groups.is_hidden(gc)));
+    cx.dispatch_action(ToggleGroup { group: "gc".into() });
+    redraw(cx);
+    assert_eq!(in_view(&workspace, cx), ["a", "b", "c2"]);
+}

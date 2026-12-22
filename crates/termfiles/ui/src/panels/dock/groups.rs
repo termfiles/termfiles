@@ -164,6 +164,17 @@ impl Groups {
         }
     }
 
+    /// The dock numbered groups anew, each pair the number one had and has: what
+    /// is noted of each goes with it.
+    pub fn renumber(&mut self, renumbered: &[(NodeId, NodeId)]) {
+        for group in &mut self.live {
+            let now = { renumbered.iter() }.find(|(was, _)| *was == group.node);
+            if let Some((_, now)) = now {
+                group.node = *now;
+            }
+        }
+    }
+
     /// Forget the groups `nodes`, which the dock no longer has, keeping
     /// their names.
     fn forget(&mut self, nodes: &[NodeId]) {
