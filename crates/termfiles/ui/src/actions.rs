@@ -286,6 +286,12 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct SplitPane(pub PaneTarget);
 
+    /// Open another pane like the pane, as `SplitPane` does, but as a tab
+    /// next to it in its group.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct SplitPaneInTab(pub PaneTarget);
+
     /// Open a terminal as a tab in the tab group a layout named `group`, even
     /// one it keeps with no tabs left. Bound from a keymap row's
     /// `args = { group = "..." }`, which the keymap builds it from (see
@@ -663,6 +669,10 @@ pub const COMMANDS: &[Command] = &[
         "Workspace: Open Linked File Pane",
     ),
     command("workspace::SplitPane", "Workspace: Split Pane"),
+    command(
+        "workspace::SplitPaneInTab",
+        "Workspace: Split Pane in New Tab",
+    ),
     command("workspace::AttachTo", "Workspace: Attach To…"),
     command("workspace::FeedDirectory", "Workspace: Feed Directory To…"),
     command(

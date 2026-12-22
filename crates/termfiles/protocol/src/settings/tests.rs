@@ -263,11 +263,13 @@ fn the_panes_shape_is_a_length_of_zero_or_more() {
 
         [theme.title]
         hide-alone = true
+        new-tab-button = false
         "##,
     );
     assert_eq!(settings.theme.pane_spacing, 0.0, "zero is no space");
     assert!(settings.theme.pane_divider);
     assert!(settings.theme.title_hide_alone);
+    assert!(!settings.theme.title_new_tab_button);
     assert_eq!(settings.theme.pane_radius, Theme::default().pane_radius);
     assert!(
         problems.iter().any(|p| p.contains("theme.pane.radius")),

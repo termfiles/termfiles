@@ -203,7 +203,7 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
 | Ctrl+Shift+Up, Ctrl+Shift+Down | Scroll the terminal to the prompt before or after the top of the view |
-| `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it |
+| `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it (`[theme.title]` `new-tab-button = false` leaves the `+` out) |
 | The box with an arrow on a pane's title bar | Float the pane |
 | **Zoom In** in a group's `…` menu or a pane's right-click menu, or **Workspace: Toggle Zoom** | Fill the dock with the group; **Zoom Out** puts it back |
 | × in the shown tab, or beside a lone pane's title | Close the pane (the last of its group: focus goes to the group that takes its space) |
@@ -238,7 +238,7 @@ In a terminal:
   Paste and Select All, Fold Output or Unfold Output there, Show Whole
   Output or Limit Output Height over a tall one, Open Linked
   Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
-  Split, Feed ▸ Directory To… (see [Feeding](#feeding)), Attach To…
+  Split, Split in New Tab, Feed ▸ Directory To… (see [Feeding](#feeding)), Attach To…
   and Show Attachments (see [Attached panes](#attached-panes)).
 - The wheel scrolls the scrollback, three rows per notch, gliding there
   over a few frames. A touchpad scrolls smoothly, pixel by pixel. With
@@ -349,7 +349,7 @@ with `vim-keys`, whose keys act on the row under the cursor: a config file
 with both is refused.
 Right click puts the cursor on the row and opens a menu with Open With…,
 Open in Preview (on a file), Open Linked Terminal, Open Linked File Pane,
-Split, Feed ▸ (Directory To…, Entry Under Cursor To…, Show Feeds),
+Split, Split in New Tab, Feed ▸ (Directory To…, Entry Under Cursor To…, Show Feeds),
 Attach To… and Show Attachments.
 
 Open With… (also `files::OpenWith` in the palette) asks which application to
@@ -833,6 +833,8 @@ divider = false                            # a line between docked panes, in pan
 background = "#000000"
 text = "#bdbdbd"                           # a lone pane's title, and the shown tab
 hide-alone = false                         # no title bar over a group of one pane
+new-tab-button = true                      # the `+` after the tabs (an empty group has it
+                                           # anyway)
 
 [theme.button]
 text = "#707070"
@@ -873,7 +875,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
@@ -912,7 +914,7 @@ no layout names, or that has been removed, does nothing, and a notice reports it
 ### A pane or a group to act on
 
 What a pane's title bar and right-click menu do (close it, float it, open a
-tab beside it, a linked pane, Split, Attach To…, Feed ▸) and what a
+tab beside it, a linked pane, Split, Split in New Tab, Attach To…, Feed ▸) and what a
 bar button's menu does to its group (another icon, out of the bar,
 immutable or mutable) are actions a key can run too. With no `args`, one
 acts on the focused pane, or that pane's group; the command
@@ -1564,7 +1566,11 @@ terminal), in its directory, beside it, and puts it in that pane's place in
 the feeds, both ways: every feed reaching it reaches the new one too, only
 the one of the two focused last, and the new pane feeds what it does, the
 same way. Starting from a file pane and a terminal feeding each other,
-splitting the file pane gives the example above. Split is off for a pane
+splitting the file pane gives the example above. **Split in New Tab**
+(`workspace::SplitPaneInTab`) does the same, but opens the new pane as the tab
+after that one, in its group, where the `+` after the tabs opens a pane that has
+no part in the feeds. To have only splits, leave the `+` out with
+`new-tab-button = false` in `[theme.title]`. Split is off for a pane
 that a feed reaches together with others at once: that feed wants all of
 them to follow, which turning it to the last focused would undo, so it
 wants another arrangement.
@@ -1727,7 +1733,7 @@ and choose **Attach To…**, one of the other panes, and when to close with it:
 - **As soon as it closes** (marked ✓ in the list of panes).
 - **Once it and the others have all closed** (marked ◐): the pane stays for as
   long as any pane marked so does, and goes with the last. A pane
-  [split](#feeding) from one of them is waited for too.
+  [split](#feeding) from one of them, in a new tab or not, is waited for too.
 - **Not at all**.
 
 The second is for a pane that is of no use by itself, such as a

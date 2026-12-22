@@ -24,9 +24,9 @@ use crate::actions::workspace::{
     HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
     MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
     OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
-    ShortenGroup, ShowAttachments, ShowFeeds, SplitPane, Step, SwapGroupDown, SwapGroupLeft,
-    SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup,
-    ToggleZoomGroup, WidenGroup,
+    ShortenGroup, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab, Step, SwapGroupDown,
+    SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup, ToggleGroupSelection,
+    ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -306,6 +306,7 @@ pub fn build_action(
         "workspace::ShowAttachments" => Ok(Box::new(ShowAttachments(pane()?))),
         "workspace::ShowFeeds" => Ok(Box::new(ShowFeeds(pane()?))),
         "workspace::SplitPane" => Ok(Box::new(SplitPane(pane()?))),
+        "workspace::SplitPaneInTab" => Ok(Box::new(SplitPaneInTab(pane()?))),
         "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
         "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),
         "workspace::ToggleImmutableGroup" => Ok(Box::new(ToggleImmutableGroup(whole_group()?))),
@@ -563,7 +564,7 @@ mod tests {
     /// A row of steps builds each, and names the step that is wrong.
     #[gpui::test]
     fn a_row_of_steps_says_which_step_is_wrong(cx: &mut TestAppContext) {
-        let step = |action: &str, context: Option<&str>| super::StepRow {
+        let step = |action: &str, context: Option<&str>| termfiles_protocol::keymap::StepRow {
             action: action.into(),
             args: None,
             context: context.map(str::to_owned),

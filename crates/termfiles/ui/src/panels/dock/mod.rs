@@ -74,6 +74,40 @@ impl Workspace {
             insert_panel(dock, handle, landing, window, cx);
         });
     }
+
+    /// Put a new `panel` in the group of `beside`, as the tab after it, and
+    /// give it focus. In a hidden group it is hidden too, and focus stays.
+    pub fn open_next_to(
+        &mut self,
+        panel: &Panel,
+        beside: EntityId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(landing) = self.landing_at(beside, None, cx) else {
+            return;
+        };
+        let hidden = self.groups.is_hidden(landing.node);
+        // The dock draws a group while any pane in it is visible.
+        panel.set_hidden(hidden, cx);
+        let tabs = self.group_contents(landing.node, cx).unwrap_or_default();
+        let ix = { tabs.iter() }
+            .position(|each| *each == PanelId::from(beside))
+            .map(|ix| ix + 1);
+        self.dock.update(cx, |dock, cx| {
+            insert_panel(dock, panel.handle(), Some(landing), window, cx);
+            // It is the last tab by now, so none before it moves.
+            let target = InsertTarget::Tabs {
+                node: landing.node,
+                ix,
+                activate: true,
+            };
+            dock.move_panel(PanelId::from(panel.id()), target, window, cx);
+        });
+        if !hidden {
+            panel.focus(cx).focus(window, cx);
+        }
+    }
 }
 
 /// Take a panel out of the dock, handing back the handle the dock held.

@@ -234,7 +234,7 @@ impl TabStrip {
             .collect();
         let opens = now
             .mutable
-            .then(|| group.active_panel().and_then(panel_id))
+            .then(|| takes_new_tab(group.active_panel()?, theme))
             .flatten();
         let strip = div()
             .id("tabs")
@@ -315,7 +315,7 @@ fn title(
         )
         .children(
             mutable
-                .then(|| panel_id(&group.panels()[ix]))
+                .then(|| takes_new_tab(&group.panels()[ix], theme))
                 .flatten()
                 .map(|panel| div().ml(px(TAB_GAP)).child(new_tab_button(panel))),
         )
@@ -391,8 +391,13 @@ fn tab(
         })
 }
 
-fn panel_id(panel: &Arc<dyn BasePanelView>) -> Option<EntityId> {
-    Panel::of(panel.view()).map(|panel| panel.id())
+/// The pane that the `+` of a group showing `panel` opens another beside;
+/// `None` where there is no `+`, by `[theme.title] new-tab-button`. An empty
+/// group always has it: there is no other pane there to open one from.
+fn takes_new_tab(panel: &Arc<dyn BasePanelView>, theme: &Theme) -> Option<EntityId> {
+    let panel = Panel::of(panel.view())?;
+    let shown = theme.title_new_tab_button || matches!(panel, Panel::Empty(_));
+    shown.then(|| panel.id())
 }
 
 /// The `+` that opens another pane as a tab in `panel`'s group.

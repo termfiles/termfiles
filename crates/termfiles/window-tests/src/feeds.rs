@@ -1,10 +1,13 @@
 //! Panes feeding their directory one way: who follows whom, the last
 //! focused choosing which pane a feed reaches, and keeping it in a layout.
 
+use super::file_drops::notice;
 use super::*;
 use termfiles_files_protocol::{Arrangement, Columns, Sort, SortKey, ViewOptions};
 use termfiles_protocol::layout;
-use termfiles_ui::actions::workspace::{FeedCursor, FeedDirectory, SplitPane};
+use termfiles_ui::actions::workspace::{
+    FeedCursor, FeedDirectory, SplitPane, SplitPaneInTab, ToggleImmutableGroup,
+};
 use termfiles_ui::panels::feeds::{Feed, Reach};
 
 /// Two file panes in different directories, each feeding its directory to
@@ -260,6 +263,77 @@ fn a_split_pane_joins_what_feeds_the_pane(cx: &mut TestAppContext) {
     assert_eq!(targets.to, [a.entity_id(), new]);
     assert_eq!(targets.reach, Reach::LastFocused, "the one focused last");
     assert_eq!(new_targets.to, [t.entity_id()], "and it feeds what a does");
+}
+
+/// Split in New Tab puts the new pane in the same place in the feeds, as the
+/// tab after the pane split, and focused, so it is the one fed.
+#[gpui::test]
+fn a_pane_split_in_a_new_tab_is_next_to_it(cx: &mut TestAppContext) {
+    let layout = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ terminal = { shell = "@cat@", name = "t", feeds = [{ dir = ["a"] }] } }] },
+          { tabs = [{ files = { dir = "/tmp", name = "a" } }, { log = {} }] },
+        ]
+    "#;
+    let (workspace, _, cx) = workspace_from(cx, layout);
+    let all = |cx: &mut VisualTestContext| -> Vec<EntityId> {
+        cx.update(|_, cx| {
+            let panels = workspace.read(cx).all_panels(cx);
+            panels.iter().map(|panel| panel.id()).collect()
+        })
+    };
+    let [t, a, log] = all(cx)[..] else {
+        panic!("three panes");
+    };
+    cx.dispatch_action(SplitPaneInTab(a.into()));
+    cx.run_until_parked();
+
+    let after = all(cx);
+    let new = after[2];
+    assert_eq!(after, [t, a, new, log]);
+    let groups = cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx)).len());
+    assert_eq!(groups, 2, "no group more");
+    let (fed, dir, focused) = cx.update(|window, cx| {
+        let workspace = workspace.read(cx);
+        let new = workspace.panel(new, cx).expect("a pane");
+        let focused = workspace.focused_panel(window, cx).map(|panel| panel.id());
+        (workspace.feeds.of(t).next().cloned(), new.dir(cx), focused)
+    });
+    let fed = fed.expect("t feeds");
+    assert_eq!((fed.to, fed.reach), (vec![a, new], Reach::LastFocused));
+    assert_eq!(dir, Some("/tmp".into()), "where a is");
+    assert_eq!(focused, Some(new));
+}
+
+/// There is no tab to open for a pane in an immutable group, or a floating
+/// one, which a notice says; Split still works for the first.
+#[gpui::test]
+fn a_pane_with_no_group_for_a_tab_is_not_split_in_one(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &feeding(r#"["a"]"#, ""));
+    let ids = group_panels(&workspace, cx);
+    let (a, b) = (ids[0], ids[1]);
+    let group = cx.update(|_, cx| workspace.read(cx).group_of(PanelId::from(a), cx));
+    cx.dispatch_action(ToggleImmutableGroup(group.expect("a's group").into()));
+    cx.dispatch_action(SplitPaneInTab(a.into()));
+    cx.run_until_parked();
+    assert_eq!(group_panels(&workspace, cx), ids);
+    let said = notice(&workspace, cx).expect("a notice");
+    assert!(said.contains("immutable"), "{said}");
+    cx.dispatch_action(SplitPane(a.into()));
+    cx.run_until_parked();
+    assert_eq!(group_panels(&workspace, cx).len(), 4);
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.float_panel(b, window, cx))
+    });
+    cx.dispatch_action(SplitPaneInTab(b.into()));
+    cx.run_until_parked();
+    assert_eq!(group_panels(&workspace, cx).len(), 3);
+    let said = notice(&workspace, cx).expect("a notice");
+    assert!(said.contains("floats"), "{said}");
 }
 
 /// A file pane split off another shows its rows as that one does (hidden

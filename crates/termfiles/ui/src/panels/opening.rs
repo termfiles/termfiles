@@ -16,6 +16,15 @@ use super::link::join;
 use super::panel::{PaneKind, Panel};
 use super::workspace::Workspace;
 
+/// Where a pane split from another goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitTo {
+    /// In a group of its own, right of the other's.
+    Beside,
+    /// In the other's group, as the tab after it.
+    Tab,
+}
+
 impl Workspace {
     /// Show `path`, given to start at (`termfiles <path>`), once the panes
     /// have started in its `folder` (see [`crate::layout::Node::start_in`]):
@@ -148,7 +157,15 @@ impl Workspace {
         self.feeds.can_split(panel)
     }
 
-    /// Open a pane like `pane`, in its directory, beside it, and have every
+    /// Whether `pane` can be split into a tab next to it: it is in a group
+    /// that takes one.
+    pub fn can_split_in_tab(&self, panel: EntityId, cx: &App) -> bool {
+        let group = self.group_of(PanelId::from(panel), cx);
+        self.can_split(panel) && group.is_some_and(|node| !self.is_immutable(node))
+    }
+
+    /// Open a pane like `pane`, in its directory, beside it or as a tab next
+    /// to it, as `to` says, and have every
     /// feed reaching `pane` reach the new one too, the one of the two
     /// focused last, and the new one feed what `pane` does (see
     /// [`Feeds::split`](super::feeds::Feeds::split)). A pane that closes once
@@ -156,13 +173,29 @@ impl Workspace {
     /// shell `pane`'s layout named,
     /// if any; a file pane shows its rows as `pane` does (hidden names,
     /// order, columns). Nothing happens when it cannot be split.
-    pub fn split(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn split(
+        &mut self,
+        panel: EntityId,
+        to: SplitTo,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_split(panel) {
             return;
         }
         let Some(source) = self.panel(panel, cx) else {
             return;
         };
+        if to == SplitTo::Tab && !self.can_split_in_tab(panel, cx) {
+            if self.in_immutable(PanelId::from(panel), cx) {
+                self.refuse_immutable(cx);
+            } else {
+                let name = source.description(cx);
+                let why = format!("{name} floats, so it has no group for another tab");
+                let _ = self.show_notice(Err(why), cx);
+            }
+            return;
+        }
         let dir = source.heading(cx).unwrap_or_else(|| self.new_panel_dir(cx));
         let new = match &source {
             Panel::Terminal(terminal) => {
@@ -185,6 +218,9 @@ impl Workspace {
         };
         self.feeds.split(panel, new.id());
         self.attachments.split(panel, new.id());
-        self.open_beside(new.handle(), panel, window, cx);
+        match to {
+            SplitTo::Beside => self.open_beside(new.handle(), panel, window, cx),
+            SplitTo::Tab => self.open_next_to(&new, panel, window, cx),
+        }
     }
 }

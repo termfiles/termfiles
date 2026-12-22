@@ -10,7 +10,7 @@ use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
     AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, ShowAttachments,
-    ShowFeeds, SplitPane, ToggleImmutableGroup, ToggleZoomGroup,
+    ShowFeeds, SplitPane, SplitPaneInTab, ToggleImmutableGroup, ToggleZoomGroup,
 };
 
 use super::feeds::Feed;
@@ -34,6 +34,7 @@ pub fn pane_items(
     let workspace = workspace.upgrade();
     let workspace = workspace.as_ref().map(|workspace| workspace.read(cx));
     let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
+    let can_split_in_tab = workspace.is_some_and(|workspace| workspace.can_split_in_tab(pane, cx));
     let has_feeds = workspace.is_some_and(|workspace| workspace.feeds.has_any(pane));
     let attached = workspace.is_some_and(|workspace| workspace.attachments.has_any(pane));
     let group_lock = workspace.and_then(|workspace| {
@@ -54,6 +55,11 @@ pub fn pane_items(
             )
         })
         .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)
+        .menu_with_disabled(
+            "Split in New Tab",
+            Box::new(SplitPaneInTab(pane.into())),
+            !can_split_in_tab,
+        )
         .separator()
         .when(Feed::ALL.iter().any(|what| kind.feeds(*what)), |menu| {
             menu.submenu("Feed", window, cx, move |menu, _window, _cx| {

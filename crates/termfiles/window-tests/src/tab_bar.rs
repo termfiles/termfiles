@@ -158,6 +158,39 @@ fn a_lone_pane_has_its_close_button_unless_immutable(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("new-tab-button").is_none());
 }
 
+/// With `[theme.title] new-tab-button` off, no bar has the `+`, over tabs or a
+/// lone pane, but that of a group kept with no tab left.
+#[gpui::test]
+fn the_new_tab_button_can_be_left_out(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let mut settings = termfiles_ui::settings::Settings::default();
+        settings.theme.title_new_tab_button = false;
+        termfiles_ui::settings::install(cx, settings)
+    });
+    for tabs in [
+        r#"tabs = [{ files = { dir = "/" } }]"#,
+        r#"tabs = [{ files = { dir = "/" } }, { log = {} }]"#,
+    ] {
+        let (_workspace, _, cx) = workspace_from(cx, &format!("version = 1\n[root]\n{tabs}"));
+        redraw(cx);
+        assert!(cx.debug_bounds("title-close").is_some(), "{tabs}");
+        assert!(cx.debug_bounds("new-tab-button").is_none(), "{tabs}");
+    }
+    const EMPTY: &str = r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { keep = true, tabs = [] },
+        ]
+    "#;
+    let (_workspace, _, cx) = workspace_from(cx, EMPTY);
+    let plus = bounds("new-tab-button", cx);
+    let lone = bounds("title-close", cx);
+    assert!(plus.left() > lone.right(), "the empty group's: {plus:?}");
+}
+
 /// With `[theme.title] hide-alone`, a group of one pane has no bar, and has
 /// one again once a tab is dropped on it (with Shift, on its middle), while the
 /// group the tab left loses its own.

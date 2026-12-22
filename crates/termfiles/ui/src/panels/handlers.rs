@@ -15,13 +15,14 @@ use crate::actions::workspace::{
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
     SaveLayout, SaveLayoutAs, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane,
-    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode,
-    ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
+    SplitPaneInTab, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups,
+    ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
     ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
 
 use super::editing::Direction;
 use super::feeds::Feed;
+use super::opening::SplitTo;
 use super::pane_cards::Relation;
 use super::panel::PaneKind;
 use super::prompts::PickFor;
@@ -162,7 +163,12 @@ impl WorkspaceActions for Div {
         )
         .on_pane(
             |action: &SplitPane| &action.0,
-            |workspace, panel, window, cx| workspace.split(panel, window, cx),
+            |workspace, panel, window, cx| workspace.split(panel, SplitTo::Beside, window, cx),
+            cx,
+        )
+        .on_pane(
+            |action: &SplitPaneInTab| &action.0,
+            |workspace, panel, window, cx| workspace.split(panel, SplitTo::Tab, window, cx),
             cx,
         )
         .on_pane(

@@ -545,6 +545,8 @@ pub struct Theme {
     pub title_text: u32,
     /// No title bar over a group that shows one pane.
     pub title_hide_alone: bool,
+    /// The `+` after a group's tabs, or a lone pane's title.
+    pub title_new_tab_button: bool,
     pub button_text: u32,
     pub button_hover_background: u32,
     pub button_hover_text: u32,
@@ -585,6 +587,7 @@ impl Default for Theme {
             title_background: 0x000000,
             title_text: 0xbdbdbd,
             title_hide_alone: false,
+            title_new_tab_button: true,
             button_text: 0x707070,
             button_hover_background: 0x1c1c1c,
             button_hover_text: 0xffffff,
