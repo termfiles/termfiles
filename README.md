@@ -1424,8 +1424,9 @@ after it that stops editing:
   first, numbered 1; a group so emptied goes, its place to the groups
   beside it (a kept one stays, empty).
 - **Combine**, with two or more chosen: puts them together into one
-  [combined tab](#combined-tabs). They must be in the same combined tab
-  already, or in none.
+  [combined tab](#combined-tabs), where the first of them is. One in a
+  combined tab already comes out of it, and what else is in that one stays:
+  the new tab then goes where the first of those outside it is.
 - **Hide**, **lock** (or unlock, once all are immutable), **close** (asked
   first) act on every one chosen; the last deselects them all.
 
@@ -2227,6 +2228,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   one that floats, or one in an immutable group.
 - **A copy's groups are all shown**, a hidden group's too: with no name or
   icon, nothing could show it.
+- **A group in one that floats is combined only with others in it**: dock it
+  first.
 - **One that floats cannot be taken apart**: dock it first. Nor can one with
   an immutable group in it, or in one.
 - **The name and icon of the group it was the only tab of are lost** when it

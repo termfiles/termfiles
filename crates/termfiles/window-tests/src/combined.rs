@@ -891,6 +891,62 @@ fn every_group_of_the_window_is_combined(cx: &mut TestAppContext) {
     assert_eq!(combined(&workspace, cx).len(), 1, "the innermost");
 }
 
+/// One in a combined tab and one outside go into a new tab, where the one
+/// outside is; what else is in the first tab stays there, in view.
+#[gpui::test]
+fn groups_are_combined_across_a_combined_tab(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &beside());
+    choose(&["main", "right"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(open(&workspace, cx), ["p", "c", "a", "b", "d"]);
+    let tabs = combined(&workspace, cx);
+    let sizes: Vec<_> = { tabs.iter() }
+        .map(|tab| cx.update(|_, cx| group_sizes(tab.read(cx).dock.read(cx))))
+        .collect();
+    assert_eq!(sizes, [vec![1], vec![2, 1]]);
+    assert_eq!(in_view(&workspace, cx), ["p", "a", "d"]);
+    // `main` had 56% of the window, and `right` 30%.
+    let (main, right) = (
+        share_of("main", &workspace, cx).0,
+        share_of("right", &workspace, cx).0,
+    );
+    assert!((main / (main + right) - 56.0 / 86.0).abs() < 0.03);
+
+    // All that is left in it too: it goes.
+    choose(&["side", "main"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(in_view(&workspace, cx), ["p", "a", "d"]);
+    let side = group("side", &workspace, cx);
+    let around = cx.update(|_, cx| workspace.read(cx).around_group(side, cx).len());
+    assert_eq!(around, 1);
+}
+
+/// With every group of a combined tab chosen, and one outside, only the new tab
+/// is left; a group in a locked one keeps it from being done.
+#[gpui::test]
+fn a_whole_combined_tab_is_combined_with_a_group_outside(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, &beside());
+    let all = group("all", &workspace, cx);
+    let lock = |locked: bool, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            workspace.update(cx, |workspace, _| {
+                workspace.groups.set_immutable(all, locked)
+            })
+        });
+    };
+    lock(true, cx);
+    choose(&["side", "main", "right"], &workspace, cx);
+    assert!(!cx.update(|_, cx| workspace.read(cx).selection_edit(cx).can_combine));
+    lock(false, cx);
+    redraw(cx);
+    click_bar("combine", cx);
+    assert_eq!(open(&workspace, cx), ["c", "p", "a", "b", "d"]);
+    let tabs = combined(&workspace, cx);
+    assert_eq!(tabs.len(), 1);
+    let sizes = cx.update(|_, cx| group_sizes(tabs[0].read(cx).dock.read(cx)));
+    assert_eq!(sizes, [1, 2, 1]);
+}
+
 /// Beside other tabs, its groups go beside the group those stay in.
 #[gpui::test]
 fn a_combined_tab_with_other_tabs_beside_it_is_separated_beside_them(cx: &mut TestAppContext) {

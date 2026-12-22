@@ -28,7 +28,7 @@ use super::chrome::combined_dock;
 use super::combined::CombinedPanel;
 use super::docks::tree_of;
 use super::shares::Shares;
-use super::{DropLanding, remove_from_dock};
+use super::{DropLanding, remove_from_dock, tab_groups};
 
 /// Groups as they are arranged, read before they are moved.
 enum Arranged {
@@ -49,27 +49,73 @@ enum Arranged {
 /// Where each node of a dock is, or would be.
 type Places = HashMap<NodeId, Bounds<Pixels>>;
 
+/// The groups showing a combined tab to look into, each with that tab's dock.
+type Holders = HashMap<NodeId, Entity<DockArea>>;
+
 impl Workspace {
     /// Whether the groups `chosen` can be put together into one tab: two or
-    /// more of one dock, none of them immutable.
+    /// more, none of them immutable, and all in the window or in one floating
+    /// combined tab.
     pub fn can_combine(&self, chosen: &[NodeId], cx: &App) -> bool {
         chosen.len() >= 2
             && self.common_dock(chosen, cx).is_some()
             && !chosen.iter().any(|node| self.is_immutable(*node, cx))
     }
 
-    /// The dock every one of the groups `nodes` is in, if it is one.
+    /// The innermost dock that every one of the groups `nodes` is in, itself or
+    /// in a combined tab there.
     fn common_dock(&self, nodes: &[NodeId], cx: &App) -> Option<Entity<DockArea>> {
-        let dock = self.dock_of_node(*nodes.first()?, cx)?;
-        let tree = tree_of(&dock, cx)?;
-        { nodes.iter() }
-            .all(|node| tree.find_node(*node).is_some())
-            .then_some(dock)
+        let docks_of = |node: NodeId| {
+            let around = self.around_group(node, cx).into_iter();
+            let outer = around
+                .filter_map(|combined| self.dock_of_panel(PanelId::from(combined.entity_id()), cx));
+            { self.dock_of_node(node, cx).into_iter() }
+                .chain(outer)
+                .collect::<Vec<_>>()
+        };
+        let (first, others) = nodes.split_first()?;
+        let others: Vec<_> = others.iter().map(|node| docks_of(*node)).collect();
+        { docks_of(*first).into_iter() }
+            .find(|dock| others.iter().all(|docks| docks.contains(dock)))
+    }
+
+    /// Where everything in `dock` is, and in the combined tabs in it that the
+    /// groups `chosen` are in; and the groups that hold those tabs.
+    fn places_around(
+        &self,
+        dock: &Entity<DockArea>,
+        chosen: &[NodeId],
+        window: &Window,
+        cx: &App,
+    ) -> (Places, Holders) {
+        let mut places = places_in(dock, window, cx);
+        let mut holders = Holders::new();
+        for node in chosen {
+            // From the outside in, for each to have its place in the one before.
+            for combined in self.around_group(*node, cx).into_iter().rev() {
+                let holder = self.group_of(PanelId::from(combined.entity_id()), cx);
+                let Some((holder, room)) =
+                    holder.and_then(|holder| Some((holder, *places.get(&holder)?)))
+                else {
+                    continue; // `dock` is in it.
+                };
+                let inner = combined.read(cx).dock.clone();
+                if let Some(tree) = tree_of(&inner, cx) {
+                    let shares = Shares::measure(inner.read(cx), cx);
+                    lay_out(tree.root(), &shares, room, &mut places);
+                }
+                holders.insert(holder, inner);
+            }
+        }
+        (places, holders)
     }
 
     /// Put the groups chosen together into one tab, arranged as they are now,
-    /// in the place of the first of them in reading order; the places of the
-    /// others go to the groups beside them. Then nothing is chosen.
+    /// those in combined tabs coming out of them. It goes in the place of the
+    /// first of them in reading order that is in no combined tab the others are
+    /// not in, so as to cover nothing left in one, or where there is none, beside
+    /// the tab the first is in. The places of the others go to the groups beside
+    /// them. Then nothing is chosen.
     pub fn combine_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chosen = self.selection(cx);
         if chosen.len() < 2 {
@@ -78,7 +124,7 @@ impl Workspace {
             return;
         }
         let Some(dock) = self.common_dock(&chosen, cx) else {
-            let error = "Choose groups that are in the same combined tab, or in none";
+            let error = "Choose groups that are not in a floating tab, or all in the same one";
             let _ = self.show_notice(Err(error.into()), cx);
             return;
         };
@@ -86,23 +132,31 @@ impl Workspace {
             self.refuse_immutable(cx);
             return;
         }
-        let places = places_in(&dock, window, cx);
-        let Some(arranged) =
-            tree_of(&dock, cx).and_then(|tree| arranged(tree.root(), Some(&chosen), &places))
+        let (places, holders) = self.places_around(&dock, &chosen, window, cx);
+        let Some(arranged) = tree_of(&dock, cx)
+            .and_then(|tree| arranged(tree.root(), Some(&chosen), &holders, &places, cx))
         else {
             return;
         };
+        let groups = tab_groups(dock.read(cx));
+        let landing = { groups.iter().find(|node| chosen.contains(node)) }
+            .or_else(|| groups.iter().find(|node| holders.contains_key(node)));
+        let Some(landing) = landing.copied() else {
+            return;
+        };
         let focused = self.focused_panel(window, cx);
-        zoom_out(&dock, window, cx);
+        for dock in holders.values().chain([&dock]) {
+            zoom_out(dock, window, cx);
+        }
 
         let room = { chosen.iter().filter_map(|node| places.get(node).copied()) }
             .reduce(|room, place| room.union(&place))
             .unwrap_or_default();
         let extent = (f32::from(room.size.width), f32::from(room.size.height));
         let combined = self.new_combined(extent, window, cx);
-        // Into the first group ahead of its panels leaving, so the group stays.
+        // Into the group ahead of its panels leaving, so the group stays.
         let landing = DropLanding {
-            node: arranged.first_group(),
+            node: landing,
             placement: None,
         };
         let handle = Panel::Combined(combined.clone()).handle();
@@ -116,9 +170,11 @@ impl Workspace {
             match panel {
                 Panel::Empty(empty) => self.remove_empty(empty.clone(), window, cx),
                 panel => {
-                    dock.update(cx, |dock, cx| {
-                        remove_from_dock(dock, panel.id(), window, cx);
-                    });
+                    if let Some(dock) = self.dock_of_panel(PanelId::from(panel.id()), cx) {
+                        dock.update(cx, |dock, cx| {
+                            remove_from_dock(dock, panel.id(), window, cx);
+                        });
+                    }
                 }
             }
         }
@@ -172,7 +228,7 @@ impl Workspace {
             let shares = Shares::measure(like.read(cx), cx);
             let room = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
             lay_out(tree.root(), &shares, room, &mut places);
-            arranged(tree.root(), None, &places)
+            arranged(tree.root(), None, &Holders::new(), &places, cx)
         }) else {
             return;
         };
@@ -219,7 +275,7 @@ impl Workspace {
         let Some(arranged) = tree_of(&inner, cx).and_then(|tree| {
             let shares = Shares::measure(inner.read(cx), cx);
             lay_out(tree.root(), &shares, room, &mut inner_places);
-            arranged(tree.root(), None, &inner_places)
+            arranged(tree.root(), None, &Holders::new(), &inner_places, cx)
         }) else {
             return;
         };
@@ -334,12 +390,15 @@ impl Workspace {
 }
 
 impl Arranged {
-    /// The first group in it, in reading order.
-    fn first_group(&self) -> NodeId {
-        match self {
-            Self::Group { node, .. } => *node,
-            Self::Split { children, .. } => children[0].1.first_group(),
-        }
+    /// The place all the groups in it have between them.
+    fn place(&self, places: &Places) -> Option<Bounds<Pixels>> {
+        let mut all: Option<Bounds<Pixels>> = None;
+        self.each_group(&mut |node, _| {
+            if let Some(place) = places.get(&node) {
+                all = Some(all.map_or(*place, |all| all.union(place)));
+            }
+        });
+        all
     }
 
     fn first_panel(&self) -> Option<PanelId> {
@@ -385,8 +444,18 @@ impl Arranged {
 }
 
 /// What is in `node`, of the groups `only`, or with none given, all of them. A
-/// split with one child left is that child.
-fn arranged(node: &PaneNode, only: Option<&[NodeId]>, places: &Places) -> Option<Arranged> {
+/// split with one child left is that child, and one of the `holders` is what is
+/// in the combined tab it shows.
+fn arranged(
+    node: &PaneNode,
+    only: Option<&[NodeId]>,
+    holders: &Holders,
+    places: &Places,
+    cx: &App,
+) -> Option<Arranged> {
+    if let Some(inner) = holders.get(&node.id()) {
+        return arranged(tree_of(inner, cx)?.root(), only, holders, places, cx);
+    }
     match node.kind() {
         PaneRef::Tabs { panels, active_ix } => {
             let wanted = only.is_none_or(|only| only.contains(&node.id()));
@@ -399,8 +468,9 @@ fn arranged(node: &PaneNode, only: Option<&[NodeId]>, places: &Places) -> Option
         PaneRef::Split { axis, children, .. } => {
             let mut children: Vec<_> = { children.iter() }
                 .filter_map(|child| {
-                    let place = places.get(&child.id())?;
-                    Some((place.size.along(axis), arranged(child, only, places)?))
+                    let child = arranged(child, only, holders, places, cx)?;
+                    // What the groups taken from it had, not all of it.
+                    Some((child.place(places)?.size.along(axis), child))
                 })
                 .collect();
             if children.len() <= 1 {
