@@ -1,6 +1,7 @@
 //! The dock's look: its skin, with the drop area gated on Shift, and the
 //! controls in each panel's title bar.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -117,6 +118,7 @@ impl DockAreaRenderer for ShiftGatedSkin {
             shared: self.shared.clone(),
             inner: self.inner.tab_group_renderer(),
             strip: TabStrip::default(),
+            takes_drops: Cell::default(),
         })
     }
 }
@@ -126,6 +128,8 @@ struct ShiftGatedTabs {
     shared: DockShared,
     inner: Rc<dyn TabGroupRenderer>,
     strip: TabStrip,
+    /// Whether its pane shows where a drop would go, as of the last frame.
+    takes_drops: Cell<bool>,
 }
 
 impl TabGroupRenderer for ShiftGatedTabs {
@@ -136,6 +140,14 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let collapsed = group.is_collapsed();
         let bare = tab_bar::hidden(group, &theme, cx);
         let grip = tab_bar::grip(group, &theme, cx);
+        // The groups of a combined tab are islands of their own, each with its
+        // margin: the group round them is none, and only its tab bar is one.
+        let combined = tab_bar::shows_combined(group);
+        let gap = if combined { px(0.0) } else { gap };
+        // A drop over a combined tab goes to the group in it that is under the
+        // pointer.
+        self.takes_drops
+            .set(!combined && self.shared.takes_drag(node));
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::super::bar::room`).
         let below = gap + self.shared.room_under(node);
@@ -164,7 +176,7 @@ impl TabGroupRenderer for ShiftGatedTabs {
             // The island's lower corners, over what the panel painted into
             // them. Deferred, to paint after the whole group: a wrapper round
             // the panel would change how it is laid out.
-            .when(!collapsed, |frame| {
+            .when(!collapsed && !combined, |frame| {
                 frame.child(gpui::deferred(
                     div()
                         .absolute()
@@ -204,6 +216,11 @@ impl TabGroupRenderer for ShiftGatedTabs {
         let theme = crate::settings::get(cx).theme.clone();
         let (fill, radius) = (rgb(theme.pane_background), theme.pane_radius);
         let bare = tab_bar::hidden(group, &theme, cx);
+        if tab_bar::shows_combined(group) {
+            return { self.inner.content_frame(group, window, cx) }
+                .pt_0()
+                .bg(gpui::transparent_black());
+        }
         // The card's lower half. A collapsed group has no content, and its
         // tab bar rounds the card alone (below).
         self.inner
@@ -232,12 +249,15 @@ impl TabGroupRenderer for ShiftGatedTabs {
         );
         let now = Now {
             mutable: !self.shared.is_locked(group.node()),
-            elsewhere: self.shared.wide_shown(),
+            elsewhere: self.shared.wide_shown() || !self.shared.takes_drag(group.node()),
         };
         let bar = self.strip.render(group, now, &theme, window, cx);
-        let collapsed = group.is_collapsed();
+        // Alone, it is rounded all round.
+        let combined = tab_bar::shows_combined(group);
+        let collapsed = group.is_collapsed() || combined;
         // The card's upper half, rounded and clipped.
         div()
+            .when(combined, |bar| bar.m(px(theme.card_gap())).mb_0())
             .relative()
             .flex_none()
             .overflow_hidden()
@@ -268,7 +288,8 @@ impl TabGroupRenderer for ShiftGatedTabs {
         cx: &mut App,
     ) -> Option<AnyElement> {
         // None over an immutable group, which takes no drop.
-        if self.shared.wide_shown()
+        if !self.takes_drops.get()
+            || self.shared.wide_shown()
             || self.shared.locked_at(indicator.bounds().center()).is_some()
             || !drop_indicator_visible(indicator.drag_session_id(), window.modifiers().shift)
         {
@@ -394,7 +415,7 @@ fn lock_button(node: NodeId, theme: &Theme) -> impl IntoElement {
     )
 }
 
-/// The node of `panel`'s group, if that group is immutable: for its title
+/// The node of the group whose lock `panel`'s group is under, if it is under one: for its title
 /// bar to show a lock.
 pub fn locked_group(
     workspace: &gpui::WeakEntity<super::super::workspace::Workspace>,
@@ -404,7 +425,7 @@ pub fn locked_group(
     let workspace = workspace.upgrade()?;
     let workspace = workspace.read(cx);
     let node = workspace.group_of(gpui_kit::component::dock::PanelId::from(panel), cx)?;
-    workspace.is_immutable(node).then_some(node)
+    workspace.locked_by(node, cx)
 }
 
 /// A floating panel's title-bar controls: only a ×. It goes back into the dock

@@ -10,7 +10,9 @@
 //! a hidden group, drawn nowhere, keeps its side: it is the first split of
 //! groups side by side on the way down to it that says, by which of its
 //! halves the group is in. A group in the middle one of an odd number, or
-//! in no such split, is the left's.
+//! in no such split, is the left's. One in a combined tab has its button
+//! where the group that tab is in has; the button brings the tab to the front
+//! first, if it is behind another.
 //!
 //! A tab dropped on the bar puts its group in it, with `[bar]
 //! default-icon` (see [`crate::settings::BarSettings`]); a button's
@@ -118,6 +120,15 @@ impl Workspace {
         if group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx) {
             return;
         }
+        // In a tab behind another, it is not seen: bring it to the front.
+        if !group.hidden && !self.is_tab_in_view(group.node, cx) {
+            let shown =
+                { self.shown_in(group.node, cx) }.and_then(|panel| self.docked_panel(panel, cx));
+            if let Some(shown) = shown {
+                self.focus_panel(&shown, window, cx);
+            }
+            return;
+        }
         self.set_group_hidden(group.node, !group.hidden, window, cx);
     }
 
@@ -128,7 +139,7 @@ impl Workspace {
         let Some(node) = self.group_of(panel, cx) else {
             return;
         };
-        if self.is_immutable(node) {
+        if self.is_immutable(node, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -149,7 +160,7 @@ impl Workspace {
     /// is, the one it has first. A group with no button yet gets one with
     /// the icon chosen.
     pub fn ask_bar_icon(&mut self, node: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_immutable(node) {
+        if self.is_immutable(node, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -198,7 +209,7 @@ impl Workspace {
 
     /// Give the button of the group `node` the `icon` chosen.
     fn give_icon(&mut self, node: NodeId, icon: &str, cx: &mut Context<Self>) {
-        if self.is_immutable(node) {
+        if self.is_immutable(node, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -212,7 +223,7 @@ impl Workspace {
         let Some(group) = self.groups.at(node).cloned() else {
             return;
         };
-        if group.immutable {
+        if self.is_immutable(group.node, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -239,13 +250,21 @@ impl Workspace {
                     node: group.node,
                     label: group.name.clone().unwrap_or_else(|| icon.clone()),
                     icon,
-                    hidden: group.hidden,
+                    hidden: group.hidden || !self.is_tab_in_view(group.node, cx),
                     off: group.hidden && group.hide_empty && self.holds_only_empty(group.node, cx),
-                    immutable: group.immutable,
-                    end: end_of(tree.root(), group.node),
+                    immutable: self.is_immutable(group.node, cx),
+                    end: end_of(tree.root(), self.outermost(group.node, cx)),
                 })
             })
             .collect()
+    }
+
+    /// The group of the window's own dock that `node` is in, as a group of a
+    /// combined tab is, or is itself.
+    fn outermost(&self, node: NodeId, cx: &gpui::App) -> NodeId {
+        { self.around_group(node, cx).into_iter().last() }
+            .and_then(|combined| self.group_of(PanelId::from(combined.entity_id()), cx))
+            .unwrap_or(node)
     }
 
     /// Whether the bar is drawn now.

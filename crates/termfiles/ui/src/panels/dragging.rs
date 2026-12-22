@@ -11,14 +11,13 @@ use gpui::{
     fill,
 };
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::dock::{
-    AnyDrag, DockArea, DockEvent, DockPlacement, DragPanel, InsertTarget, PanelId,
-};
+use gpui_kit::component::dock::{AnyDrag, DockArea, DockEvent, DragPanel, InsertTarget, PanelId};
 
-use super::dock::DropLanding;
+use super::dock::docks::tree_of;
 use super::dock::floating::FloatingDrag;
 use super::dock::shares::Shares;
 use super::dock::wide_drop::{WideDrop, wide_drop};
+use super::dock::{DropLanding, tab_groups};
 use super::workspace::Workspace;
 
 /// What the workspace follows of the drag under way, and of the drop just
@@ -108,6 +107,7 @@ impl Workspace {
         self.drag.floating = false;
         self.drag.wide = None;
         self.dock_shared.set_wide_shown(false);
+        self.dock_shared.set_drag_groups(None);
     }
 
     /// Measure the slots as a drag is released, before the dock acts on it.
@@ -141,6 +141,9 @@ impl Workspace {
         // The bar shows itself while a tab is dragged, to be dropped on (see
         // `super::bar`).
         if self.drag.tab.is_none() {
+            let dock = self.dock_of_panel(panel, cx);
+            let groups = dock.map(|dock| tab_groups(dock.read(cx)));
+            self.dock_shared.set_drag_groups(groups);
             cx.notify();
         }
         self.drag.tab = Some(panel);
@@ -175,7 +178,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let wide = dragged.and_then(|dragged| {
-            let tree = self.dock.read(cx).layout(DockPlacement::Center)?;
             // A hidden group is not drawn, and the bounds it was last drawn
             // at are not where anything is now.
             let hidden = |node| self.groups.is_hidden(node);
@@ -184,7 +186,14 @@ impl Workspace {
                     .then(|| self.dock_shared.bounds(node))
                     .flatten()
             };
-            let wide = wide_drop(tree.root(), bounds, at)?;
+            // A tab moves within its dock. A floating pane goes into any: the
+            // innermost there.
+            let docks = match dragged {
+                Dragged::Docked(panel) => vec![self.dock_of_panel(panel, cx)?],
+                Dragged::Floating(panel) => self.docks_in_view_but(panel, cx),
+            };
+            let wide = { docks.iter().rev() }
+                .find_map(|dock| wide_drop(tree_of(dock, cx)?.root(), bounds, at))?;
             Some((wide, dragged))
         });
         if wide != self.drag.wide {
@@ -210,6 +219,7 @@ impl Workspace {
         // tab it is holds an empty panel first. The empty panel itself is
         // not dragged anywhere: it is what keeps its group, and nothing else
         // to the user.
+        self.dock_shared.set_drag_groups(None);
         if let Some(panel) = self.drag.tab.take() {
             if self.is_empty_panel(panel, cx) {
                 self.track_wide_drop(Default::default(), None, cx);
@@ -319,6 +329,10 @@ impl Workspace {
                 dock.update(cx, |dock, cx| before.restore(dock, window, cx));
             }
             self.tidy_kept(window, cx);
+            self.close_emptied(window, cx);
+            self.refresh_combined(cx);
+            self.fit_combined(window, cx);
+            self.note_locked(cx);
         }
         if let DockEvent::DragDrop { item, target } = event
             && let Some(drag) = item.value().downcast_ref::<FloatingDrag>()

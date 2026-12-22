@@ -20,7 +20,7 @@
 //! immutable through [`super::dock::shared::DockShared`], so it draws no drop
 //! indicator over one.
 
-use gpui::{App, Context};
+use gpui::{App, Context, EntityId};
 use gpui_kit::component::dock::{NodeId, PanelId};
 
 use super::workspace::Workspace;
@@ -29,15 +29,46 @@ use super::workspace::Workspace;
 const REFUSED: &str = "the group is immutable: make it mutable first (the lock in its title bar)";
 
 impl Workspace {
+    /// The group whose lock the group `node` is under, if it is under one: its
+    /// own, or that of the group a combined tab it is in is a tab of, which
+    /// keeps its tabs as they are, and so what is in them.
+    pub fn locked_by(&self, node: NodeId, cx: &App) -> Option<NodeId> {
+        let around = self.around_group(node, cx).into_iter();
+        std::iter::once(node)
+            .chain(
+                around
+                    .filter_map(|combined| self.group_of(PanelId::from(combined.entity_id()), cx)),
+            )
+            .find(|node| self.groups.at(*node).is_some_and(|group| group.immutable))
+    }
+
     /// Whether the group `node` is immutable.
-    pub fn is_immutable(&self, node: NodeId) -> bool {
-        self.groups.at(node).is_some_and(|group| group.immutable)
+    pub fn is_immutable(&self, node: NodeId, cx: &App) -> bool {
+        self.locked_by(node, cx).is_some()
+    }
+
+    /// Whether `panel` is a combined tab with an immutable group in it.
+    pub fn holds_immutable(&self, panel: EntityId, cx: &App) -> bool {
+        { self.groups.iter().filter(|group| group.immutable) }
+            .any(|group| self.is_around(panel, group.node, cx))
+    }
+
+    /// Make the group `node` immutable, or mutable: out of every lock it is
+    /// under.
+    pub fn set_immutable(&mut self, node: NodeId, immutable: bool, cx: &App) {
+        if immutable {
+            self.groups.set_immutable(node, true);
+            return;
+        }
+        while let Some(locked) = self.locked_by(node, cx) {
+            self.groups.set_immutable(locked, false);
+        }
     }
 
     /// Whether the docked panel `panel` is in an immutable group.
     pub fn in_immutable(&self, panel: PanelId, cx: &App) -> bool {
         self.group_of(panel, cx)
-            .is_some_and(|node| self.is_immutable(node))
+            .is_some_and(|node| self.is_immutable(node, cx))
     }
 
     /// Say that a change was refused, an immutable group being in its way.
@@ -49,8 +80,8 @@ impl Workspace {
 
     /// Make the group `node` immutable, or mutable again.
     pub fn toggle_immutable(&mut self, node: NodeId, cx: &mut Context<Self>) {
-        let immutable = !self.is_immutable(node);
-        self.groups.set_immutable(node, immutable);
+        let immutable = !self.is_immutable(node, cx);
+        self.set_immutable(node, immutable, cx);
         self.sync_immutable(cx);
         let said = if immutable {
             "The group is immutable now"
@@ -60,16 +91,26 @@ impl Workspace {
         let _ = self.show_notice(Ok(said.into()), cx);
     }
 
+    /// Tell the dock's renderer which of the groups in view are immutable. One
+    /// hidden, or in a tab behind another, is not where it was last drawn, and
+    /// what is there now takes drops. Done whenever the locks or the docks
+    /// change, or a group is hidden or shown.
+    pub fn note_locked(&self, cx: &App) {
+        let locked = { self.all_groups(cx).into_iter() }
+            .filter(|node| {
+                self.is_immutable(*node, cx)
+                    && !self.groups.is_hidden(*node)
+                    && self.is_tab_in_view(*node, cx)
+            })
+            .collect();
+        self.dock_shared.set_locked(locked);
+    }
+
     /// Tell the dock which groups are immutable, and redraw their title
     /// bars, which show a lock for it.
     pub fn sync_immutable(&mut self, cx: &mut Context<Self>) {
-        let locked = self
-            .groups
-            .iter()
-            .filter(|group| group.immutable)
-            .map(|group| group.node)
-            .collect();
-        self.dock_shared.set_locked(locked);
+        self.note_locked(cx);
+        self.refresh_combined(cx);
         for panel in self.all_panels(cx) {
             panel.notify(cx);
         }

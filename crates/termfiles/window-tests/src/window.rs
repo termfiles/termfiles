@@ -103,6 +103,8 @@ mod cancelled_drags;
 
 /// The room the bar takes, from the groups along the bottom.
 mod bar_room;
+/// A tab that holds groups of its own.
+mod combined;
 mod tab_bar;
 
 mod editing;

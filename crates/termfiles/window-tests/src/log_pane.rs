@@ -75,7 +75,7 @@ fn a_log_pane_shows_what_is_done_as_it_is_done(cx: &mut TestAppContext) {
         panic!("a group");
     };
     assert_eq!(
-        group.tabs[0].pane,
+        group.tabs[0].pane().expect("a pane").pane,
         termfiles_protocol::layout::Pane::FileLog
     );
 }

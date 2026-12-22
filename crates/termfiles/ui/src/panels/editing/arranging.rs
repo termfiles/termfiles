@@ -100,7 +100,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.is_immutable(node) || self.is_immutable(other) {
+        if self.is_immutable(node, cx) || self.is_immutable(other, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -161,7 +161,7 @@ impl Workspace {
             let _ = self.show_notice(Err(format!("No group {} of it", toward.name())), cx);
             return;
         };
-        if self.in_immutable(id, cx) || self.is_immutable(other) {
+        if self.in_immutable(id, cx) || self.is_immutable(other, cx) {
             self.refuse_immutable(cx);
             return;
         }

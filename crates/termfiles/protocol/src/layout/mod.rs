@@ -20,6 +20,8 @@
 //! A split's child may have a `size`: pixels, or a percentage of that split.
 //! Children without one share what is left. A pane may have a `link`: the
 //! panes with the same name are linked, following each other's directory.
+//! A tab may hold groups of its own in place of a pane, arranged as a node is:
+//! `{ split = "horizontal", children = [..] }`, or `{ tabs = [..] }`.
 //! A pane may have a `name`, `attached-to` names the panes it closes with any
 //! of, `attached-to-all` those it closes with the last of, and `feeds` what it feeds which panes: `{ dir = [..] }` its directory, which
 //! they follow, `{ cursor = [..] }` the entry under its cursor, which
@@ -124,7 +126,7 @@ pub enum Node {
 /// it stays when its last tab goes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
-    pub tabs: Vec<Tab>,
+    pub tabs: Vec<GroupTab>,
     pub name: Option<String>,
     /// Kept when its last tab closes or moves away, showing that it is empty
     /// until a tab comes back. A kept group may start with no tabs.
@@ -158,9 +160,9 @@ pub struct Group {
 
 impl Group {
     /// A group of `tabs`, unnamed and not kept.
-    pub fn of(tabs: Vec<Tab>) -> Self {
+    pub fn of(tabs: Vec<impl Into<GroupTab>>) -> Self {
         Self {
-            tabs,
+            tabs: tabs.into_iter().map(Into::into).collect(),
             name: None,
             keep: false,
             hidden: false,
@@ -170,6 +172,31 @@ impl Group {
             shown: 0,
             focus: false,
         }
+    }
+}
+
+/// One tab of a group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum GroupTab {
+    Pane(Tab),
+    /// A combined tab: groups of its own, arranged as a window's are, which
+    /// are shown, and closed, as one tab.
+    Combined(Node),
+}
+
+impl GroupTab {
+    /// The pane it is, unless it is a combined tab.
+    pub fn pane(&self) -> Option<&Tab> {
+        match self {
+            Self::Pane(tab) => Some(tab),
+            Self::Combined(_) => None,
+        }
+    }
+}
+
+impl From<Tab> for GroupTab {
+    fn from(tab: Tab) -> Self {
+        Self::Pane(tab)
     }
 }
 
@@ -477,32 +504,72 @@ impl Node {
             }
             Self::Tabs(group) => {
                 for (ix, tab) in group.tabs.iter().enumerate() {
-                    visit(tab, &format!("{at}.tabs[{ix}].{}", tab.kind()))?;
+                    let at = format!("{at}.tabs[{ix}]");
+                    match tab {
+                        GroupTab::Pane(tab) => visit(tab, &format!("{at}.{}", tab.kind()))?,
+                        GroupTab::Combined(node) => node.each_tab(&at, visit)?,
+                    }
                 }
             }
         }
         Ok(())
     }
 
-    /// Start every pane without a `dir` of its own in `folder`: those with
-    /// a `default-dir`, and those with neither.
-    pub fn start_in(&mut self, folder: &Path) {
+    /// Run `visit` on every tab group under this node, one before those in its
+    /// combined tabs, with where it is (`root.children[0]`), as
+    /// [`Self::each_tab`] does.
+    pub fn each_group<'a>(
+        &'a self,
+        at: &str,
+        visit: &mut impl FnMut(&'a Group, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
         match self {
             Self::Split { children, .. } => {
-                for (_, child) in children {
-                    child.start_in(folder);
+                for (ix, (_, child)) in children.iter().enumerate() {
+                    child.each_group(&format!("{at}.children[{ix}]"), visit)?;
                 }
             }
             Self::Tabs(group) => {
-                for tab in &mut group.tabs {
-                    if let Pane::Files { dir, .. } | Pane::Terminal { dir, .. } = &mut tab.pane
-                        && !dir.is_fixed()
-                    {
-                        *dir = PaneDir::Default(folder.to_path_buf());
+                visit(group, at)?;
+                for (ix, tab) in group.tabs.iter().enumerate() {
+                    if let GroupTab::Combined(node) = tab {
+                        node.each_group(&format!("{at}.tabs[{ix}]"), visit)?;
                     }
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Run `change` on every tab under this node, in reading order.
+    pub fn each_tab_mut(&mut self, change: &mut impl FnMut(&mut Tab)) {
+        match self {
+            Self::Split { children, .. } => {
+                for (_, child) in children {
+                    child.each_tab_mut(change);
+                }
+            }
+            Self::Tabs(group) => {
+                for tab in &mut group.tabs {
+                    match tab {
+                        GroupTab::Pane(tab) => change(tab),
+                        GroupTab::Combined(node) => node.each_tab_mut(change),
+                    }
+                }
+            }
+        }
+    }
+
+    /// Start every pane without a `dir` of its own in `folder`: those with
+    /// a `default-dir`, and those with neither.
+    pub fn start_in(&mut self, folder: &Path) {
+        self.each_tab_mut(&mut |tab| {
+            if let Pane::Files { dir, .. } | Pane::Terminal { dir, .. } = &mut tab.pane
+                && !dir.is_fixed()
+            {
+                *dir = PaneDir::Default(folder.to_path_buf());
+            }
+        });
     }
 }
 

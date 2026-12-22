@@ -18,9 +18,7 @@ use gpui::{
     WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::TextSelectionLayer;
-use gpui_kit::component::dock::{
-    AnyDrag, DockArea, DockPlacement, DragPanel, NodeId, PaneRef, PanelId,
-};
+use gpui_kit::component::dock::{AnyDrag, DockArea, DragPanel, NodeId, PanelId};
 
 use crate::actions::context;
 use crate::actions::picker::{
@@ -33,6 +31,7 @@ use crate::layout;
 use super::attach::Attachments;
 use super::building::{Built, attachments_by_name, feeds_by_name, link_by_name};
 use super::dock::chrome::dock_area;
+use super::dock::docks::start_pane;
 use super::dock::floating::{FloatingPanel, floating_panel};
 use super::dock::groups::Groups;
 use super::dock::shared::DockShared;
@@ -56,6 +55,8 @@ use super::terminal::{TerminalMoved, TerminalPanel};
 /// The window's contents: a dock with the file pane and one or more terminals,
 /// and any panels that have been popped out to float over it.
 pub struct Workspace {
+    /// The window's own dock. A combined tab in it has another; most code goes
+    /// by all of them (see [`super::dock::docks`]).
     pub dock: Entity<DockArea>,
     /// The file pane the workspace was built with; new panels start in its
     /// directory. Weak, so closing it really drops it — new panels then start
@@ -119,8 +120,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let dock_shared = DockShared::default();
         let mut built = Built {
             given: given.to_vec(),
+            dock_shared: dock_shared.clone(),
             ..Built::default()
         };
         let viewport = window.viewport_size();
@@ -128,29 +131,8 @@ impl Workspace {
         let tree = Self::build(layout, extent, &mut built, window, cx);
         link_by_name(std::mem::take(&mut built.links), cx);
 
-        let dock_shared = DockShared::default();
         let dock = dock_area("termfiles", &dock_shared, window, cx);
         dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
-        let groups = Groups::numbered(std::slice::from_ref(&dock), &built.groups, cx);
-
-        // Focus starts on the tab the group with `focus` shows, or
-        // else the first terminal, or else the first file pane, in reading
-        // order, of the tabs the groups show: one behind another tab is not
-        // drawn, and the window's keys would not reach it there.
-        let shown = shown_tabs(dock.read(cx));
-        let focus = built
-            .focus
-            .and_then(|focus| shown.iter().find(|panel| panel.id() == focus))
-            .or_else(|| {
-                shown
-                    .iter()
-                    .find(|panel| matches!(panel, Panel::Terminal(_)))
-            })
-            .or_else(|| shown.iter().find(|panel| matches!(panel, Panel::Files(_))))
-            .cloned();
-        if let Some(focus) = &focus {
-            focus.focus(cx).focus(window, cx);
-        }
 
         let mut workspace = Self {
             prompt: None,
@@ -173,16 +155,13 @@ impl Workspace {
             clipboard: None,
             modals: Modals::default(),
             held_archives: HeldArchives::default(),
-            groups,
+            groups: Groups::default(),
             picker: None,
             _escape: escape_lets_go(window, cx),
         };
-        // Gaining focus is noted as a pane gains it later (see
-        // `Self::watch_focus`), which it is not for this first one, set
-        // before the window is drawn.
-        if let Some(member) = focus.and_then(|panel| panel.member()) {
-            workspace.feeds.focused(member.id());
-        }
+        workspace.groups = Groups::numbered(&workspace.docks(cx), &built.groups, cx);
+        workspace.refresh_combined(cx);
+        workspace.start_focus(built.focus, window, cx);
         workspace.watch_dock(window, cx);
         // Groups the layout hides start hidden, focus going to a
         // pane that is shown.
@@ -199,6 +178,39 @@ impl Workspace {
         workspace.hide_empty_groups(window, cx);
         workspace.sync_immutable(cx);
         workspace
+    }
+
+    /// Give focus to the pane it starts on: the one shown by the group with
+    /// `focus`, which `asked` is a tab of, or else the first terminal, or else
+    /// the first file pane, in reading order, of those in view. One behind
+    /// another tab is not drawn, and the window's keys would not reach it there.
+    fn start_focus(
+        &mut self,
+        asked: Option<EntityId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown = self.shown_panes(&self.groups_in_view(cx), cx);
+        let asked = { asked.and_then(|id| self.panel(id, cx)) }
+            .and_then(|panel| panel.front(cx))
+            .filter(|asked| shown.iter().any(|panel| panel.id() == asked.id()));
+        let Some(focus) = asked.or_else(|| start_pane(&shown).cloned()) else {
+            return;
+        };
+        focus.focus(cx).focus(window, cx);
+        // Gaining focus is noted as a pane gains it later (see
+        // `Self::watch_focus`), which it is not for this first one, set
+        // before the window is drawn.
+        if let Some(member) = focus.member() {
+            self.note_focused(member.id(), cx);
+        }
+    }
+
+    /// `pane` has focus now: it is the one focused last, for the feeds that go
+    /// by that, a save, and the combined tabs it is in.
+    pub fn note_focused(&mut self, pane: EntityId, cx: &mut Context<Self>) {
+        self.feeds.focused(pane);
+        self.refresh_combined(cx);
     }
 
     /// Subscribe to the dock's one event type: layout changes and host-owned
@@ -220,15 +232,11 @@ impl Workspace {
     /// Every pane in the window, docked (each tab of each group, in reading
     /// order) and then floating.
     pub fn all_panels(&self, cx: &App) -> Vec<Panel> {
-        let docked = { self.all_groups(cx).into_iter() }
-            .flat_map(|node| self.group_contents(node, cx).unwrap_or_default())
-            .filter_map(|panel| self.docked_panel(panel, cx));
-        let floating =
-            { self.floating.iter() }.filter_map(|floating| Panel::of(floating.handle.view()));
-        docked
+        let floating = { self.floating.iter() }
+            .filter_map(|floating| Panel::of(floating.handle.view()))
+            .flat_map(|panel| self.panes_of(panel, cx));
+        { self.panes_in(&self.dock, cx).into_iter() }
             .chain(floating)
-            // An empty group's stand-in is no pane to the user.
-            .filter(|panel| !panel.is_empty())
             .collect()
     }
 
@@ -448,20 +456,4 @@ impl Render for Workspace {
             .children(palette.map(over_edit_controls))
             .children(modal.map(over_edit_controls))
     }
-}
-
-/// The tab each group of `dock` shows, in reading order.
-fn shown_tabs(dock: &DockArea) -> Vec<Panel> {
-    let mut shown = Vec::new();
-    if let Some(tree) = dock.layout(DockPlacement::Center) {
-        tree.root().walk(&mut |node| {
-            if let PaneRef::Tabs { panels, active_ix } = node.kind()
-                && let Some(panel) = panels.get(active_ix)
-                && let Some(panel) = dock.panel(*panel)
-            {
-                shown.extend(Panel::of(panel.view()));
-            }
-        });
-    }
-    shown
 }

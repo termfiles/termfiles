@@ -163,9 +163,8 @@ impl Workspace {
     pub fn show_edit_controls(&self, cx: &App) {
         let controls = self.is_editing().then(|| {
             let chosen = self.selection(cx);
-            self.all_groups(cx)
+            self.groups_in_view(cx)
                 .into_iter()
-                .filter(|node| !self.groups.is_hidden(*node))
                 .map(|node| {
                     let mut edit = self.group_edit(node, cx);
                     edit.chosen = chosen.iter().position(|each| *each == node);
@@ -203,7 +202,7 @@ impl Workspace {
         GroupEdit {
             name: info.and_then(|group| group.name.clone()),
             icon: info.and_then(|group| group.icon.clone()),
-            immutable: self.is_immutable(node),
+            immutable: self.is_immutable(node, cx),
             can_split: pane
                 .as_ref()
                 .is_some_and(|panel| self.can_split(panel.id())),
@@ -219,9 +218,9 @@ impl Workspace {
     /// that overlaps it across, the one overlapping most of those as near.
     pub fn beside(&self, node: NodeId, toward: Direction, cx: &App) -> Option<NodeId> {
         let from = self.dock_shared.bounds(node)?;
-        self.all_groups(cx)
+        self.groups_in_view(cx)
             .into_iter()
-            .filter(|other| *other != node && !self.groups.is_hidden(*other))
+            .filter(|other| *other != node)
             .filter_map(|other| {
                 let (gap, overlap) = toward.measure(from, self.dock_shared.bounds(other)?)?;
                 Some((other, gap, overlap))

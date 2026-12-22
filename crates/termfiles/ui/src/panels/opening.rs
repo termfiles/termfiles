@@ -60,7 +60,7 @@ impl Workspace {
             files.update(cx, |files, cx| files.show_path(path, reveal, window, cx));
         }
         if let Some(files) = there.into_iter().next() {
-            Panel::Files(files).focus(cx).focus(window, cx);
+            self.focus_panel(&Panel::Files(files), window, cx);
         }
     }
 
@@ -158,7 +158,7 @@ impl Workspace {
     /// that takes one.
     pub fn can_split_in_tab(&self, panel: EntityId, cx: &App) -> bool {
         let group = self.group_of(PanelId::from(panel), cx);
-        self.can_split(panel) && group.is_some_and(|node| !self.is_immutable(node))
+        self.can_split(panel) && group.is_some_and(|node| !self.is_immutable(node, cx))
     }
 
     /// Open a pane like `pane`, in its directory, beside it or as a tab next
@@ -211,7 +211,8 @@ impl Workspace {
             Panel::Chosen(_) => Panel::Chosen(Self::spawn_chosen(window, cx)),
             Panel::Preview(_) => Panel::Preview(Self::spawn_preview(window, cx)),
             Panel::Places(_) => Panel::Places(Self::spawn_places(window, cx)),
-            Panel::Empty(_) => return,
+            // It has no feeds of its own to be split by.
+            Panel::Combined(_) | Panel::Empty(_) => return,
         };
         self.feeds.split(panel, new.id());
         self.attachments.split(panel, new.id());

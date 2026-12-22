@@ -110,6 +110,10 @@ impl Workspace {
         let Some(ix) = self.floating_index(panel) else {
             return;
         };
+        // A combined tab does not go into itself.
+        if self.is_around(panel, landing.node, cx) {
+            return;
+        }
         let handle = self.floating.remove(ix).handle;
         self.insert_docked(handle, Some(landing), window, cx);
         cx.notify();

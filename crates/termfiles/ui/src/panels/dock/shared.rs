@@ -27,7 +27,10 @@ pub struct DockShared(Rc<Shared>);
 struct Shared {
     bounds: RefCell<HashMap<NodeId, Bounds<Pixels>>>,
     wide: Cell<bool>,
-    /// The immutable groups, over which no drop is shown (see
+    /// While a tab is dragged, the groups of the dock it is in: the others take
+    /// no drop of it.
+    drag_groups: RefCell<Option<Vec<NodeId>>>,
+    /// The immutable groups in view, over which no drop is shown (see
     /// [`super::super::immutable`]).
     locked: RefCell<Vec<NodeId>>,
     /// The nodes along the window's bottom while the bar is shown, and
@@ -61,6 +64,18 @@ impl DockShared {
 
     pub fn set_wide_shown(&self, shown: bool) {
         self.0.wide.set(shown);
+    }
+
+    /// Note the groups of the dock a dragged tab is in; `None` once none is
+    /// dragged.
+    pub fn set_drag_groups(&self, groups: Option<Vec<NodeId>>) {
+        *self.0.drag_groups.borrow_mut() = groups;
+    }
+
+    /// Whether the group `node` takes the drag under way.
+    pub fn takes_drag(&self, node: NodeId) -> bool {
+        let groups = self.0.drag_groups.borrow();
+        groups.as_ref().is_none_or(|groups| groups.contains(&node))
     }
 
     /// Note which nodes leave `room` under them for the bar.
@@ -102,7 +117,7 @@ impl DockShared {
         self.0.pane_cards.borrow().get(&node).cloned()
     }
 
-    /// Note which groups are immutable.
+    /// Note which groups in view are immutable.
     pub fn set_locked(&self, locked: Vec<NodeId>) {
         *self.0.locked.borrow_mut() = locked;
     }

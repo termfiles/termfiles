@@ -131,6 +131,21 @@ struct RawTab {
     chosen: Option<RawPane>,
     preview: Option<RawPane>,
     places: Option<RawPane>,
+    // A combined tab's: a node's keys, but for `size`.
+    split: Option<Axis>,
+    children: Option<Vec<RawNode>>,
+    tabs: Option<Vec<RawTab>>,
+    name: Option<String>,
+    keep: Option<bool>,
+    hidden: Option<bool>,
+    #[serde(rename = "hide-empty")]
+    hide_empty: Option<bool>,
+    icon: Option<String>,
+    immutable: Option<bool>,
+    focus: Option<bool>,
+    /// The tab its group shows at first, for a combined tab; a pane has its
+    /// own.
+    shown: Option<bool>,
 }
 
 /// A pane's fields, as written.
@@ -246,51 +261,50 @@ impl Layout {
     }
 }
 
-/// No two groups take focus at start (`focus`). `found` says whether
-/// one has been found so far.
-fn check_focus(node: &Node, at: &str, found: &mut bool) -> Result<(), String> {
-    match node {
-        Node::Tabs(group) if group.focus => {
-            if *found {
-                return Err(format!(
-                    "`{at}.focus`: another group takes focus at start already"
-                ));
-            }
-            *found = true;
-            Ok(())
+/// One group at most takes focus at start (`focus`), and it can be seen then:
+/// no combined tab it is in is behind another, or in a hidden group.
+fn check_focus(root: &Node) -> Result<(), String> {
+    let mut found = false;
+    root.each_group("root", &mut |group, at| {
+        if group.focus && std::mem::replace(&mut found, true) {
+            return Err(format!(
+                "`{at}.focus`: another group takes focus at start already"
+            ));
         }
-        Node::Tabs(_) => Ok(()),
-        Node::Split { children, .. } => {
-            for (ix, (_, child)) in children.iter().enumerate() {
-                check_focus(child, &format!("{at}.children[{ix}]"), found)?;
+        for (ix, tab) in group.tabs.iter().enumerate() {
+            let GroupTab::Combined(node) = tab else {
+                continue;
+            };
+            if ix != group.shown || group.hidden {
+                node.each_group(&format!("{at}.tabs[{ix}]"), &mut |inner, at| {
+                    if inner.focus {
+                        return Err(format!(
+                            "`{at}.focus`: the tab the group is in is not shown to take focus"
+                        ));
+                    }
+                    Ok(())
+                })?;
             }
-            Ok(())
         }
-    }
+        Ok(())
+    })
 }
 
 /// No two tab groups have the same `name`, since a key binding finds a group
-/// by it. `seen` holds the names found so far.
-fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> Result<(), String> {
-    match node {
-        Node::Tabs(group) => {
-            if let Some(name) = &group.name {
-                if seen.contains(&name.as_str()) {
-                    return Err(format!(
-                        "`{at}.name`: another group is named {name:?} already"
-                    ));
-                }
-                seen.push(name);
+/// by it.
+fn check_group_names(root: &Node) -> Result<(), String> {
+    let mut seen: Vec<&str> = Vec::new();
+    root.each_group("root", &mut |group, at| {
+        if let Some(name) = &group.name {
+            if seen.contains(&name.as_str()) {
+                return Err(format!(
+                    "`{at}.name`: another group is named {name:?} already"
+                ));
             }
-            Ok(())
+            seen.push(name);
         }
-        Node::Split { children, .. } => {
-            for (ix, (_, child)) in children.iter().enumerate() {
-                check_group_names(child, &format!("{at}.children[{ix}]"), seen)?;
-            }
-            Ok(())
-        }
-    }
+        Ok(())
+    })
 }
 
 /// The checks that need the whole layout: every link name is on two panes
@@ -299,8 +313,8 @@ fn check_group_names<'a>(node: &'a Node, at: &str, seen: &mut Vec<&'a str>) -> R
 /// `attached-to-all` and
 /// `feeds` entry names another pane, one that takes what is fed.
 fn check_tabs(root: &Node) -> Result<(), String> {
-    check_group_names(root, "root", &mut Vec::new())?;
-    check_focus(root, "root", &mut false)?;
+    check_group_names(root)?;
+    check_focus(root)?;
     let mut tabs: Vec<(&Tab, String)> = Vec::new();
     root.each_tab("root", &mut |tab, at| {
         tabs.push((tab, at.to_string()));
@@ -558,12 +572,15 @@ fn group(raw: RawNode, tabs: Vec<RawTab>, at: &str, reading: Reading<'_>) -> Res
     let mut built = Vec::with_capacity(tabs.len());
     for (ix, raw) in tabs.into_iter().enumerate() {
         let tab_at = format!("{at}.tabs[{ix}]");
-        let (tab, is_shown) = tab(raw, &tab_at, reading.home)?;
+        let (tab, is_shown) = group_tab(raw, &tab_at, reading)?;
         if is_shown {
             if shown.is_some() {
+                let at = match &tab {
+                    GroupTab::Pane(pane) => format!("{tab_at}.{}", pane.kind()),
+                    GroupTab::Combined(_) => tab_at,
+                };
                 return Err(format!(
-                    "`{tab_at}.{}.shown`: another tab of the group is shown already; a group shows one",
-                    tab.kind()
+                    "`{at}.shown`: another tab of the group is shown already; a group shows one"
                 ));
             }
             shown = Some(ix);
@@ -682,9 +699,50 @@ fn no_dir(kind: &str) -> Option<&'static str> {
     }
 }
 
-/// A tab, and whether it is the one its group shows at first.
-fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String> {
-    let mut given: Vec<(&str, RawPane)> = [
+/// The tab at `at`, a pane or a combined tab, and whether it is the one its
+/// group shows at first.
+fn group_tab(mut raw: RawTab, at: &str, reading: Reading<'_>) -> Result<(GroupTab, bool), String> {
+    let shown = raw.shown.take();
+    let node = RawNode {
+        size: None,
+        split: raw.split.take(),
+        children: raw.children.take(),
+        tabs: raw.tabs.take(),
+        name: raw.name.take(),
+        keep: raw.keep.take(),
+        hidden: raw.hidden.take(),
+        hide_empty: raw.hide_empty.take(),
+        icon: raw.icon.take(),
+        immutable: raw.immutable.take(),
+        focus: raw.focus.take(),
+    };
+    let combined = node.split.is_some() || node.children.is_some() || node.tabs.is_some();
+    if !combined {
+        for (key, given) in [("shown", shown.is_some()), ("name", node.name.is_some())] {
+            if given {
+                return Err(format!(
+                    "`{at}.{key}`: a pane's `{key}` goes with its other keys, as in \
+                     `files = {{ {key} = ... }}`"
+                ));
+            }
+        }
+        refuse_group_keys(&node, at)?;
+        let (tab, shown) = tab(raw, at, reading.home)?;
+        return Ok((GroupTab::Pane(tab), shown));
+    }
+    if let Some(kind) = given_panes(raw).first().map(|(kind, _)| *kind) {
+        return Err(format!(
+            "`{at}` has both `{kind}` and groups of its own: a tab is one or the other"
+        ));
+    }
+    let node = self::node(node, at, reading)?;
+    Ok((GroupTab::Combined(node), shown.unwrap_or(false)))
+}
+
+/// The panes a tab is given, each with the key it is under: one, unless the
+/// tab is a mistake.
+fn given_panes(raw: RawTab) -> Vec<(&'static str, RawPane)> {
+    [
         ("files", raw.files),
         ("terminal", raw.terminal),
         ("log", raw.log),
@@ -694,12 +752,17 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
     ]
     .into_iter()
     .filter_map(|(kind, pane)| Some((kind, pane?)))
-    .collect();
+    .collect()
+}
+
+/// A pane, and whether its tab is the one its group shows at first.
+fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String> {
+    let mut given = given_panes(raw);
     let (kind, raw) = match given.len() {
         1 => given.remove(0),
         0 => {
             return Err(format!(
-                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}`, `chosen = {{}}`, `preview = {{}}` or `places = {{}}`"
+                "`{at}` is empty: a tab is `files = {{ ... }}`, `terminal = {{ ... }}`, `log = {{}}`, `chosen = {{}}`, `preview = {{}}` or `places = {{}}`, or groups of its own: `split` and `children`, or `tabs`"
             ));
         }
         _ => {

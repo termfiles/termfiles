@@ -73,6 +73,16 @@ pub fn hidden(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> bool {
     alone(group, theme, cx).is_some()
 }
 
+/// The height the bar of a group with `tabs` tabs takes: none where `hidden`
+/// leaves it out.
+pub fn height_with(tabs: usize, theme: &Theme) -> f32 {
+    if theme.title_hide_alone && tabs == 1 {
+        0.0
+    } else {
+        HEIGHT
+    }
+}
+
 /// The place among `group`'s panes of the one it shows with no bar.
 fn alone(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<usize> {
     if !theme.title_hide_alone || group.is_collapsed() {
@@ -88,10 +98,21 @@ fn alone(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<usize> 
     }
 }
 
+/// Whether `group` shows a combined tab, whose groups draw cards of their own.
+pub fn shows_combined(group: &TabGroupContext) -> bool {
+    { group.active_panel() }
+        .and_then(|panel| Panel::of(panel.view()))
+        .is_some_and(|panel| matches!(panel, Panel::Combined(_)))
+}
+
 /// Along the top of a group with no bar, a strip that drags its pane as its
 /// title would. A grip shows on it under the pointer; the rest of the time
 /// it is not seen, and the pane under it takes no click there.
 pub fn grip(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+    // Along the top of a combined tab are the grips of the groups in it.
+    if shows_combined(group) {
+        return None;
+    }
     let ix = alone(group, theme, cx)?;
     let mark = theme.files_border;
     let strip = div()
@@ -129,7 +150,7 @@ pub struct Now {
     /// Tabs can be opened and closed in it: it is not immutable.
     pub mutable: bool,
     /// The drag under way would not land among its tabs, though it is over
-    /// them (see [`super::wide_drop`]).
+    /// them (see [`super::wide_drop`]), or is of another dock's tab.
     pub elsewhere: bool,
 }
 

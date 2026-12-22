@@ -125,7 +125,7 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
     let Some(layout::Node::Tabs(group)) = root else {
         panic!("one group: {root:?}");
     };
-    let layout::Pane::Files { view, .. } = &group.tabs[0].pane else {
+    let layout::Pane::Files { view, .. } = &group.tabs[0].pane().expect("a pane").pane else {
         panic!("a file pane: {:?}", group.tabs[0]);
     };
     assert_eq!(

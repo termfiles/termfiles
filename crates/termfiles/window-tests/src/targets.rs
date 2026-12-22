@@ -143,7 +143,7 @@ fn a_group_is_named_or_the_focused_one(cx: &mut TestAppContext) {
     let (workspace, _, cx) = workspace_from(cx, NAMED);
     let (node, _) = side(&workspace, cx);
     let immutable =
-        |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).is_immutable(node));
+        |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).is_immutable(node, cx));
 
     dispatch(ToggleImmutableGroup(GroupTarget::Named("side".into())), cx);
     assert!(immutable(cx), "side by its name");

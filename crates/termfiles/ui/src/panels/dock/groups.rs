@@ -333,6 +333,9 @@ impl Workspace {
             panel.set_hidden(hidden, cx);
         }
         self.groups.set_hidden(node, hidden);
+        self.refresh_combined(cx);
+        self.fit_combined(window, cx);
+        self.note_locked(cx);
         if let Some(dock) = self.dock_of_node(node, cx) {
             dock.update(cx, |_, cx| cx.notify());
         }
@@ -340,7 +343,7 @@ impl Workspace {
         if !hidden {
             let shown = { self.shown_in(node, cx) }.and_then(|panel| self.docked_panel(panel, cx));
             if let Some(shown) = shown {
-                shown.focus(cx).focus(window, cx);
+                self.focus_panel(&shown, window, cx);
             }
         } else if had_focus || window.focused(cx).is_none() {
             self.focus_a_shown_panel(&ids, window, cx);
@@ -348,23 +351,37 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Give focus to the pane focused most recently that is still
-    /// shown and not one of `leaving`, or failing that, any shown pane.
-    fn focus_a_shown_panel(&mut self, leaving: &[PanelId], window: &mut Window, cx: &mut App) {
-        let shown: Vec<Panel> = self
-            .all_panels(cx)
-            .into_iter()
+    /// Give focus to the pane focused most recently that is still in view and
+    /// not one of `leaving`, or failing that, any in view. With none in view,
+    /// one in a tab behind another is brought to the front.
+    fn focus_a_shown_panel(
+        &mut self,
+        leaving: &[PanelId],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let left: Vec<Panel> = { self.all_panels(cx).into_iter() }
             .filter(|panel| !leaving.contains(&PanelId::from(panel.id())))
-            .filter(|panel| !panel.hidden(cx))
+            .filter(|panel| !self.is_pane_hidden(panel, cx))
             .collect();
+        let in_view = self.shown_panes(&self.groups_in_view(cx), cx);
+        let shown: Vec<Panel> = { left.iter() }
+            .filter(|panel| {
+                self.floating_index(panel.id()).is_some()
+                    || in_view.iter().any(|shown| shown.id() == panel.id())
+            })
+            .cloned()
+            .collect();
+        let shown = if shown.is_empty() { left } else { shown };
         let previous = self
             .feeds
             .most_recent(|id| shown.iter().any(|panel| panel.id() == id));
         let target = previous
             .and_then(|id| shown.iter().find(|panel| panel.id() == id))
-            .or(shown.first());
+            .or(shown.first())
+            .cloned();
         if let Some(target) = target {
-            target.focus(cx).focus(window, cx);
+            self.focus_panel(&target, window, cx);
         }
     }
 
@@ -419,7 +436,7 @@ impl Workspace {
             let _ = self.show_notice(Err(format!("no tab group is named {name:?}")), cx);
             return;
         };
-        if group.immutable {
+        if self.is_immutable(group.node, cx) {
             self.refuse_immutable(cx);
             return;
         }
@@ -432,7 +449,7 @@ impl Workspace {
         };
         self.insert_docked(panel.handle(), Some(landing), window, cx);
         if !group.hidden {
-            panel.focus(cx).focus(window, cx);
+            self.focus_panel(&panel, window, cx);
         }
     }
 

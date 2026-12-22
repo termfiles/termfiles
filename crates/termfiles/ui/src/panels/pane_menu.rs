@@ -40,7 +40,7 @@ pub fn pane_items(
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
         let zoomed = workspace.is_zoomed(node, cx);
-        Some((node, workspace.is_immutable(node), zoomed))
+        Some((node, workspace.is_immutable(node, cx), zoomed))
     });
     menu.separator()
         // Linked with one in no directory, they would follow nothing.

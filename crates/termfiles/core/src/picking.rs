@@ -130,7 +130,7 @@ mod tests {
             panic!("one group");
         };
         assert!(matches!(
-            &group.tabs[0].pane,
+            &group.tabs[0].pane().expect("a pane").pane,
             termfiles_protocol::layout::Pane::Files { dir, .. } if dir.start(&[], None) == start_dir(&request)
         ));
     }
@@ -153,7 +153,9 @@ mod tests {
         let panes: Vec<_> = children
             .iter()
             .map(|(_, node)| match node {
-                termfiles_protocol::layout::Node::Tabs(group) => group.tabs[0].pane.clone(),
+                termfiles_protocol::layout::Node::Tabs(group) => {
+                    group.tabs[0].pane().expect("a pane").pane.clone()
+                }
                 termfiles_protocol::layout::Node::Split { .. } => panic!("two groups"),
             })
             .collect();

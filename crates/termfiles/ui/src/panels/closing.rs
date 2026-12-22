@@ -9,12 +9,24 @@ use super::dock::{active_panel_of, remove_from_dock};
 use super::workspace::Workspace;
 
 impl Workspace {
-    /// Close one panel, docked or floating.
+    /// Close one panel, docked or floating: a pane, or a combined tab with
+    /// everything in it. The last pane of a combined tab takes the tab along.
     ///
     /// A floating panel is not in the dock at all; dropping it from the list is
     /// what closes it. A docked one is closed by the dock, whose layout event
     /// then decides whether the window goes too.
     pub fn remove_panel(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_immutable(PanelId::from(panel), cx) || self.holds_immutable(panel, cx) {
+            self.refuse_immutable(cx);
+            return;
+        }
+        let panel = self.closes(panel, cx);
+        self.take_out(panel, window, cx);
+    }
+
+    /// Take `panel` out of the window, whatever its group says, and give focus
+    /// to what takes its place.
+    pub fn take_out(&mut self, panel: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(ix) = self.floating_index(panel) {
             self.floating.remove(ix);
             self.close_window_if_empty(window, cx);
@@ -24,10 +36,6 @@ impl Workspace {
         let Some(dock) = self.dock_of_panel(PanelId::from(panel), cx) else {
             return;
         };
-        if self.in_immutable(PanelId::from(panel), cx) {
-            self.refuse_immutable(cx);
-            return;
-        }
         let heir = self.heir_if_focused(PanelId::from(panel), window, cx);
         self.hold_group(PanelId::from(panel), window, cx);
         dock.update(cx, |dock, cx| {
@@ -39,7 +47,7 @@ impl Workspace {
             .and_then(|node| self.shown_in(node, cx))
             .and_then(|panel| self.docked_panel(panel, cx));
         if let Some(panel) = shown {
-            panel.focus(cx).focus(window, cx);
+            self.focus_panel(&panel, window, cx);
         }
     }
 

@@ -276,7 +276,7 @@ impl Workspace {
             files.send(termfiles_files_protocol::Command::PutCursorOn(name), cx);
             cx.notify();
         });
-        Panel::Files(pane).focus(cx).focus(window, cx);
+        self.focus_panel(&Panel::Files(pane), window, cx);
     }
 
     /// Clear (`picker::ClearAdded`, the bar's Clear): take back all added.

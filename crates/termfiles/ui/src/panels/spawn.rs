@@ -258,8 +258,8 @@ impl Workspace {
     fn note_focus<T: WindowPanel>(panel: &Entity<T>, window: &mut Window, cx: &mut Context<Self>) {
         let id = panel.entity_id();
         let focus = panel.read(cx).focus_handle(cx);
-        cx.on_focus_in(&focus, window, move |workspace, _window, _cx| {
-            workspace.feeds.focused(id);
+        cx.on_focus_in(&focus, window, move |workspace, _window, cx| {
+            workspace.note_focused(id, cx);
         })
         .detach();
     }
@@ -274,7 +274,7 @@ impl Workspace {
     ) {
         cx.on_focus_in(focus, window, move |workspace, _window, cx| {
             let id = member.id();
-            workspace.feeds.focused(id);
+            workspace.note_focused(id, cx);
             if let Some(dir) = member.heading(cx) {
                 workspace.feed_dir(id, &dir, cx);
             }

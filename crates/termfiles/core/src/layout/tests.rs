@@ -170,7 +170,7 @@ fn args_name_the_command_lines_paths() {
         panic!("a split");
     };
     let first = |ix: usize| match &children[ix].1 {
-        Node::Tabs(group) => group.tabs[0].pane.clone(),
+        Node::Tabs(group) => group.tabs[0].pane().expect("a pane").pane.clone(),
         Node::Split { .. } => panic!("a group"),
     };
     assert_eq!(
@@ -208,7 +208,11 @@ fn args_name_the_command_lines_paths() {
     let panes: Vec<Pane> = children
         .iter()
         .flat_map(|(_, node)| match node {
-            Node::Tabs(group) => group.tabs.iter().map(|tab| tab.pane.clone()).collect(),
+            Node::Tabs(group) => group
+                .tabs
+                .iter()
+                .map(|tab| tab.pane().expect("a pane").pane.clone())
+                .collect(),
             Node::Split { .. } => Vec::new(),
         })
         .collect();

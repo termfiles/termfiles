@@ -23,6 +23,7 @@ use gpui_kit::component::dock::{BasePanelView, DockArea, panel_handle};
 
 use crate::layout;
 
+use super::dock::combined::CombinedPanel;
 use super::dock::empty::EmptyPanel;
 use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
@@ -80,6 +81,9 @@ pub enum Panel {
     Preview(Entity<PreviewPanel>),
     /// Folders to go to (see [`super::places`]).
     Places(Entity<PlacesPanel>),
+    /// Groups of its own, as one tab: a panel to the dock, and to the user the
+    /// panes in it (see [`super::dock::combined`]).
+    Combined(Entity<CombinedPanel>),
     /// What a kept group holds while it has no tabs: a panel only to the
     /// dock (see [`super::dock::empty`]).
     Empty(Entity<EmptyPanel>),
@@ -96,6 +100,7 @@ macro_rules! each_kind {
             Panel::Chosen($entity) => $body,
             Panel::Preview($entity) => $body,
             Panel::Places($entity) => $body,
+            Panel::Combined($entity) => $body,
             Panel::Empty($entity) => $body,
         }
     };
@@ -128,6 +133,10 @@ impl Panel {
             Ok(places) => return Some(Self::Places(places)),
             Err(view) => view,
         };
+        let view = match view.downcast::<CombinedPanel>() {
+            Ok(combined) => return Some(Self::Combined(combined)),
+            Err(view) => view,
+        };
         view.downcast::<EmptyPanel>().ok().map(Self::Empty)
     }
 
@@ -135,8 +144,8 @@ impl Panel {
         each_kind!(self, panel => panel.entity_id())
     }
 
-    /// The kind of pane it is; `None` for a kept group's stand-in, which is
-    /// none to the user.
+    /// The kind of pane it is; `None` for a combined tab or a kept group's
+    /// stand-in, which are none to the user.
     pub fn kind(&self) -> Option<PaneKind> {
         match self {
             Self::Terminal(_) => Some(PaneKind::Terminal),
@@ -145,7 +154,7 @@ impl Panel {
             Self::Chosen(_) => Some(PaneKind::Chosen),
             Self::Preview(_) => Some(PaneKind::Preview),
             Self::Places(_) => Some(PaneKind::Places),
-            Self::Empty(_) => None,
+            Self::Combined(_) | Self::Empty(_) => None,
         }
     }
 
@@ -171,6 +180,22 @@ impl Panel {
 
     pub fn is_empty(&self) -> bool {
         matches!(self, Self::Empty(_))
+    }
+
+    /// Whether it is a pane to the user.
+    pub fn is_pane(&self) -> bool {
+        self.kind().is_some()
+    }
+
+    /// The pane that stands for it: itself, or the one that does for a combined
+    /// tab. `None` for a kept group's stand-in, or a combined tab that shows
+    /// no pane.
+    pub fn front(&self, cx: &App) -> Option<Panel> {
+        match self {
+            Self::Combined(combined) => combined.read(cx).front.clone(),
+            Self::Empty(_) => None,
+            pane => Some(pane.clone()),
+        }
     }
 
     /// What gives the panel focus.

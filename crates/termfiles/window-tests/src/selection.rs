@@ -239,7 +239,7 @@ trait MapImmutable {
 impl MapImmutable for Vec<NodeId> {
     fn map_immutable(&self, workspace: &Entity<Workspace>, cx: &App) -> Vec<bool> {
         self.iter()
-            .map(|node| workspace.read(cx).is_immutable(*node))
+            .map(|node| workspace.read(cx).is_immutable(*node, cx))
             .collect()
     }
 }

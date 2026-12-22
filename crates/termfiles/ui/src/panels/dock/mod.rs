@@ -6,7 +6,8 @@
 //!
 //! - [`chrome`] the dock's look and the panels' title-bar controls, and
 //!   [`tab_bar`] a group's tabs, or its one pane's title;
-//! - [`docks`] which dock holds a group or a pane;
+//! - [`combined`] a tab that holds groups of its own, in a dock of its own,
+//!   and [`docks`] which dock holds a group or a pane;
 //! - [`groups`] the tab groups a layout names or keeps, with [`empty`]
 //!   holding a kept one;
 //! - [`shares`] keeping the window's proportions (and who takes focus) when
@@ -16,6 +17,7 @@
 //! - [`shared`] what the workspace and the dock's renderer share.
 
 pub mod chrome;
+pub mod combined;
 pub mod docks;
 pub mod empty;
 pub mod floating;
@@ -103,7 +105,7 @@ impl Workspace {
         };
         self.move_docked(PanelId::from(panel.id()), target, window, cx);
         if !hidden {
-            panel.focus(cx).focus(window, cx);
+            self.focus_panel(panel, window, cx);
         }
     }
 }
@@ -217,4 +219,18 @@ pub fn active_panel_of(dock: &DockArea, node: NodeId) -> Option<PanelId> {
         PaneRef::Tabs { panels, active_ix } => panels.get(active_ix).copied(),
         PaneRef::Split { .. } => None,
     }
+}
+
+/// Every panel in `dock`, a kept group's stand-in too, in reading order.
+pub fn panels_of(dock: &DockArea) -> Vec<Panel> {
+    let mut found = Vec::new();
+    if let Some(tree) = dock.layout(DockPlacement::Center) {
+        tree.root().walk(&mut |node| {
+            if let PaneRef::Tabs { panels, .. } = node.kind() {
+                let panels = panels.iter().filter_map(|panel| dock.panel(*panel));
+                found.extend(panels.filter_map(|panel| Panel::of(panel.view())));
+            }
+        });
+    }
+    found
 }

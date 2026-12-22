@@ -21,11 +21,10 @@ use std::collections::HashMap;
 
 use gpui::prelude::*;
 use gpui::{App, Context, EntityId, IntoElement, SharedString, div, px, rgb, rgba};
-use gpui_kit::component::dock::{NodeId, PanelId};
+use gpui_kit::component::dock::NodeId;
 
 use crate::settings::Theme;
 
-use super::dock::{active_panel_of, tab_groups};
 use super::editing::CONTROLS_PRIORITY;
 use super::panel::Panel;
 use super::workspace::Workspace;
@@ -224,14 +223,10 @@ impl Workspace {
     /// Each group on screen, with the pane it shows: not one that is hidden,
     /// nor one behind a zoomed group.
     fn shown_in_groups(&self, cx: &App) -> Vec<(NodeId, EntityId)> {
-        let dock = self.dock.read(cx);
-        let zoomed = dock.zoomed_group();
-        tab_groups(dock)
-            .into_iter()
-            .filter(|node| !self.groups.is_hidden(*node))
-            .filter(|node| zoomed.is_none_or(|zoomed| zoomed == *node))
+        { self.groups_in_view(cx).into_iter() }
+            .filter(|node| !self.is_behind_zoom(*node, cx))
             .filter_map(|node| {
-                let panel: PanelId = active_panel_of(dock, node)?;
+                let panel = self.shown_in(node, cx)?;
                 Some((node, self.docked_panel(panel, cx)?.id()))
             })
             .collect()

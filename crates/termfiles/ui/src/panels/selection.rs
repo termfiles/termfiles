@@ -37,12 +37,12 @@ impl Workspace {
     /// The groups chosen, as the dock has them now: shown, in the order
     /// they were chosen.
     pub fn selection(&self, cx: &App) -> Vec<NodeId> {
-        let groups = self.all_groups(cx);
+        let groups = self.groups_in_view(cx);
         self.editing
             .iter()
             .flat_map(|editing| &editing.selected)
             .copied()
-            .filter(|node| groups.contains(node) && !self.groups.is_hidden(*node))
+            .filter(|node| groups.contains(node))
             .collect()
     }
 
@@ -52,7 +52,8 @@ impl Workspace {
             count: chosen.len(),
             first: chosen.first().copied(),
             can_equalize: !self.equal_shares(&chosen, cx).is_empty(),
-            all_immutable: !chosen.is_empty() && chosen.iter().all(|node| self.is_immutable(*node)),
+            all_immutable: !chosen.is_empty()
+                && chosen.iter().all(|node| self.is_immutable(*node, cx)),
             any_hideable: chosen.iter().any(|node| self.can_show_again(*node)),
         }
     }
@@ -140,7 +141,7 @@ impl Workspace {
             let _ = self.show_notice(Err(error.into()), cx);
             return;
         }
-        if self.is_immutable(into) || from.iter().any(|node| self.is_immutable(*node)) {
+        if self.is_immutable(into, cx) || from.iter().any(|node| self.is_immutable(*node, cx)) {
             self.refuse_immutable(cx);
             return;
         }
@@ -188,9 +189,9 @@ impl Workspace {
         if chosen.is_empty() {
             return;
         }
-        let immutable = !chosen.iter().all(|node| self.is_immutable(*node));
+        let immutable = !chosen.iter().all(|node| self.is_immutable(*node, cx));
         for node in &chosen {
-            self.groups.set_immutable(*node, immutable);
+            self.set_immutable(*node, immutable, cx);
         }
         self.sync_immutable(cx);
         let said = format!(
@@ -211,13 +212,16 @@ impl Workspace {
         if chosen.is_empty() {
             return;
         }
-        if chosen.iter().any(|node| self.is_immutable(*node)) {
+        if chosen.iter().any(|node| self.is_immutable(*node, cx)) {
             self.refuse_immutable(cx);
             return;
         }
         let panes: usize = chosen
             .iter()
-            .filter_map(|node| self.tab_count(*node, cx))
+            .filter_map(|node| self.group_contents(*node, cx))
+            .flatten()
+            .filter_map(|panel| self.docked_panel(panel, cx))
+            .map(|panel| self.panes_of(panel, cx).len())
             .sum();
         let row = format!("Close {panes} panes in {}", groups_word(chosen.len()));
         let prompt = "Close the chosen groups?";

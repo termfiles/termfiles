@@ -1079,7 +1079,8 @@ children = [
   The percentages are shares of the split they are in, so in a nested split
   they are shares of its part, not of the window. Children without a size
   share what is left.
-- A tab is one pane: `files = { dir = ... }` or `terminal = { dir = ...,
+- A tab is one pane, or a [combined tab](#combined-tabs) with groups of its
+  own. A pane is `files = { dir = ... }` or `terminal = { dir = ...,
   shell = ... }`, each also taking `link`, `name`, `attached-to`, `attached-to-all`, `feeds`
   and `shown`, or a [file log](#working-on-files), `log = {}`, a
   [chosen pane](#choosing-files), `chosen = {}`, or a
@@ -1149,7 +1150,8 @@ children = [
   ] } }
   ```
 
-A layout is checked strictly: an unknown key, a node or tab that is
+A layout is checked strictly: an unknown key, a key of a pane on a
+[combined tab](#combined-tabs) or the other way round, a node or tab that is
 two things at once, percentages adding up to more than 100%, an `args`
 entry that is not `"dir"`, `"file"` or `"path"`, a `"$args.N"` that `args`
 does not name or that is not a folder where a folder goes, a `path` on a
@@ -1168,8 +1170,9 @@ or `columns` on a terminal or a file log, both `dir` and
 that is not letters, digits and `_`, an `icon` Lucide has no icon of,
 `hidden` on a group with neither a `name` nor an `icon`, `hide-empty`
 on a group with no `name` or not kept, two groups with one `name`, two
-tabs `shown` in a group, `focus` on two groups, or on one hidden or with
-no tabs, a `[[keymap]]` row with a key it does not know or missing one,
+tabs `shown` in a group, `focus` on two groups, or on one hidden, with
+no tabs, or in a combined tab that is hidden or not the one shown, a
+`[[keymap]]` row with a key it does not know or missing one,
 or an unknown version stops termfiles with an error that says where the
 mistake is. So does naming a layout that does not exist.
 
@@ -1179,6 +1182,44 @@ built-in keymap and the config file's, so a layout's row wins on the same
 keys in the same context, and they hold for the window the layout opens. A
 row whose action does not exist, or whose keys, context or `args` are wrong,
 stops termfiles before the window opens, saying which row.
+
+### Combined tabs
+
+A tab can hold groups of its own, arranged as a window's are, so that panes
+that belong together, such as places and the file pane they feed, are shown,
+switched and closed as one tab. In a layout, it is a node in place of a pane:
+a split (`split` and `children`), or a group (`tabs`).
+
+```toml
+[root]
+tabs = [
+  { split = "horizontal", children = [
+    { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+    { tabs = [{ files = { name = "files" } }] },
+  ] },
+  { shown = true, tabs = [{ terminal = {} }] },
+]
+```
+
+Everything a group can do it can do in one: it has any number of tabs, one of
+which may be a combined tab again, a name, an icon in [the bar](#the-bar), and
+can be kept, hidden or made immutable. A tab written this way takes `shown` as
+a pane does; the keys of a group (`name`, `icon`, ...) in it are for the group
+in it.
+
+- The tab has the title of the pane in it that had focus last, after an icon
+  of its own, and shown again gives focus back to that pane.
+- Its `×` closes everything in it. Closing the last pane in it closes the tab.
+- It can be floated by the button beside its `×`, and docked, dragged to
+  another group and split off as any tab can.
+- A pane split in it stays in it. In [edit mode](#editing-on-screen), the
+  controls are over the groups in it, and swap, merge and move across its
+  edge: a pane moved into a group outside leaves the combined tab.
+- Showing a group that is in a tab behind another, by its button or its key,
+  brings that tab to the front.
+- The lock of an [immutable group](#immutable-groups) holds in the combined
+  tabs in it. One with an immutable group in it cannot be closed.
+- Zoom fills the combined tab with the group, not the window.
 
 ### Kept groups
 
@@ -1399,7 +1440,8 @@ others are attached to and has none gets a `name`, numbered the same way
 past the names kept, and each pane its `attached-to` and `attached-to-all`; an attachment to a floating pane is left out. Feeds
 are saved the same way, with `feeds`. A group the layout
 named or kept keeps its `name` and `keep`, and a kept group with no tabs is
-saved as `tabs = []`. A hidden group is saved `hidden = true`. The tab each
+saved as `tabs = []`. A combined tab is saved with its groups, whether or
+not it is the one shown. A hidden group is saved `hidden = true`. The tab each
 group shows is saved `shown = true`, unless it is the first, and the group
 of the pane that had focus last `focus = true`, unless focus
 would start there anyway.
@@ -2145,6 +2187,21 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   gives the layout's windows the icon. On X11 the icon is on the window
   itself, so every layout has it.
 
+### Combined tabs
+
+- **Only a layout makes one.** There is no command yet that puts panes
+  together into a tab, or that duplicates one whole.
+- **A tab cannot be dragged into or out of a combined tab**, but only within
+  it: dropped on a group on the other side, it stays where it was. The moves
+  and the merge of [edit mode](#editing-on-screen) go across. A floating pane
+  docks into one.
+- **The group it is a tab of has no controls in edit mode** while it shows it,
+  since those of the groups in it are there. With another of its tabs shown,
+  it has them.
+- **With `[theme.title] hide-alone`, one that is the only tab of its group has
+  no bar**, and so nothing to drag, float or close it by; its panes have
+  theirs.
+
 ### Kept and hidden groups
 
 - **An empty kept group shows a tab of its own**, "side (empty)": the dock
@@ -2404,6 +2461,17 @@ the limit may be gone, and the workaround with it.
   room for it under their cards (`crates/termfiles/ui/src/panels/bar/room.rs`).
   A way to say which slot takes a change of size would let the bar sit
   under the dock.
+- **A dock takes no tab from another dock.** A [combined tab](#combined-tabs)
+  is a dock in a tab, and a tab dropped on a group of another dock is taken
+  and ignored. So termfiles draws no drop zone there
+  (`DockShared::takes_drag`, `crates/termfiles/ui/src/panels/dock/shared.rs`),
+  and moves a pane across by taking it out of the one and adding it to the
+  other (`Workspace::move_docked`,
+  `crates/termfiles/ui/src/panels/dock/docks.rs`).
+- **A split's sizes are pixels until it is first drawn**, and only then
+  follow its size in proportion. A combined tab first shown after the window
+  has changed size would have the wrong shares, so termfiles scales its splits
+  before (`Workspace::fit_combined`, in the same file).
 - **Adding a panel always lands it in the first tab group**, and shows it
   there. `insert_panel` (`panels/dock/mod.rs`) adds it and then moves it,
   and puts back the tab the first group was showing. An insert that takes a

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use gpui::{AnyView, App, Axis, Context, EntityId, Window};
+use gpui::{App, Axis, Context, EntityId, Window};
 use gpui_kit::component::dock::{
     DockArea, DockPlacement, PaneNode, PaneRef, PanelId, PanelInfo, PanelState,
 };
@@ -14,6 +14,7 @@ use crate::work::Core;
 
 use super::attach::{Attachments, When};
 use super::dock::groups::Groups;
+use super::dock::shared::DockShared;
 use super::feeds::{Feeds, Reach};
 use super::link::Link;
 use super::panel::Panel;
@@ -37,18 +38,6 @@ fn link_id(link: Option<&Link>, me: EntityId) -> Option<String> {
     link.is_live(me).then(|| link.id.to_string())
 }
 
-/// Every tab in `node`, in reading order.
-fn each_tab(node: &mut layout::Node, each: &mut impl FnMut(&mut layout::Tab)) {
-    match node {
-        layout::Node::Tabs(group) => group.tabs.iter_mut().for_each(&mut *each),
-        layout::Node::Split { children, .. } => {
-            for (_, child) in children {
-                each_tab(child, each);
-            }
-        }
-    }
-}
-
 /// Give the tabs in `root` the names a layout keeps, in place of the ids
 /// [`layout_tab`] put there.
 ///
@@ -64,7 +53,7 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
     // pane's id.
     let mut links: Vec<(String, usize)> = Vec::new();
     let mut panes: Vec<String> = Vec::new();
-    each_tab(root, &mut |tab| {
+    root.each_tab_mut(&mut |tab| {
         if let Some(id) = &tab.link {
             match links.iter_mut().find(|(each, _)| each == id) {
                 Some((_, count)) => *count += 1,
@@ -74,7 +63,7 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
         panes.extend(tab.name.clone());
     });
     let mut targets: Vec<String> = Vec::new();
-    each_tab(root, &mut |tab| {
+    root.each_tab_mut(&mut |tab| {
         tab.attached_to.retain(|to| panes.contains(to));
         tab.attached_to_all.retain(|to| panes.contains(to));
         for feed in &mut tab.feeds {
@@ -128,7 +117,7 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
             .find(|(each, _)| each == id)
             .map(|(_, name)| name.clone())
     };
-    each_tab(root, &mut |tab| {
+    root.each_tab_mut(&mut |tab| {
         tab.link = tab.link.take().and_then(|id| rename(&link_names, &id));
         tab.name = tab.name.take().and_then(|id| rename(&pane_names, &id));
         for names in [&mut tab.attached_to, &mut tab.attached_to_all] {
@@ -148,12 +137,22 @@ fn name_tabs(root: &mut layout::Node, given: impl Fn(&str) -> Option<String>) {
 }
 
 /// Leave `focus` out where focus would start anyway: on the group
-/// whose shown tab is the first terminal shown, or else the first file
-/// pane (see `Workspace::new`), so a save says it only when it differs.
+/// whose shown tab is the first terminal in view, or else the first file
+/// pane (see `Workspace::start_focus`), so a save says it only when it differs.
 fn drop_default_focus(root: &mut layout::Node) {
+    /// The groups in view: of a shown combined tab, those in it.
     fn groups<'a>(node: &'a mut layout::Node, found: &mut Vec<&'a mut layout::Group>) {
         match node {
-            layout::Node::Tabs(group) => found.push(group),
+            layout::Node::Tabs(group) if group.hidden => {}
+            layout::Node::Tabs(group) => {
+                let shown = group.shown;
+                let combined = matches!(group.tabs.get(shown), Some(layout::GroupTab::Combined(_)));
+                if !combined {
+                    found.push(group);
+                } else if let layout::GroupTab::Combined(node) = &mut group.tabs[shown] {
+                    groups(node, found);
+                }
+            }
             layout::Node::Split { children, .. } => {
                 for (_, child) in children {
                     groups(child, found);
@@ -167,6 +166,7 @@ fn drop_default_focus(root: &mut layout::Node) {
         group
             .tabs
             .get(group.shown)
+            .and_then(layout::GroupTab::pane)
             .is_some_and(|tab| match tab.pane {
                 layout::Pane::Terminal { .. } => terminal,
                 layout::Pane::Files { .. } => !terminal,
@@ -189,9 +189,8 @@ fn drop_default_focus(root: &mut layout::Node) {
 /// A layout tab for a docked panel, if it is one of this app's panels. Its
 /// link, its name, what it is attached to and feeds are given as ids, which
 /// [`name_tabs`] turns into names once the whole layout is known.
-fn layout_tab(view: AnyView, relations: &Relations, cx: &App) -> Option<layout::Tab> {
-    let id = view.entity_id();
-    let panel = Panel::of(view)?;
+fn layout_tab(panel: &Panel, relations: &Relations, cx: &App) -> Option<layout::Tab> {
+    let id = panel.id();
     let pane = panel.layout_pane(cx)?;
     let link = link_id(panel.link(cx).as_ref(), id);
     let attached = |when| {
@@ -223,9 +222,23 @@ struct Relations<'a> {
     attachments: &'a Attachments,
     feeds: &'a Feeds,
     groups: &'a Groups,
+    /// Where groups have been drawn, for telling a dock that has not been.
+    drawn: &'a DockShared,
     /// The docked pane that had focus last, whose group a save
     /// gives `focus`.
     focused: Option<PanelId>,
+}
+
+/// What is in `dock` as a layout node (see [`layout_node`]), `planned` being
+/// the size it was laid out for, if it has not been drawn yet.
+fn dock_node(
+    dock: &DockArea,
+    planned: Option<(f32, f32)>,
+    relations: &Relations,
+    cx: &App,
+) -> Option<layout::Node> {
+    let root = dock.layout(DockPlacement::Center)?.root();
+    layout_node(dock, root, &dock.dump(cx).center, planned, relations, cx)
 }
 
 /// The dock's center as a layout node: `node` from its tree and `state`, the
@@ -235,11 +248,14 @@ struct Relations<'a> {
 ///
 /// A split's sizes are saved as percentages, so the layout fits a window of
 /// another size; the last child takes what is left, so rounding can never
-/// make them add up to more than the split.
+/// make them add up to more than the split. Before the dock is drawn, as that
+/// of a combined tab never shown, its sizes are those its layout asked for, of
+/// the size `planned`, and a child that asked for none has none.
 fn layout_node(
     dock: &DockArea,
     node: &PaneNode,
     state: &PanelState,
+    planned: Option<(f32, f32)>,
     relations: &Relations,
     cx: &App,
 ) -> Option<layout::Node> {
@@ -249,10 +265,21 @@ fn layout_node(
             let mut shown = 0;
             let mut focus = false;
             for (ix, panel) in panels.iter().enumerate() {
-                let Some(tab) = dock
-                    .panel(*panel)
-                    .and_then(|view| layout_tab(view.view(), relations, cx))
-                else {
+                let tab = match dock.panel(*panel).and_then(|view| Panel::of(view.view())) {
+                    Some(Panel::Combined(combined)) => {
+                        let combined = combined.read(cx);
+                        let inner = combined.dock.read(cx);
+                        let root = inner
+                            .layout(DockPlacement::Center)
+                            .map(|tree| tree.root().id());
+                        let drawn = root.is_some_and(|root| relations.drawn.bounds(root).is_some());
+                        let planned = (!drawn).then_some(combined.planned);
+                        dock_node(inner, planned, relations, cx).map(layout::GroupTab::Combined)
+                    }
+                    Some(pane) => layout_tab(&pane, relations, cx).map(layout::GroupTab::Pane),
+                    None => None,
+                };
+                let Some(tab) = tab else {
                     continue;
                 };
                 if ix == active_ix {
@@ -287,29 +314,50 @@ fn layout_node(
                 }
                 _ => Vec::new(),
             };
+            let measured: Vec<Option<f32>> = (0..children.len())
+                .map(|ix| measured.get(ix).copied().filter(|size| *size > 0.0))
+                .collect();
+            let along = planned.map(|(width, height)| match axis {
+                Axis::Horizontal => width,
+                Axis::Vertical => height,
+            });
+            // What a child without a size gets of the size planned.
+            let open = measured.iter().filter(|size| size.is_none()).count().max(1);
+            let taken: f32 = measured.iter().flatten().sum();
+            let share = along.map(|along| (along - taken).max(0.0) / open as f32);
             let mut kept: Vec<(Option<f32>, layout::Node)> = Vec::new();
             for (ix, child) in children.iter().enumerate() {
-                let Some(child) = state
-                    .children
-                    .get(ix)
-                    .and_then(|state| layout_node(dock, child, state, relations, cx))
+                let planned = planned.map(|(width, height)| {
+                    let length = measured[ix].or(share).unwrap_or_default();
+                    match axis {
+                        Axis::Horizontal => (length, height),
+                        Axis::Vertical => (width, length),
+                    }
+                });
+                let Some(child) = { state.children.get(ix) }
+                    .and_then(|state| layout_node(dock, child, state, planned, relations, cx))
                 else {
                     continue;
                 };
-                kept.push((measured.get(ix).copied().filter(|size| *size > 0.0), child));
+                kept.push((measured[ix], child));
             }
             if kept.len() <= 1 {
                 return kept.pop().map(|(_, child)| child);
             }
-            let total: f32 = kept.iter().filter_map(|(size, _)| *size).sum();
             let measured_all = kept.iter().all(|(size, _)| size.is_some());
+            let whole = along.unwrap_or_else(|| kept.iter().filter_map(|(size, _)| *size).sum());
             let last = kept.len() - 1;
             let children = kept
                 .into_iter()
                 .enumerate()
                 .map(|(ix, (size, child))| {
-                    let share = size.filter(|_| measured_all && ix < last).map(|size| {
-                        let percent = (size / total * 1000.0).round() / 10.0;
+                    let said = if measured_all {
+                        ix < last
+                    } else {
+                        along.is_some()
+                    };
+                    let share = size.filter(|_| said).map(|size| {
+                        let percent = (size / whole * 1000.0).round() / 10.0;
                         layout::Length::Percent(percent.max(0.1))
                     });
                     (share, child)
@@ -339,19 +387,20 @@ impl Workspace {
     /// panes go with each other.
     /// Floating panels are not part of it: a layout has no place for them.
     pub fn layout_root(&self, cx: &App) -> Option<layout::Node> {
-        let dock = self.dock.read(cx);
-        let tree = dock.layout(DockPlacement::Center)?;
-        let mut root = layout_node(
-            dock,
-            tree.root(),
-            &dock.dump(cx).center,
+        let mut root = dock_node(
+            self.dock.read(cx),
+            None,
             &Relations {
                 attachments: &self.attachments,
                 feeds: &self.feeds,
                 groups: &self.groups,
+                drawn: &self.dock_shared,
                 focused: self
                     .feeds
-                    .most_recent(|panel| self.group_of(PanelId::from(panel), cx).is_some())
+                    .most_recent(|panel| {
+                        { self.group_of(PanelId::from(panel), cx) }
+                            .is_some_and(|node| self.is_tab_in_view(node, cx))
+                    })
                     .map(PanelId::from),
             },
             cx,
@@ -503,9 +552,7 @@ mod tests {
     /// reading order.
     fn names(root: &mut layout::Node) -> Vec<(Option<String>, Vec<String>)> {
         let mut found = Vec::new();
-        each_tab(root, &mut |tab| {
-            found.push((tab.name.clone(), tab.attached_to.clone()))
-        });
+        root.each_tab_mut(&mut |tab| found.push((tab.name.clone(), tab.attached_to.clone())));
         found
     }
 

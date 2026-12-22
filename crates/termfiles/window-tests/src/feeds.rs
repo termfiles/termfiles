@@ -176,7 +176,9 @@ fn a_save_keeps_the_feeds(cx: &mut TestAppContext) {
     let tabs: Vec<_> = children
         .iter()
         .map(|(_, node)| match node {
-            layout::Node::Tabs(layout::Group { tabs, .. }) => tabs[0].clone(),
+            layout::Node::Tabs(layout::Group { tabs, .. }) => {
+                tabs[0].pane().expect("a pane").clone()
+            }
             layout::Node::Split { .. } => panic!("groups"),
         })
         .collect();

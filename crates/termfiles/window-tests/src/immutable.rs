@@ -97,7 +97,7 @@ fn an_immutable_group_keeps_its_tabs_and_its_button(cx: &mut TestAppContext) {
     // Mutable again, its tab can float out.
     cx.dispatch_action(ToggleImmutableGroup(node.into()));
     cx.run_until_parked();
-    assert!(!cx.update(|_, cx| workspace.read(cx).is_immutable(node)));
+    assert!(!cx.update(|_, cx| workspace.read(cx).is_immutable(node, cx)));
     cx.update(|window, cx| window.dispatch_action(Box::new(FloatPanel(panel.into())), cx));
     cx.run_until_parked();
     assert_eq!(tabs(&workspace, cx), [1], "floated out");
@@ -150,7 +150,7 @@ fn its_lock_makes_it_mutable_and_the_command_immutable(cx: &mut TestAppContext) 
     cx.simulate_click(lock.center(), Modifiers::none());
     cx.run_until_parked();
     assert!(
-        !cx.update(|_, cx| workspace.read(cx).is_immutable(node)),
+        !cx.update(|_, cx| workspace.read(cx).is_immutable(node, cx)),
         "mutable"
     );
 
@@ -163,7 +163,7 @@ fn its_lock_makes_it_mutable_and_the_command_immutable(cx: &mut TestAppContext) 
     cx.dispatch_action(ToggleImmutable);
     cx.run_until_parked();
     assert!(
-        cx.update(|_, cx| workspace.read(cx).is_immutable(node)),
+        cx.update(|_, cx| workspace.read(cx).is_immutable(node, cx)),
         "immutable again"
     );
 }

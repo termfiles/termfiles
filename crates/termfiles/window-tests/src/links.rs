@@ -332,7 +332,7 @@ fn saved_links(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec
     fn collect(node: &layout::Node, found: &mut Vec<Option<String>>) {
         match node {
             layout::Node::Tabs(layout::Group { tabs, .. }) => {
-                found.extend(tabs.iter().map(|tab| tab.link.clone()))
+                found.extend(tabs.iter().map(|tab| tab.pane()?.link.clone()))
             }
             layout::Node::Split { children, .. } => {
                 for (_, child) in children {

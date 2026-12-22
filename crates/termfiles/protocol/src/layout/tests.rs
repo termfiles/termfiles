@@ -1,4 +1,4 @@
-use super::{Axis, BUILTIN, FilesView, Group, Layout, Length, Node, Pane, PaneDir, Tab};
+use super::{Axis, BUILTIN, FilesView, Group, GroupTab, Layout, Length, Node, Pane, PaneDir, Tab};
 use std::path::{Path, PathBuf};
 use termfiles_files_protocol::{Arrangement, Columns, SortKey};
 
@@ -12,6 +12,11 @@ fn home() -> Option<&'static Path> {
 /// `text` read as a layout, with the icons the tests name.
 fn read_layout(text: &str) -> Result<Layout, String> {
     Layout::parse(text, crate::test_icons, home())
+}
+
+/// The pane `tab` is.
+fn pane(tab: &GroupTab) -> &Tab {
+    tab.pane().expect("a pane, not a combined tab")
 }
 
 fn parse(text: &str) -> Layout {
@@ -33,10 +38,10 @@ fn the_builtin_layout_is_a_file_pane_beside_a_terminal() {
     assert_eq!(children.len(), 2);
     assert_eq!(children[0].0, Some(Length::Pixels(360.0)));
     assert!(
-        matches!(&children[0].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Files { .. }, .. }]))
+        matches!(&children[0].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [GroupTab::Pane(Tab { pane: Pane::Files { .. }, .. })]))
     );
     assert!(
-        matches!(&children[1].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [Tab { pane: Pane::Terminal { .. }, .. }]))
+        matches!(&children[1].1, Node::Tabs(Group { tabs, .. }) if matches!(tabs[..], [GroupTab::Pane(Tab { pane: Pane::Terminal { .. }, .. })]))
     );
 }
 
@@ -144,7 +149,7 @@ fn dir_is_kept_and_default_dir_gives_way_to_a_start_folder() {
         children
             .iter()
             .map(|(_, child)| match child {
-                Node::Tabs(group) => match &group.tabs[0].pane {
+                Node::Tabs(group) => match &pane(&group.tabs[0]).pane {
                     Pane::Files { dir, .. } | Pane::Terminal { dir, .. } => dir.clone(),
                     _ => panic!("a pane in a directory"),
                 },
@@ -335,8 +340,8 @@ fn a_file_log_tab_is_read_and_saved() {
     let Node::Tabs(group) = &children[1].1 else {
         panic!("a group");
     };
-    assert!(group.tabs.iter().all(|tab| tab.pane == Pane::FileLog));
-    assert_eq!(group.tabs[1].name.as_deref(), Some("log"));
+    assert!(group.tabs.iter().all(|tab| pane(tab).pane == Pane::FileLog));
+    assert_eq!(pane(&group.tabs[1]).name.as_deref(), Some("log"));
     let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("{ log = {} }"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -717,7 +722,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
         panic!("one group: {:?}", layout.root);
     };
     assert_eq!(
-        tabs[0].pane,
+        pane(&tabs[0]).pane,
         Pane::Files {
             dir: PaneDir::Fixed(PathBuf::from("/")),
             view: want
@@ -785,7 +790,7 @@ fn a_link_joins_two_panes_or_more() {
     let links: Vec<_> = children
         .iter()
         .map(|(_, node)| match node {
-            Node::Tabs(Group { tabs, .. }) => tabs[0].link.clone(),
+            Node::Tabs(Group { tabs, .. }) => pane(&tabs[0]).link.clone(),
             Node::Split { .. } => None,
         })
         .collect();
@@ -829,9 +834,10 @@ fn attachments_and_feeds_name_other_panes() {
     let tabs: Vec<_> = children
         .iter()
         .filter_map(|(_, node)| match node {
-            Node::Tabs(Group { tabs, .. }) => {
-                Some((tabs[0].name.clone(), tabs[0].attached_to.clone()))
-            }
+            Node::Tabs(Group { tabs, .. }) => Some((
+                pane(&tabs[0]).name.clone(),
+                pane(&tabs[0]).attached_to.clone(),
+            )),
             Node::Split { .. } => None,
         })
         .collect();
@@ -979,7 +985,7 @@ fn a_chosen_pane_is_written_and_saved_as_chosen() {
     let Node::Tabs(group) = &children[1].1 else {
         panic!("a group");
     };
-    assert_eq!(group.tabs[0].pane, Pane::Chosen);
+    assert_eq!(pane(&group.tabs[0]).pane, Pane::Chosen);
     let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("{ chosen = {} }"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -1056,8 +1062,8 @@ fn a_places_tab_is_read_and_saved() {
     let Node::Tabs(group) = &children[0].1 else {
         panic!("a group");
     };
-    assert_eq!(group.tabs[0].pane, Pane::Places);
-    assert_eq!(group.tabs[0].feeds[0].to, ["files"]);
+    assert_eq!(pane(&group.tabs[0]).pane, Pane::Places);
+    assert_eq!(pane(&group.tabs[0]).feeds[0].to, ["files"]);
     let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
     assert!(text.contains("places = {"), "{text}");
     assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
@@ -1078,5 +1084,127 @@ fn a_places_tab_is_read_and_saved() {
     ] {
         let err = error(&format!("version = 1\n[root]\n{root}"));
         assert!(err.contains(why), "{root}: {err}");
+    }
+}
+
+/// A tab that holds groups of its own, one of them with several tabs, one of
+/// which holds groups again; read, saved, and seen by what goes over a layout.
+#[test]
+fn a_combined_tab_is_read_and_saved() {
+    let mut layout = parse(
+        r#"
+        version = 1
+        [root]
+        tabs = [
+          { split = "horizontal", children = [
+            { size = "15%", tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+            { name = "main", tabs = [
+              { files = { name = "files" } },
+              { shown = true, tabs = [{ terminal = {} }, { log = { shown = true } }] },
+            ] },
+          ] },
+          { files = { dir = "/usr" } },
+        ]
+        "#,
+    );
+    let Node::Tabs(group) = &layout.root else {
+        panic!("a group");
+    };
+    let GroupTab::Combined(Node::Split { children, .. }) = &group.tabs[0] else {
+        panic!("a combined tab: {:?}", group.tabs[0]);
+    };
+    assert_eq!(children[0].0, Some(Length::Percent(15.0)));
+    let Node::Tabs(main) = &children[1].1 else {
+        panic!("a group");
+    };
+    assert_eq!((main.name.as_deref(), main.shown), (Some("main"), 1));
+    assert!(matches!(&main.tabs[1], GroupTab::Combined(Node::Tabs(inner)) if inner.shown == 1));
+
+    let mut places = Vec::new();
+    let all = layout.root.each_tab("root", &mut |tab, at| {
+        places.push((tab.pane.kind().key(), at.to_string()));
+        Ok(())
+    });
+    all.unwrap();
+    let places: Vec<_> = { places.iter() }
+        .map(|(kind, at)| (*kind, at.as_str()))
+        .collect();
+    assert_eq!(
+        places,
+        [
+            ("places", "root.tabs[0].children[0].tabs[0].places"),
+            ("files", "root.tabs[0].children[1].tabs[0].files"),
+            (
+                "terminal",
+                "root.tabs[0].children[1].tabs[1].tabs[0].terminal"
+            ),
+            ("log", "root.tabs[0].children[1].tabs[1].tabs[1].log"),
+            ("files", "root.tabs[1].files"),
+        ]
+    );
+
+    let text = super::replace_root(BUILTIN, &layout.root, crate::test_icons, home()).unwrap();
+    assert_eq!(parse(&text).root, layout.root, "saved as:\n{text}");
+
+    layout.root.start_in(Path::new("/srv"));
+    let mut dirs = Vec::new();
+    layout.root.each_tab_mut(&mut |tab| {
+        if let Pane::Files { dir, .. } | Pane::Terminal { dir, .. } = &tab.pane {
+            dirs.push(dir.clone());
+        }
+    });
+    assert_eq!(
+        dirs,
+        [
+            PaneDir::Default("/srv".into()),
+            PaneDir::Default("/srv".into()),
+            PaneDir::Fixed("/usr".into())
+        ]
+    );
+}
+
+#[test]
+fn mistakes_in_a_combined_tab_are_refused() {
+    for (tabs, why) in [
+        (
+            r#"{ files = {}, tabs = [{ log = {} }] }"#,
+            "`root.tabs[0]` has both `files` and groups of its own",
+        ),
+        (
+            r#"{ files = {}, shown = true }"#,
+            "`root.tabs[0].shown`: a pane's `shown` goes with its other keys",
+        ),
+        (
+            r#"{ files = {}, name = "f" }"#,
+            "`root.tabs[0].name`: a pane's `name` goes with its other keys",
+        ),
+        (
+            r#"{ files = {}, keep = true }"#,
+            "`root.tabs[0].keep`: only a tab group can be kept",
+        ),
+        (
+            r#"{ split = "horizontal" }"#,
+            "`root.tabs[0]` has `split` but no `children`",
+        ),
+        (
+            r#"{ size = "50%", tabs = [{ log = {} }] }"#,
+            "unknown field `size`",
+        ),
+        (r#"{ tabs = [] }"#, "`root.tabs[0].tabs` is empty"),
+        (
+            r#"{ log = { shown = true } }, { shown = true, tabs = [{ log = {} }] }"#,
+            "`root.tabs[1].shown`: another tab of the group is shown already",
+        ),
+        (
+            r#"{ name = "a", tabs = [{ log = {} }] }, { name = "a", tabs = [{ log = {} }] }"#,
+            "`root.tabs[1].name`: another group is named \"a\" already",
+        ),
+        (
+            r#"{ log = {} }, { focus = true, tabs = [{ files = {} }] }"#,
+            "`root.tabs[1].focus`: the tab the group is in is not shown to take focus",
+        ),
+    ] {
+        let err = error(&format!("version = 1\n[root]\ntabs = [{tabs}]"));
+        assert!(err.contains(why), "{tabs}: {err}");
     }
 }

@@ -5,13 +5,17 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, Entity, EntityId, Window, px};
+use gpui::{App, AppContext as _, Context, Entity, EntityId, Window, px};
 use gpui_kit::component::dock::{DockLayout, panel_handle};
 
 use crate::layout;
 
 use super::attach::{Attachments, When};
+use super::dock::chrome::dock_area;
+use super::dock::combined::CombinedPanel;
 use super::dock::groups::PlannedGroup;
+use super::dock::shared::DockShared;
+use super::dock::tab_bar;
 use super::feeds::{Feeds, Reach};
 use super::files::FilesPanel;
 use super::link::{Member, join};
@@ -32,6 +36,9 @@ pub struct Built {
     pub attached: Vec<(EntityId, String, When)>,
     /// The command line's paths, which a layout's `"$args.N"` names.
     pub given: Vec<PathBuf>,
+    /// What the renderer of each combined tab's dock shares with the
+    /// workspace, as that of the window's own does.
+    pub dock_shared: DockShared,
     /// Each pane's `feeds`, the panes by name.
     pub feeds: Vec<(EntityId, layout::FeedTo)>,
     /// The groups the layout named or keeps, each by a panel in it: the
@@ -56,16 +63,18 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> DockLayout {
         match node {
-            layout::Node::Tabs(group) => Self::build_group(group, built, window, cx),
+            layout::Node::Tabs(group) => Self::build_group(group, extent, built, window, cx),
             layout::Node::Split { axis, children } => {
                 Self::build_split(axis, children, extent, built, window, cx)
             }
         }
     }
 
-    /// A tab group, each of its tabs spawned and noted in `built`.
+    /// A tab group, each of its tabs spawned and noted in `built`, `extent`
+    /// being its width and height.
     fn build_group(
         group: &layout::Group,
+        extent: (f32, f32),
         built: &mut Built,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -91,10 +100,20 @@ impl Workspace {
             dock_group = dock_group.panel_view(panel_handle(empty), cx);
         }
         for (ix, tab) in tabs.iter().enumerate() {
-            let panel = Self::spawn_tab(&tab.pane, built, window, cx);
+            let panel = match tab {
+                layout::GroupTab::Pane(tab) => {
+                    let panel = Self::spawn_tab(&tab.pane, built, window, cx);
+                    note_tab(tab, &panel, built);
+                    panel
+                }
+                layout::GroupTab::Combined(node) => {
+                    let bar = tab_bar::height_with(tabs.len(), &crate::settings::get(cx).theme);
+                    let under_bar = (extent.0, (extent.1 - bar).max(0.0));
+                    Panel::Combined(Self::build_combined(node, under_bar, built, window, cx))
+                }
+            };
             let id = panel.id();
             first.get_or_insert(id);
-            note_tab(tab, &panel, built);
             if *focus && ix == *shown {
                 built.focus = Some(id);
             }
@@ -119,6 +138,21 @@ impl Workspace {
             built.groups.push((first, planned));
         }
         dock_group
+    }
+
+    /// A combined tab holding `node`, `extent` being its width and height.
+    fn build_combined(
+        node: &layout::Node,
+        extent: (f32, f32),
+        built: &mut Built,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<CombinedPanel> {
+        let tree = Self::build(node, extent, built, window, cx);
+        let dock = dock_area("combined", &built.dock_shared, window, cx);
+        dock.update(cx, |dock, cx| dock.set_center(tree, window, cx));
+        let viewport = window.viewport_size();
+        cx.new(|cx| CombinedPanel::new(dock, extent, viewport, cx))
     }
 
     /// The panel of one tab's `pane`; the first file pane is noted in

@@ -37,7 +37,7 @@ pub fn replace_root(
 /// The root's own keys, one per line, as `[root]` holds them.
 fn root_fields(root: &Node, home: Option<&Path>) -> String {
     match root {
-        Node::Tabs(group) => group_fields(group, home)
+        Node::Tabs(group) => group_fields(group, "", home)
             .into_iter()
             .map(|field| format!("{field}\n"))
             .collect(),
@@ -64,16 +64,7 @@ fn children_value(
         if let Some(size) = size {
             fields.push(format!("size = {}", length_value(*size)));
         }
-        match node {
-            Node::Tabs(group) => fields.extend(group_fields(group, home)),
-            Node::Split { axis, children } => {
-                fields.push(format!("split = {}", axis_value(*axis)));
-                fields.push(format!(
-                    "children = {}",
-                    children_value(children, &inner, home)
-                ));
-            }
-        }
+        fields.extend(node_fields(node, &inner, home));
         text.push_str(&format!("{inner}{{ {} }},\n", fields.join(", ")));
     }
     text.push_str(indent);
@@ -81,9 +72,20 @@ fn children_value(
     text
 }
 
+/// The keys of a node inside another, what it holds indented under `indent`.
+fn node_fields(node: &Node, indent: &str, home: Option<&Path>) -> Vec<String> {
+    match node {
+        Node::Tabs(group) => group_fields(group, indent, home),
+        Node::Split { axis, children } => vec![
+            format!("split = {}", axis_value(*axis)),
+            format!("children = {}", children_value(children, indent, home)),
+        ],
+    }
+}
+
 /// A tab group's keys: its name and whether it is kept, and the rest, when
 /// it has any, then its tabs.
-fn group_fields(group: &Group, home: Option<&Path>) -> Vec<String> {
+fn group_fields(group: &Group, indent: &str, home: Option<&Path>) -> Vec<String> {
     let mut fields = Vec::new();
     if let Some(name) = &group.name {
         fields.push(format!("name = {}", string_value(name)));
@@ -108,86 +110,116 @@ fn group_fields(group: &Group, home: Option<&Path>) -> Vec<String> {
     }
     // The first tab is shown unless another is marked shown.
     let shown = (group.shown != 0).then_some(group.shown);
-    fields.push(format!("tabs = {}", tabs_value(&group.tabs, shown, home)));
+    fields.push(format!(
+        "tabs = {}",
+        tabs_value(&group.tabs, shown, indent, home)
+    ));
     fields
 }
 
-/// The tabs, the one at `shown` saying it is the one shown.
-fn tabs_value(tabs: &[Tab], shown: Option<usize>, home: Option<&Path>) -> String {
-    let tabs: Vec<String> = tabs
-        .iter()
-        .enumerate()
+/// The tabs, the one at `shown` saying it is the one shown: on one line, unless
+/// one of them is a combined tab.
+fn tabs_value(
+    tabs: &[GroupTab],
+    shown: Option<usize>,
+    indent: &str,
+    home: Option<&Path>,
+) -> String {
+    let inner = format!("{indent}  ");
+    let values: Vec<String> = { tabs.iter().enumerate() }
         .map(|(ix, tab)| {
-            let mut fields = Vec::new();
-            match &tab.pane {
-                Pane::Files { dir, view } => {
-                    fields.push(dir_field(dir, home));
-                    fields.extend(view_fields(view));
-                }
-                Pane::Terminal { dir, shell } => {
-                    fields.push(dir_field(dir, home));
-                    if let Some(shell) = shell {
-                        fields.push(format!("shell = {}", string_value(shell)));
+            let shown = shown == Some(ix);
+            match tab {
+                GroupTab::Pane(tab) => pane_value(tab, shown, home),
+                GroupTab::Combined(node) => {
+                    let mut fields = Vec::new();
+                    if shown {
+                        fields.push("shown = true".to_string());
                     }
+                    fields.extend(node_fields(node, &inner, home));
+                    format!("{{ {} }}", fields.join(", "))
                 }
-                Pane::Preview { path: Some(start) } => fields.push(format!(
-                    "path = {}",
-                    match start {
-                        StartPath::Arg(arg) => arg_value(*arg),
-                        StartPath::Given(path) => dir_value(path, home),
-                    }
-                )),
-                Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } | Pane::Places => {}
-            }
-            if let Some(link) = &tab.link {
-                fields.push(format!("link = {}", string_value(link)));
-            }
-            if let Some(name) = &tab.name {
-                fields.push(format!("name = {}", string_value(name)));
-            }
-            let names_value = |names: &[String]| {
-                let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
-                format!("[{}]", names.join(", "))
-            };
-            for (key, names) in [
-                ("attached-to", &tab.attached_to),
-                ("attached-to-all", &tab.attached_to_all),
-            ] {
-                if !names.is_empty() {
-                    fields.push(format!("{key} = {}", names_value(names)));
-                }
-            }
-            let feeds: Vec<String> = tab
-                .feeds
-                .iter()
-                .filter(|feed| !feed.to.is_empty())
-                .map(|feed| {
-                    let only = if feed.last_focused {
-                        ", only = \"last-focused\""
-                    } else {
-                        ""
-                    };
-                    format!(
-                        "{{ {} = {}{only} }}",
-                        feed.what.key(),
-                        names_value(&feed.to)
-                    )
-                })
-                .collect();
-            if !feeds.is_empty() {
-                fields.push(format!("feeds = [{}]", feeds.join(", ")));
-            }
-            if shown == Some(ix) {
-                fields.push("shown = true".to_string());
-            }
-            if fields.is_empty() {
-                format!("{{ {} = {{}} }}", tab.kind())
-            } else {
-                format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
             }
         })
         .collect();
-    format!("[{}]", tabs.join(", "))
+    if tabs.iter().all(|tab| tab.pane().is_some()) {
+        return format!("[{}]", values.join(", "));
+    }
+    let lines: String = { values.iter() }
+        .map(|value| format!("{inner}{value},\n"))
+        .collect();
+    format!("[\n{lines}{indent}]")
+}
+
+/// A pane as a tab, saying whether it is the one `shown`.
+fn pane_value(tab: &Tab, shown: bool, home: Option<&Path>) -> String {
+    let mut fields = Vec::new();
+    match &tab.pane {
+        Pane::Files { dir, view } => {
+            fields.push(dir_field(dir, home));
+            fields.extend(view_fields(view));
+        }
+        Pane::Terminal { dir, shell } => {
+            fields.push(dir_field(dir, home));
+            if let Some(shell) = shell {
+                fields.push(format!("shell = {}", string_value(shell)));
+            }
+        }
+        Pane::Preview { path: Some(start) } => fields.push(format!(
+            "path = {}",
+            match start {
+                StartPath::Arg(arg) => arg_value(*arg),
+                StartPath::Given(path) => dir_value(path, home),
+            }
+        )),
+        Pane::FileLog | Pane::Chosen | Pane::Preview { path: None } | Pane::Places => {}
+    }
+    if let Some(link) = &tab.link {
+        fields.push(format!("link = {}", string_value(link)));
+    }
+    if let Some(name) = &tab.name {
+        fields.push(format!("name = {}", string_value(name)));
+    }
+    let names_value = |names: &[String]| {
+        let names: Vec<String> = names.iter().map(|name| string_value(name)).collect();
+        format!("[{}]", names.join(", "))
+    };
+    for (key, names) in [
+        ("attached-to", &tab.attached_to),
+        ("attached-to-all", &tab.attached_to_all),
+    ] {
+        if !names.is_empty() {
+            fields.push(format!("{key} = {}", names_value(names)));
+        }
+    }
+    let feeds: Vec<String> = tab
+        .feeds
+        .iter()
+        .filter(|feed| !feed.to.is_empty())
+        .map(|feed| {
+            let only = if feed.last_focused {
+                ", only = \"last-focused\""
+            } else {
+                ""
+            };
+            format!(
+                "{{ {} = {}{only} }}",
+                feed.what.key(),
+                names_value(&feed.to)
+            )
+        })
+        .collect();
+    if !feeds.is_empty() {
+        fields.push(format!("feeds = [{}]", feeds.join(", ")));
+    }
+    if shown {
+        fields.push("shown = true".to_string());
+    }
+    if fields.is_empty() {
+        format!("{{ {} = {{}} }}", tab.kind())
+    } else {
+        format!("{{ {} = {{ {} }} }}", tab.kind(), fields.join(", "))
+    }
 }
 
 /// A file pane's keys for how it shows its rows, those it says.

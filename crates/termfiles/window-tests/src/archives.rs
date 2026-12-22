@@ -193,7 +193,9 @@ fn a_layout_keeps_and_finds_a_place_in_an_archive(cx: &mut TestAppContext) {
     let Some(termfiles_protocol::layout::Node::Tabs(group)) = root else {
         panic!("one group: {root:?}");
     };
-    let termfiles_protocol::layout::Pane::Files { dir, .. } = &group.tabs[0].pane else {
+    let termfiles_protocol::layout::Pane::Files { dir, .. } =
+        &group.tabs[0].pane().expect("a pane").pane
+    else {
         panic!("a file pane");
     };
     assert_eq!(

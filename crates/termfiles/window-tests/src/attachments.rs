@@ -238,6 +238,7 @@ fn saved(
         match node {
             layout::Node::Tabs(layout::Group { tabs, .. }) => found.extend(
                 tabs.iter()
+                    .filter_map(layout::GroupTab::pane)
                     .map(|tab| (tab.name.clone(), tab.attached_to.clone())),
             ),
             layout::Node::Split { children, .. } => {

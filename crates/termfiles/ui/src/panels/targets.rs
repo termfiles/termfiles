@@ -83,8 +83,7 @@ impl Workspace {
                     return Err(format!("the group {name:?} is hidden"));
                 }
                 self.shown_in(group.node, cx)
-                    .filter(|panel| !self.is_empty_panel(*panel, cx))
-                    .and_then(|panel| self.docked_panel(panel, cx))
+                    .and_then(|panel| self.docked_panel(panel, cx)?.front(cx))
                     .map(|panel| panel.id())
                     .ok_or_else(|| format!("the group {name:?} has no tab"))
             }
