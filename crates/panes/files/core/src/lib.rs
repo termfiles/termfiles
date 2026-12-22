@@ -8,6 +8,7 @@
 mod fs;
 mod fuzzy;
 mod listing;
+pub mod mounts;
 mod ops;
 #[cfg(test)]
 mod scratch;

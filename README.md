@@ -1636,6 +1636,15 @@ unless given). Without `dirs` it lists the home folder, those of the
 desktop's own folders that exist (Desktop, Documents, Downloads, Music,
 Pictures, Videos, as `~/.config/user-dirs.dirs` names them), and `/`.
 
+Under them, after a line, are the drives mounted now that can be taken out:
+USB sticks, external disks, cards and discs, and whatever else the desktop
+mounted under `/run/media` or `/media` from a disk. They come and go by
+themselves as they are mounted and unmounted. A drive is clicked, dragged onto
+another pane and gone to by keys as a folder is, but it is not renamed, moved
+or taken off. Drag one up among the folders to keep it as one of them, which
+stays there once it is unmounted. A drive that is a folder listed already is not
+listed again.
+
 They can be edited in the pane:
 
 - **Add**: drop a folder on it, from a file pane or another application. A
@@ -2209,8 +2218,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **A place cannot be dragged out of the window.**
 - **`[files] vim-keys` does not apply to it**: `j` and `k` move through it only
   with `[[keymap]]` rows for `places::SelectNext` and `places::SelectPrevious`.
-- **Drives and mounts are not listed**, nor the trash, unless `dirs` names
-  their folders.
+- **A drive has to be mounted to be listed.** Many desktops mount one as it is
+  plugged in; elsewhere, `udiskie` or `udisksctl mount` does. Places neither
+  mounts nor unmounts one, so unmount it elsewhere before unplugging it.
+- **Disks inside the computer and network shares are not listed**, nor the
+  trash, unless `dirs` names their folders. A disk inside is listed when it
+  is mounted under `/run/media` or `/media`.
+- **A drive is shown by the name of the folder it is mounted on**, which is
+  its label, or a long number where it has none.
 
 ### Messages (`termfiles msg`)
 

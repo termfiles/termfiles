@@ -144,6 +144,7 @@ pub fn open(
     cx.set_quit_mode(QuitMode::LastWindowClosed);
 
     let places_problem = install_core(places, cx).err();
+    watch_drives(cx);
     pane_makers().register(cx);
 
     // Every pane without a `dir` of its own starts where it was asked to.
@@ -413,6 +414,21 @@ fn install_core(places: Vec<Place>, cx: &mut App) -> Result<(), String> {
     .detach();
     termfiles_ui::work::Core::new(Arc::new(move |command| core.handle(command))).install(cx);
     outcome
+}
+
+/// Keep the drives a places pane lists as they are mounted and unmounted, for
+/// as long as the app runs. Without that, it lists none.
+fn watch_drives(cx: &mut App) {
+    let told = match termfiles_core::drives::watch() {
+        Ok(told) => told,
+        Err(err) => return log::warn!("cannot watch what is mounted: {err}"),
+    };
+    cx.spawn(async move |cx| {
+        while let Ok(drives) = told.recv_async().await {
+            cx.update(|cx| termfiles_ui::places::install_drives(cx, drives));
+        }
+    })
+    .detach();
 }
 
 #[cfg(test)]

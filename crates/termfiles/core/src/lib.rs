@@ -2,7 +2,7 @@
 //! config file and layout files, finding applications and their icons,
 //! opening a file, starting a shell, the socket `termfiles msg` talks to,
 //! the file manager service, writing out what a file chooser chose, the
-//! folders a places pane lists, mounting archives, and making and
+//! folders and drives a places pane lists, mounting archives, and making and
 //! extracting them.
 
 pub mod apps;
@@ -10,6 +10,7 @@ pub mod archives;
 pub mod bsdtar;
 pub mod change;
 pub mod compress;
+pub mod drives;
 pub mod extract;
 pub mod file_manager;
 pub mod icons;

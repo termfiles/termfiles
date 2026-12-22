@@ -459,3 +459,111 @@ fn a_place_is_given_another_icon(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
     assert_eq!(icons(cx), now);
 }
+
+/// List `names`, folders in `dir`, as the drives mounted.
+fn mount(names: &[&str], dir: &TempDir, cx: &mut VisualTestContext) {
+    let drives = { names.iter() }
+        .map(|name| {
+            let path = dir.join(name);
+            fs::create_dir_all(&path).unwrap();
+            Place {
+                name: name.to_string(),
+                path,
+                icon: "usb".into(),
+            }
+        })
+        .collect();
+    cx.update(|_, cx| termfiles_ui::places::install_drives(cx, drives));
+    redraw(cx);
+}
+
+/// Whether row `ix` is drawn.
+fn drawn(ix: usize, cx: &mut VisualTestContext) -> bool {
+    cx.debug_bounds(format!("place {ix}").leak()).is_some()
+}
+
+#[gpui::test]
+fn drives_come_and_go_under_the_places_and_are_gone_to_as_they_are(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-drives");
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+          { tabs = [{ files = { name = "files", dir = "/" } }] },
+        ]
+        "#,
+    );
+    let (_, b) = list(&dir, cx);
+    let files = file_panels(&workspace, cx).remove(0);
+    assert!(!drawn(2, cx) && cx.debug_bounds("places-divider").is_none());
+
+    mount(&["stick", "disk"], &dir, cx);
+    let line = cx
+        .debug_bounds("places-divider")
+        .expect("a line")
+        .center()
+        .y;
+    assert!(row(1, 0.0, cx).y < line && line < row(2, 0.0, cx).y);
+    click_place(2, cx);
+    wait_until("a click", cx, |cx| cwd_of(&files, cx) == dir.join("stick"));
+    // The keys go on from the places to the drives, and back.
+    cx.simulate_keystrokes("end enter");
+    wait_until("the last", cx, |cx| cwd_of(&files, cx) == dir.join("disk"));
+    cx.simulate_keystrokes("up up enter");
+    wait_until("a place", cx, |cx| cwd_of(&files, cx) == b);
+
+    // The cursor's row gone, it is on the last there is.
+    cx.simulate_keystrokes("end");
+    mount(&["disk"], &dir, cx);
+    assert!(drawn(2, cx) && !drawn(3, cx));
+    cx.simulate_keystrokes("enter");
+    wait_until("the one left", cx, |cx| {
+        cwd_of(&files, cx) == dir.join("disk")
+    });
+    mount(&[], &dir, cx);
+    assert!(!drawn(2, cx) && cx.debug_bounds("places-divider").is_none());
+}
+
+/// A drive is not edited: keys that would say so, and the menu does not
+/// offer to. Dragged up among the places, it is one of them.
+#[gpui::test]
+fn a_drive_is_not_edited_until_it_is_made_a_place(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-drive-edit");
+    let (workspace, cx) = editing(&dir, cx);
+    mount(&["stick"], &dir, cx);
+    // Beside the rows, under the last.
+    let beside = row(2, 60.0, cx);
+    cx.simulate_click(beside, Modifiers::none());
+    cx.simulate_keystrokes("end");
+    for key in ["delete", "f2", "alt-up"] {
+        cx.update(|_, cx| workspace.update(cx, |workspace, _| workspace.notice = None));
+        cx.simulate_keystrokes(key);
+        cx.run_until_parked();
+        let said = notice(&workspace, cx).expect(key);
+        assert!(said.starts_with("stick is listed for as long as"), "{said}");
+    }
+    assert!(!typing(cx));
+    assert_eq!(names(cx), ["a", "b"]);
+
+    // A place's menu begins with Rename; a drive's with Reset Places, which is
+    // off here.
+    let at = row(2, 0.0, cx);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    redraw(cx);
+    cx.simulate_keystrokes("down enter");
+    redraw(cx);
+    assert!(!typing(cx), "no Rename");
+    assert_eq!(names(cx), ["a", "b"]);
+
+    let (from, to) = (row(2, 0.0, cx), row(1, -10.0, cx));
+    drag_to_gap(from, to, 1, cx);
+    assert_eq!(names(cx), ["a", "stick", "b"]);
+    assert!(drawn(2, cx) && !drawn(3, cx), "listed once");
+    mount(&[], &dir, cx);
+    assert_eq!(names(cx), ["a", "stick", "b"], "a place, mounted or not");
+}

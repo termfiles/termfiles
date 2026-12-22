@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 
-/// One folder to go to.
+/// One folder to go to, or a drive mounted now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     /// What it is shown as.

@@ -170,9 +170,9 @@ fn home_trash() -> Option<PathBuf> {
 fn trash_one(path: &Path, home_trash: &Path) -> io::Result<Trashed> {
     let path = std::path::absolute(path)?;
     let meta = path.symlink_metadata()?;
-    let mounts = fs::read("/proc/self/mountinfo")
+    let mounts: Option<Vec<PathBuf>> = crate::mounts::mounts()
         .ok()
-        .map(|text| mount_points(&text));
+        .map(|mounts| mounts.into_iter().map(|mount| mount.at).collect());
     let top = || top_trash(&path, meta.dev(), mounts.as_deref());
     let in_home = trash_dir_device(home_trash) == Some(meta.dev())
         && mounts
@@ -310,43 +310,6 @@ fn resolved(path: &Path) -> PathBuf {
         .unwrap_or_else(|| path.to_path_buf())
 }
 
-/// The mount points `/proc/self/mountinfo` lists in `text`: the fifth field
-/// of each line, its `\NNN` escapes (a space is `\040`) undone.
-fn mount_points(text: &[u8]) -> Vec<PathBuf> {
-    use std::os::unix::ffi::OsStringExt as _;
-    text.split(|&byte| byte == b'\n')
-        .filter_map(|line| line.split(|&byte| byte == b' ').nth(4))
-        .filter(|field| field.starts_with(b"/"))
-        .map(|field| PathBuf::from(std::ffi::OsString::from_vec(unescape_octal(field))))
-        .collect()
-}
-
-/// `field` with each `\NNN`, three octal digits, made the byte it stands for.
-fn unescape_octal(field: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(field.len());
-    let mut rest = field;
-    while let Some((&byte, after)) = rest.split_first() {
-        let code = after
-            .get(..3)
-            .filter(|digits| byte == b'\\' && digits.iter().all(|d| (b'0'..=b'7').contains(d)))
-            .and_then(|digits| {
-                let value = digits.iter().fold(0u32, |n, d| n * 8 + u32::from(d - b'0'));
-                u8::try_from(value).ok()
-            });
-        match code {
-            Some(code) => {
-                out.push(code);
-                rest = &after[3..];
-            }
-            None => {
-                out.push(byte);
-                rest = after;
-            }
-        }
-    }
-    out
-}
-
 /// `path` as a trash info file writes it: each byte outside the unreserved
 /// set and `/` as `%XX`.
 fn percent_encode(path: &Path) -> String {
@@ -463,23 +426,6 @@ mod tests {
         assert!(err.contains("already has note.txt"), "{err}");
         assert!(create(&dir, "../out").is_err());
         assert!(create(&dir, "/").is_err());
-    }
-
-    #[test]
-    fn mountinfo_gives_each_mount_point_with_its_escapes_undone() {
-        let text = br"22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
-811 22 259:2 /home /home rw,nosuid master:1 - ext4 /dev/nvme0n1p2 rw
-836 22 259:2 /tmp /tmp rw,nosuid master:1 - ext4 /dev/nvme0n1p2 rw
-900 22 8:17 / /media/my\040disk rw - vfat /dev/sdb1 rw
-901 22 8:18 / /media/back\134slash rw - vfat /dev/sdb2 rw
-
-";
-        assert_eq!(
-            mount_points(text),
-            ["/", "/home", "/tmp", "/media/my disk", r"/media/back\slash"].map(PathBuf::from)
-        );
-        assert_eq!(unescape_octal(br"a\040b\04"), br"a b\04");
-        assert_eq!(unescape_octal(br"\777\08"), br"\777\08");
     }
 
     #[test]
