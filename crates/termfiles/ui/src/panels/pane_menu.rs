@@ -1,6 +1,6 @@
 //! What every pane's right-click menu ends with, a terminal's, a file
-//! pane's and a places pane's alike: panes opened from it (linked, or a
-//! split), how it goes with others (its feeds, its attachments), its group zoomed in or out,
+//! pane's and a places pane's alike: panes opened from it (linked, a
+//! places pane for it, or a split), how it goes with others (its feeds, its attachments), its group zoomed in or out,
 //! and made immutable or mutable, and the combined tab it is in duplicated
 //! or taken apart.
 
@@ -11,7 +11,7 @@ use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
     AttachTo, DuplicateCombinedTab, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal,
-    SeparateCombinedTab, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab,
+    OpenPlaces, SeparateCombinedTab, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab,
     ToggleImmutableGroup, ToggleZoomGroup,
 };
 
@@ -47,7 +47,8 @@ pub fn pane_items(
         Some((node, workspace.is_immutable(node, cx), zoomed, combined))
     });
     menu.separator()
-        // Linked with one in no directory, they would follow nothing.
+        // Linked with one in no directory, they would follow nothing, and it
+        // would go to no folder of a places pane's.
         .when(kind.follows(), |menu| {
             menu.menu(
                 "Open Linked Terminal",
@@ -57,6 +58,7 @@ pub fn pane_items(
                 "Open Linked File Pane",
                 Box::new(OpenLinkedFiles(pane.into())),
             )
+            .menu("Open Places Pane", Box::new(OpenPlaces(pane.into())))
         })
         .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)
         .menu_with_disabled(

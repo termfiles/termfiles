@@ -13,11 +13,11 @@ use crate::actions::workspace::{
     FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups,
     MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFileLog, NewFiles,
     NewFilesIn, NewFilesTab, NewPlaces, NewPreview, NewTerminal, NewTerminalIn, NewTerminalTab,
-    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RedoFileOperation,
-    RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs, SeparateCombinedTab,
-    ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane, SplitPaneInTab,
-    SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode,
-    ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
+    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, OpenPlaces, PaneTarget,
+    RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs,
+    SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane,
+    SplitPaneInTab, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups,
+    ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
     ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
 
@@ -184,6 +184,11 @@ impl WorkspaceActions for Div {
             |workspace, panel, window, cx| {
                 workspace.open_linked(PaneKind::Terminal, panel, window, cx)
             },
+            cx,
+        )
+        .on_pane(
+            |action: &OpenPlaces| &action.0,
+            |workspace, panel, window, cx| workspace.open_places(panel, window, cx),
             cx,
         )
         .on_pane(

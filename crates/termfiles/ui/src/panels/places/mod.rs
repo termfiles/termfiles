@@ -28,7 +28,8 @@
 //!
 //! The pane is in no directory of its own, so it follows
 //! none and takes nothing fed. A layout places one with `places = {}`, and
-//! Workspace: New Places Pane (`workspace::NewPlaces`) opens one.
+//! Workspace: New Places Pane (`workspace::NewPlaces`) opens one. Open Places
+//! Pane, in the menu of a file pane or a terminal, opens one that feeds it.
 
 mod drives;
 mod renaming;

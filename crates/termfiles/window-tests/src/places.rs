@@ -11,7 +11,8 @@ use super::*;
 use gpui::{Modifiers, MouseButton, point, px};
 use termfiles_protocol::drives::{EjectError, Ejected};
 use termfiles_protocol::work::Command;
-use termfiles_ui::actions::workspace::FeedDirectory;
+use termfiles_ui::actions::workspace::{ClosePanel, FeedDirectory, OpenPlaces, SplitPane};
+use termfiles_ui::panels::panel::Panel;
 use termfiles_ui::places::{Drive, Listed, Place};
 
 /// Two folders listed, `a` and `b`, in `dir`.
@@ -736,4 +737,161 @@ fn a_drive_is_ejected_and_what_comes_of_it_is_said(cx: &mut TestAppContext) {
     let (asked, said) = eject("home down", Ok(Ejected::Safe), cx);
     assert_eq!(asked, Vec::<String>::new());
     assert_eq!(said, "b is not a drive that can be ejected");
+}
+
+/// Open the places pane of `pane`, as its menu item does, and hand back the
+/// places panes there are then.
+fn open_places(
+    workspace: &Entity<Workspace>,
+    pane: EntityId,
+    cx: &mut VisualTestContext,
+) -> Vec<EntityId> {
+    cx.dispatch_action(OpenPlaces(pane.into()));
+    redraw(cx);
+    places_panels(workspace, cx)
+}
+
+fn places_panels(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<EntityId> {
+    cx.update(|_, cx| {
+        { workspace.read(cx).all_panels(cx).into_iter() }
+            .filter(|panel| matches!(panel, Panel::Places(_)))
+            .map(|panel| panel.id())
+            .collect()
+    })
+}
+
+/// How wide each group is drawn, left to right.
+fn widths(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<f32> {
+    cx.update(|_, cx| {
+        let workspace = workspace.read(cx);
+        { tab_groups(workspace.dock.read(cx)).into_iter() }
+            .map(|node| workspace.dock_shared.bounds(node).expect("drawn"))
+            .map(|drawn| f32::from(drawn.size.width))
+            .collect()
+    })
+}
+
+fn has_focus(workspace: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<EntityId> {
+    cx.update(|window, cx| Some(workspace.read(cx).focused_panel(window, cx)?.id()))
+}
+
+/// It opens at the pane's left, taking room of that pane alone, feeds it, and
+/// closes once it and those split from it have.
+#[gpui::test]
+fn a_places_pane_opens_for_a_file_pane(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-opened");
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { size = "40%", tabs = [{ files = { dir = "/" } }] },
+          { size = "60%", tabs = [{ files = { dir = "/" } }] },
+        ]
+        "#,
+    );
+    cx.update(|window, _| window.activate_window());
+    cx.simulate_resize(gpui::size(px(1500.0), px(800.0)));
+    redraw(cx);
+    let (_, b) = list(&dir, cx);
+    let before = widths(&workspace, cx);
+    let ids: Vec<EntityId> = { file_panels(&workspace, cx).into_iter() }
+        .map(|files| files.entity_id())
+        .collect();
+
+    let opened = open_places(&workspace, ids[1], cx);
+    assert_eq!(opened.len(), 1);
+    assert_eq!(group_panels(&workspace, cx), [ids[0], opened[0], ids[1]]);
+    assert_eq!(has_focus(&workspace, cx), Some(opened[0]));
+    let after = widths(&workspace, cx);
+    let near = |a: f32, b: f32| (a - b).abs() < 2.0;
+    assert!(near(after[0], before[0]), "{before:?} to {after:?}");
+    assert!(near(after[1], 200.0), "{after:?}");
+    assert!(near(after[1] + after[2], before[1]), "{after:?}");
+
+    click_place(1, cx);
+    let files = file_panels(&workspace, cx);
+    wait_until("the file pane went to b", cx, |cx| {
+        cwd_of(&files[1], cx) == b
+    });
+    assert_eq!(cwd_of(&files[0], cx), Path::new("/"), "not fed");
+    drop(files);
+
+    // Once more, for it and for one split from it: the same.
+    assert_eq!(open_places(&workspace, ids[1], cx), opened);
+    cx.dispatch_action(SplitPane(ids[1].into()));
+    redraw(cx);
+    let split = file_panels(&workspace, cx)[2].entity_id();
+    assert_eq!(open_places(&workspace, split, cx), opened);
+    for (pane, left) in [(ids[1], 1), (split, 0)] {
+        cx.dispatch_action(ClosePanel(pane.into()));
+        redraw(cx);
+        assert_eq!(places_panels(&workspace, cx).len(), left);
+    }
+}
+
+/// Above another pane, the two share a split of their own; in a narrow one, it
+/// takes a third at most. A pane that goes to no folder gets none.
+#[gpui::test]
+fn a_places_pane_opens_in_the_room_there_is(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "vertical"
+        children = [
+          { tabs = [{ files = { dir = "/" } }] },
+          { tabs = [{ preview = {} }] },
+        ]
+        "#,
+    );
+    cx.simulate_resize(gpui::size(px(450.0), px(800.0)));
+    redraw(cx);
+    let panes = group_panels(&workspace, cx);
+    let whole = widths(&workspace, cx)[0];
+    let said = notice(&workspace, cx);
+    assert_eq!(said, None);
+    assert_eq!(open_places(&workspace, panes[1], cx), []);
+    assert!(notice(&workspace, cx).is_some_and(|said| said.contains("a preview pane")));
+
+    let opened = open_places(&workspace, panes[0], cx);
+    assert_eq!(
+        group_panels(&workspace, cx),
+        [opened[0], panes[0], panes[1]]
+    );
+    let after = widths(&workspace, cx);
+    assert!((after[0] - whole / 3.0).abs() < 2.0, "{after:?}");
+    assert!((after[2] - whole).abs() < 1.0, "{after:?}");
+}
+
+/// The places pane there is comes out of its hidden group.
+#[gpui::test]
+fn a_hidden_places_pane_is_shown_rather_than_another_opened(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { name = "side", icon = "folder", hidden = true, tabs = [
+            { places = { feeds = [{ dir = ["files"] }] } },
+          ] },
+          { tabs = [{ files = { name = "files", dir = "/" } }] },
+        ]
+        "#,
+    );
+    cx.update(|window, _| window.activate_window());
+    let files = file_panels(&workspace, cx)[0].entity_id();
+    let there = places_panels(&workspace, cx);
+    let node = cx.update(|_, cx| tab_groups(workspace.read(cx).dock.read(cx))[0]);
+    let hidden =
+        |cx: &mut VisualTestContext| cx.update(|_, cx| workspace.read(cx).groups.is_hidden(node));
+    assert!(hidden(cx));
+    assert_eq!(open_places(&workspace, files, cx), there);
+    assert!(!hidden(cx));
+    assert_eq!(has_focus(&workspace, cx), Some(there[0]));
 }

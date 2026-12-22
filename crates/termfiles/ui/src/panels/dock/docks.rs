@@ -18,6 +18,7 @@ use gpui_kit::component::dock::{
 use super::super::panel::Panel;
 use super::super::workspace::Workspace;
 use super::combined::CombinedPanel;
+use super::combining::zoom_out;
 use super::empty::EmptyPanel;
 use super::shares::Shares;
 use super::{
@@ -258,6 +259,28 @@ impl Workspace {
             }
         }
         panel.focus(cx).focus(window, cx);
+    }
+
+    /// Bring `panel` on screen, out of a hidden group and from behind a zoomed
+    /// one too, and give it focus.
+    pub fn reveal(&mut self, panel: &Panel, window: &mut Window, cx: &mut Context<Self>) {
+        let id = PanelId::from(panel.id());
+        let around = self.around(id, cx).into_iter().rev();
+        let outer_first = around.map(|combined| PanelId::from(combined.entity_id()));
+        for id in outer_first.chain([id]) {
+            let Some(node) = self.group_of(id, cx) else {
+                continue;
+            };
+            if self.groups.is_hidden(node) {
+                self.set_group_hidden(node, false, window, cx);
+            }
+            if let Some(dock) = self.dock_of_node(node, cx)
+                && { dock.read(cx).zoomed_group() }.is_some_and(|zoomed| zoomed != node)
+            {
+                zoom_out(&dock, window, cx);
+            }
+        }
+        self.focus_panel(panel, window, cx);
     }
 
     /// Take a kept group's stand-in out of its group.

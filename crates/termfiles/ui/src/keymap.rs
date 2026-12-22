@@ -23,10 +23,10 @@ use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClosePanel, DuplicateCombinedTab, FeedCursor, FeedDirectory,
     FloatPanel, GroupTarget, HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown,
     MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn,
-    NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup,
-    RunSteps, SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, SplitPane,
-    SplitPaneInTab, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, ToggleGroup,
-    ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
+    NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, OpenPlaces, PaneTarget, RemoveFromBar,
+    RenameGroup, RunSteps, SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds,
+    SplitPane, SplitPaneInTab, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -299,6 +299,7 @@ pub fn build_action(
         "workspace::NewTerminalTab" => Ok(Box::new(NewTerminalTab(pane()?))),
         "workspace::NewFilesTab" => Ok(Box::new(NewFilesTab(pane()?))),
         "workspace::OpenLinkedFiles" => Ok(Box::new(OpenLinkedFiles(pane()?))),
+        "workspace::OpenPlaces" => Ok(Box::new(OpenPlaces(pane()?))),
         "workspace::OpenLinkedTerminal" => Ok(Box::new(OpenLinkedTerminal(pane()?))),
         "workspace::AttachTo" => Ok(Box::new(AttachTo(pane()?))),
         "workspace::FeedDirectory" => Ok(Box::new(FeedDirectory(pane()?))),

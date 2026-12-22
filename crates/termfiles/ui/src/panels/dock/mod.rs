@@ -32,10 +32,10 @@ pub mod wide_drop;
 
 use std::sync::Arc;
 
-use gpui::{App, Context, EntityId, Window};
+use gpui::{App, Context, EntityId, Pixels, Window, px};
 use gpui_kit::base::Placement;
 use gpui_kit::component::dock::{
-    BasePanelView, DockArea, DockPlacement, InsertTarget, NodeId, PaneRef, PanelId,
+    BasePanelView, DockArea, DockPlacement, InsertTarget, NodeId, PaneNode, PaneRef, PanelId,
 };
 
 use super::panel::Panel;
@@ -80,6 +80,43 @@ impl Workspace {
         self.insert_docked(handle, landing, window, cx);
     }
 
+    /// Put a new pane in a group of its own left of `beside`'s, `width` wide, but
+    /// no more than a third of the room the two share: the rest of that group's
+    /// room stays its own. Where `beside` is not docked, it goes as in
+    /// [`Self::open_beside`].
+    pub fn open_at_side(
+        &mut self,
+        panel: &Panel,
+        beside: EntityId,
+        width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(landing) = self.landing_at(beside, Some(Placement::Left), cx) else {
+            return self.open_beside(panel.handle(), beside, window, cx);
+        };
+        let Some(dock) = self.dock_of_node(landing.node, cx) else {
+            return;
+        };
+        // Zoomed, the group is drawn over all the others: how much of that is
+        // its own is not known.
+        let zoomed = dock.read(cx).zoomed_group().is_some();
+        let room = { self.dock_shared.bounds(landing.node) }
+            .map(|drawn| drawn.size.width)
+            .filter(|room| !zoomed && *room > Pixels::ZERO);
+        let share = room.map_or(0.2, |room| (width / room).min(1.0 / 3.0));
+        self.insert_docked(panel.handle(), Some(landing), window, cx);
+        dock.update(cx, |dock, cx| {
+            let sizes = dock.layout(DockPlacement::Center).and_then(|tree| {
+                let group = tree.find_panel_node(PanelId::from(panel.id()))?;
+                shared_out(tree.root(), group, share, room)
+            });
+            if let Some((split, sizes)) = sizes {
+                dock.set_split_sizes(split, sizes, window, cx);
+            }
+        });
+    }
+
     /// Put a new `panel` in the group of `beside`, as the tab after it, and
     /// give it focus. In a hidden group it is hidden too, and focus stays.
     pub fn open_next_to(
@@ -111,6 +148,37 @@ impl Workspace {
             self.focus_panel(panel, window, cx);
         }
     }
+}
+
+/// The split `group` was just added to, before the group it shares the room of,
+/// and the sizes to give its children, for `group` to have `share` of that
+/// room. A dock leaves the sizes open in a split it made for the two, which
+/// have `room` between them. `None` where the sizes of others are open too, in
+/// a split not drawn yet.
+fn shared_out(
+    node: &PaneNode,
+    group: NodeId,
+    share: f32,
+    room: Option<Pixels>,
+) -> Option<(NodeId, Vec<Pixels>)> {
+    let PaneRef::Split {
+        children, sizes, ..
+    } = node.kind()
+    else {
+        return None;
+    };
+    let Some(ix) = children.iter().position(|child| child.id() == group) else {
+        return { children.iter() }.find_map(|child| shared_out(child, group, share, room));
+    };
+    let mut sizes = match children.len() {
+        // The two alone: only how they compare counts.
+        2 if sizes.iter().any(Option::is_none) => vec![room.unwrap_or(px(1.0)) / 2.0; 2],
+        _ => { sizes.iter().copied() }.collect::<Option<Vec<Pixels>>>()?,
+    };
+    let both = sizes[ix] + *sizes.get(ix + 1)?;
+    sizes[ix] = both * share;
+    sizes[ix + 1] = both - sizes[ix];
+    Some((node.id(), sizes))
 }
 
 /// Take a panel out of the dock, handing back the handle the dock held.

@@ -261,6 +261,12 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedTerminal(pub PaneTarget);
 
+    /// Open a places pane at the left of the pane, which goes to the folder
+    /// clicked in it, or focus the one there is.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct OpenPlaces(pub PaneTarget);
+
     /// Choose the panes the pane closes with: it is attached to
     /// each, and closes as soon as that one does, or once all of several
     /// have.
@@ -683,6 +689,7 @@ pub const COMMANDS: &[Command] = &[
         "workspace::OpenLinkedFiles",
         "Workspace: Open Linked File Pane",
     ),
+    command("workspace::OpenPlaces", "Workspace: Open Places Pane"),
     command("workspace::SplitPane", "Workspace: Split Pane"),
     command(
         "workspace::SplitPaneInTab",

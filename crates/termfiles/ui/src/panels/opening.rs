@@ -1,19 +1,25 @@
 //! Opening panes: one beside another or in a group of its own, a tab
-//! beside the pane a key names, a pane linked with another, and a split.
+//! beside the pane a key names, a pane linked with another, a places pane for
+//! one, and a split.
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, Context, Entity, EntityId, Window};
+use gpui::{App, Context, Entity, EntityId, Window, px};
 use gpui_kit::component::dock::PanelId;
 
 use termfiles_files_ui::home_dir;
 
 use crate::actions::workspace::PaneTarget;
 
+use super::attach::When;
+use super::feeds::{Feed, Reach};
 use super::files::FilesPanel;
 use super::link::join;
 use super::panel::{PaneKind, Panel};
 use super::workspace::Workspace;
+
+/// How wide a places pane opened beside a pane is, where there is room.
+const PLACES_WIDTH: f32 = 200.0;
 
 /// Where a pane split from another goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -149,6 +155,34 @@ impl Workspace {
         self.open_beside(panel.handle(), source, window, cx);
     }
 
+    /// Open a places pane at the left of the pane `source`, which goes to the
+    /// folder clicked there, and give it focus. It closes once `source`, and any
+    /// split from it, have closed. Where a places pane feeds `source` already,
+    /// that one is brought on screen instead.
+    pub fn open_places(&mut self, source: EntityId, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(kind) = self.panel(source, cx).and_then(|panel| panel.kind()) else {
+            return;
+        };
+        if !kind.follows() {
+            let why = format!("{} goes to no folder clicked in Places", kind.named());
+            let _ = self.show_notice(Err(why), cx);
+            return;
+        }
+        let feeding = { self.all_panels(cx).into_iter() }
+            .filter(|panel| matches!(panel, Panel::Places(_)))
+            .find(|places| { self.feeds.reach(places.id(), Feed::Dir, source) }.is_some());
+        if let Some(places) = feeding {
+            self.reveal(&places, window, cx);
+            return;
+        }
+        let places = Panel::Places(Self::spawn_places(window, cx));
+        self.feeds
+            .add(places.id(), Feed::Dir, vec![source], Reach::All);
+        self.attachments.set(places.id(), source, Some(When::All));
+        self.open_at_side(&places, source, px(PLACES_WIDTH), window, cx);
+        self.reveal(&places, window, cx);
+    }
+
     /// Whether `pane` can be split: see [`Feeds::can_split`](super::feeds::Feeds::can_split).
     pub fn can_split(&self, panel: EntityId) -> bool {
         self.feeds.can_split(panel)
@@ -193,11 +227,11 @@ impl Workspace {
     }
 
     /// Open a pane like `pane`, in its directory, beside it or as a tab next
-    /// to it, as `to` says, and have every
-    /// feed reaching `pane` reach the new one too, the one of the two
-    /// focused last, and the new one feed what `pane` does (see
-    /// [`Feeds::split`](super::feeds::Feeds::split)). A pane that closes once
-    /// `pane` and others have waits for the new one too. Nothing happens when it cannot be split.
+    /// to it, as `to` says, and have every feed reaching `pane` reach the new
+    /// one too, the one of the two focused last, and the new one feed what
+    /// `pane` does (see [`Feeds::split`](super::feeds::Feeds::split)). A pane
+    /// that closes once `pane` and others have waits for the new one too. Nothing happens when it
+    /// cannot be split.
     pub fn split(
         &mut self,
         panel: EntityId,

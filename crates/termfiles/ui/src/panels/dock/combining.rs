@@ -480,7 +480,7 @@ fn place_of(node: &PaneNode, places: &Places) -> Option<Bounds<Pixels>> {
 }
 
 /// Put a zoomed group of `dock` back among the others.
-fn zoom_out(dock: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
+pub fn zoom_out(dock: &Entity<DockArea>, window: &mut Window, cx: &mut App) {
     dock.update(cx, |dock, cx| {
         if dock.zoomed_group().is_some() {
             dock.set_zoomed_out(window, cx);
