@@ -525,6 +525,35 @@ pub mod files {
     );
 }
 
+/// Actions on the focused places pane, bound in the `Places` context.
+pub mod places {
+    use gpui::actions;
+
+    actions!(
+        places,
+        [
+            /// Move the cursor up one place.
+            SelectPrevious,
+            /// Move the cursor down one place.
+            SelectNext,
+            /// Put the cursor on the first place.
+            GoToTop,
+            /// Put the cursor on the last place.
+            GoToBottom,
+            /// Feed the place under the cursor, as a click on it does.
+            Open,
+            /// Move the place under the cursor up the list.
+            MoveUp,
+            /// Move the place under the cursor down the list.
+            MoveDown,
+            /// Take the place under the cursor off the list.
+            Remove,
+            /// List what the config file says again.
+            Reset,
+        ]
+    );
+}
+
 /// The key contexts the panels declare, which a binding's context names.
 pub mod context {
     pub const WORKSPACE: &str = "Workspace";
@@ -533,6 +562,7 @@ pub mod context {
     /// (`workspace::ToggleEditMode`), inside `Workspace`.
     pub const EDITING: &str = "Editing";
     pub const FILES: &str = "Files";
+    pub const PLACES: &str = "Places";
     /// The window while it is a file chooser (`termfiles pick`), inside
     /// `Workspace`.
     pub const PICKING: &str = "Picking";
@@ -743,4 +773,13 @@ pub const COMMANDS: &[Command] = &[
     command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),
+    command("places::SelectPrevious", "Places: Select Previous"),
+    command("places::SelectNext", "Places: Select Next"),
+    command("places::GoToTop", "Places: Go to Top"),
+    command("places::GoToBottom", "Places: Go to Bottom"),
+    command("places::Open", "Places: Open"),
+    command("places::MoveUp", "Places: Move Up"),
+    command("places::MoveDown", "Places: Move Down"),
+    command("places::Remove", "Places: Remove from Places"),
+    command("places::Reset", "Places: Reset"),
 ];

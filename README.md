@@ -875,6 +875,7 @@ The actions a keymap row can name:
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::SplitPane`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Remove`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
@@ -882,8 +883,8 @@ The actions a keymap row can name:
 | `Files && vim` | a file pane while `[files] vim-keys` is on and neither its search bar nor a name being typed has focus: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
 
-`Workspace` covers the whole window. A `Terminal` or `Files` binding fires only
-while that kind of pane has focus. In a terminal, a key with no binding
+`Workspace` covers the whole window. A `Terminal`, `Files` or `Places`
+binding fires only while that kind of pane has focus. In a terminal, a key with no binding
 goes to the program.
 
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
@@ -1637,11 +1638,21 @@ They can be edited in the pane:
 - **Remove**: right-click it and choose **Remove … from Places**. The folder
   itself is not touched.
 
+While the pane has focus, one of the places is outlined, and keys act on it:
+
+| Key | |
+|---|---|
+| ↑ ↓ | Move the outline |
+| Home, End | To the first, the last |
+| Enter | Feed it, as a click does |
+| Alt+↑, Alt+↓ | Move it up or down the list |
+| Delete | Take it off the list; the folder itself is not touched |
+
 The config file is not written. The list goes to
 `~/.local/share/termfiles/places.toml` (under `$XDG_DATA_HOME`, if set), and
 from then on it is what is listed, whatever `dirs` says. It is written as
 `[places]` is in the config file, so it can be copied there, for the names
-and icons too. **Reset Places** in the right-click menu goes back to the
+and icons too. **Reset Places** in the right-click menu (`places::Reset`) goes back to the
 config file's folders, and keeps the edited list beside it as
 `places.toml.old`.
 
@@ -2178,7 +2189,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **A folder in an archive cannot be added**: it is there only while the
   archive is mounted.
 - **A place cannot be dragged out of the window.**
-- **It is used by the mouse alone**: no key moves through its folders.
+- **`[files] vim-keys` does not apply to it**: `j` and `k` move through it only
+  with `[[keymap]]` rows for `places::SelectNext` and `places::SelectPrevious`.
 - **Drives and mounts are not listed**, nor the trash, unless `dirs` names
   their folders.
 

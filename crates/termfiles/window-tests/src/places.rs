@@ -306,3 +306,71 @@ fn a_place_is_removed_and_the_list_reset_by_the_menu(cx: &mut TestAppContext) {
     assert_eq!(names(cx), ["a", "b"]);
     assert!(!dir.join("kept.toml").exists());
 }
+
+/// Focus the places pane, as a click beside its rows does.
+fn focus_places(cx: &mut VisualTestContext) {
+    let at = row(0, 80.0, cx);
+    cx.simulate_click(at, Modifiers::none());
+    redraw(cx);
+}
+
+#[gpui::test]
+fn keys_go_through_the_places_and_open_one(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-keys");
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { tabs = [{ places = { feeds = [{ dir = ["files"] }] } }] },
+          { tabs = [{ files = { name = "files", dir = "/" } }] },
+        ]
+        "#,
+    );
+    let (a, b) = list(&dir, cx);
+    let files = file_panels(&workspace, cx).remove(0);
+    focus_places(cx);
+    for (keys, to) in [
+        ("enter", &a),
+        // Past the end it stays on the last.
+        ("down down down enter", &b),
+        ("up enter", &a),
+        ("end enter", &b),
+        ("home up enter", &a),
+    ] {
+        cx.simulate_keystrokes(keys);
+        wait_until(keys, cx, |cx| cwd_of(&files, cx) == *to);
+    }
+    // From the one clicked on.
+    click_place(1, cx);
+    cx.simulate_keystrokes("up enter");
+    wait_until("up from the click", cx, |cx| cwd_of(&files, cx) == a);
+}
+
+#[gpui::test]
+fn keys_move_and_remove_the_place_under_the_cursor(cx: &mut TestAppContext) {
+    let dir = TempDir::new("places-edit-keys");
+    let (_workspace, cx) = editing(&dir, cx);
+    focus_places(cx);
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(names(cx), ["a", "b"], "at the top already");
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(names(cx), ["b", "a"]);
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(names(cx), ["b", "a"], "at the bottom already");
+    // The cursor went along with it.
+    cx.simulate_keystrokes("alt-up");
+    assert_eq!(names(cx), ["a", "b"]);
+    cx.simulate_keystrokes("delete");
+    assert_eq!(names(cx), ["b"]);
+    assert!(dir.join("a").is_dir(), "only off the list");
+    cx.simulate_keystrokes("delete");
+    assert_eq!(names(cx), Vec::<String>::new());
+    // With none left, no key does anything.
+    cx.simulate_keystrokes("down up end enter alt-up alt-down delete");
+    assert_eq!(names(cx), Vec::<String>::new());
+    cx.dispatch_action(termfiles_ui::actions::places::Reset);
+    assert_eq!(names(cx), ["a", "b"]);
+}

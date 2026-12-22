@@ -122,6 +122,15 @@ pub const DEFAULT: &[Binding] = &[
     bind("right", "files::SelectRight", GRID),
     bind("shift-left", "files::ExtendSelectionLeft", GRID),
     bind("shift-right", "files::ExtendSelectionRight", GRID),
+    // In a places pane.
+    bind("up", "places::SelectPrevious", context::PLACES),
+    bind("down", "places::SelectNext", context::PLACES),
+    bind("home", "places::GoToTop", context::PLACES),
+    bind("end", "places::GoToBottom", context::PLACES),
+    bind("enter", "places::Open", context::PLACES),
+    bind("alt-up", "places::MoveUp", context::PLACES),
+    bind("alt-down", "places::MoveDown", context::PLACES),
+    bind("delete", "places::Remove", context::PLACES),
     // vim's keys, as yazi has them, while `[files] vim-keys` is on (see
     // `crate::actions::context::VIM`). Listed after the plain ones, so on
     // the same keys (Ctrl+F) these win.

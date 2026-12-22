@@ -11,6 +11,9 @@
 //! another pane is only gone to, shown or typed there (see
 //! [`Origin::Places`]): the folder is never moved.
 //!
+//! While it has focus, a cursor is on one of the places, which the keys move
+//! and act on (the `Places` context in [`crate::keymap`]).
+//!
 //! The pane is in no directory of its own, so it follows
 //! none and takes nothing fed. A layout places one with `places = {}`, and
 //! Workspace: New Places Pane (`workspace::NewPlaces`) opens one.
@@ -27,6 +30,7 @@ use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use termfiles_files_protocol::{Entry, Kind};
 use termfiles_files_ui::{DragPreview, Dragged, Origin};
 
+use crate::actions::{context, places as actions};
 use crate::layout;
 use crate::places::{Edit, Place};
 
@@ -76,6 +80,9 @@ pub struct PlacesPanel {
     pub workspace: WeakEntity<Workspace>,
     /// The folder clicked last, which is picked out.
     pub chosen: Option<PathBuf>,
+    /// The row the keys act on, by its number: in the list as it is now, or
+    /// past its end once it got shorter elsewhere (see [`Self::cursor`]).
+    cursor: usize,
     /// The gap between rows a drag over the pane would drop into.
     gap: Option<usize>,
     /// The place right-clicked, for the menu.
@@ -90,10 +97,48 @@ impl PlacesPanel {
             hidden: false,
             workspace: WeakEntity::new_invalid(),
             chosen: None,
+            cursor: 0,
             gap: None,
             pointed: None,
             scroll: ScrollHandle::new(),
         }
+    }
+
+    /// The row under the cursor and the place there; `None` with no places.
+    pub fn cursor(&self, cx: &App) -> Option<(usize, Place)> {
+        let places = crate::places::get(cx);
+        let ix = self.cursor.min(places.len().checked_sub(1)?);
+        Some((ix, places[ix].clone()))
+    }
+
+    /// Put the cursor on row `ix`, or the last, and show it.
+    fn put_cursor(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.cursor = ix.min(crate::places::get(cx).len().saturating_sub(1));
+        self.scroll.scroll_to_item(self.cursor);
+        cx.notify();
+    }
+
+    /// Move the cursor `by` rows, stopping at the ends.
+    fn move_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some((ix, _)) = self.cursor(cx) {
+            self.put_cursor(ix.saturating_add_signed(by), cx);
+        }
+    }
+
+    /// Move the place under the cursor a row up or down, the cursor with it.
+    fn move_under_cursor(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((ix, place)) = self.cursor(cx) else {
+            return;
+        };
+        let places = crate::places::get(cx);
+        let before = match down {
+            false if ix == 0 => return,
+            true if ix + 1 == places.len() => return,
+            false => places.get(ix - 1),
+            true => places.get(ix + 2),
+        };
+        let before = before.cloned();
+        self.edit(Edit::Move { place, before }, window, cx);
     }
 
     /// List `paths`, folders dropped, where they were dropped.
@@ -118,9 +163,15 @@ impl PlacesPanel {
         crate::places::get(cx).get(gap).cloned()
     }
 
-    /// Edit the list, or say why not.
+    /// Edit the list, or say why not. The cursor stays on its place; where
+    /// that is the one taken off, on the next.
     fn edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        let under_cursor = self.cursor(cx);
         let Err(why) = crate::places::edit(edit, cx) else {
+            if let Some((ix, place)) = under_cursor {
+                let now = { crate::places::get(cx).iter() }.position(|known| *known == place);
+                self.put_cursor(now.unwrap_or(ix), cx);
+            }
             return;
         };
         let workspace = self.workspace.clone();
@@ -221,7 +272,10 @@ impl ComponentPanel for PlacesPanel {
 }
 
 impl Render for PlacesPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let cursor = { self.cursor(cx) }
+            .map(|(ix, _)| ix)
+            .filter(|_| self.focus.is_focused(window));
         let theme = &crate::settings::get(cx).theme;
         let (text, muted, hover, accent) = (
             theme.files_text,
@@ -248,6 +302,9 @@ impl Render for PlacesPanel {
                     .h(px(ROW_HEIGHT))
                     .px_2()
                     .rounded(px(5.0))
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .when(cursor == Some(ix), |row| row.border_color(rgb(accent)))
                     .cursor_pointer()
                     .text_color(rgb(if chosen { text } else { muted }))
                     .when(chosen, |row| row.bg(rgb(hover)))
@@ -269,6 +326,7 @@ impl Render for PlacesPanel {
                             .child(place.name.clone()),
                     )
                     .on_click(cx.listener(move |panel, _, window, cx| {
+                        panel.cursor = ix;
                         panel.choose(path.clone(), window, cx);
                     }))
                     .on_mouse_down(
@@ -303,7 +361,37 @@ impl Render for PlacesPanel {
         div()
             .id(("places", id))
             .debug_selector(move || format!("places {id:?}"))
+            .key_context(context::PLACES)
             .track_focus(&self.focus)
+            .on_action(cx.listener(|panel, _: &actions::SelectPrevious, _, cx| {
+                panel.move_cursor(-1, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::SelectNext, _, cx| {
+                panel.move_cursor(1, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::GoToTop, _, cx| panel.put_cursor(0, cx)))
+            .on_action(cx.listener(|panel, _: &actions::GoToBottom, _, cx| {
+                panel.put_cursor(usize::MAX, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::Open, window, cx| {
+                if let Some((_, place)) = panel.cursor(cx) {
+                    panel.choose(place.path, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|panel, _: &actions::MoveUp, window, cx| {
+                panel.move_under_cursor(false, window, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::MoveDown, window, cx| {
+                panel.move_under_cursor(true, window, cx);
+            }))
+            .on_action(cx.listener(|panel, _: &actions::Remove, window, cx| {
+                if let Some((_, place)) = panel.cursor(cx) {
+                    panel.edit(Edit::Remove(place), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|panel, _: &actions::Reset, window, cx| {
+                panel.edit(Edit::Reset, window, cx);
+            }))
             .relative()
             .size_full()
             .bg(rgb(theme.pane_background))
