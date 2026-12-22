@@ -69,19 +69,10 @@ const PREVIEW_AT: Point<Pixels> = Point {
 
 /// Whether `group` has no bar: `[theme.title] hide-alone` is on, and it shows
 /// one pane. An empty group keeps its bar, whose `+` is what fills it, and so
-/// does a collapsed one, which is nothing else.
+/// does a collapsed one, which is nothing else, and one showing a combined tab:
+/// without it, nothing would tell that tab from groups of the window's own.
 pub fn hidden(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> bool {
     alone(group, theme, cx).is_some()
-}
-
-/// The height the bar of a group with `tabs` tabs takes: none where `hidden`
-/// leaves it out.
-pub fn height_with(tabs: usize, theme: &Theme) -> f32 {
-    if theme.title_hide_alone && tabs == 1 {
-        0.0
-    } else {
-        HEIGHT
-    }
 }
 
 /// The place among `group`'s panes of the one it shows with no bar.
@@ -94,7 +85,7 @@ fn alone(group: &TabGroupContext, theme: &Theme, cx: &mut App) -> Option<usize> 
         return None;
     };
     match Panel::of(group.panels()[only].view())? {
-        Panel::Empty(_) => None,
+        Panel::Empty(_) | Panel::Combined(_) => None,
         _ => Some(only),
     }
 }
@@ -115,10 +106,6 @@ pub fn grip(
     theme: &Theme,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    // Along the top of a combined tab are the grips of the groups in it.
-    if shows_combined(group) {
-        return None;
-    }
     let ix = alone(group, theme, cx)?;
     let mark = theme.files_border;
     let strip = div()

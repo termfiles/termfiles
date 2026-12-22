@@ -107,8 +107,7 @@ impl Workspace {
                     panel
                 }
                 layout::GroupTab::Combined(node) => {
-                    let bar = tab_bar::height_with(tabs.len(), &crate::settings::get(cx).theme);
-                    let under_bar = (extent.0, (extent.1 - bar).max(0.0));
+                    let under_bar = (extent.0, (extent.1 - tab_bar::HEIGHT).max(0.0));
                     Panel::Combined(Self::build_combined(node, under_bar, built, window, cx))
                 }
             };

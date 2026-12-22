@@ -416,9 +416,8 @@ impl Workspace {
             } = combined.read(cx);
             let by = match self.dock_shared.bounds(node) {
                 Some(room) => {
-                    let tabs = self.tab_count(node, cx).unwrap_or(1);
-                    let bar = tab_bar::height_with(tabs, &crate::settings::get(cx).theme);
-                    let (width, height) = (room.size.width, room.size.height - px(bar));
+                    let height = room.size.height - px(tab_bar::HEIGHT);
+                    let width = room.size.width;
                     (f32::from(width) / planned.0, f32::from(height) / planned.1)
                 }
                 // In a group never shown, all there is to go by is the window.

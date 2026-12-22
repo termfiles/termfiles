@@ -1226,7 +1226,8 @@ a pane does; the keys of a group (`name`, `icon`, ...) in it are for the group
 in it.
 
 - The tab has the title of the pane in it that had focus last, after an icon
-  of its own, and shown again gives focus back to that pane.
+  of its own, and shown again gives focus back to that pane. It has its bar with
+  `[theme.title] hide-alone` too.
 - Its `×` closes everything in it. Closing the last pane in it closes the tab.
 - It can be floated by the button beside its `×`, and docked, dragged to
   another group and split off as any tab can.
@@ -2237,9 +2238,6 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **The group it is a tab of has no controls in edit mode** while it shows it,
   since those of the groups in it are there. With another of its tabs shown,
   it has them.
-- **With `[theme.title] hide-alone`, one that is the only tab of its group has
-  no bar**, and so nothing to drag, float or close it by; its panes have
-  theirs, and it can be taken apart from their menu.
 
 ### Kept and hidden groups
 

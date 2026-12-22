@@ -738,23 +738,41 @@ fn a_combined_tab_stays_with_every_group_in_it_hidden(cx: &mut TestAppContext) {
     assert_eq!(focused(&workspace, cx).as_deref(), Some("a"));
 }
 
-/// With `[theme.title] hide-alone`, the only tab of its group has no bar over
-/// its groups, nor do those with one tab.
+/// With `[theme.title] hide-alone`, a combined tab has its bar though it is the
+/// only tab of its group, and those of its groups with one pane have none. So
+/// groups combined are seen to be.
 #[gpui::test]
-fn an_only_combined_tab_has_no_bar_when_alone_ones_are_hidden(cx: &mut TestAppContext) {
-    let text = COMBINED.replace(r#"{ files = { dir = "/usr", name = "c" } },"#, "");
+fn an_only_combined_tab_has_a_bar_when_alone_ones_are_hidden(cx: &mut TestAppContext) {
     cx.update(|cx| {
         let mut settings = termfiles_ui::settings::Settings::default();
         settings.theme.title_hide_alone = true;
         termfiles_ui::settings::install(cx, settings)
     });
-    let (workspace, _, cx) = workspace_from(cx, &text);
-    let all = drawn_at("all", &workspace, cx);
-    let side = drawn_at("side", &workspace, cx);
-    assert!(
-        (side.top() - all.top()).abs() < px(8.0),
-        "{side:?} in {all:?}"
+    let (workspace, _, cx) = workspace_from(
+        cx,
+        r#"
+        version = 1
+        [root]
+        split = "horizontal"
+        children = [
+          { name = "two", tabs = [{ files = { dir = "/", name = "a" } }, { files = { dir = "/", name = "b" } }] },
+          { name = "one", tabs = [{ files = { dir = "/", name = "c" } }] },
+        ]
+        "#,
     );
+    let tops = |cx: &mut VisualTestContext| {
+        ["two", "one"].map(|name| f32::from(drawn_at(name, &workspace, cx).top()))
+    };
+    let before = tops(cx);
+    assert!(cx.debug_bounds("title").is_none(), "none over `c`");
+    choose(&["two", "one"], &workspace, cx);
+    click_bar("combine", cx);
+    assert_eq!(combined(&workspace, cx).len(), 1);
+    let bar = cx.debug_bounds("title-rest").expect("the tab's bar");
+    for (before, after) in before.into_iter().zip(tops(cx)) {
+        assert!(after - before > 30.0, "under the bar: {before} to {after}");
+        assert!(f32::from(bar.top()) < after);
+    }
 }
 
 /// Four groups: `a` and `b` one over the other, `c` with two tabs, and `d`.
