@@ -2432,7 +2432,7 @@ the limit may be gone, and the workaround with it.
   a line of text is ordered by the line's own bounds (`paint_layer` in
   `text_system/line.rs`), not by how far its glyphs reach. termfiles cuts a
   terminal's rows off at the bottom of the command kept at the top of the view
-  (`crates/panes/terminal/ui/src/view.rs`).
+  (`crates/panes/terminal/ui/src/view/mod.rs`).
 - **Text being composed in an input method is drawn plain**, underlined, with
   a cursor at its end, in a terminal: not where the input method has its own
   cursor in it, nor which part is being converted. gpui hands over the text
