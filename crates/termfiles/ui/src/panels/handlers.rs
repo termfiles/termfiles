@@ -14,8 +14,8 @@ use crate::actions::workspace::{
     MovePaneUp, NarrowGroup, NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPlaces, NewPreview,
     NewTerminal, NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles,
     OpenLinkedTerminal, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps,
-    SaveLayout, SaveLayoutAs, ShortenGroup, ShowFileLog, SplitPane, SwapGroupDown, SwapGroupLeft,
-    SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup,
+    SaveLayout, SaveLayoutAs, ShortenGroup, ShowFeeds, ShowFileLog, SplitPane, SwapGroupDown,
+    SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups, ToggleEditMode, ToggleGroup,
     ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup, ToggleSelectedImmutable,
     ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
 };
@@ -197,6 +197,11 @@ impl WorkspaceActions for Div {
             |workspace, panel, window, cx| {
                 workspace.ask_panel_pick(PickFor::Feed(Feed::Cursor), panel, window, cx)
             },
+            cx,
+        )
+        .on_pane(
+            |action: &ShowFeeds| &action.0,
+            |workspace, panel, _window, cx| workspace.toggle_feeds_shown(panel, cx),
             cx,
         )
         .edit_actions(cx)

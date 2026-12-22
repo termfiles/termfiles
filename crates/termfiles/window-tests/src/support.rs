@@ -419,6 +419,7 @@ pub fn bare_workspace(
         editing: None,
         attachments: Default::default(),
         feeds: Default::default(),
+        feeds_shown: None,
         pane_names: Default::default(),
         heard: None,
         clipboard: None,

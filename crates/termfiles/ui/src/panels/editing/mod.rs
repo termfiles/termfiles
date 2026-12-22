@@ -141,6 +141,8 @@ impl Workspace {
             Some(_) => None,
             None => Some(Editing::default()),
         };
+        // Both are drawn over the groups.
+        self.feeds_shown = None;
         cx.notify();
     }
 

@@ -9,7 +9,7 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
-    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, SplitPane,
+    AttachTo, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal, ShowFeeds, SplitPane,
     ToggleImmutableGroup, ToggleZoomGroup,
 };
 
@@ -21,7 +21,8 @@ use super::workspace::Workspace;
 /// Built as the menu opens: whether a split is allowed depends on what
 /// feeds the pane, and the group's lock on the group as it is, both of
 /// which the workspace keeps. Feed holds what a pane of its `kind` can feed
-/// (see [`PaneKind::feeds`]).
+/// (see [`PaneKind::feeds`]), and Show Feeds, which is off for a pane no feed
+/// joins to another.
 pub fn pane_items(
     menu: PopupMenu,
     pane: EntityId,
@@ -33,6 +34,7 @@ pub fn pane_items(
     let workspace = workspace.upgrade();
     let workspace = workspace.as_ref().map(|workspace| workspace.read(cx));
     let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
+    let has_feeds = workspace.is_some_and(|workspace| workspace.feeds.has_any(pane));
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
         let zoomed = workspace.dock.read(cx).zoomed_group() == Some(node);
@@ -66,6 +68,7 @@ pub fn pane_items(
                         };
                         menu.menu(label, action)
                     })
+                    .menu_with_disabled("Show Feeds", Box::new(ShowFeeds(pane.into())), !has_feeds)
             })
         })
         .menu("Attach To…", Box::new(AttachTo(pane.into())))

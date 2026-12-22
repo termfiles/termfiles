@@ -61,6 +61,7 @@ mod links;
 
 mod attachments;
 
+mod feed_map;
 mod feeds;
 
 mod kept_groups;

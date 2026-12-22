@@ -71,7 +71,9 @@ pub fn escape_lets_go(window: &Window, cx: &mut Context<Workspace>) -> Subscript
         }
         let cancelled = workspace
             .update(cx, |workspace, cx| {
-                workspace.cancel_drag(window, cx) || workspace.leave_edit_mode(cx)
+                workspace.cancel_drag(window, cx)
+                    || workspace.leave_edit_mode(cx)
+                    || workspace.hide_feeds(cx)
             })
             .unwrap_or(false);
         if cancelled {

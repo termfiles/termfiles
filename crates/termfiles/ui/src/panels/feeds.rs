@@ -81,6 +81,28 @@ impl Feeds {
             .map(|group| group.reach)
     }
 
+    /// What `from` feeds to `to`, each kind once: always, where any feed of
+    /// it is.
+    pub fn between(&self, from: EntityId, to: EntityId) -> Vec<(Feed, Reach)> {
+        let reached = |what| {
+            let mut ways = self
+                .of(from)
+                .filter(|group| group.what == what && group.to.contains(&to))
+                .map(|group| group.reach);
+            let first = ways.next()?;
+            let always = first == Reach::All || ways.any(|reach| reach == Reach::All);
+            Some((what, if always { Reach::All } else { first }))
+        };
+        Feed::ALL.into_iter().filter_map(reached).collect()
+    }
+
+    /// Whether `pane` feeds another, or another feeds it.
+    pub fn has_any(&self, pane: EntityId) -> bool {
+        self.groups
+            .iter()
+            .any(|group| group.from == pane || group.to.contains(&pane))
+    }
+
     /// Make `from` feed `what` to `to` as `reach` says, or not at all: in
     /// its first feed of `what` that reaches that way, or a new one.
     pub fn set(&mut self, from: EntityId, what: Feed, to: EntityId, reach: Option<Reach>) {
@@ -230,6 +252,23 @@ mod tests {
         feeds.set(files, Feed::Dir, b, None);
         feeds.set(files, Feed::Dir, a, None);
         assert_eq!(feeds.of(files).count(), 1, "the file feed is left");
+    }
+
+    #[test]
+    fn what_is_between_two_panes_is_said_once_each_way() {
+        let (files, term, pv) = (id(1), id(2), id(3));
+        let mut feeds = Feeds::default();
+        feeds.add(files, Feed::Cursor, vec![pv], Reach::LastFocused);
+        feeds.add(files, Feed::Dir, vec![pv, term], Reach::LastFocused);
+        feeds.add(files, Feed::Dir, vec![pv], Reach::All);
+        assert_eq!(
+            feeds.between(files, pv),
+            [(Feed::Dir, Reach::All), (Feed::Cursor, Reach::LastFocused)],
+            "a feed that always reaches it outdoes one that may not"
+        );
+        assert_eq!(feeds.between(pv, files), [], "one way");
+        assert!(feeds.has_any(files) && feeds.has_any(pv));
+        assert!(!feeds.has_any(id(9)));
     }
 
     #[test]

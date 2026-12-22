@@ -23,6 +23,7 @@ use crate::actions::workspace::{ClosePanel, FloatPanel, ToggleImmutableGroup};
 use crate::settings::Theme;
 
 use super::super::editing::{CONTROLS_PRIORITY, edit_controls};
+use super::super::feed_map::feed_card;
 use super::shared::DockShared;
 use super::tab_bar::{self, Now, TabStrip};
 
@@ -138,6 +139,19 @@ impl TabGroupRenderer for ShiftGatedTabs {
         // Along the bottom while the bar is shown, the bar's height too,
         // under the card (see `super::super::bar::room`).
         let below = gap + self.shared.room_under(node);
+        // Over the whole card, and over its corner notches.
+        let over_card = |element: AnyElement| {
+            gpui::deferred(
+                div()
+                    .absolute()
+                    .top(gap)
+                    .left(gap)
+                    .right(gap)
+                    .bottom(below)
+                    .child(element),
+            )
+            .with_priority(CONTROLS_PRIORITY)
+        };
         // The group is the island's margin: transparent (the dock paints
         // its own black here by default), so the window's background shows
         // all round the island. The island itself is the tab bar above and
@@ -162,21 +176,16 @@ impl TabGroupRenderer for ShiftGatedTabs {
                         .children(grip),
                 ))
             })
-            // While the window is being edited, the group's controls, over
-            // the whole card and over its notches (see `super::super::editing`).
+            // While the window is being edited, the group's controls, and
+            // while feeds are shown, the card about its pane's (see
+            // `super::super::editing` and `super::super::feed_map`).
             .when_some(self.shared.editing(node), |frame, edit| {
-                frame.child(
-                    gpui::deferred(
-                        div()
-                            .absolute()
-                            .top(gap)
-                            .left(gap)
-                            .right(gap)
-                            .bottom(below)
-                            .child(edit_controls(node, &edit, &theme)),
-                    )
-                    .with_priority(CONTROLS_PRIORITY),
-                )
+                frame.child(over_card(
+                    edit_controls(node, &edit, &theme).into_any_element(),
+                ))
+            })
+            .when_some(self.shared.feed_card(node), |frame, card| {
+                frame.child(over_card(feed_card(&card, &theme).into_any_element()))
             })
             // gpui reports the origin inside the padding but the size of the
             // whole frame: the zone is the frame itself.

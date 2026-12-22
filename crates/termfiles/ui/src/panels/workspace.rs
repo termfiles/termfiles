@@ -1,4 +1,4 @@
-//! The window's contents: the dock, and what is drawn over it (the floating
+//! The window's contents: the dock, and what is drawn over it (the .map(|floating| floating_panel(floating, feed_cards.get(&floating.id()), cx))
 //! panels, the palette, the notice, a wide drop); finding its panes, passing
 //! their moves on, and running a row's steps.
 //! What it does in parts of its own is in the modules beside this one:
@@ -81,6 +81,9 @@ pub struct Workspace {
     pub attachments: Attachments,
     /// Which pane feeds what to which. See [`super::feeds`].
     pub feeds: Feeds,
+    /// The pane whose feeds are shown over the panes, while they are. See
+    /// [`super::feed_map`].
+    pub feeds_shown: Option<EntityId>,
     /// The names a layout gave its panes, for a key to name one. See
     /// [`super::targets`].
     pub pane_names: PaneNames,
@@ -99,7 +102,8 @@ pub struct Workspace {
     /// What is being chosen, when termfiles runs as a file chooser
     /// (`termfiles pick`). See [`super::picker`].
     pub picker: Option<Picker>,
-    /// Esc cancelling a drag, or leaving editing, while the workspace lasts.
+    /// Esc cancelling a drag, leaving editing, or taking away the feeds
+    /// shown, while the workspace lasts.
     /// See [`super::dragging`].
     pub _escape: gpui::Subscription,
 }
@@ -162,6 +166,7 @@ impl Workspace {
             editing: None,
             attachments: attachments_by_name(&built.names, &built.attached),
             feeds: feeds_by_name(&built.names, &built.feeds),
+            feeds_shown: None,
             pane_names: PaneNames::new(&built.names),
             heard: None,
             clipboard: None,
@@ -353,17 +358,19 @@ impl Render for Workspace {
         // Before the dock is drawn, which leaves room for the bar.
         self.make_room_for_bar(self.bar_shown(cx), cx);
         self.show_edit_controls(cx);
+        let feed_cards = self.prepare_feed_cards(cx);
         // Built eagerly: the panels borrow `cx` while they are made.
         let floating: Vec<_> = self
             .floating
             .iter()
-            .map(|floating| floating_panel(floating, cx))
+            .map(|floating| floating_panel(floating, feed_cards.get(&floating.id()), cx))
             .collect();
         let palette = self.render_palette(cx);
         let modal = self.render_modal();
         let notice = self.render_notice(cx);
         let edit_bar = self.render_edit_bar(cx);
         let bar = self.render_bar(cx);
+        let feeds_backdrop = self.render_feeds_backdrop(cx);
         let picker = self.render_picker(window, cx);
         let picking = self.picker.is_some();
         // The window's background: the one layer under everything. The docked
@@ -442,6 +449,7 @@ impl Render for Workspace {
                     .children(notice.map(over_edit_controls)),
             )
             .children(bar)
+            .children(feeds_backdrop)
             .children(palette.map(over_edit_controls))
             .children(modal.map(over_edit_controls))
     }

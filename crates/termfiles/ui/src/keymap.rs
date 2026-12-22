@@ -24,8 +24,9 @@ use crate::actions::workspace::{
     HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight,
     MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn, NewTerminalTab,
     OpenLinkedFiles, OpenLinkedTerminal, PaneTarget, RemoveFromBar, RenameGroup, RunSteps,
-    ShortenGroup, SplitPane, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
-    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
+    ShortenGroup, ShowFeeds, SplitPane, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight,
+    SwapGroupUp, ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup,
+    WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -302,6 +303,7 @@ pub fn build_action(
         "workspace::AttachTo" => Ok(Box::new(AttachTo(pane()?))),
         "workspace::FeedDirectory" => Ok(Box::new(FeedDirectory(pane()?))),
         "workspace::FeedCursor" => Ok(Box::new(FeedCursor(pane()?))),
+        "workspace::ShowFeeds" => Ok(Box::new(ShowFeeds(pane()?))),
         "workspace::SplitPane" => Ok(Box::new(SplitPane(pane()?))),
         "workspace::ChangeBarIcon" => Ok(Box::new(ChangeBarIcon(whole_group()?))),
         "workspace::RemoveFromBar" => Ok(Box::new(RemoveFromBar(whole_group()?))),

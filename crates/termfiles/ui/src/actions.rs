@@ -266,6 +266,12 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct FeedCursor(pub PaneTarget);
 
+    /// Show over the panes which of them the pane feeds and which feed it
+    /// (`panels::feed_map`), or stop showing it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct ShowFeeds(pub PaneTarget);
+
     /// Open another pane like the pane, beside it, in its place in
     /// the feeds: each feed reaching it reaches both, the one focused
     /// last, and the new pane feeds what the first does.
@@ -654,6 +660,7 @@ pub const COMMANDS: &[Command] = &[
         "workspace::FeedCursor",
         "Workspace: Feed Entry Under Cursor To…",
     ),
+    command("workspace::ShowFeeds", "Workspace: Show Feeds"),
     command("workspace::ChangeBarIcon", "Workspace: Change Bar Icon…"),
     command(
         "workspace::RemoveFromBar",

@@ -85,6 +85,7 @@ pub mod dragging;
 pub mod drops;
 pub mod editing;
 pub mod extract;
+pub mod feed_map;
 pub mod feeds;
 pub mod file_log;
 pub mod file_ops;
