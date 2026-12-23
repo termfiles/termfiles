@@ -1,5 +1,5 @@
 //! Text in and out of a terminal: copying its selection or the last
-//! command's output, selecting it all, pasting, and typing the paths of
+//! command's output, saving an output as a file, selecting it all, pasting, and typing the paths of
 //! files dropped on it.
 
 use super::*;
@@ -39,12 +39,56 @@ impl TerminalPanel {
         }
     }
 
-    /// Copy Output, for the menu opened at `position`: the action for the
-    /// row there, if a command's output is in it.
-    pub fn output_item(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<CopyOutput> {
+    /// Save the output of the last command, the one `copy_last_output`
+    /// copies, as a file.
+    pub fn save_last_output(
+        &mut self,
+        _: &SaveLastOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_save(None, window, cx);
+    }
+
+    /// Save the output of the command at a row, all of it, as a file.
+    pub fn save_output(
+        &mut self,
+        action: &SaveOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.ask_save(Some(action.0), window, cx);
+    }
+
+    /// Have the workspace ask where to save the output at `row`, or with `None`
+    /// the last one. It is followed from now on, so that nothing of it is lost
+    /// as the path is typed.
+    fn ask_save(&self, row: Option<u16>, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.pane.read(cx).cwd();
+        let dir = cwd
+            .or_else(|| self.start_dir.clone())
+            .or_else(home_dir)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let output = self.follow_output(row, cx);
+        let (workspace, panel) = (self.workspace.clone(), cx.weak_entity());
+        // It may read this panel, which is being updated now.
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| match output {
+                Some(output) => workspace.ask_save_output(output, panel, dir, window, cx),
+                None => {
+                    let why = "There is no command's output to save";
+                    let _ = workspace.show_notice(Err(why.into()), cx);
+                }
+            });
+        });
+    }
+
+    /// The row at `position`, where the menu opens, if a command's output is
+    /// in it, for Copy Output and Save Output As….
+    pub fn output_row(&self, position: gpui::Point<Pixels>, cx: &App) -> Option<u16> {
         let row = self.pointer_at(position, cx)?.row;
         self.pane.read(cx).output_at(row)?;
-        Some(CopyOutput(row))
+        Some(row)
     }
 
     /// Select the scrollback and the screen. Like a selection made with the

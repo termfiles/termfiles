@@ -27,11 +27,13 @@
 //!
 //! The parts: [`clipboard`] copying and pasting, [`transfer`] moving and
 //! copying into a directory, [`removing`] the trash and deleting permanently,
-//! [`naming`] renaming and making; here, asking to go ahead and running
+//! [`naming`] renaming and making, [`output`] saving a command's output;
+//! here, asking to go ahead and running
 //! the work.
 
 pub mod clipboard;
 mod naming;
+mod output;
 mod removing;
 mod transfer;
 
@@ -54,6 +56,8 @@ use super::workspace::Workspace;
 
 pub use clipboard::FileClipboard;
 
+type Then = Box<dyn FnOnce(&mut Workspace, bool, &mut Context<Workspace>)>;
+
 /// A file operation to run (see [`Workspace::run_file_op`]).
 pub struct FileOp {
     logged: Logged,
@@ -67,6 +71,8 @@ pub struct FileOp {
     /// What is said until it is done, for one that can take long enough to
     /// wonder about, as compressing can.
     waiting: Option<String>,
+    /// What is done after it, told whether it was done.
+    then: Option<Then>,
     /// Keeps the archives it works in open until it is done.
     hold: Option<Entity<Hold>>,
     /// What it is in the file log: an operation, or the undo or redo of
@@ -84,6 +90,7 @@ impl FileOp {
             replacing: Vec::new(),
             cursor_in: None,
             waiting: None,
+            then: None,
             hold: None,
             kind: Kind::Done,
         }
@@ -101,6 +108,14 @@ impl FileOp {
 
     pub fn waiting(mut self, saying: String) -> Self {
         self.waiting = Some(saying);
+        self
+    }
+
+    pub fn then(
+        mut self,
+        then: impl FnOnce(&mut Workspace, bool, &mut Context<Workspace>) + 'static,
+    ) -> Self {
+        self.then = Some(Box::new(then));
         self
     }
 
@@ -143,6 +158,7 @@ impl Workspace {
             replacing,
             cursor_in,
             waiting,
+            then,
             hold,
             kind,
         } = op;
@@ -181,6 +197,7 @@ impl Workspace {
                     }
                 }
                 // An undo that did nothing is none to redo.
+                let is_done = failed.is_none();
                 let kind = match (&failed, &undo) {
                     (Some(_), None) => Kind::Done,
                     _ => kind,
@@ -197,6 +214,9 @@ impl Workspace {
                 }
                 // Also after an error: one halfway has done part of it.
                 workspace.reload_listings(&dirs, cx);
+                if let Some(then) = then {
+                    then(workspace, is_done, cx);
+                }
                 // In an update, whose end is when it is seen to be dropped.
                 drop(hold);
             });

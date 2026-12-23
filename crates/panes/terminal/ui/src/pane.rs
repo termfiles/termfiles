@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
 use termfiles_terminal_protocol::{
-    Command, Foldable, Hyperlink, KeyAction, Keystroke, Mods, OutputHeight, Reply, SharedScreen,
-    Size, State, Update,
+    Command, Foldable, Followed, Hyperlink, KeyAction, Keystroke, Mods, OutputHeight, Printed,
+    Reply, SharedScreen, Size, State, Update,
 };
 
 use crate::blink::Blink;
@@ -207,6 +207,37 @@ impl TerminalPane {
     pub fn command_of(&self, block: usize) -> Option<String> {
         match self.ask(Command::CommandOf { block }) {
             Some(Reply::Text(text)) => text,
+            _ => None,
+        }
+    }
+
+    /// Follow the output at this row of the screen, or with `None` the last
+    /// command's; `None` if there is none.
+    pub fn follow(&self, row: Option<u16>) -> Option<Followed> {
+        match self.ask(Command::Follow { row }) {
+            Some(Reply::Followed(followed)) => followed,
+            _ => None,
+        }
+    }
+
+    /// Stop following an output.
+    pub fn unfollow(&self, id: u64) {
+        self.ask(Command::Unfollow { id });
+    }
+
+    /// Whether the output at this row of the screen is followed, and still
+    /// printed.
+    pub fn is_followed(&self, row: u16) -> bool {
+        matches!(
+            self.ask(Command::IsFollowed { row }),
+            Some(Reply::Yes(true))
+        )
+    }
+
+    /// What a followed output has printed since this was last asked.
+    pub fn take_printed(&self, id: u64) -> Option<Printed> {
+        match self.ask(Command::TakePrinted { id }) {
+            Some(Reply::Printed(printed)) => printed,
             _ => None,
         }
     }

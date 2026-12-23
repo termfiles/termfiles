@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use flume::{Receiver, TryRecvError};
 use termfiles_terminal_protocol::{
-    Command, CursorShape, KeyAction, Keystroke, MouseInput, PointerPos, Reply, Rgb8, Screen,
-    SharedScreen, Size, State, Update,
+    Command, CursorShape, KeyAction, Keystroke, MouseInput, PointerPos, Printed, Reply, Rgb8,
+    Screen, SharedScreen, Size, State, Update,
 };
 
 use crate::input::KeyEncoder;
@@ -284,6 +284,18 @@ impl Terminal {
         self.vt.last_output()
     }
 
+    /// What a followed output has printed since this was last asked; see
+    /// [`Vt::take_printed`]. With the child, its output has ended too.
+    fn take_printed(&mut self, id: u64) -> Option<Printed> {
+        let mut printed = self.vt.take_printed(id)?;
+        if self.exited && !printed.ended {
+            printed.settled += &std::mem::take(&mut printed.rest);
+            printed.ended = true;
+            self.vt.unfollow(id);
+        }
+        Some(printed)
+    }
+
     /// Whether anything is selected; cheap, unlike [`Self::selected_text`].
     pub fn has_selection(&self) -> bool {
         self.vt.has_selection()
@@ -519,6 +531,13 @@ impl Terminal {
             Command::LastOutput => Some(Reply::Text(self.last_output())),
             Command::OutputAt { row } => Some(Reply::Text(self.vt.output_at_row(row))),
             Command::CommandOf { block } => Some(Reply::Text(self.vt.command_of(block))),
+            Command::Follow { row } => Some(Reply::Followed(self.vt.follow(row))),
+            Command::Unfollow { id } => {
+                self.vt.unfollow(id);
+                None
+            }
+            Command::IsFollowed { row } => Some(Reply::Yes(self.vt.is_followed(row))),
+            Command::TakePrinted { id } => Some(Reply::Printed(self.take_printed(id))),
             Command::FoldableAt { row } => Some(Reply::Foldable(self.vt.foldable_at(row))),
             Command::HyperlinkAt { col, row } => {
                 Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))

@@ -126,7 +126,10 @@ impl TerminalElement {
                     None => None,
                 };
                 let (status, took) = match passed {
-                    Some(passed) => (String::new(), blocks::running_label(passed)?),
+                    Some(passed) => {
+                        let saving = if self.saving { "saving  " } else { "" };
+                        (saving.to_string(), blocks::running_label(passed)?)
+                    }
                     None => blocks::run_label(frame.run?),
                 };
                 let color = match self.tint(frame) {

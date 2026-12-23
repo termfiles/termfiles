@@ -109,6 +109,8 @@ pub struct TerminalElement {
     /// Which of [`Screen::frames`] the pointer is in.
     hovered: Option<usize>,
     lane_hovered: bool,
+    /// See [`Self::with_saving`].
+    saving: bool,
     /// The time it is drawn at, if it says how long a command has run.
     now: Option<Instant>,
 }
@@ -135,6 +137,7 @@ impl TerminalElement {
             output_offset: None,
             hovered: None,
             lane_hovered: false,
+            saving: false,
             now: None,
         }
     }
@@ -156,6 +159,12 @@ impl TerminalElement {
     /// the element is to draw it again for that to go on.
     pub fn with_now(mut self, now: Option<Instant>) -> Self {
         self.now = now;
+        self
+    }
+
+    /// Say beside a running command that its output is being saved.
+    pub fn with_saving(mut self, saving: bool) -> Self {
+        self.saving = saving;
         self
     }
 

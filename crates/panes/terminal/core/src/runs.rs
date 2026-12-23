@@ -100,6 +100,8 @@ struct Kept {
 #[derive(Default)]
 pub struct Runs {
     kept: VecDeque<Kept>,
+    /// Whether the shell has said that a command ended.
+    marks_ends: bool,
 }
 
 impl Runs {
@@ -125,6 +127,7 @@ impl Runs {
     /// is also sent by a shell run from another, as it goes back to that, and
     /// by some at a prompt left with Ctrl+C.
     pub fn end(&mut self, status: Option<i32>, at: Instant) -> bool {
+        self.marks_ends = true;
         match self.kept.back_mut() {
             Some(last) if last.ended.is_none() => {
                 last.ended = Some(Run {
@@ -135,6 +138,11 @@ impl Runs {
             }
             _ => false,
         }
+    }
+
+    /// Whether the shell says when a command ends, as far as is known.
+    pub fn marks_ends(&self) -> bool {
+        self.marks_ends
     }
 
     /// How the command of the block that starts at row `block` of the screen

@@ -415,6 +415,8 @@ pub mod terminal {
             Paste,
             SelectAll,
             CopyLastOutput,
+            SaveLastOutput,
+            StopSavingOutput,
             FoldLastOutput,
             UnfoldAll,
             ScrollToPreviousPrompt,
@@ -431,6 +433,11 @@ pub mod terminal {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = terminal, no_json)]
     pub struct CopyOutput(pub u16);
+
+    /// Save the output of the command at this row of the terminal as a file.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct SaveOutput(pub u16);
 
     /// Fold the output of the command at this row of the terminal, or
     /// unfold the fold shown there.
@@ -792,6 +799,8 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::Paste", "Terminal: Paste"),
     command("terminal::SelectAll", "Terminal: Select All"),
     command("terminal::CopyLastOutput", "Terminal: Copy Last Output"),
+    command("terminal::SaveLastOutput", "Terminal: Save Last Output As…"),
+    command("terminal::StopSavingOutput", "Terminal: Stop Saving Output"),
     command("terminal::FoldLastOutput", "Terminal: Fold Last Output"),
     command("terminal::UnfoldAll", "Terminal: Unfold All Output"),
     command(

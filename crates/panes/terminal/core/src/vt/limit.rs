@@ -99,7 +99,7 @@ impl Vt {
     }
 
     /// Whether row `y` goes on with the line of the row above.
-    fn continues_line(&self, y: usize) -> bool {
+    pub(super) fn continues_line(&self, y: usize) -> bool {
         let Ok(y) = u32::try_from(y) else {
             return false;
         };
@@ -116,6 +116,7 @@ impl Vt {
         let Self {
             terminal,
             folds,
+            following,
             scrolled,
             heights,
             runs,
@@ -151,6 +152,7 @@ impl Vt {
             .into_iter()
             .chain(of_scrolled)
             .chain(heights.iter_mut().map(|height| &mut height.output))
+            .chain(following.iter_mut().map(|of| &mut of.next))
             .chain(runs.cells())
             .chain(held.as_mut().map(|held| &mut held.row))
             .chain(dropped.iter_mut().map(|(row, _)| row))

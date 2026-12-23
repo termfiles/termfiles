@@ -113,4 +113,5 @@ mod editing;
 mod places;
 /// The preview pane, and what reaches it.
 mod preview;
+mod saving_output;
 mod selection;

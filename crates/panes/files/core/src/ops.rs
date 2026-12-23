@@ -11,7 +11,7 @@
 //! `.Trash-$UID` at its top otherwise, as the spec has it.
 
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -128,6 +128,27 @@ pub fn create(dir: &Path, name: &str) -> Result<PathBuf, String> {
     made.map_err(|err| format!("cannot make {name}: {err}"))?;
     let first = name.split('/').next().unwrap_or(name);
     Ok(dir.join(first))
+}
+
+/// Make the file `path` with `text` in it. Its directory has to be there: a
+/// path typed wrong makes none. One not written whole, on a full disk, say, is
+/// taken away again.
+pub fn write_new(path: &Path, text: &str) -> Result<(), String> {
+    let cannot = |err: io::Error| match err.kind() {
+        io::ErrorKind::AlreadyExists => {
+            format!("{} is there already; nothing was written", path.display())
+        }
+        io::ErrorKind::NotFound => format!(
+            "there is no folder {} to write in",
+            path.parent().unwrap_or(path).display()
+        ),
+        _ => format!("cannot write {}: {err}", path.display()),
+    };
+    let mut file = fs::File::create_new(path).map_err(cannot)?;
+    file.write_all(text.as_bytes()).map_err(|err| {
+        let _ = fs::remove_file(path);
+        cannot(err)
+    })
 }
 
 /// `name`, if it [`is_name`].

@@ -18,6 +18,7 @@ pub mod ipc;
 pub mod layout;
 pub mod mime;
 pub mod opener;
+pub mod outputs;
 pub mod picking;
 pub mod places;
 pub mod settings;

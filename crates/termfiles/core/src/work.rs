@@ -18,6 +18,7 @@ use termfiles_protocol::undo::Undo;
 
 use crate::archives::{self, Archives};
 use crate::drives::{Udisks, space_at};
+use crate::outputs::Outputs;
 use crate::picking::{self, PickRequest};
 use crate::places::PlacesFile;
 use crate::{apps, change, compress, extract, ipc, layout, opener, shells, undo};
@@ -30,6 +31,8 @@ pub struct Core {
     chosen: Mutex<Added>,
     /// What this termfiles has done to files.
     log: Mutex<FileLog<Undo>>,
+    /// The files outputs are being saved to.
+    outputs: Mutex<Outputs>,
     /// Where the folders of a places pane are kept as they are edited.
     places: Mutex<PlacesFile>,
 }
@@ -40,6 +43,7 @@ impl Core {
         Self {
             archives: Mutex::new(archives),
             log: Mutex::default(),
+            outputs: Mutex::default(),
             chosen: Mutex::default(),
             places: Mutex::default(),
         }
@@ -110,6 +114,11 @@ impl Core {
         self.chosen.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The files outputs are being saved to.
+    fn outputs(&self) -> MutexGuard<'_, Outputs> {
+        self.outputs.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// The file log.
     fn log(&self) -> MutexGuard<'_, FileLog<Undo>> {
         self.log.lock().unwrap_or_else(PoisonError::into_inner)
@@ -177,6 +186,20 @@ impl Core {
                 replacing,
                 answer,
             } => answer.give(change::run(change, &replacing)),
+            Command::OpenOutput {
+                path,
+                settled,
+                answer,
+            } => answer.give(self.outputs().open(&path, settled)),
+            Command::WriteOutput {
+                file,
+                lines,
+                answer,
+            } => {
+                let write = self.outputs().writer(file);
+                answer.give(write(&lines));
+            }
+            Command::CloseOutput(file) => self.outputs().close(file),
             Command::AddChosen(paths) => self.chosen().add(paths),
             Command::ChosenWith(paths, answer) => answer.give(self.chosen().with(paths)),
             Command::RemoveChosen(path) => self.chosen().remove(&path),

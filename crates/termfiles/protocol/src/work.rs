@@ -47,6 +47,15 @@ pub enum Target {
     Address(String),
 }
 
+/// Lines of an output being saved as it is printed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputLines {
+    /// Those that stay as they are.
+    pub settled: String,
+    /// Those after them, which the next to be written take the place of.
+    pub rest: String,
+}
+
 /// What a UI asks of the app's core. Quick unless it says it blocks.
 #[derive(Debug)]
 pub enum Command {
@@ -126,6 +135,22 @@ pub enum Command {
         replacing: Vec<PathBuf>,
         answer: Answer<Changed>,
     },
+
+    /// Go on with the file at this path, of which the first `settled` bytes
+    /// stay, for `WriteOutput`: its number, by which it is held open.
+    OpenOutput {
+        path: PathBuf,
+        settled: u64,
+        answer: Answer<Result<u64, String>>,
+    },
+    /// Write `lines` to this file, after what stays of it. Blocks.
+    WriteOutput {
+        file: u64,
+        lines: OutputLines,
+        answer: Answer<Result<(), String>>,
+    },
+    /// Close this file.
+    CloseOutput(u64),
 
     // ---- what a pick of many has added ----
     /// Add those of these paths not added yet.

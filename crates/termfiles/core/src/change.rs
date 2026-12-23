@@ -96,6 +96,10 @@ fn take(change: Change) -> Changed {
             ),
             Err(why) => failed(why),
         },
+        Change::Write { path, text } => match files::write_new(&path, &text) {
+            Ok(()) => made(path.clone(), UndoStep::Trash(vec![path])),
+            Err(why) => failed(why),
+        },
         Change::Compress { making, to } => match compress::compress(&making, &to) {
             Ok((first, all)) => made(first, UndoStep::Trash(all)),
             Err(why) => failed(why),
@@ -179,6 +183,26 @@ mod tests {
         assert_eq!(changed.undo.some(), None);
         assert_eq!(read(&dir.join("there")).as_deref(), Some("old"));
         assert!(!dir.join("new").exists());
+    }
+
+    #[test]
+    fn a_file_written_is_taken_back_and_what_it_replaced_comes_back() {
+        let dir = scratch("write");
+        let path = dir.join("log");
+        fs::write(&path, "old").unwrap();
+        let write = Change::Write {
+            path: path.clone(),
+            text: "new".into(),
+        };
+        let refused = run(write.clone(), &[]);
+        assert!(refused.failed.is_some(), "never written over");
+        assert_eq!(read(&path).as_deref(), Some("old"));
+
+        let changed = run(write, std::slice::from_ref(&path));
+        assert_eq!(changed.failed, None);
+        assert_eq!(read(&path).as_deref(), Some("new"));
+        assert_eq!(run(Change::TakeBack(changed.undo), &[]).failed, None);
+        assert_eq!(read(&path).as_deref(), Some("old"));
     }
 
     #[test]

@@ -27,6 +27,8 @@ pub enum Change {
     /// Make `name` in `dir`: a directory if it ends in `/`, else an empty
     /// file, and the directories on the way.
     Create { dir: PathBuf, name: String },
+    /// Make the file `path`, in a directory there is, with `text` in it.
+    Write { path: PathBuf, text: String },
     /// Make the archive `to` as `making` says.
     Compress { making: Making, to: PathBuf },
     /// Put what was unpacked at `to`; failing, it is thrown away.

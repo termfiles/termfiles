@@ -21,7 +21,7 @@ pub use fuzzy::{Match, fuzzy_match};
 pub use listing::{Changed, Files, Listed, read_listing};
 pub use ops::{
     Trashed, create, delete_permanently, is_makeable, is_name, rename, restore, trash,
-    use_trash_on_this_thread,
+    use_trash_on_this_thread, write_new,
 };
 pub use transfer::{Transfer, destinations, move_path, rename_new, transfer_each};
 pub use watch::DirWatcher;

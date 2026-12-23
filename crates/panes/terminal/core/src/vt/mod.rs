@@ -31,6 +31,7 @@ mod cells;
 mod commands;
 mod draw;
 mod folds;
+mod following;
 mod heights;
 mod limit;
 mod selection;
@@ -58,6 +59,7 @@ use crate::runs::{RunMark, RunMarks, Runs};
 use crate::trim;
 
 use folds::{Fold, fold_span};
+use following::Following;
 use heights::{Height, Scrolled};
 use limit::OUTPUT_CHECK;
 use selection::SelectionGesture;
@@ -100,6 +102,10 @@ pub struct Vt {
     /// trimmed. Declared before `terminal` for the same reason as
     /// `selection`.
     folds: Vec<Fold>,
+    /// The outputs being followed, and how many have been. Declared before
+    /// `terminal` for the same reason as `selection`.
+    following: Vec<Following>,
+    follows: u64,
     /// The marks of the rows in the scrollback. Declared before `terminal`
     /// for the same reason as `selection`.
     marks: RefCell<KeptMarks>,
@@ -222,6 +228,8 @@ impl Vt {
             limits_outputs: true,
             cell_size: (0, 0),
             folds: Vec::new(),
+            following: Vec::new(),
+            follows: 0,
             marks: RefCell::default(),
         })
     }
@@ -350,6 +358,7 @@ impl Vt {
                 self.fed_rows += line_ends.max(lines.len() / cols);
                 if self.fed_rows >= OUTPUT_CHECK {
                     let fed = std::mem::take(&mut self.fed_rows);
+                    self.settle_followed();
                     self.limit_output(fed);
                 }
             }
@@ -366,8 +375,16 @@ impl Vt {
             self.escapes.read(read);
             self.redraw |= self.cursor_blink.read(read);
             match mark {
-                Some(RunMark::Started) => self.start_run(at),
-                Some(RunMark::Ended(status)) => self.redraw |= self.runs.end(status, at),
+                Some(RunMark::Started) => {
+                    self.end_followed_before();
+                    self.start_run(at);
+                }
+                Some(RunMark::Ended(status)) => {
+                    if self.runs.end(status, at) {
+                        self.redraw = true;
+                        self.end_followed();
+                    }
+                }
                 None => {}
             }
             bytes = rest;

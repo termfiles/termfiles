@@ -26,6 +26,8 @@ log.workspace = true
 # An action's arguments, as a keymap gives them.
 serde_json = "1"
 toml = "0.8"
+# Between what follows an output and what writes it to a file.
+flume = "0.11"
 # One archive mount waited on by every pane going into it.
 futures = "0.3"
 

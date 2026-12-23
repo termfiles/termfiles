@@ -39,8 +39,8 @@ use termfiles_terminal_ui::{
 
 use crate::actions::context;
 use crate::actions::terminal::{
-    Copy, CopyLastOutput, CopyLink, CopyOutput, OpenLink, Paste, ScrollToNextPrompt,
-    ScrollToPreviousPrompt, SelectAll,
+    Copy, CopyLastOutput, CopyLink, CopyOutput, OpenLink, Paste, SaveLastOutput, SaveOutput,
+    ScrollToNextPrompt, ScrollToPreviousPrompt, SelectAll, StopSavingOutput,
 };
 use crate::layout;
 use crate::settings::Settings;
@@ -61,8 +61,10 @@ pub mod hyperlinks;
 mod mouse;
 mod moves;
 mod outputs;
+mod saving;
 #[cfg(feature = "testing")]
 pub use moves::READ_BY_HAND;
+pub use saving::FollowedOutput;
 mod text;
 mod timing;
 
@@ -206,6 +208,10 @@ pub struct TerminalPanel {
     gesture: Option<outputs::Gesture>,
     /// What one of a block's buttons copied just now.
     copied: Option<buttons::Copied>,
+    /// The outputs being saved as they are printed; see [`saving`].
+    savings: Vec<saving::Saving>,
+    /// Has the last of them written as the pane is closed.
+    _save_last: Subscription,
     /// Draws a running command's time again; see [`timing`].
     turning: Option<Task<()>>,
     /// The links in the text, as the pointer is on them.
@@ -311,6 +317,8 @@ impl TerminalPanel {
             output_scroll: None,
             gesture: None,
             copied: None,
+            savings: Vec::new(),
+            _save_last: cx.on_release(|panel, cx| panel.stop_saving(cx)),
             turning: None,
             hyperlinks: Hyperlinks::default(),
             shell_cd,
@@ -584,6 +592,7 @@ impl Render for TerminalPanel {
             .with_offset(self.wheel.offset())
             .with_hovered(self.hovered_block(cx))
             .with_now(now)
+            .with_saving(self.is_saving())
             .with_lane_hovered(self.pointer_beside() || self.drags_lane_bar());
         if let Some((output, offset)) = self.output_offset() {
             element = element.with_output_offset(output, offset);
@@ -611,6 +620,9 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::copy_last_output))
             .on_action(cx.listener(Self::copy_output))
+            .on_action(cx.listener(Self::save_last_output))
+            .on_action(cx.listener(Self::save_output))
+            .on_action(cx.listener(Self::stop_saving_output))
             .on_action(cx.listener(Self::toggle_fold))
             .on_action(cx.listener(Self::fold_last_output))
             .on_action(cx.listener(Self::unfold_all))
@@ -701,17 +713,25 @@ impl Render for TerminalPanel {
                         let panel = panel.read(cx);
                         (
                             panel.hyperlink_items(menu, position, cx),
-                            panel.output_item(position, cx),
+                            panel.output_row(position, cx),
                             panel.fold_item(position, cx),
                             panel.output_height_item(position, cx),
                         )
                     }
                     None => (menu, None, None, None),
                 };
+                let is_saved = output.is_some_and(|row| {
+                    let panel = opened_on.upgrade();
+                    panel.is_some_and(|panel| panel.read(cx).is_saved_at(row, cx))
+                });
                 let menu = menu
                     .menu_with_disabled("Copy", Box::new(Copy), !has_selection)
-                    .when_some(output, |menu, action| {
-                        menu.menu("Copy Output", Box::new(action))
+                    .when_some(output, |menu, row| {
+                        menu.menu("Copy Output", Box::new(CopyOutput(row)))
+                            .map(|menu| match is_saved {
+                                true => menu.menu("Stop Saving Output", Box::new(StopSavingOutput)),
+                                false => menu.menu("Save Output As…", Box::new(SaveOutput(row))),
+                            })
                     })
                     .menu("Paste", Box::new(Paste))
                     .separator()

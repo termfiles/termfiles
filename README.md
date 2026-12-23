@@ -238,9 +238,9 @@ In a terminal:
   [Dragging links](#dragging-links)).
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
-- Right click opens a menu with Copy, Copy Output over a command's output,
-  Paste and Select All, Fold Output or Unfold Output there, Show Whole
-  Output or Limit Output Height over a tall one, Open Linked
+- Right click opens a menu with Copy, Copy Output and Save Output As… over a
+  command's output, Paste and Select All, Fold Output or Unfold Output
+  there, Show Whole Output or Limit Output Height over a tall one, Open Linked
   Terminal, Open Linked File Pane, Link With… and Unlink (see
   [Linked panes](#linked-panes)),
   Open Places Pane (see [Places](#places)),
@@ -264,6 +264,18 @@ In a terminal:
   the one before the prompt; if that printed nothing, nothing is copied.
   Both go by the same marks, which set the output apart from the prompt
   and the command typed at it.
+- Save Output As…, in the same menu, and Save Last Output As… in the palette
+  save what these copy as a file. Where is typed in the palette: a path from
+  the shell's directory, or one that starts with `/` or `~`. The file is of
+  text alone, without its colors. A file already there is dealt with as
+  `[name-taken]` says, and the file log can undo it (see
+  [Working on files](#working-on-files)).
+- Of a command still running, what it prints goes on being saved until it
+  ends: twice a second, a progress bar as it is then, and every line of it,
+  however many, though the terminal keeps only the last 10,000 or so. Its block
+  says `saving` beside its time meanwhile. Stop Saving Output, in the
+  right-click menu over it and in the palette, ends that before, as closing the
+  pane does; what was printed by then is in the file.
 - A command's output folds into one line, `▸ 120 lines folded`: from Fold
   Output in the right-click menu over it, or Fold Last Output in the
   palette. A click on the line, or Unfold Output, shows the output again,
@@ -897,7 +909,7 @@ The actions a keymap row can name:
 | Context | Actions |
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::LinkWith`, `workspace::Unlink`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
-| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
@@ -2048,22 +2060,27 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Terminal
 
-- **Blocks, going from prompt to prompt, copying the last output and
+- **Blocks, going from prompt to prompt, copying or saving an output and
   folding output need the shell's marks** (OSC 133). A shell other than nushell,
   bash, zsh and fish has none unless it makes them itself, and neither has a
   bash without readline (which does not run the script) or a nushell with
   `shell_integration.osc133` turned off: Ctrl+Shift+Up then does nothing,
-  and the menu has no Copy Output. None of them works in a program with
-  a screen of its own (vim, less), which has no scrollback, and folds are
-  not shown while one runs.
+  and the menu has no Copy Output or Save Output As…. None of them works in
+  a program with a screen of its own (vim, less), which has no scrollback,
+  and folds are not shown while one runs.
+- **An output being saved is written until its command ends**, however large
+  the file gets: `yes` fills the disk if it is let. Quitting termfiles, which
+  ends the command, can lose the last half second of it.
+- **What a program clears from the screen is not saved** with its output, if
+  it had not scrolled off by then.
 - **A fold holds the rows there were when it was made**: a command still
   running goes on printing below its folded line.
 - **The scrollback is limited by memory, not by rows**: 64 MiB for each
   terminal, taken as it fills. That is some 95,000 rows in a pane 80 columns
   wide, 64,000 in one of 120 and 38,000 in one of 200, and it cannot be set.
-- **The oldest rows of a long output are gone for good**: Copy Output, Show
-  Whole Output and Select All have only the 10,000 or so that are left.
-  How many are kept cannot be set.
+- **The oldest rows of a long output are gone for good**: Copy Output, Save
+  Output As…, Show Whole Output and Select All have only the 10,000 or so
+  that are left. How many are kept cannot be set.
 - **Some long outputs are not cut to 10,000 rows**, and can still push the
   commands before them out of the scrollback: one with links (OSC 8), with
   very many colours, or with many emoji or letters made of several

@@ -129,6 +129,18 @@ pub enum Command {
     /// Answer `Reply::Text` with the command run in this block
     /// ([`Frame::block`]), as it was typed.
     CommandOf { block: usize },
+    /// Follow the output at this row of the view, or with `None` the last
+    /// command's, to be asked for with `TakePrinted` as it is printed. Answers
+    /// `Reply::Followed`.
+    Follow { row: Option<u16> },
+    /// Stop following this output.
+    Unfollow { id: u64 },
+    /// Answer `Reply::Yes` with whether the output at this row of the view is
+    /// followed, and still printed.
+    IsFollowed { row: u16 },
+    /// Answer `Reply::Printed` with what this output, followed, has printed
+    /// since this was last asked. Once it has ended it is followed no more.
+    TakePrinted { id: u64 },
     /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
     /// of the view.
     FoldableAt { row: u16 },
@@ -151,12 +163,34 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reply {
     Text(Option<String>),
+    Followed(Option<Followed>),
+    Printed(Option<Printed>),
     Hyperlink(Option<Hyperlink>),
     Path(Option<PathBuf>),
     Yes(bool),
     Foldable(Option<Foldable>),
     Rows(isize),
     OutputHeight(Option<OutputHeight>),
+}
+
+/// An output being followed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Followed {
+    pub id: u64,
+    /// Whether its command had ended already.
+    pub ended: bool,
+}
+
+/// What a followed output has printed since it was last asked.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Printed {
+    /// The lines that are as they will stay, to go after those before.
+    pub settled: String,
+    /// The lines after them as they are now, which the program can still
+    /// draw over: to be told again, as they are then.
+    pub rest: String,
+    /// Whether that is all of it, its command having ended.
+    pub ended: bool,
 }
 
 /// How commands are shown as blocks: each in a frame of its own, where the
