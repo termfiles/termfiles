@@ -37,18 +37,33 @@ use termfiles_ui::actions::workspace::{NewFiles, NewTerminal};
 use termfiles_ui::pane_makers::PaneMakers;
 use termfiles_ui::{HideableWindow, Workspace, keymap};
 
-/// Paint the dock's own parts (tab bar, dividers, drop zones, which gpui-kit
-/// draws from its theme) in the `[theme]` colors, so they sit flush with the
-/// panes instead of showing gpui-kit's gray.
-fn paint_dock(settings: &Settings, cx: &mut App) {
-    use gpui::{Hsla, rgb, rgba};
+/// Give gpui-kit's theme the settings' colors and fonts. The dock's own parts
+/// (tab bar, dividers, drop zones) are drawn in its colors, and so sit flush
+/// with the panes instead of showing gpui-kit's gray; all the window's text but
+/// a terminal's is in its fonts.
+pub fn set_theme(settings: &Settings, cx: &mut App) {
+    use gpui::{Hsla, font, rgb, rgba};
 
     let theme = &settings.theme;
     let solid = |color: u32| -> Hsla { rgb(color).into() };
     // The accent (the directory color) at a given alpha: drop zones and the
     // drag outline are laid over panes, so they must let them show.
     let accent = |alpha: u32| -> Hsla { rgba(theme.files_directory << 8 | alpha).into() };
+    // Code, in a preview, is in the terminal's font, if there is such a font:
+    // gpui would put one that is not monospaced in its place.
+    let code = SharedString::from(&settings.terminal.font.family);
+    let fonts = cx.text_system();
+    let found = fonts.get_font_for_id(fonts.resolve_font(&font(code.clone())));
+    let code = found
+        .is_some_and(|found| found.family == code)
+        .then_some(code);
     gpui_kit::component::Theme::update(cx, |dock| {
+        if let Some(family) = &settings.font_family {
+            dock.font_family = family.into();
+        }
+        if let Some(family) = code {
+            dock.mono_font_family = family;
+        }
         dock.background = solid(theme.pane_background);
         dock.foreground = solid(theme.text);
         dock.border = solid(theme.pane_border);
@@ -120,7 +135,7 @@ pub fn open(mut layout: Layout, source: Source, settings: Settings, asked: Asked
     gpui_kit::init(cx);
     gpui_kit::component::Theme::change(gpui_kit::component::ThemeMode::Dark, None, cx);
 
-    paint_dock(&settings, cx);
+    set_theme(&settings, cx);
 
     // Settings first: the keymap and every panel read them.
     let places = termfiles_core::places::places(&settings.places);

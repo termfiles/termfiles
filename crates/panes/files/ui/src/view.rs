@@ -198,6 +198,7 @@ impl RenderOnce for FilesPaneElement {
             self.on_drop.clone(),
             self.on_open.clone(),
             self.name_field,
+            window.text_style().font_family,
             style,
         );
         // A grid has no columns to name.

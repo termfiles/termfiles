@@ -28,6 +28,9 @@ fn every_section_is_read() {
         trim-prompt = false
         padding = [4, 8.5, 0, 8]
 
+        [font]
+        family = "Inter"
+
         [terminal.font]
         family = "JetBrains Mono"
         size = 14
@@ -81,6 +84,7 @@ fn every_section_is_read() {
     );
     assert_eq!(problems, Vec::<String>::new());
     assert_eq!(settings.terminal.shell.as_deref(), Some("/bin/fish"));
+    assert_eq!(settings.font_family.as_deref(), Some("Inter"));
     assert_eq!(settings.terminal.font.family, "JetBrains Mono");
     assert_eq!(settings.terminal.font.size, 14.0);
     assert_eq!(settings.terminal.font.line_height, 1.2);

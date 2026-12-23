@@ -21,7 +21,7 @@ use gpui_kit::component::dock::{
     AnyDrag, BasePanelView, DragPanel, InsertTarget, PanelHandle, TabGroupContext, ToggleZoom,
 };
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 
 use crate::actions::workspace::{ClosePanel, NewFilesTab, NewTerminalTab};
 use crate::settings::Theme;
@@ -618,6 +618,8 @@ impl Render for TabPreview {
             .border(px(BORDER))
             .border_color(rgb(self.theme.files_border))
             .bg(rgb(self.theme.files_selection))
+            // gpui draws what is dragged in none of the window's fonts.
+            .font_family(cx.theme().font_family.clone())
             .text_sm()
             .text_color(rgb(self.theme.title_text))
             .whitespace_nowrap()

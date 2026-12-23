@@ -4,6 +4,9 @@
 //! the action namespaces:
 //!
 //! ```toml
+//! [font]
+//! family = "IBM Plex Sans JP"
+//!
 //! [terminal]
 //! shell = "/run/current-system/sw/bin/fish"
 //! cd-up-to-archive-dir = true
@@ -83,6 +86,9 @@ use crate::keymap::Binding;
 /// Everything the config file can set.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings {
+    /// `family`, in `[font]`: what everything but a terminal is written in.
+    /// `None` is the first gpui finds of the few it knows.
+    pub font_family: Option<String>,
     pub terminal: TerminalSettings,
     pub files: FilesSettings,
     pub mouse: MouseSettings,

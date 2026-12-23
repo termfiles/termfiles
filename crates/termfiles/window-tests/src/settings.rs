@@ -225,3 +225,30 @@ fn the_cursor_blinks_in_the_focused_terminal_alone(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
 }
+
+/// `[font]` is what the window is written in; code is in the terminal's font
+/// only where that is installed, or it would not be monospaced.
+#[gpui::test]
+fn the_windows_text_is_in_the_font_set(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let set = |settings: &Settings, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            termfiles::app::set_theme(settings, cx);
+            let theme = cx.theme();
+            (theme.font_family.clone(), theme.mono_font_family.clone())
+        })
+    };
+    cx.update(gpui_kit::init);
+    let (usual, _) = set(&Settings::default(), cx);
+    let family = Some("Configured Sans".to_string());
+    let mut settings = Settings {
+        font_family: family,
+        ..Settings::default()
+    };
+    settings.terminal.font.family = "Not Installed Mono".into();
+    let (font, code) = set(&settings, cx);
+    assert_ne!(usual, "Configured Sans");
+    assert_eq!(font, "Configured Sans");
+    assert_ne!(code, "Not Installed Mono");
+}

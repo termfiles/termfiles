@@ -22,6 +22,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, Render, ScrollDelta, ScrollWheelEvent, Subscription,
     Task, WeakEntity, Window, canvas, div, px, rgb,
 };
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu};
 
@@ -664,7 +665,8 @@ impl Render for TerminalPanel {
                 panel
                     .on_drag(link, move |link, begun, _window, cx| {
                         let style = this.update(cx, |panel, cx| panel.lift_hyperlink(cx));
-                        cx.new(|_| DragPreview::new(link, begun, style))
+                        let font = cx.theme().font_family.clone();
+                        cx.new(|_| DragPreview::new(link, begun, font, style))
                     })
                     .external_drag_payload(|link: &Dragged, _, _| link.external())
             })

@@ -31,6 +31,7 @@ pub(super) struct Entries {
     on_open: Option<OpenHandler>,
     /// The field to draw in place of a name, and whose.
     name_field: Option<(PathBuf, NameField)>,
+    font: SharedString,
     pub style: FilesStyle,
 }
 
@@ -41,6 +42,7 @@ impl Entries {
         on_drop: Option<Drops>,
         on_open: Option<OpenHandler>,
         name_field: Option<(PathBuf, NameField)>,
+        font: SharedString,
         style: FilesStyle,
     ) -> Self {
         let outline_cursor =
@@ -52,6 +54,7 @@ impl Entries {
             on_drop,
             on_open,
             name_field,
+            font,
             style,
         }
     }
@@ -79,7 +82,7 @@ impl Entries {
         beside: Beside,
         cover: fn() -> Div,
     ) -> Stateful<Div> {
-        let style = self.style;
+        let (font, style) = (self.font.clone(), self.style);
         let holder = div()
             .id((kind, ix))
             .debug_selector(selector(kind, &entry.path))
@@ -89,7 +92,7 @@ impl Entries {
                     from: Origin::Files,
                 },
                 move |dragged, begun, _window, cx| {
-                    cx.new(|_| DragPreview::new(dragged, begun, style))
+                    cx.new(|_| DragPreview::new(dragged, begun, font.clone(), style))
                 },
             )
             .external_drag_payload(|dragged: &Dragged, _window, _cx| dragged.external());

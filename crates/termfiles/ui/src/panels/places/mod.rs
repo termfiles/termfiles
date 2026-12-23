@@ -44,6 +44,7 @@ use gpui::{
     AnyElement, App, Context, DragMoveEvent, EventEmitter, ExternalPaths, FocusHandle, Focusable,
     IntoElement, MouseButton, Render, ScrollHandle, WeakEntity, Window, div, px, rgb, svg,
 };
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::tooltip::Tooltip;
@@ -632,7 +633,8 @@ impl PlacesPanel {
                     row.on_drag(
                         dragged(listed.name(), path),
                         move |dragged, begun, _window, cx| {
-                            cx.new(|_| DragPreview::new(dragged, begun, style))
+                            let font = cx.theme().font_family.clone();
+                            cx.new(|_| DragPreview::new(dragged, begun, font, style))
                         },
                     )
                 })

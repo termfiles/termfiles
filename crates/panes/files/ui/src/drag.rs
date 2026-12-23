@@ -217,6 +217,9 @@ pub struct DragPreview {
     /// The icon before the label, and its color.
     icon: &'static str,
     icon_color: u32,
+    /// The font family of what it was picked up from: gpui draws what is dragged
+    /// outside the window's own elements, and so in none of their fonts.
+    font: SharedString,
     style: FilesStyle,
     /// Where the pointer is in the view: where, from the row's origin, the
     /// drag began.
@@ -226,7 +229,12 @@ pub struct DragPreview {
 impl DragPreview {
     /// The preview of `dragged`, the drag begun `begun` into what it was
     /// picked up from. An address is shown itself, whatever text it was under.
-    pub fn new(dragged: &Dragged, begun: Point<Pixels>, style: FilesStyle) -> Self {
+    pub fn new(
+        dragged: &Dragged,
+        begun: Point<Pixels>,
+        font: SharedString,
+        style: FilesStyle,
+    ) -> Self {
         let (label, icon, icon_color) = match dragged {
             Dragged::Files { entries, .. } => match entries.as_slice() {
                 [one] => (one.name.clone(), icon_path(one), style.name_color(one.kind)),
@@ -244,6 +252,7 @@ impl DragPreview {
             label: label.into(),
             icon,
             icon_color,
+            font,
             style,
             pointer: begun,
         }
@@ -261,6 +270,7 @@ impl Render for DragPreview {
             .border_1()
             .border_color(rgb(self.style.border))
             .bg(rgb(self.style.selection))
+            .font_family(self.font.clone())
             .text_color(rgb(self.style.text))
             .debug_selector(|| "drag-preview".to_string())
             .flex()

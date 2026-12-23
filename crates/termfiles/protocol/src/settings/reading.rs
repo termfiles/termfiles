@@ -27,6 +27,7 @@ impl Settings {
         };
         let mut file = Reader::new(None, Some(&table), &mut problems);
         let settings = Settings {
+            font_family: file.read_section("font", |font| font.value("family")),
             terminal: file.read_section("terminal", terminal_settings),
             files: file.read_section("files", files_settings),
             mouse: file.read_section("mouse", mouse_settings),

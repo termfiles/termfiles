@@ -753,6 +753,12 @@ without starting, keymap rows and all (which a start checks only once its
 window is up), and says each mistake; it exits 1 if there are any.
 
 ```toml
+[font]
+family = "IBM Plex Sans JP"                # everything but a terminal's text, and code
+                                           # in a preview, which is in the terminal's
+                                           # font; default: the first installed of a few
+                                           # gpui knows
+
 [terminal]
 shell = "/run/current-system/sw/bin/fish"  # default: nu (nushell), not $SHELL
 cd-up-to-archive-dir = true                # `cd ..` at an archive's top goes to the dir
@@ -2733,6 +2739,12 @@ the limit may be gone, and the workaround with it.
 
 **gpui-pre 0.3.9**
 
+- **A variable font is drawn in its default weight only** on Linux
+  (`cosmic_text_system.rs` in gpui-pre-wgpu asks for no other). That of Noto
+  Sans CJK's variable build, which many systems have, is its thinnest, so
+  Japanese, Chinese and Korean text falling back to it is faint, and never
+  bold. Name a font with a file for each weight in `[font]` instead, one that
+  has those characters.
 - **A scrolled strip cannot start scrolled to one of its items.** What a
   `ScrollHandle` is to scroll to is let go as the strip first draws, before it
   learns that the strip scrolls, so a group with more tabs than fit would
