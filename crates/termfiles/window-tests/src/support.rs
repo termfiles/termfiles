@@ -428,6 +428,8 @@ pub fn bare_workspace(
         groups: Default::default(),
         picker: None,
         _escape: escape,
+        missed: Default::default(),
+        just_shown: false,
     }
 }
 

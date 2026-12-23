@@ -44,6 +44,24 @@ pub struct SearchField {
     _changes: Subscription,
 }
 
+impl SearchField {
+    /// An empty one, closed.
+    fn new(window: &mut Window, cx: &mut Context<FilesPanel>) -> Self {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search names"));
+        let changes = cx.subscribe(&input, |panel, input, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) && panel.searching() {
+                let text = input.read(cx).value();
+                panel.send(Command::SetFilter(text.to_string()), cx);
+            }
+        });
+        Self {
+            input,
+            open: false,
+            _changes: changes,
+        }
+    }
+}
+
 impl FilesPanel {
     /// Whether the search bar is open.
     pub fn searching(&self) -> bool {
@@ -69,20 +87,9 @@ impl FilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let field = self.search.get_or_insert_with(|| {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search names"));
-            let changes = cx.subscribe(&input, |panel, input, event: &InputEvent, cx| {
-                if matches!(event, InputEvent::Change) && panel.searching() {
-                    let text = input.read(cx).value();
-                    panel.send(Command::SetFilter(text.to_string()), cx);
-                }
-            });
-            SearchField {
-                input,
-                open: false,
-                _changes: changes,
-            }
-        });
+        let field = self
+            .search
+            .get_or_insert_with(|| SearchField::new(window, cx));
         let reopened = !field.open;
         field.open = true;
         field.input.update(cx, |input, cx| {
@@ -94,6 +101,26 @@ impl FilesPanel {
             }
             input.focus(window, cx);
         });
+        cx.notify();
+    }
+
+    /// Make the search bar's field again in `window`, with what was typed in it:
+    /// a field knows that it has focus only in the window it was made in.
+    pub fn renew_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = self.search_focused(window, cx);
+        let Some(before) = self.search.take().filter(|field| field.open) else {
+            return;
+        };
+        let text = before.input.read(cx).value();
+        let mut field = SearchField::new(window, cx);
+        field.input.update(cx, |input, cx| {
+            input.set_value(text, window, cx);
+            if focused {
+                input.focus(window, cx);
+            }
+        });
+        field.open = true;
+        self.search = Some(field);
         cx.notify();
     }
 

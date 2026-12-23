@@ -62,7 +62,7 @@ impl Workspace {
             called(&paths),
             home_relative(&FilesPanel::shown(&into, cx))
         );
-        let hold = self.hold_transfer(&paths, &into, window, cx);
+        let hold = self.hold_transfer(&paths, &into, cx);
         self.ask_confirm(prompt, row, window, cx, move |this, window, cx| {
             this.run_transfer(paths, into, how, window, cx);
             drop(hold);
@@ -75,11 +75,10 @@ impl Workspace {
         &mut self,
         paths: &[PathBuf],
         into: &Path,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<Hold> {
         let held = paths.iter().cloned().chain([into.to_path_buf()]);
-        self.hold_archives(held.collect(), window, cx)
+        self.hold_archives(held.collect(), cx)
     }
 
     /// Move or copy `paths` into `into`, the names taken there dealt with
@@ -112,7 +111,7 @@ impl Workspace {
             Transfer::Move => "moved",
             Transfer::Copy => "copied",
         };
-        let hold = self.hold_transfer(&paths, &into, window, cx);
+        let hold = self.hold_transfer(&paths, &into, cx);
         let then = move |workspace: &mut Self,
                          outcome: Outcome,
                          _: &mut Window,

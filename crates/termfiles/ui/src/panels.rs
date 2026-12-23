@@ -31,7 +31,8 @@
 //!   panels, [`opening`] opening them and [`closing`] closing them,
 //!   [`dragging`] the drags that move them, [`prompts`] what it asks
 //!   through the palette, [`notice`] the message in its corner, and
-//!   [`messages`] its answers to `termfiles msg`;
+//!   [`messages`] its answers to `termfiles msg`, and [`hiding`] hiding it and
+//!   showing it again;
 //! - [`dock`] putting panels in the dock and taking them out, and with it
 //!   the dock's look, its groups, its proportions and the panels floating
 //!   over it (each in the part its module names);
@@ -92,6 +93,7 @@ pub mod file_log;
 pub mod file_ops;
 pub mod files;
 pub mod handlers;
+pub mod hiding;
 pub mod immutable;
 pub mod leaving_archives;
 pub mod link;

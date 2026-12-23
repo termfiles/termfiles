@@ -4,7 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{AppContext, Context, Entity, FocusHandle, Window};
+use gpui::{AppContext, Context, Entity, Window};
 
 use termfiles_protocol::shells::Start;
 use termfiles_protocol::work::Command;
@@ -13,8 +13,7 @@ use crate::work::Core;
 
 use super::file_log::pane::FileLogPanel;
 use super::files::FilesPanel;
-use super::link::Member;
-use super::panel::{PaneKind, Panel, WindowPanel};
+use super::panel::{PaneKind, Panel};
 use super::picker::chosen::ChosenPanel;
 use super::places::PlacesPanel;
 use super::preview::PreviewPanel;
@@ -110,41 +109,41 @@ impl Workspace {
     /// closed when its child ends, wherever it sits, docked or floating.
     fn wire_terminal(panel: &Entity<TerminalPanel>, window: &mut Window, cx: &mut Context<Self>) {
         panel.update(cx, |panel, cx| panel.start_pump(window, cx));
-        cx.subscribe_in(
-            panel,
-            window,
-            |workspace, terminal, _: &TerminalExited, window, cx| {
-                // An immutable group keeps its tabs: the shell starts again.
-                let id = gpui_kit::component::dock::PanelId::from(terminal.entity_id());
-                if workspace.in_immutable(id, cx) {
-                    let restarted =
-                        terminal.update(cx, |terminal, cx| terminal.restart(window, cx));
-                    if let Err(err) = restarted {
-                        log::error!("cannot start the shell again: {err:#}");
-                    } else {
-                        return;
-                    }
-                }
-                workspace.remove_panel(terminal.entity_id(), window, cx);
-            },
-        )
+        cx.subscribe(panel, |workspace, terminal, _: &TerminalExited, cx| {
+            workspace.quit_if_ended_hidden(cx);
+            workspace.in_window(cx, move |workspace, window, cx| {
+                workspace.terminal_ended(&terminal, window, cx);
+            });
+        })
         .detach();
-        cx.subscribe_in(panel, window, Self::on_terminal_moved)
-            .detach();
+        cx.subscribe(panel, Self::on_terminal_moved).detach();
         // Got where it was asked: out of an archive, maybe, that can go now.
-        cx.subscribe_in(
-            panel,
-            window,
-            |workspace, _terminal, _: &TerminalArrived, window, cx| {
-                workspace.release_archives(window, cx);
-            },
-        )
+        cx.subscribe(panel, |workspace, _, _: &TerminalArrived, cx| {
+            workspace.release_archives(cx);
+        })
         .detach();
-        Self::watch_close(panel, window, cx);
+        Self::watch_close(panel, cx);
         let workspace = cx.weak_entity();
         panel.update(cx, |panel, _| panel.workspace = workspace);
-        let focus = panel.read(cx).focus.clone();
-        Self::watch_focus(Member::from(panel), &focus, window, cx);
+        Self::watch_focus(&Panel::Terminal(panel.clone()), window, cx);
+    }
+
+    /// The program in `terminal` has ended: close it, or start it again in an
+    /// immutable group, which keeps its tabs.
+    fn terminal_ended(
+        &mut self,
+        terminal: &Entity<TerminalPanel>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = gpui_kit::component::dock::PanelId::from(terminal.entity_id());
+        if self.in_immutable(id, cx) {
+            match terminal.update(cx, |terminal, cx| terminal.restart(window, cx)) {
+                Ok(_) => return,
+                Err(err) => log::error!("cannot start the shell again: {err:#}"),
+            }
+        }
+        self.remove_panel(terminal.entity_id(), window, cx);
     }
 
     /// Build a pane of `kind` in `dir`: a terminal runs the user's shell.
@@ -169,10 +168,10 @@ impl Workspace {
     /// for a save to say where focus was.
     pub fn spawn_file_log(window: &mut Window, cx: &mut Context<Self>) -> Entity<FileLogPanel> {
         let log = cx.new(FileLogPanel::new);
-        Self::watch_close(&log, window, cx);
+        Self::watch_close(&log, cx);
         let workspace = cx.weak_entity();
         log.update(cx, |log, _| log.workspace = workspace);
-        Self::note_focus(&log, window, cx);
+        Self::watch_focus(&Panel::FileLog(log.clone()), window, cx);
         log
     }
 
@@ -181,8 +180,8 @@ impl Workspace {
     pub fn spawn_chosen(window: &mut Window, cx: &mut Context<Self>) -> Entity<ChosenPanel> {
         let workspace = cx.entity();
         let chosen = cx.new(|cx| ChosenPanel::new(workspace, cx));
-        Self::watch_close(&chosen, window, cx);
-        Self::note_focus(&chosen, window, cx);
+        Self::watch_close(&chosen, cx);
+        Self::watch_focus(&Panel::Chosen(chosen.clone()), window, cx);
         chosen
     }
 
@@ -190,10 +189,10 @@ impl Workspace {
     /// shows nothing until a path reaches it (see [`super::preview`]).
     pub fn spawn_preview(window: &mut Window, cx: &mut Context<Self>) -> Entity<PreviewPanel> {
         let preview = cx.new(PreviewPanel::new);
-        Self::watch_close(&preview, window, cx);
+        Self::watch_close(&preview, cx);
         let workspace = cx.weak_entity();
         preview.update(cx, |preview, _| preview.workspace = workspace);
-        Self::note_focus(&preview, window, cx);
+        Self::watch_focus(&Panel::Preview(preview.clone()), window, cx);
         preview
     }
 
@@ -201,10 +200,10 @@ impl Workspace {
     /// clicked in it (see [`super::places`]).
     pub fn spawn_places(window: &mut Window, cx: &mut Context<Self>) -> Entity<PlacesPanel> {
         let places = cx.new(PlacesPanel::new);
-        Self::watch_close(&places, window, cx);
+        Self::watch_close(&places, cx);
         let workspace = cx.weak_entity();
         places.update(cx, |places, _| places.workspace = workspace);
-        Self::note_focus(&places, window, cx);
+        Self::watch_focus(&Panel::Places(places.clone()), window, cx);
         places
     }
 
@@ -226,55 +225,46 @@ impl Workspace {
                 files.start_watching(cx);
             }
         });
-        cx.subscribe_in(&files, window, Self::on_files_moved)
-            .detach();
-        cx.subscribe_in(&files, window, Self::on_cursor_moved)
-            .detach();
-        Self::watch_close(&files, window, cx);
+        cx.subscribe(&files, Self::on_files_moved).detach();
+        cx.subscribe(&files, Self::on_cursor_moved).detach();
+        Self::watch_close(&files, cx);
         let workspace = cx.weak_entity();
         files.update(cx, |files, _| files.workspace = workspace);
-        let focus = files.read(cx).focus.clone();
-        Self::watch_focus(Member::from(&files), &focus, window, cx);
+        Self::watch_focus(&Panel::Files(files.clone()), window, cx);
         files
     }
 
     /// Close what is attached to `panel` once it has closed, however that
     /// came about: it is heard as the panel's entity going, which every way
     /// of closing ends in.
-    fn watch_close<T: 'static>(panel: &Entity<T>, window: &Window, cx: &mut Context<Self>) {
+    fn watch_close<T: 'static>(panel: &Entity<T>, cx: &mut Context<Self>) {
         let id = panel.entity_id();
-        cx.observe_release_in(panel, window, move |workspace, _, window, cx| {
+        cx.observe_release(panel, move |workspace, _, cx| {
             workspace.feeds.closed(id);
-            for panel in workspace.attachments.closed(id) {
-                workspace.remove_panel(panel, window, cx);
+            let attached = workspace.attachments.closed(id);
+            if attached.is_empty() {
+                return;
             }
+            workspace.in_window(cx, move |workspace, window, cx| {
+                for panel in attached {
+                    workspace.remove_panel(panel, window, cx);
+                }
+            });
         })
         .detach();
     }
 
-    /// Note when `panel`, in no directory, gains focus: for a save to say
-    /// where focus was. One in a directory feeds it too; see
-    /// [`Self::watch_focus`].
-    fn note_focus<T: WindowPanel>(panel: &Entity<T>, window: &mut Window, cx: &mut Context<Self>) {
-        let id = panel.entity_id();
-        let focus = panel.read(cx).focus_handle(cx);
+    /// Note when `panel` gains focus: for a save to say where focus was, and
+    /// to decide which pane a feed reaching the last focused reaches. One in a
+    /// directory feeds that on. It is watched in `window` alone, so again in
+    /// each the panel is shown in (see [`super::hiding`]).
+    pub fn watch_focus(panel: &Panel, window: &mut Window, cx: &mut Context<Self>) {
+        let (id, focus, member) = (panel.id(), panel.focus(cx), panel.member());
         cx.on_focus_in(&focus, window, move |workspace, _window, cx| {
             workspace.note_focused(id, cx);
-        })
-        .detach();
-    }
-
-    /// Note when `member` gains focus, which decides which pane a feed
-    /// reaching the last focused reaches, and feed its directory on.
-    fn watch_focus(
-        member: Member,
-        focus: &FocusHandle,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        cx.on_focus_in(focus, window, move |workspace, _window, cx| {
-            let id = member.id();
-            workspace.note_focused(id, cx);
+            let Some(member) = &member else {
+                return;
+            };
             if let Some(dir) = member.heading(cx) {
                 workspace.feed_dir(id, &dir, cx);
             }

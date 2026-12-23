@@ -41,6 +41,7 @@ use super::feeds::{Feed, Feeds};
 use super::file_ops::FileClipboard;
 use super::files::{FilesMoved, FilesPanel};
 use super::handlers::WorkspaceActions as _;
+use super::hiding::Missed;
 use super::leaving_archives::HeldArchives;
 use super::modal::Modals;
 use super::notice::Notice;
@@ -108,6 +109,11 @@ pub struct Workspace {
     /// shown, while the workspace lasts.
     /// See [`super::dragging`].
     pub _escape: gpui::Subscription,
+    /// What came while the window was hidden, to do once it is shown. See
+    /// [`super::hiding`].
+    pub missed: Missed,
+    /// Shown again and not drawn yet: see `Self::render`.
+    pub just_shown: bool,
 }
 
 impl Workspace {
@@ -158,6 +164,8 @@ impl Workspace {
             groups: Groups::default(),
             picker: None,
             _escape: escape_lets_go(window, cx),
+            missed: Missed::default(),
+            just_shown: false,
         };
         workspace.groups = Groups::numbered(&workspace.docks(cx), &built.groups, cx);
         workspace.refresh_combined(cx);
@@ -263,32 +271,30 @@ impl Workspace {
     /// its directory follow.
     pub fn on_terminal_moved(
         &mut self,
-        terminal: &Entity<TerminalPanel>,
+        terminal: Entity<TerminalPanel>,
         TerminalMoved(dir): &TerminalMoved,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(link) = terminal.read(cx).link.clone() {
             link.pass_on(terminal.entity_id(), dir, cx);
         }
         self.feed_dir(terminal.entity_id(), dir, cx);
-        self.release_archives(window, cx);
+        self.release_archives(cx);
     }
 
     /// A file pane moved by itself: its link and the panes it feeds its
     /// directory follow.
     pub fn on_files_moved(
         &mut self,
-        files: &Entity<FilesPanel>,
+        files: Entity<FilesPanel>,
         FilesMoved(dir): &FilesMoved,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(link) = files.read(cx).link.clone() {
             link.pass_on(files.entity_id(), dir, cx);
         }
         self.feed_dir(files.entity_id(), dir, cx);
-        self.release_archives(window, cx);
+        self.release_archives(cx);
     }
 
     /// The view of a panel, docked or floating.
@@ -358,6 +364,14 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // gpui takes the window an entity is read in as it is drawn for the one
+        // it is in. A pane that is not drawn, in a hidden group, is read here
+        // once, or it would be in the window hidden before.
+        if std::mem::take(&mut self.just_shown) {
+            for panel in self.all_panels(cx) {
+                panel.focus(cx);
+            }
+        }
         // Before the dock is drawn, which leaves room for the bar.
         self.make_room_for_bar(self.bar_shown(cx), cx);
         self.show_edit_controls(cx);

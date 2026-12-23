@@ -1,6 +1,7 @@
 //! Copying or cutting files to paste, and reading what another application
 //! put on the system clipboard.
 
+use super::super::hiding::update_shown;
 use super::*;
 
 /// Files copied or cut, to paste.
@@ -82,11 +83,11 @@ impl Workspace {
             return self.transfer_files(paths, into, how, window, cx);
         }
         let held = [paths.as_slice(), &archives, std::slice::from_ref(&into)].concat();
-        let hold = self.hold_archives(held, window, cx);
+        let hold = self.hold_archives(held, cx);
         let opening = self.open_archives(archives, cx);
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let opened = opening.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
+            let _ = update_shown(&this, cx, |workspace, window, cx| {
                 let gone = || paths.iter().find(|path| path.symlink_metadata().is_err());
                 let refused = opened.err().or_else(|| {
                     let gone = home_relative(&FilesPanel::shown(gone()?, cx));
@@ -100,7 +101,8 @@ impl Workspace {
                 }
                 // In an update, whose end is when it is seen to be dropped.
                 drop(hold);
-            });
+            })
+            .await;
         })
         .detach();
     }

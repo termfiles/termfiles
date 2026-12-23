@@ -73,6 +73,7 @@ mod file_drops;
 mod confirming;
 
 mod compressing;
+mod hiding;
 
 mod name_taken;
 

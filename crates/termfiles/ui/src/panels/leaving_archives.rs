@@ -14,7 +14,7 @@
 use std::path::PathBuf;
 
 use futures::FutureExt as _;
-use gpui::{AppContext as _, AsyncApp, Context, Entity, WeakEntity, Window};
+use gpui::{AppContext as _, Context, Entity, WeakEntity, Window};
 use termfiles_protocol::archives::Mount;
 use termfiles_protocol::work::Command;
 
@@ -22,6 +22,7 @@ use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
 use super::files::archive::{Closings, Mountings};
+use super::hiding::update_shown;
 use super::workspace::Workspace;
 
 /// The rows of the question about a changed archive, in order; the last
@@ -50,15 +51,10 @@ impl Workspace {
     /// Keep the archives `paths` are in open, with no pane in them, until
     /// what this gives is dropped: by whatever was to be done with them,
     /// done, refused or cancelled.
-    pub fn hold_archives(
-        &mut self,
-        paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<Hold> {
+    pub fn hold_archives(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) -> Entity<Hold> {
         let hold = cx.new(|_| Hold(paths));
-        cx.observe_release_in(&hold, window, |workspace, _, window, cx| {
-            workspace.release_archives(window, cx);
+        cx.observe_release(&hold, |workspace, _, cx| {
+            workspace.release_archives(cx);
         })
         .detach();
         self.held_archives.holds.push(hold.downgrade());
@@ -69,7 +65,7 @@ impl Workspace {
     /// changed one if `[confirm] archive` says to. One that will not go
     /// (something else is still in it) is kept, and tried again the next
     /// time a pane moves or closes.
-    pub fn release_archives(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn release_archives(&mut self, cx: &mut Context<Self>) {
         let unused = self.unused_archives(cx);
         // A kept one gone back into is asked about again once it is left.
         self.held_archives
@@ -82,8 +78,8 @@ impl Workspace {
             .collect();
         for mount in free {
             match mount.contents {
-                Some(before) => self.check_archive(mount, before, window, cx),
-                None => self.close_mount(mount, false, window, cx),
+                Some(before) => self.check_archive(mount, before, cx),
+                None => self.close_mount(mount, false, cx),
             }
         }
     }
@@ -114,30 +110,27 @@ impl Workspace {
 
     /// Whether `mount` changed from `before`: asked about if it did, unmounted
     /// if it did not.
-    fn check_archive(
-        &mut self,
-        mount: Mount,
-        before: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn check_archive(&mut self, mount: Mount, before: u64, cx: &mut Context<Self>) {
         self.held_archives.deciding.push(mount.at.clone());
         let at = mount.at.clone();
         let core = Core::get(cx);
         let now = cx
             .background_executor()
             .spawn(async move { core.ask(|answer| Command::Fingerprint(at, answer)) });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let now = now.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
-                if now == before {
-                    workspace.stop_deciding(&mount);
-                    // A pane may have entered it again while it was looked at.
-                    if workspace.is_unused(&mount, cx) {
-                        workspace.close_mount(mount, false, window, cx);
-                    }
-                } else {
+            if now != before {
+                let _ = update_shown(&this, cx, |workspace, window, cx| {
                     workspace.ask_write_back(mount, window, cx);
+                })
+                .await;
+                return;
+            }
+            let _ = this.update(cx, |workspace, cx| {
+                workspace.stop_deciding(&mount);
+                // A pane may have entered it again while it was looked at.
+                if workspace.is_unused(&mount, cx) {
+                    workspace.close_mount(mount, false, cx);
                 }
             });
         })
@@ -163,28 +156,22 @@ impl Workspace {
             "Keep it open, to decide later".to_string(),
         ];
         let prompt = "An archive was changed: write it back?";
-        self.ask_pick(prompt, rows, window, cx, |this, row, window, cx| {
-            this.write_back_chosen(mount, row, window, cx)
+        self.ask_pick(prompt, rows, window, cx, |this, row, _window, cx| {
+            this.write_back_chosen(mount, row, cx)
         });
     }
 
     /// The row chosen for a changed archive. Anything but writing back or
     /// discarding, leaving it unanswered included, keeps it open.
-    fn write_back_chosen(
-        &mut self,
-        mount: Mount,
-        row: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn write_back_chosen(&mut self, mount: Mount, row: Option<usize>, cx: &mut Context<Self>) {
         self.stop_deciding(&mount);
         // Gone back into while it was asked about: nothing to unmount.
         if !self.is_unused(&mount, cx) {
             return;
         }
         match row {
-            Some(WRITE_BACK) => self.close_mount(mount, false, window, cx),
-            Some(DISCARD) => self.close_mount(mount, true, window, cx),
+            Some(WRITE_BACK) => self.close_mount(mount, false, cx),
+            Some(DISCARD) => self.close_mount(mount, true, cx),
             _ => self.held_archives.kept.push(mount.at),
         }
     }
@@ -202,13 +189,7 @@ impl Workspace {
     /// Unmount `mount`, off the UI thread, writing back what was changed in
     /// it or, with `discard`, putting the archive from before back. One
     /// that will not go is kept, and says why.
-    fn close_mount(
-        &mut self,
-        mount: Mount,
-        discard: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn close_mount(&mut self, mount: Mount, discard: bool, cx: &mut Context<Self>) {
         let core = Core::get(cx);
         // Forgotten now, so that nothing goes into it while it is unmounted;
         // the core keeps it again if it will not go.
@@ -230,11 +211,9 @@ impl Workspace {
             .shared();
         cx.default_global::<Closings>()
             .start(archive, unmounting.clone());
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let (mount, done) = unmounting.await;
-            // Of the app, not the window, which may have closed.
-            let app: &mut AsyncApp = cx;
-            app.update(|cx| cx.default_global::<Closings>().done(&mount.archive));
+            cx.update(|cx| cx.default_global::<Closings>().done(&mount.archive));
             let name = mount.archive.file_name().unwrap_or_default();
             let name = name.to_string_lossy().into_owned();
             let logged = match &done {
@@ -252,13 +231,11 @@ impl Workspace {
                 )),
             };
             if let Some((what, failed)) = logged {
-                app.update(|cx| FileLog::record(cx, Logged::new(what), failed));
+                cx.update(|cx| FileLog::record(cx, Logged::new(what), failed));
             }
             if done.is_ok() {
                 // The archive it was in, if in one, had to wait for it.
-                let _ = this.update_in(cx, |workspace, window, cx| {
-                    workspace.release_archives(window, cx);
-                });
+                let _ = this.update(cx, |workspace, cx| workspace.release_archives(cx));
             }
             let why = match done {
                 Ok((_, None)) => return,

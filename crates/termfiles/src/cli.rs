@@ -44,6 +44,10 @@ usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
                                              args as a keymap row's:
                                              '{ pane = \"shell\" }'
                          save-layout [name]  save the layout (as <name>)
+                         hide                hide the window, its shells
+                                             running on
+                         show                show it again
+                         toggle              hide it, or show it if hidden
                          close               close the window
                          info                its pid, layout and app id
   msg list             print the termfiles running: pid, layout, app id

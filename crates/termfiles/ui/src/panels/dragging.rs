@@ -86,7 +86,7 @@ impl Workspace {
     /// Cancel the drag under way, as if it had never begun: a floating
     /// panel goes back where it was grabbed, and no drop is made when the
     /// button comes up. Whether there was one.
-    fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !cx.has_active_drag() {
             return false;
         }

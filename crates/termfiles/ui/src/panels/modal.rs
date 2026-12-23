@@ -147,7 +147,7 @@ impl Workspace {
             next(self, window, cx);
         }
         if !self.is_asking() {
-            self.after_asking(window, cx);
+            self.after_asking(cx);
         }
     }
 

@@ -25,6 +25,7 @@ use termfiles_protocol::work::{Answer, Command, Target};
 use crate::palette::RowIcon;
 use crate::work::Core;
 
+use super::hiding::update_shown;
 use super::panel::Panel;
 use super::terminal::TerminalPanel;
 use super::workspace::Workspace;
@@ -32,22 +33,17 @@ use super::workspace::Workspace;
 impl Workspace {
     /// Find the applications for the file at `path`, shown in pane `from`,
     /// and offer them.
-    pub fn ask_open_with(
-        &mut self,
-        path: PathBuf,
-        from: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn ask_open_with(&mut self, path: PathBuf, from: EntityId, cx: &mut Context<Self>) {
         let found = cx.background_executor().spawn({
             let (core, path) = (Core::get(cx), path.clone());
             async move { core.ask(|answer| Command::AppsFor(path, answer)) }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let choices = found.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
+            let _ = update_shown(&this, cx, |workspace, window, cx| {
                 workspace.offer_apps(path, from, choices, window, cx);
-            });
+            })
+            .await;
         })
         .detach();
     }
@@ -154,22 +150,16 @@ impl Workspace {
         if self.picker.is_some() {
             return self.picked_file(path, from, window, cx);
         }
-        self.open_by_default(path, from, window, cx);
+        self.open_by_default(path, from, cx);
     }
 
     /// Open the link to `address` in the terminal `from`: a directory on
     /// this machine by moving that terminal there, a file as a file pane
     /// opens it, anything else by handing the address to the opener. Why it
     /// could not shows as a notice.
-    pub fn open_hyperlink(
-        &mut self,
-        address: String,
-        from: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn open_hyperlink(&mut self, address: String, from: EntityId, cx: &mut Context<Self>) {
         match Core::get(cx).ask(|answer| Command::HyperlinkTarget(address, answer)) {
-            Ok(Target::File(path)) => self.open_linked_file(path, from, window, cx),
+            Ok(Target::File(path)) => self.open_linked_file(path, from, cx),
             Ok(target) => {
                 let opener = crate::settings::get(cx).files.opener.clone();
                 self.hand_to_opener(&opener, target, cx);
@@ -183,22 +173,16 @@ impl Workspace {
     /// Open `path`, which a link in the terminal `from` names. It is looked
     /// at off the UI thread: whatever printed the link chose it, and it may
     /// be on a disk that is slow to answer.
-    fn open_linked_file(
-        &mut self,
-        path: PathBuf,
-        from: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_linked_file(&mut self, path: PathBuf, from: EntityId, cx: &mut Context<Self>) {
         let found = cx.background_executor().spawn({
             let (core, path) = (Core::get(cx), path.clone());
             async move { core.ask(|answer| Command::EntryOf(path, answer)) }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let is_dir = found.await.kind.is_dir();
-            let _ = this.update_in(cx, |workspace, window, cx| {
+            let _ = this.update(cx, |workspace, cx| {
                 if !is_dir {
-                    return workspace.open_by_default(path, from, window, cx);
+                    return workspace.open_by_default(path, from, cx);
                 }
                 // Closed meanwhile, it goes nowhere.
                 let Some(terminal) = workspace
@@ -216,13 +200,7 @@ impl Workspace {
         .detach();
     }
 
-    fn open_by_default(
-        &mut self,
-        path: PathBuf,
-        from: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn open_by_default(&mut self, path: PathBuf, from: EntityId, cx: &mut Context<Self>) {
         let opener = crate::settings::get(cx).files.opener.clone();
         if opener != OPENER {
             // Another opener chooses the application, a terminal one too.
@@ -232,14 +210,15 @@ impl Workspace {
             let (core, path) = (Core::get(cx), path.clone());
             async move { core.ask(|answer| Command::DefaultApp(path, answer)) }
         });
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let default = found.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
+            let _ = update_shown(&this, cx, |workspace, window, cx| {
                 match in_terminal_pane(default) {
                     Some(app) => workspace.open_in_app(&app, &path, from, window, cx),
                     None => workspace.hand_to_opener(OPENER, Target::File(path), cx),
                 }
-            });
+            })
+            .await;
         })
         .detach();
     }

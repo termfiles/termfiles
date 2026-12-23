@@ -256,7 +256,7 @@ impl TerminalPanel {
     pub fn slipped_click(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match self.hyperlinks.pressed.take() {
             Some(pressed) if pressed.lifted && pressed.clicks_at(window.mouse_position()) => {
-                self.open_address(pressed.address, window, cx);
+                self.open_address(pressed.address, cx);
                 true
             }
             _ => false,
@@ -274,12 +274,7 @@ impl TerminalPanel {
 
     /// The button came up: open the link it went down on, if the same link is
     /// still there.
-    pub fn release_hyperlink(
-        &mut self,
-        event: &MouseUpEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn release_hyperlink(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
         let Some(Pressed { address, .. }) = self.hyperlinks.pressed.take() else {
             return;
         };
@@ -287,12 +282,12 @@ impl TerminalPanel {
             .hyperlink_under(event.position, cx)
             .is_some_and(|link| link.address == address)
         {
-            self.open_address(address, window, cx);
+            self.open_address(address, cx);
         }
     }
 
-    pub fn open_link(&mut self, link: &OpenLink, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_address(link.0.to_string(), window, cx);
+    pub fn open_link(&mut self, link: &OpenLink, _window: &mut Window, cx: &mut Context<Self>) {
+        self.open_address(link.0.to_string(), cx);
     }
 
     pub fn copy_link(&mut self, link: &CopyLink, _window: &mut Window, cx: &mut Context<Self>) {
@@ -301,11 +296,11 @@ impl TerminalPanel {
 
     /// Have the workspace open `address`: once this panel is done, as it may
     /// look at its panels on the way.
-    fn open_address(&mut self, address: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_address(&mut self, address: String, cx: &mut Context<Self>) {
         let (workspace, from) = (self.workspace.clone(), cx.entity_id());
-        window.defer(cx, move |window, cx| {
+        cx.defer(move |cx| {
             let _ = workspace.update(cx, |workspace, cx| {
-                workspace.open_hyperlink(address, from, window, cx);
+                workspace.open_hyperlink(address, from, cx);
             });
         });
     }

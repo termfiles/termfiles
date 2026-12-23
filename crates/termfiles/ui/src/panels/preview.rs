@@ -166,9 +166,8 @@ impl Workspace {
     /// it feeds its cursor show that entry.
     pub fn on_cursor_moved(
         &mut self,
-        files: &gpui::Entity<super::files::FilesPanel>,
+        files: gpui::Entity<super::files::FilesPanel>,
         super::files::CursorMoved(path): &super::files::CursorMoved,
-        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.feed_cursor(files.entity_id(), path, cx);

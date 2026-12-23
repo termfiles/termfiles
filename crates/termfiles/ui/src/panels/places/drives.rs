@@ -11,6 +11,7 @@ use termfiles_protocol::work::Command;
 
 use crate::places::Drive;
 
+use super::super::hiding::update_shown;
 use super::super::panel::Panel;
 use super::super::workspace::Workspace;
 use super::PlacesPanel;
@@ -21,13 +22,13 @@ impl PlacesPanel {
     pub fn open(&mut self, row: &Row, window: &mut Window, cx: &mut Context<Self>) {
         match (row.path(), row.drive(cx)) {
             (Some(path), _) => self.choose(path.clone(), window, cx),
-            (None, Some(drive)) => self.mount(&drive, window, cx),
+            (None, Some(drive)) => self.mount(&drive, cx),
             (None, None) => {}
         }
     }
 
     /// Mount `drive`, and go to it.
-    fn mount(&mut self, drive: &Drive, window: &mut Window, cx: &mut Context<Self>) {
+    fn mount(&mut self, drive: &Drive, cx: &mut Context<Self>) {
         let Some(id) = self.begin(drive) else {
             return;
         };
@@ -38,18 +39,19 @@ impl PlacesPanel {
             .background_executor()
             .spawn(async move { core.ask(|answer| Command::MountDrive(asked, answer)) });
         let workspace = self.workspace.clone();
-        cx.spawn_in(window, async move |panel, cx| {
+        cx.spawn(async move |panel, cx| {
             let waiting = format!("Mounting {name}…");
             wait(&workspace, &waiting, cx);
             let mounted = mounting.await;
             done_waiting(&workspace, &waiting, cx);
-            let _ = panel.update_in(cx, |panel, window, cx| {
+            let _ = update_shown(&panel, cx, |panel, window, cx| {
                 panel.working.remove(&id);
                 match mounted {
                     Ok(at) => panel.choose(at, window, cx),
                     Err(why) => panel.say(format!("{name} is not mounted: {why}"), window, cx),
                 }
-            });
+            })
+            .await;
         })
         .detach();
     }
@@ -72,7 +74,7 @@ impl PlacesPanel {
             .background_executor()
             .spawn(async move { core.ask(|answer| Command::EjectDrive(asked, answer)) });
         let workspace = self.workspace.clone();
-        cx.spawn_in(window, async move |panel, cx| {
+        cx.spawn(async move |panel, cx| {
             let waiting = format!("Ejecting {name}: do not unplug it yet…");
             wait(&workspace, &waiting, cx);
             let ejected = ejecting.await;

@@ -427,7 +427,7 @@ impl FilesPanel {
     }
 
     /// Put the crumbs back, and give the listing focus if the field had it.
-    fn stop_editing_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn stop_editing_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focused = self.path_focused(window, cx);
         if self.address.editing.take().is_none() {
             return;

@@ -25,6 +25,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
         let words: Vec<&str> = message.iter().map(String::as_str).collect();
+        if let Some(reply) = self.answer_without_window(&words, cx) {
+            return reply;
+        }
         match words.as_slice() {
             ["action", name] | ["action", name, _] => {
                 let args = words.get(2).map(|args| parse_args(args)).transpose()?;
@@ -43,30 +46,51 @@ impl Workspace {
                 window.dispatch_action(action, cx);
                 Ok(String::new())
             }
-            ["save-layout"] => self.save_layout(cx),
-            ["save-layout", name] => self.save_layout_as(name, cx),
             ["close"] => {
                 window.remove_window();
                 Ok(String::new())
             }
+            _ => Err(unknown(&words)),
+        }
+    }
+
+    /// Answer a message that needs no window, hidden or not; `None` for
+    /// another.
+    fn answer_without_window(
+        &mut self,
+        words: &[&str],
+        cx: &mut Context<Self>,
+    ) -> Option<Result<String, String>> {
+        Some(match words {
+            ["save-layout"] => self.save_layout(cx),
+            ["save-layout", name] => self.save_layout_as(name, cx),
             // From a terminal's shell, running `shell/termfiles.nu`; see
             // `link::ShellCd`.
-            ["shell-ready", terminal] => {
-                let terminal = self.terminal_named(terminal, cx)?;
+            ["shell-ready", terminal] => self.terminal_named(terminal, cx).map(|terminal| {
                 terminal.update(cx, |terminal, cx| terminal.shell_ready(cx));
-                Ok(String::new())
-            }
-            ["take-cd", terminal] => {
-                let terminal = self.terminal_named(terminal, cx)?;
+                String::new()
+            }),
+            ["take-cd", terminal] => self.terminal_named(terminal, cx).map(|terminal| {
                 let dir = terminal.update(cx, |terminal, _| terminal.take_cd());
-                Ok(dir.map(|dir| dir.display().to_string()).unwrap_or_default())
-            }
-            _ => Err(format!(
-                "unknown message {:?}; the messages are `action <name> [args]`, \
-                 `save-layout [name]`, `close` and `info`",
-                message.join(" ")
-            )),
-        }
+                dir.map(|dir| dir.display().to_string()).unwrap_or_default()
+            }),
+            _ => return None,
+        })
+    }
+
+    /// Answer a message come while the window is hidden, but for those that
+    /// hide, show or close it.
+    pub fn handle_message_hidden(
+        &mut self,
+        words: &[&str],
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        self.answer_without_window(words, cx).unwrap_or_else(|| {
+            Err(match words {
+                ["action", ..] => "the window is hidden: `termfiles msg show` shows it".into(),
+                _ => unknown(words),
+            })
+        })
     }
 
     /// The reply to a message whose `reply` [`Self::handle_message`] gave,
@@ -107,6 +131,14 @@ fn parse_args(text: &str) -> Result<toml::Table, String> {
             "bad args {text:?}: they are a table, as `{{ pane = \"shell\" }}`"
         )),
     }
+}
+
+fn unknown(words: &[&str]) -> String {
+    format!(
+        "unknown message {:?}; the messages are `action <name> [args]`, `save-layout [name]`, \
+         `hide`, `show`, `toggle`, `close` and `info`",
+        words.join(" ")
+    )
 }
 
 #[cfg(test)]

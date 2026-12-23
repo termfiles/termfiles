@@ -12,6 +12,8 @@ use termfiles_protocol::work;
 
 use crate::work::Core;
 
+use crate::panels::hiding::update_shown;
+
 use super::*;
 
 impl FilesPanel {
@@ -67,16 +69,14 @@ impl FilesPanel {
         }
         let from = self.cwd(cx);
         let workspace = self.workspace.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let mounted = mounting.await;
             // Done with whatever comes of the pane, which may have closed.
-            let last = cx
-                .update(|_, cx| cx.default_global::<Mountings>().done_waiting(&archive))
-                .unwrap_or(true);
+            let last = cx.update(|cx| cx.default_global::<Mountings>().done_waiting(&archive));
             if first {
                 let _ = workspace.update(cx, |workspace, cx| workspace.end_waiting(&opening, cx));
             }
-            let _ = this.update_in(cx, |panel, window, cx| {
+            let _ = update_shown(&this, cx, |panel, window, cx| {
                 // Gone elsewhere while it waited: it stays there.
                 let moved = panel.cwd(cx) != from;
                 match mounted {
@@ -93,12 +93,11 @@ impl FilesPanel {
                     }
                     Err(_) => {}
                 }
-            });
+            })
+            .await;
             // The last to wait, and no one went in: the mount can go.
             if last {
-                let _ = workspace.update_in(cx, |workspace, window, cx| {
-                    workspace.release_archives(window, cx);
-                });
+                let _ = workspace.update(cx, |workspace, cx| workspace.release_archives(cx));
             }
         })
         .detach();

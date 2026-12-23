@@ -338,14 +338,14 @@ impl Workspace {
 
     pub fn close_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.leave_unanswered(window, cx);
-        self.after_asking(window, cx);
+        self.after_asking(cx);
     }
 
     /// The palette or a modal is closed: what had to wait for it can go on.
-    pub fn after_asking(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn after_asking(&mut self, cx: &mut Context<Self>) {
         // A changed archive left while something else was asked is asked
         // about now.
-        self.release_archives(window, cx);
+        self.release_archives(cx);
         cx.notify();
     }
 
@@ -357,7 +357,7 @@ impl Workspace {
         };
         let chosen = palette.confirm(row, window, cx);
         then(self, chosen, window, cx);
-        self.after_asking(window, cx);
+        self.after_asking(cx);
     }
 
     /// The open palette, over everything else, and a backdrop whose click

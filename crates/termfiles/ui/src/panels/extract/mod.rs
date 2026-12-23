@@ -31,6 +31,7 @@ use crate::work::Core;
 
 use super::file_log::{FileLog, Logged};
 use super::file_ops::FileOp;
+use super::hiding::update_shown;
 use super::name_taken::{Outcome, Wanted};
 use super::workspace::Workspace;
 
@@ -49,13 +50,7 @@ struct Extraction {
 impl Workspace {
     /// Extract each archive of `paths` beside it, smartly, putting the
     /// cursor of pane `panel` on what each gave.
-    pub fn extract(
-        &mut self,
-        panel: EntityId,
-        paths: Vec<PathBuf>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn extract(&mut self, panel: EntityId, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let core = crate::work::Core::get(cx);
         let archives: VecDeque<PathBuf> = paths
             .into_iter()
@@ -75,18 +70,13 @@ impl Workspace {
             rest: archives,
             failed: Vec::new(),
         };
-        self.extract_next(extraction, window, cx);
+        self.extract_next(extraction, cx);
     }
 
     /// Extract the first of the rest, and go on; or end with none left.
-    fn extract_next(
-        &mut self,
-        mut extraction: Extraction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn extract_next(&mut self, mut extraction: Extraction, cx: &mut Context<Self>) {
         match extraction.rest.pop_front() {
-            Some(archive) => self.unpack_with(extraction, archive, None, window, cx),
+            Some(archive) => self.unpack_with(extraction, archive, None, cx),
             None => self.end_extraction(extraction, cx),
         }
     }
@@ -112,7 +102,6 @@ impl Workspace {
         mut extraction: Extraction,
         archive: PathBuf,
         password: Option<String>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let name = archive
@@ -134,9 +123,9 @@ impl Workspace {
                 })
             })
         };
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let unpacked = extracting.await;
-            let _ = this.update_in(cx, |workspace, window, cx| {
+            let _ = update_shown(&this, cx, |workspace, window, cx| {
                 workspace.end_waiting(&saying, cx);
                 match unpacked {
                     Ok(unpacked) => workspace.put_unpacked(extraction, unpacked, window, cx),
@@ -157,13 +146,14 @@ impl Workspace {
                         FileLog::record(cx, Logged::new(what), Some(why.clone()));
                         extraction.failed.push(why);
                         if goes_on {
-                            workspace.extract_next(extraction, window, cx);
+                            workspace.extract_next(extraction, cx);
                         } else {
                             workspace.end_extraction(extraction, cx);
                         }
                     }
                 }
-            });
+            })
+            .await;
         })
         .detach();
     }
@@ -188,8 +178,8 @@ impl Workspace {
             move |window, cx| PasswordDialog::new(name, wrong, window, cx),
             window,
             cx,
-            move |this, password, window, cx| match password {
-                Some(_) => this.unpack_with(extraction, archive, password, window, cx),
+            move |this, password, _window, cx| match password {
+                Some(_) => this.unpack_with(extraction, archive, password, cx),
                 None => this.end_extraction(extraction, cx),
             },
         );
@@ -210,7 +200,7 @@ impl Workspace {
         };
         let then = move |workspace: &mut Self,
                          outcome: Outcome,
-                         window: &mut Window,
+                         _window: &mut Window,
                          cx: &mut Context<Self>| {
             let settled = outcome.map(|settled| settled.into_iter().next().flatten());
             let Some(Some(settled)) = settled else {
@@ -222,7 +212,7 @@ impl Workspace {
                     .spawn(async move { core.tell(Command::ThrowAway(unpacked)) })
                     .detach();
                 return match settled {
-                    Some(_) => workspace.extract_next(extraction, window, cx),
+                    Some(_) => workspace.extract_next(extraction, cx),
                     None => workspace.end_extraction(extraction, cx),
                 };
             };
@@ -249,7 +239,7 @@ impl Workspace {
                 .replacing([&settled])
                 .cursor_in(extraction.panel);
             workspace.run_file_op(op, cx);
-            workspace.extract_next(extraction, window, cx);
+            workspace.extract_next(extraction, cx);
         };
         self.settle_names(vec![wanted], "extracted", window, cx, Box::new(then));
     }

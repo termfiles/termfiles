@@ -286,7 +286,7 @@ impl TerminalPanel {
     pub fn on_mouse_up(
         &mut self,
         event: &MouseUpEvent,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let button = terminal_button(event.button);
@@ -297,7 +297,7 @@ impl TerminalPanel {
                 if let Some(text) = self.pane.read(cx).selected_text() {
                     cx.write_to_primary(ClipboardItem::new_string(text));
                 }
-                self.release_hyperlink(event, window, cx);
+                self.release_hyperlink(event, cx);
                 cx.notify();
             }
             Some(MouseGrab::Reporting(held)) if button == Some(held) => {

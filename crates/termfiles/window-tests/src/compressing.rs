@@ -11,7 +11,7 @@ use termfiles_ui::panels::modal::Modal as _;
 use termfiles_ui::panels::name_taken::Answer;
 
 /// Open the modal from the file pane on `dir`, with the cursor on `name`.
-fn open_on(
+pub fn open_on(
     workspace: &Entity<Workspace>,
     dir: &Path,
     name: &str,
@@ -34,7 +34,7 @@ fn open_on(
         .expect("the modal")
 }
 
-fn name_in(dialog: &Entity<CompressDialog>, cx: &mut VisualTestContext) -> String {
+pub fn name_in(dialog: &Entity<CompressDialog>, cx: &mut VisualTestContext) -> String {
     cx.update(|_, cx| dialog.read(cx).name_value(cx))
 }
 
@@ -334,11 +334,7 @@ fn extract_all(
 ) {
     let panel = files_on(workspace, dir, cx).entity_id();
     let paths = names.iter().map(|name| dir.join(name)).collect();
-    cx.update(|window, cx| {
-        workspace.update(cx, |workspace, cx| {
-            workspace.extract(panel, paths, window, cx)
-        })
-    });
+    cx.update(|_, cx| workspace.update(cx, |workspace, cx| workspace.extract(panel, paths, cx)));
 }
 
 /// Make `name.zip` in `dir`, holding the file `name`, with `password` if

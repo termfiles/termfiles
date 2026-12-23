@@ -275,7 +275,7 @@ impl FilesPanel {
     }
 
     /// Offer the applications the entry under the cursor can be opened with.
-    pub fn open_with(&mut self, _: &OpenWith, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_with(&mut self, _: &OpenWith, _window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity_id();
         let Some(path) = self
             .pane
@@ -287,7 +287,7 @@ impl FilesPanel {
             return;
         };
         let _ = self.workspace.update(cx, |workspace, cx| {
-            workspace.ask_open_with(path, me, window, cx);
+            workspace.ask_open_with(path, me, cx);
         });
     }
 
@@ -356,12 +356,12 @@ impl FilesPanel {
 
     /// Extract the selected archives, or the one under the cursor, beside
     /// them (see `panels::extract`).
-    pub fn extract(&mut self, _: &Extract, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn extract(&mut self, _: &Extract, _window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity_id();
         let paths = self.target_paths(cx);
         let _ = self
             .workspace
-            .update(cx, |workspace, cx| workspace.extract(me, paths, window, cx));
+            .update(cx, |workspace, cx| workspace.extract(me, paths, cx));
     }
 
     /// Backspace. From the search field it reaches here only when the field

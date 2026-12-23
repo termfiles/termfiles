@@ -31,5 +31,6 @@ mod panels;
 pub mod panels;
 mod shortcut;
 
+pub use panels::hiding::HideableWindow;
 pub use panels::{Workspace, is_icon};
 use termfiles_protocol::layout;

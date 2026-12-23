@@ -279,7 +279,7 @@ impl TerminalPanel {
         let pane = make(program, &start.args, cwd, &env, pty_size, cx)?;
         Self::set_defaults(&pane, cx);
         Ok(Self {
-            pane_events: Self::hear(&pane, window, cx),
+            pane_events: Self::hear(&pane, cx),
             pane,
             focus: cx.focus_handle(),
             style,
@@ -344,7 +344,7 @@ impl TerminalPanel {
             cx,
         )?;
         Self::set_defaults(&pane, cx);
-        self.pane_events = Self::hear(&pane, window, cx);
+        self.pane_events = Self::hear(&pane, cx);
         self.pane = pane;
         self.shell_cd = ShellCd::new(cx.entity_id(), cx);
         self.start_pump(window, cx);
@@ -400,11 +400,7 @@ impl TerminalPanel {
     /// Hear what `pane` tells: that there is something to draw, output
     /// taken in, which may have moved the shell, and the end of it, which
     /// closes the panel the way a shell exits on `Ctrl-D`.
-    fn hear(
-        pane: &Entity<TerminalPane>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> [Subscription; 3] {
+    fn hear(pane: &Entity<TerminalPane>, cx: &mut Context<Self>) -> [Subscription; 3] {
         [
             // The dock draws a panel as it last was until the panel itself
             // says it changed: its pane saying so (the cursor blinks) is
@@ -416,9 +412,10 @@ impl TerminalPanel {
                 panel.find_hyperlink(cx);
                 cx.notify();
             }),
-            cx.subscribe_in(pane, window, |_, _, _: &Exited, window, cx| {
+            // With no window to do it in: the window may be hidden.
+            cx.subscribe(pane, |_, _, _: &Exited, cx| {
                 cx.notify();
-                window.refresh();
+                cx.refresh_windows();
                 cx.emit(TerminalExited);
             }),
         ]

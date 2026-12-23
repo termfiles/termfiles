@@ -29,7 +29,7 @@ pub enum When {
 }
 
 /// Which pane closes with which.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Attachments {
     /// `(pane, to, when)`: `pane` closes with `to`. There is one at most from
     /// a pane to another.

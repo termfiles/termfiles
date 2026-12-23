@@ -5,6 +5,7 @@
 use gpui::prelude::*;
 use gpui::{App, Context, IntoElement, SharedString, Task, div, px, rgb};
 
+use super::hiding::until_shown;
 use super::workspace::Workspace;
 
 /// A message on screen.
@@ -39,6 +40,8 @@ impl Workspace {
             }
         };
         let dismiss = cx.spawn(async move |this, cx| {
+            // Said while the window is hidden, it is there to read once shown.
+            until_shown(cx).await;
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(NOTICE_SECONDS))
                 .await;

@@ -87,6 +87,6 @@ impl Workspace {
             window.remove_window();
         }
         // A pane that closed may have been the last in an archive.
-        self.release_archives(window, cx);
+        self.release_archives(cx);
     }
 }

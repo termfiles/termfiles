@@ -736,10 +736,10 @@ fn a_paste_waits_for_the_archive_to_be_closed(cx: &mut TestAppContext) {
     let files = the_pane(&setup, cx);
     let at = go_in(&setup, &files, cx);
     copy(&setup, at.join("inside.txt"), false, cx);
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         files.update(cx, |files, cx| files.leave_archive(cx));
         setup.workspace.update(cx, |workspace, cx| {
-            workspace.release_archives(window, cx);
+            workspace.release_archives(cx);
         });
     });
     assert!(mount_of_a(&setup, cx).is_none(), "being closed");
@@ -759,10 +759,10 @@ fn an_archive_stays_open_while_it_is_copied_from(cx: &mut TestAppContext) {
     let at = go_in(&setup, &files, cx);
     copy(&setup, at.join("inside.txt"), false, cx);
     let into = paste(&setup, "into", cx);
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         files.update(cx, |files, cx| files.leave_archive(cx));
         setup.workspace.update(cx, |workspace, cx| {
-            workspace.release_archives(window, cx);
+            workspace.release_archives(cx);
         });
     });
     assert!(mount_of_a(&setup, cx).is_some(), "still open");
@@ -853,11 +853,11 @@ fn an_archive_in_another_is_closed_before_it(cx: &mut TestAppContext) {
     open(&files, archive.clone(), cx);
     let inner = cwd_of(&files, cx);
     let away = setup.dir.to_path_buf();
-    cx.update(|window, cx| {
+    cx.update(|_, cx| {
         files.update(cx, |files, cx| files.navigate_to(away, cx));
         setup.workspace.update(cx, |workspace, cx| {
-            workspace.release_archives(window, cx);
-            workspace.release_archives(window, cx);
+            workspace.release_archives(cx);
+            workspace.release_archives(cx);
         });
     });
     cx.run_until_parked();

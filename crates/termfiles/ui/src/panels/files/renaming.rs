@@ -82,7 +82,7 @@ impl FilesPanel {
 
     /// End the name being typed, `set` saying whether with the name typed,
     /// and give the listing focus if the field had it.
-    fn finish_rename(&mut self, set: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn finish_rename(&mut self, set: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Renaming { path, input, .. }) = self.renaming.take() else {
             return;
         };

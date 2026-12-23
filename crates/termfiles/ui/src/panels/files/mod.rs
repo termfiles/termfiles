@@ -81,6 +81,16 @@ impl EventEmitter<PanelEvent> for FilesPanel {}
 /// Raised when a file pane moves to another directory, with where it is now.
 pub struct FilesMoved(pub PathBuf);
 
+impl FilesPanel {
+    /// Close what closes as focus leaves it: a name being typed is set, a path
+    /// being typed is dropped, and so is a list of folders to go to.
+    pub fn leave_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_list(cx);
+        self.finish_rename(true, window, cx);
+        self.stop_editing_path(window, cx);
+    }
+}
+
 impl EventEmitter<FilesMoved> for FilesPanel {}
 
 /// Raised when the user moves a file pane's cursor to another entry, with

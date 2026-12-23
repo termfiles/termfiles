@@ -1525,6 +1525,16 @@ has no title bar. Layer shell needs a compositor that supports
 Without one, or outside a Wayland session, termfiles stops with an error
 rather than opening an ordinary window.
 
+A key of the compositor's can hide it and show it again, its shells running on
+(see [Messages](#messages)). In niri, with the layout above saved as `dropdown`:
+
+```kdl
+spawn-at-startup "termfiles" "--layout" "dropdown"
+binds {
+    Mod+Grave { spawn "termfiles" "msg" "--to" "dropdown" "toggle"; }
+}
+```
+
 ## Linked panes
 
 Panes can be linked, so each follows the others' directory: `cd` in a shell
@@ -1860,6 +1870,9 @@ termfiles msg action workspace::NewTerminal  # run an action, as its key would
 termfiles msg action workspace::ClosePanel '{ pane = "shell" }'  # with args
 termfiles msg save-layout                    # Save Layout
 termfiles msg save-layout dropdown           # Save Layout As, without asking
+termfiles msg toggle                         # hide the window, or show it again
+termfiles msg hide                           # hide it
+termfiles msg show                           # show it, or give it focus
 termfiles msg close                          # close the window
 termfiles msg info                           # its pid, layout and app id
 termfiles msg list                           # every termfiles running
@@ -1873,6 +1886,13 @@ With one termfiles running, that is the one a message goes to. With more,
 say which with `--to` (`-t`): a layout's name (`--to dropdown`), or a pid
 when several run the same layout. A window started from the built-in
 layout is `default`.
+
+`hide` takes the window off the screen while its shells, and copies under
+way, go on; `show` brings it back as it was, with focus where it was. A name
+being typed is set as it hides, and an open dialog stays open. A terminal whose
+program ends meanwhile is closed once the window is shown; if no pane would be
+left, termfiles ends. While it is hidden, `show`, `toggle`, `save-layout`,
+`info` and `close` work, and an `action` is refused.
 
 `action` takes the names in [Configuration](#configuration)'s table and
 runs the action where focus is, so a terminal's action acts on the
@@ -2222,13 +2242,6 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   in another becomes one split with all their children, so dragging a
   divider afterwards treats them as siblings. The sizes still come out as
   the layout gave them.
-- **A window cannot be hidden and shown again**, so a drop-down terminal
-  cannot toggle on a key while keeping its shells. `termfiles msg` could
-  carry the request, but gpui-pre 0.3.9 has no way to do it: hiding the app
-  is not implemented on Linux, and minimizing applies only to ordinary
-  windows, not layer-shell surfaces. Until it does, a compositor key can
-  start the layout and `termfiles msg --to <layout> close` can close it,
-  shells and all.
 - **A layout with an `app-id` of its own has no icon on Wayland.** A
   Wayland desktop finds a window's icon through the `.desktop` file named
   after its app id, and only `termfiles.desktop` is installed. A
@@ -2390,6 +2403,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Messages (`termfiles msg`)
 
+- **A window starts shown.** One to be hidden from the start needs a
+  `termfiles msg hide` once it is up, and `toggle` does not start termfiles
+  when it is not running.
+- **An ordinary window shown again is a new one to the desktop**, which places
+  it as it places any new window: on Wayland, maybe on another workspace than
+  before. A layer-shell window comes back where its layout puts it.
+- **A window opened to choose files (`termfiles pick`) cannot be hidden**, as a
+  program is waiting for it.
 - **It needs `XDG_RUNTIME_DIR`.** Without it a window still opens, but
   nothing can reach it, and `msg` reports it.
 - **An action's reply says only what went wrong as it started.** One
@@ -2649,7 +2670,10 @@ the limit may be gone, and the workaround with it.
   the system, and the flake's package puts them on its library path
   (`flake.nix`); a system whose driver does not suit them is where it
   fails. None is termfiles' own to replace.
-- **A window cannot be hidden and shown again** (see Layouts above).
+- **A window is hidden by closing it, and shown by opening another** on the
+  same panes, as gpui-pre 0.3.9 cannot hide one on Linux. What gpui binds to one
+  window is set up again in the next
+  (`crates/termfiles/ui/src/panels/hiding.rs`).
 - **A glyph taller than its line can be drawn over what is painted after it**:
   a line of text is ordered by the line's own bounds (`paint_layer` in
   `text_system/line.rs`), not by how far its glyphs reach. termfiles cuts a

@@ -14,6 +14,7 @@
 //! doing nothing).
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::layer_shell::{
@@ -34,7 +35,7 @@ use termfiles_protocol::places::Place;
 use termfiles_protocol::settings::Settings;
 use termfiles_ui::actions::workspace::{NewFiles, NewTerminal};
 use termfiles_ui::pane_makers::PaneMakers;
-use termfiles_ui::{Workspace, keymap};
+use termfiles_ui::{HideableWindow, Workspace, keymap};
 
 /// Paint the dock's own parts (tab bar, dividers, drop zones, which gpui-kit
 /// draws from its theme) in the `[theme]` colors, so they sit flush with the
@@ -152,12 +153,13 @@ pub fn open(
         layout.root.start_in(&start.folder());
     }
     let options = window_options(&layout, cx);
+    let layout = Rc::new(layout);
     let info = ipc::Info {
         pid: std::process::id(),
         layout: layout_name(&source),
         app_id: layout.app_id.clone(),
     };
-    let opened = cx.open_window(options, move |window, cx| {
+    let opened = cx.open_window(options, |window, cx| {
         cx.new(|cx| {
             Workspace::new(&layout.root, &given, window, cx)
                 .with_saving(source, layout::layouts_dir())
@@ -182,7 +184,7 @@ pub fn open(
             workspace.start_at(&start.path, &start.folder(), start.reveal, window, cx);
         });
     }
-    listen_for_messages(window, info, cx);
+    listen_for_messages(window, layout, info, cx);
     cx.activate(true);
 }
 
@@ -285,7 +287,14 @@ fn layout_name(source: &Source) -> String {
 ///
 /// Without a socket the window still opens: being reachable from outside is
 /// an extra, and it is said why in the log.
-fn listen_for_messages(window: WindowHandle<Workspace>, info: ipc::Info, cx: &mut App) {
+fn listen_for_messages(
+    window: WindowHandle<Workspace>,
+    layout: Rc<Layout>,
+    info: ipc::Info,
+    cx: &mut App,
+) {
+    let options = move |cx: &App| window_options(&layout, cx);
+    let mut window = HideableWindow::new(window, options);
     let Some(dir) = ipc::socket_dir() else {
         log::warn!("XDG_RUNTIME_DIR is not set, so `termfiles msg` cannot reach this window");
         return;
@@ -311,16 +320,7 @@ fn listen_for_messages(window: WindowHandle<Workspace>, info: ipc::Info, cx: &mu
     cx.spawn(async move |cx| {
         let _server = server;
         while let Ok(request) = requests.recv_async().await {
-            let reply = window
-                .update(cx, |workspace, window, cx| {
-                    workspace.handle_message(&request.args, window, cx)
-                })
-                .unwrap_or_else(|_| Err("the window has closed".into()));
-            // An action dispatched above has run by now (gpui runs it as
-            // that update ends); its reply says what went wrong in it.
-            let reply = window
-                .update(cx, |workspace, _, _| workspace.message_ran(reply.clone()))
-                .unwrap_or(reply);
+            let reply = window.answer(&request.args, cx);
             request.answer(reply);
         }
     })

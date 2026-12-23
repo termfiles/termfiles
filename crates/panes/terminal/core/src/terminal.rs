@@ -565,9 +565,8 @@ impl Terminal {
             self.feed_chunk(&chunk);
             any = true;
         }
-        if any {
-            self.pump();
-        }
+        // Notes the end too, which may come with nothing more written.
+        self.pump();
         any
     }
 
