@@ -538,8 +538,18 @@ impl Terminal {
             }
             Command::IsFollowed { row } => Some(Reply::Yes(self.vt.is_followed(row))),
             Command::TakePrinted { id } => Some(Reply::Printed(self.take_printed(id))),
-            Command::Search(text) => {
-                self.vt.search(&text);
+            Command::Search(query) => {
+                self.vt.search(&query);
+                self.refresh();
+                None
+            }
+            Command::SearchOutput { row } => {
+                let is_there = self.vt.search_output(row);
+                self.refresh();
+                Some(Reply::Yes(is_there))
+            }
+            Command::WidenSearch => {
+                self.vt.widen_search();
                 self.refresh();
                 None
             }

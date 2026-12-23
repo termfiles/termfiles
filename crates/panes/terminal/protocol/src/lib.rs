@@ -141,10 +141,16 @@ pub enum Command {
     /// Answer `Reply::Printed` with what this output, followed, has printed
     /// since this was last asked. Once it has ended it is followed no more.
     TakePrinted { id: u64 },
-    /// Search the scrollback and the screen for this text, and go to the match
+    /// Search the scrollback and the screen for this, and go to the match
     /// nearest to the end of the view going back from there, or from where the
     /// view was as the search was opened. `State::matches` says what there is.
-    Search(String),
+    Search(Query),
+    /// Search only the output at this row of the view, or with `None` the last
+    /// command's, for what is searched for, and go to its last match. Opens a
+    /// search if none is open. Answers `Reply::Yes` with whether there is one.
+    SearchOutput { row: Option<u16> },
+    /// Search everything again.
+    WidenSearch,
     /// Go to the match before the one gone to last, or the one after it.
     GoToMatch { back: bool },
     /// Search no more.
@@ -201,12 +207,29 @@ pub struct Printed {
     pub ended: bool,
 }
 
+/// What to search for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Query {
+    pub text: String,
+    /// Whether upper and lower case differ.
+    pub match_case: bool,
+    /// Whether `text` is a regular expression, looked for in each line.
+    pub is_regex: bool,
+}
+
 /// What a search has found.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Matches {
     pub count: usize,
+    /// Whether there are more before them: only the last of very many are told.
+    pub has_more: bool,
     /// Which of them is gone to, counted from 1 at the top.
     pub current: Option<usize>,
+    /// Whether only one output is searched.
+    pub in_output: bool,
+    /// Why nothing can be searched for: what is wrong with the regular
+    /// expression.
+    pub problem: Option<String>,
 }
 
 /// How commands are shown as blocks: each in a frame of its own, where the

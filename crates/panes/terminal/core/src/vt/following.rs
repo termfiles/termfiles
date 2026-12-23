@@ -189,7 +189,7 @@ impl Vt {
     }
 
     /// The rows of the output that row `y` of the screen is in, blank or not.
-    fn printed_rows(&self, y: usize) -> Option<Span> {
+    pub(super) fn printed_rows(&self, y: usize) -> Option<Span> {
         self.commands(self.end(self.total_rows()))
             .iter()
             .filter_map(|command| command.output)

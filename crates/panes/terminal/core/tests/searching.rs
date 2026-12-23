@@ -1,7 +1,7 @@
 //! Searching the screen with its scrollback.
 
 use termfiles_terminal_core::Vt;
-use termfiles_terminal_protocol::{Blocks, Matches, Screen};
+use termfiles_terminal_protocol::{Blocks, Matches, Query, Screen};
 
 struct Shown {
     vt: Vt,
@@ -26,7 +26,10 @@ impl Shown {
     }
 
     fn search(&mut self, text: &str) {
-        self.vt.search(text);
+        self.vt.search(&Query {
+            text: text.into(),
+            ..Query::default()
+        });
         self.update();
     }
 
@@ -78,7 +81,7 @@ impl Shown {
     }
 
     fn counted(&self) -> (Option<usize>, usize) {
-        let Matches { current, count } = self.vt.matches().expect("a search");
+        let Matches { current, count, .. } = self.vt.matches().expect("a search");
         (current, count)
     }
 }
@@ -261,4 +264,115 @@ fn rows_dropped_are_found_no_more() {
     assert_eq!(shown.current(), "$ needle 11");
     shown.search("line 11999");
     assert_eq!(shown.current(), "line 11999");
+}
+
+/// One output is searched alone: as it is printed, as another width wraps it
+/// anew, and as its first rows are dropped.
+#[test]
+fn an_output_is_searched_alone() {
+    let mut shown = Shown::new(40, 10);
+    shown.run("line before");
+    shown.feed(&lines(0..3));
+    shown.end();
+    shown.run("line");
+    shown.feed(&lines(0..20));
+    assert!(shown.vt.search_output(None));
+    shown.search("line");
+    assert_eq!(shown.counted(), (Some(20), 20));
+    shown.step(false);
+    assert_eq!(shown.current(), "line 0", "around within it");
+    shown.feed(&lines(20..30));
+    assert_eq!(shown.counted().1, 30);
+    shown.vt.resize(5, 10, 8, 16);
+    shown.update();
+    assert_eq!(shown.counted().1, 30);
+    shown.vt.resize(40, 10, 8, 16);
+    shown.update();
+    assert_eq!(shown.counted().1, 30);
+
+    for part in 0..20 {
+        shown.feed(&lines(part * 1000..(part + 1) * 1000));
+    }
+    let count = shown.counted().1;
+    assert!((9_999..16_000).contains(&count), "{count}");
+    shown.end();
+    shown.run("line after");
+    shown.feed(&lines(0..3));
+    assert_eq!(shown.counted().1, count);
+
+    shown.vt.widen_search();
+    shown.update();
+    assert_eq!(shown.counted().1, count + 3 + 3 + 3);
+}
+
+/// Once the first rows of it have gone from the top of the scrollback, the rest
+/// of it is, and once all of it has, nothing.
+#[test]
+fn an_output_searched_alone_goes_with_its_rows() {
+    let mut shown = Shown::new(200, 10);
+    shown.run("one");
+    shown.feed(&lines(0..9000));
+    shown.end();
+    shown.vt.search_output(None);
+    shown.search("line");
+    let mut counts = vec![shown.counted().1];
+    for _ in 0..12 {
+        shown.run("other");
+        shown.feed(&lines(0..4500));
+        shown.end();
+        counts.push(shown.counted().1);
+    }
+    assert_eq!(counts[0], 9000);
+    assert!(counts.is_sorted_by(|a, b| a >= b), "{counts:?}");
+    assert!(
+        counts.iter().any(|&count| (1..9000).contains(&count)),
+        "{counts:?}"
+    );
+    assert_eq!(counts[12], 0);
+}
+
+#[test]
+fn there_may_be_no_output_to_search() {
+    let mut shown = Shown::new(40, 10);
+    shown.feed("plain\r\n");
+    assert!(!shown.vt.search_output(None) && !shown.vt.search_output(Some(0)));
+    assert!(shown.vt.matches().is_none(), "no search is opened");
+}
+
+/// Rows printed so fast that they are deleted rather than scrolled away go
+/// while the search is open as well.
+#[test]
+fn a_long_output_is_cut_while_searching() {
+    for only_output in [false, true] {
+        let mut shown = Shown::new(40, 10);
+        shown.run("one");
+        shown.feed(&lines(0..3));
+        shown.end();
+        shown.run("two");
+        shown.feed(&lines(0..20));
+        if only_output {
+            assert!(shown.vt.search_output(None));
+        }
+        shown.search("line");
+        for part in 0..40 {
+            shown.feed(&lines(part * 1000..(part + 1) * 1000));
+        }
+        let rows = shown.vt.terminal().total_rows().unwrap();
+        assert!(rows < 16_000, "{rows}");
+        let count = shown.counted().1;
+        assert!((9_999..16_000).contains(&count), "{count}");
+    }
+}
+
+/// With the screen not full yet, the rows below the cursor are not the last
+/// output.
+#[test]
+fn a_short_last_output_is_found() {
+    let mut shown = Shown::new(40, 10);
+    shown.run("one");
+    shown.feed("x\r\n");
+    assert!(shown.vt.search_output(None));
+    shown.search("x");
+    assert_eq!(shown.counted(), (Some(1), 1));
+    assert!(shown.vt.follow(None).is_some());
 }

@@ -103,7 +103,16 @@ impl TerminalPane {
 
     /// What a search has found, while one is open.
     pub fn matches(&self) -> Option<Matches> {
-        self.state.matches
+        self.state.matches.clone()
+    }
+
+    /// Search only the output at this row of the screen, or with `None` the last
+    /// command's. Whether there is one.
+    pub fn search_output(&mut self, row: Option<u16>, cx: &mut Context<Self>) -> bool {
+        let update = (self.send)(Command::SearchOutput { row });
+        let is_there = matches!(update.reply, Some(Reply::Yes(true)));
+        self.apply(update, cx);
+        is_there
     }
 
     /// Have the core do `command`, and show what it changed.

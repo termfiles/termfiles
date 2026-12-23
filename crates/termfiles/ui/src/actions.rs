@@ -419,6 +419,15 @@ pub mod terminal {
             StopSavingOutput,
             /// Open the search bar, or go back to it, to type in.
             Search,
+            /// Search only what the last command printed: the one running, or
+            /// else the one before the prompt.
+            SearchLastOutput,
+            /// Search the whole terminal again, after one output alone.
+            WidenSearch,
+            /// Tell upper from lower case in a search, or take them as alike.
+            ToggleSearchCase,
+            /// Search for a regular expression, or for text as it is typed.
+            ToggleSearchRegex,
             /// Close the search bar.
             CloseSearch,
             /// Go to the match before the one gone to last, further up.
@@ -446,6 +455,11 @@ pub mod terminal {
     #[derive(Clone, PartialEq, Action)]
     #[action(namespace = terminal, no_json)]
     pub struct SaveOutput(pub u16);
+
+    /// Search only the output of the command at this row of the terminal.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = terminal, no_json)]
+    pub struct SearchOutput(pub u16);
 
     /// Fold the output of the command at this row of the terminal, or
     /// unfold the fold shown there.
@@ -812,6 +826,19 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::SaveLastOutput", "Terminal: Save Last Output As…"),
     command("terminal::StopSavingOutput", "Terminal: Stop Saving Output"),
     command("terminal::Search", "Terminal: Search"),
+    command("terminal::SearchLastOutput", "Terminal: Search Last Output"),
+    command(
+        "terminal::WidenSearch",
+        "Terminal: Search the Whole Terminal",
+    ),
+    command(
+        "terminal::ToggleSearchCase",
+        "Terminal: Toggle Match Case in Search",
+    ),
+    command(
+        "terminal::ToggleSearchRegex",
+        "Terminal: Toggle Regular Expression in Search",
+    ),
     command("terminal::CloseSearch", "Terminal: Close Search"),
     command("terminal::PreviousMatch", "Terminal: Go to Previous Match"),
     command("terminal::NextMatch", "Terminal: Go to Next Match"),

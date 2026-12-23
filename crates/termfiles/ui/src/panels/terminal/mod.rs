@@ -40,7 +40,7 @@ use termfiles_terminal_ui::{
 use crate::actions::context;
 use crate::actions::terminal::{
     Copy, CopyLastOutput, CopyLink, CopyOutput, OpenLink, Paste, SaveLastOutput, SaveOutput,
-    ScrollToNextPrompt, ScrollToPreviousPrompt, Search, SelectAll, StopSavingOutput,
+    ScrollToNextPrompt, ScrollToPreviousPrompt, Search, SearchOutput, SelectAll, StopSavingOutput,
 };
 use crate::layout;
 use crate::settings::Settings;
@@ -214,6 +214,8 @@ pub struct TerminalPanel {
     copied: Option<buttons::Copied>,
     /// The search bar, while it is open; see [`search`].
     search: Option<search::SearchBar>,
+    /// How it searches, kept for the next one.
+    search_options: search::SearchOptions,
     /// The outputs being saved as they are printed; see [`saving`].
     savings: Vec<saving::Saving>,
     /// Has the last of them written as the pane is closed.
@@ -324,6 +326,7 @@ impl TerminalPanel {
             gesture: None,
             copied: None,
             search: None,
+            search_options: search::SearchOptions::default(),
             savings: Vec::new(),
             _save_last: cx.on_release(|panel, cx| panel.stop_saving(cx)),
             turning: None,
@@ -636,6 +639,11 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::save_output))
             .on_action(cx.listener(Self::stop_saving_output))
             .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::search_output))
+            .on_action(cx.listener(Self::search_last_output))
+            .on_action(cx.listener(Self::widen_search))
+            .on_action(cx.listener(Self::toggle_search_case))
+            .on_action(cx.listener(Self::toggle_search_regex))
             .on_action(cx.listener(Self::close_search))
             .on_action(cx.listener(Self::previous_match))
             .on_action(cx.listener(Self::next_match))
@@ -749,6 +757,7 @@ impl Render for TerminalPanel {
                                 true => menu.menu("Stop Saving Output", Box::new(StopSavingOutput)),
                                 false => menu.menu("Save Output As…", Box::new(SaveOutput(row))),
                             })
+                            .menu("Search Output", Box::new(SearchOutput(row)))
                     })
                     .menu("Paste", Box::new(Paste))
                     .separator()

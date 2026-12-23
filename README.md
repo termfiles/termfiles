@@ -239,14 +239,14 @@ In a terminal:
   [Dragging links](#dragging-links)).
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
-- Right click opens a menu with Copy, Copy Output and Save Output As… over a
-  command's output, Paste, Select All and Search, Fold Output or Unfold Output
-  there, Show Whole Output or Limit Output Height over a tall one, Open Linked
+- Right click opens a menu with Copy, Paste, Select All, Search, Open Linked
   Terminal, Open Linked File Pane, Link With… and Unlink (see
   [Linked panes](#linked-panes)),
   Open Places Pane (see [Places](#places)),
   Split, Split in New Tab, Feed ▸ Directory To… (see [Feeding](#feeding)), Attach To…
-  and Show Attachments (see [Attached panes](#attached-panes)).
+  and Show Attachments (see [Attached panes](#attached-panes)). Over a command's
+  output it also has Copy Output, Save Output As…, Search Output and Fold Output
+  or Unfold Output, and over a tall one Show Whole Output or Limit Output Height.
 - The wheel scrolls the scrollback, three rows per notch, gliding there
   over a few frames. A touchpad scrolls smoothly, pixel by pixel. With
   `[terminal] scroll = "rows"` a notch jumps its three rows, and a touchpad
@@ -270,6 +270,14 @@ In a terminal:
   What is printed meanwhile is searched too. A click in the terminal types there
   again with the bar still open, Ctrl+Shift+R goes back to the bar, and Esc in
   it closes it, leaving the view where it is.
+- `Aa` in the search bar, or Alt+C, tells upper from lower case, and `.*`, or
+  Alt+R, takes what is typed as a regular expression; the terminal's next search
+  starts with them as they were. While it is not a valid one the bar says `not a
+  pattern`, and why with the pointer on that.
+- Search Output, in the right-click menu over what a command printed, searches
+  that alone, as it is printed too, and Search Last Output in the palette what
+  the last command printed. The bar says `In output` meanwhile; its × searches
+  the whole terminal again.
 - Copy Output, in the right-click menu over what a command printed, or
   over its folded line, copies all of it. Copy Last Output, in the
   palette, copies what the last command printed: the one running, or else
@@ -926,8 +934,8 @@ The actions a keymap row can name:
 | Context | Actions |
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::LinkWith`, `workspace::Unlink`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
-| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt`, `terminal::Search`, `terminal::CloseSearch`, `terminal::PreviousMatch`, `terminal::NextMatch` |
-| `TerminalSearch > Input` | a terminal's search bar; its defaults bind Enter, Shift+Enter, Up and Down to go from match to match, and Escape to `terminal::CloseSearch` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt`, `terminal::Search`, `terminal::SearchLastOutput`, `terminal::WidenSearch`, `terminal::ToggleSearchCase`, `terminal::ToggleSearchRegex`, `terminal::CloseSearch`, `terminal::PreviousMatch`, `terminal::NextMatch` |
+| `TerminalSearch > Input` | a terminal's search bar; its defaults bind Enter, Shift+Enter, Up and Down to go from match to match, Alt+C to `terminal::ToggleSearchCase`, Alt+R to `terminal::ToggleSearchRegex`, and Escape to `terminal::CloseSearch` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
@@ -2115,11 +2123,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **Ctrl+Shift+R, Ctrl+Shift+Up and Ctrl+Shift+Down never reach the program**
   in the terminal, which some editors bind, and the keymap has no way to give
   them back.
-- **A search finds only text as it is typed**: there are no regular expressions,
-  and no way to tell upper from lower case.
+- **A search goes to the last 100,000 matches alone**, with a `+` after how many
+  there are: a regular expression such as `.` is found at every character.
+- **A regular expression is looked for in one line at a time**, so none matches
+  over several, and it has no look-around or backreferences (it is the `regex`
+  crate's).
 - **Searching a full scrollback takes a moment**: some 0.2 s for 64,000 wide
-  rows as the bar is opened or the pane gets another width, and as much for each
-  letter typed while there are a million matches.
+  rows as the bar is opened or the pane gets another width, and up to 0.1 s for
+  each letter typed.
 - **Programs that use the mouse get whole wheel notches**, so in vim or
   less a touchpad scrolls by rows, as those programs do.
 - **Shift+click never reaches the program.** While a program tracks the

@@ -5,20 +5,33 @@
 //! the match gone to into view, and goes on searching what is printed. The bar
 //! is over the text, and takes no rows of it: another number of them would have
 //! the program draw its screen anew.
+//!
+//! It can search the output of one command alone, which the bar then says.
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Icon, IconName, Sizable as _};
-use termfiles_terminal_protocol::Matches;
+use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::component::{Icon, IconName, Selectable as _, Sizable as _};
+use termfiles_terminal_protocol::{Matches, Query};
 
 use super::*;
-use crate::actions::terminal::{CloseSearch, NextMatch, PreviousMatch, Search};
+use crate::actions::terminal::{
+    CloseSearch, NextMatch, PreviousMatch, Search, SearchLastOutput, SearchOutput,
+    ToggleSearchCase, ToggleSearchRegex, WidenSearch,
+};
 use crate::panels::dock::chrome::field_frame;
 use crate::shortcut;
 
 /// How wide the bar is at most, and how far it is from the pane's edges.
-const WIDTH: Pixels = px(320.0);
+const WIDTH: Pixels = px(440.0);
 const AWAY: Pixels = px(6.0);
+
+/// How to search for what is typed.
+#[derive(Clone, Copy, Default)]
+pub struct SearchOptions {
+    match_case: bool,
+    is_regex: bool,
+}
 
 /// The bar, while it is open.
 pub struct SearchBar {
@@ -33,10 +46,9 @@ impl SearchBar {
             input.set_value(text.to_string(), window, cx);
             input
         });
-        let changes = cx.subscribe(&input, |panel, input, event: &InputEvent, cx| {
+        let changes = cx.subscribe(&input, |panel, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                let text = input.read(cx).value().to_string();
-                panel.send_search(Command::Search(text), cx);
+                panel.search_again(cx);
             }
         });
         Self {
@@ -51,9 +63,15 @@ impl SearchBar {
     }
 }
 
-/// How many matches there are, and which is gone to.
-fn counted(matches: Matches) -> String {
-    format!("{} / {}", matches.current.unwrap_or(0), matches.count)
+/// How many matches there are, and which is gone to, or that what is typed is
+/// no regular expression, as it often is halfway.
+fn counted(matches: &Matches) -> String {
+    if matches.problem.is_some() {
+        return "not a pattern".into();
+    }
+    let more = if matches.has_more { "+" } else { "" };
+    let current = matches.current.unwrap_or(0);
+    format!("{current} / {}{more}", matches.count)
 }
 
 impl TerminalPanel {
@@ -78,11 +96,71 @@ impl TerminalPanel {
     pub fn open_search(&mut self, _: &Search, window: &mut Window, cx: &mut Context<Self>) {
         if self.search.is_none() {
             self.search = Some(SearchBar::new("", window, cx));
-            self.send_search(Command::Search(String::new()), cx);
+            self.search_again(cx);
         }
         if let Some(bar) = &self.search {
             bar.input.update(cx, |input, cx| input.focus(window, cx));
         }
+    }
+
+    pub fn search_output(
+        &mut self,
+        action: &SearchOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_only(Some(action.0), window, cx);
+    }
+
+    pub fn search_last_output(
+        &mut self,
+        _: &SearchLastOutput,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_only(None, window, cx);
+    }
+
+    /// Search only the output at `row`, or with `None` the last one, for what
+    /// the bar has, opening it if it is not.
+    fn search_only(&mut self, row: Option<u16>, window: &mut Window, cx: &mut Context<Self>) {
+        let is_there = { &self.pane }.update(cx, |terminal, cx| terminal.search_output(row, cx));
+        if is_there {
+            return self.open_search(&Search, window, cx);
+        }
+        let workspace = self.workspace.clone();
+        // It may read this panel, which is being updated now.
+        window.defer(cx, move |_, cx| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                let why = "There is no command's output to search".to_string();
+                let _ = workspace.show_notice(Err(why), cx);
+            });
+        });
+    }
+
+    /// Search the whole terminal again.
+    pub fn widen_search(&mut self, _: &WidenSearch, _window: &mut Window, cx: &mut Context<Self>) {
+        self.send_search(Command::WidenSearch, cx);
+    }
+
+    pub fn toggle_search_case(
+        &mut self,
+        _: &ToggleSearchCase,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_options.match_case ^= true;
+        self.search_again(cx);
+    }
+
+    pub fn toggle_search_regex(
+        &mut self,
+        _: &ToggleSearchRegex,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.search_options.is_regex ^= true;
+        self.search_again(cx);
     }
 
     /// Close the search bar, and give the terminal focus if the bar had it.
@@ -113,11 +191,19 @@ impl TerminalPanel {
         cx.notify();
     }
 
-    /// Search the terminal started again for what the bar has.
+    /// Search for what the bar has, if it is open.
     pub(super) fn search_again(&mut self, cx: &mut Context<Self>) {
+        let SearchOptions {
+            match_case,
+            is_regex,
+        } = self.search_options;
         if let Some(bar) = &self.search {
-            let text = bar.input.read(cx).value().to_string();
-            self.send_search(Command::Search(text), cx);
+            let query = Query {
+                text: bar.input.read(cx).value().to_string(),
+                match_case,
+                is_regex,
+            };
+            self.send_search(Command::Search(query), cx);
         }
     }
 
@@ -188,6 +274,27 @@ impl TerminalPanel {
             IconName::ChevronDown,
             tip("Next match", &NextMatch),
         );
+        let match_case = Button::new("search-case")
+            .label("Aa")
+            .xsmall()
+            .ghost()
+            .selected(self.search_options.match_case)
+            .tooltip(tip("Match case", &ToggleSearchCase));
+        let regex = Button::new("search-regex")
+            .label(".*")
+            .xsmall()
+            .ghost()
+            .selected(self.search_options.is_regex)
+            .tooltip(tip("Regular expression", &ToggleSearchRegex));
+        let everywhere = matches.in_output.then(|| {
+            Button::new("search-everywhere")
+                .label("In output")
+                .icon(IconName::Close)
+                .xsmall()
+                .ghost()
+                .selected(true)
+                .tooltip(tip("Search the whole terminal", &WidenSearch))
+        });
         let close = button(
             "close-search",
             IconName::Close,
@@ -204,17 +311,37 @@ impl TerminalPanel {
                     .min_w_0()
                     .child(Input::new(&bar.input).appearance(false).small().px_0()),
             )
+            .children(everywhere.map(|everywhere| {
+                everywhere.on_click(cx.listener(|panel, _, window, cx| {
+                    panel.widen_search(&WidenSearch, window, cx);
+                }))
+            }))
             .child(
                 div()
+                    .id("search-count")
                     .flex_none()
                     .text_xs()
-                    .text_color(muted)
-                    .child(counted(matches)),
+                    .text_color(match matches.problem {
+                        Some(_) => rgb(theme.files_error),
+                        None => muted,
+                    })
+                    .child(counted(&matches))
+                    .when_some(matches.problem, |count, problem| {
+                        count.tooltip(move |window, cx| {
+                            Tooltip::new(problem.clone()).build(window, cx)
+                        })
+                    }),
             )
             .child(
                 div()
                     .flex()
                     .flex_none()
+                    .child(match_case.on_click(cx.listener(|panel, _, window, cx| {
+                        panel.toggle_search_case(&ToggleSearchCase, window, cx);
+                    })))
+                    .child(regex.on_click(cx.listener(|panel, _, window, cx| {
+                        panel.toggle_search_regex(&ToggleSearchRegex, window, cx);
+                    })))
                     .child(previous.on_click(cx.listener(|panel, _, _, cx| {
                         panel.go_to_match(true, cx);
                     })))

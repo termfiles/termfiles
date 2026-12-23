@@ -8,6 +8,7 @@ use libghostty_vt::error::Result as VtResult;
 use libghostty_vt::screen::{Screen as ActiveScreen, TrackedGridRef};
 use libghostty_vt::terminal::{Point, PointCoordinate, PointSpace};
 
+use super::searching::Searching;
 use super::view::KeptTop;
 use super::{Vt, tracked_row};
 use crate::layout::Block;
@@ -118,6 +119,7 @@ impl Vt {
             terminal,
             folds,
             following,
+            searching,
             scrolled,
             heights,
             runs,
@@ -154,6 +156,7 @@ impl Vt {
             .chain(of_scrolled)
             .chain(heights.iter_mut().map(|height| &mut height.output))
             .chain(following.iter_mut().map(|of| &mut of.next))
+            .chain(searching.iter_mut().flat_map(Searching::cells))
             .chain(runs.cells())
             .chain(held.as_mut().map(|held| &mut held.row))
             .chain(dropped.iter_mut().map(|(row, _)| row))

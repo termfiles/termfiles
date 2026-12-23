@@ -4,7 +4,9 @@
 use super::*;
 use gpui::{Modifiers, MouseButton};
 use termfiles_terminal_protocol::Matches;
-use termfiles_ui::actions::terminal::{NextMatch, Paste, Search};
+use termfiles_ui::actions::terminal::{
+    NextMatch, Paste, Search, SearchLastOutput, SearchOutput, WidenSearch,
+};
 
 const TEXT: &[u8] = b"an Error here\r\nfine\r\nerror two\r\nerr\r\n";
 
@@ -27,7 +29,7 @@ fn counted(
     cx: &mut VisualTestContext,
 ) -> Option<(Option<usize>, usize)> {
     let matches = cx.update(|_, cx| panel.read(cx).pane.read(cx).matches());
-    matches.map(|Matches { current, count }| (current, count))
+    matches.map(|Matches { current, count, .. }| (current, count))
 }
 
 fn has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext) -> bool {
@@ -113,4 +115,59 @@ fn a_press_on_the_bar_selects_nothing(cx: &mut TestAppContext) {
     }
     assert!(!has_focus(&panel, cx));
     assert_eq!(selected_text(&panel, cx), None);
+}
+
+/// How it searches is kept for the next search.
+#[gpui::test]
+fn case_and_regular_expressions_are_turned_on_and_off(cx: &mut TestAppContext) {
+    let (panel, cx) = focused(cx, TEXT);
+    let count = |cx: &mut VisualTestContext| counted(&panel, cx).expect("a search").1;
+    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_input("Error");
+    assert_eq!(count(cx), 2);
+    cx.simulate_keystrokes("alt-c");
+    assert_eq!(count(cx), 1);
+    cx.simulate_keystrokes("escape ctrl-shift-r");
+    cx.simulate_input("Er");
+    assert_eq!(count(cx), 1);
+    cx.simulate_keystrokes("alt-c alt-r");
+    cx.simulate_input(r"\w+$");
+    assert_eq!(count(cx), 2, "the ends of `here` and `err`");
+    let problem = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| panel.read(cx).pane.read(cx).matches().unwrap().problem)
+    };
+    assert_eq!(problem(cx), None);
+    cx.simulate_input("(");
+    assert!(problem(cx).is_some());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("alt-r");
+    assert_eq!((problem(cx), count(cx)), (None, 0));
+}
+
+#[gpui::test]
+fn an_output_is_searched_alone(cx: &mut TestAppContext) {
+    let (panel, cx) = focused(
+        cx,
+        b"\x1b]133;A\x07$ \x1b]133;B\x07one\r\n\x1b]133;C\x07x\r\nx\r\n\x1b]133;D;0\x07\
+          \x1b]133;A\x07$ \x1b]133;B\x07two\r\n\x1b]133;C\x07x\r\n",
+    );
+    // Under the empty line before the block, and its prompt.
+    cx.dispatch_action(SearchOutput(2));
+    assert!(!has_focus(&panel, cx), "the bar is opened");
+    cx.simulate_input("x");
+    assert_eq!(counted(&panel, cx), Some((Some(2), 2)));
+    cx.dispatch_action(SearchLastOutput);
+    assert_eq!(counted(&panel, cx), Some((Some(1), 1)));
+    cx.run_until_parked();
+    cx.dispatch_action(WidenSearch);
+    assert_eq!(counted(&panel, cx), Some((Some(3), 3)));
+}
+
+#[gpui::test]
+fn with_no_output_no_search_is_opened(cx: &mut TestAppContext) {
+    let (panel, cx) = focused(cx, TEXT);
+    cx.dispatch_action(SearchLastOutput);
+    cx.run_until_parked();
+    assert_eq!(counted(&panel, cx), None);
+    assert!(has_focus(&panel, cx));
 }

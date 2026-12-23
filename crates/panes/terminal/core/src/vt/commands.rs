@@ -85,7 +85,8 @@ impl Vt {
     /// A row of the screen in the last command's output; see
     /// [`Self::last_output`].
     pub(super) fn last_output_row(&self) -> Option<usize> {
-        let total = self.terminal.scrollbar().ok()?.total as usize;
+        // The empty rows below the cursor are of no output.
+        let total = self.end(self.total_rows());
         let find = |rows: std::ops::Range<usize>| rows.rev().find(|&y| self.output_at(y).is_some());
         let last = (0..total).rev().find(|&y| self.starts_prompt(y))?;
         if let Some(running) = find(last + 1..total) {

@@ -97,6 +97,12 @@ pub const DEFAULT: &[Binding] = &[
     bind("shift-enter", "terminal::NextMatch", TERMINAL_SEARCH_FIELD),
     bind("up", "terminal::PreviousMatch", TERMINAL_SEARCH_FIELD),
     bind("down", "terminal::NextMatch", TERMINAL_SEARCH_FIELD),
+    bind("alt-c", "terminal::ToggleSearchCase", TERMINAL_SEARCH_FIELD),
+    bind(
+        "alt-r",
+        "terminal::ToggleSearchRegex",
+        TERMINAL_SEARCH_FIELD,
+    ),
     bind("escape", "terminal::CloseSearch", TERMINAL_SEARCH_FIELD),
     // In a file pane.
     bind("up", "files::SelectPrevious", context::FILES),

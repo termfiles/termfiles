@@ -6,7 +6,7 @@ use libghostty_vt::screen::{Screen as ActiveScreen, TrackedGridRef};
 use libghostty_vt::selection::{FormatOptions, Selection};
 use libghostty_vt::terminal::PointCoordinate;
 use std::ops::Range;
-use termfiles_terminal_protocol::{Cell, MatchSpan, Matches, Screen};
+use termfiles_terminal_protocol::{Cell, MatchSpan, Matches, Query, Screen};
 
 use super::folds::fold_span;
 use super::{Vt, tracked_row};
@@ -28,11 +28,18 @@ pub(super) struct Searching {
     /// they are, and the last of them.
     settled: usize,
     last: Option<TrackedGridRef>,
+    /// The first cell of the output that is searched alone, if one is.
+    output: Option<TrackedGridRef>,
     /// How wide the terminal was: another width wraps the rows anew.
     cols: u16,
 }
 
 impl Searching {
+    /// The cells it keeps track of, which have to move with the rows.
+    pub(super) fn cells(&mut self) -> impl Iterator<Item = &mut TrackedGridRef> {
+        self.last.iter_mut().chain(&mut self.output)
+    }
+
     /// Take out the rows that have gone from the top of the scrollback. The
     /// others have moved up by as many.
     fn drop_gone(&mut self) {
@@ -64,9 +71,9 @@ fn columns(cells: &[Cell], characters: &Range<usize>) -> Range<u16> {
 }
 
 impl Vt {
-    /// Search for `text` and go to the nearest match going back from the end of
+    /// Search for `query` and go to the nearest match going back from the end of
     /// the view, which is where it is when the search is opened.
-    pub fn search(&mut self, text: &str) {
+    pub fn search(&mut self, query: &Query) {
         if self.searching.is_none() {
             self.searching = Some(Searching::default());
             self.read_searched();
@@ -78,9 +85,42 @@ impl Vt {
             self.read_searched();
         }
         if let Some(searching) = &mut self.searching {
-            searching.found.set_text(text);
+            searching.found.set_query(query);
         }
         self.show_match();
+    }
+
+    /// Search only the output at this row of the view, or with `None` the last
+    /// command's, and go to its last match. Whether there is one.
+    pub fn search_output(&mut self, row: Option<u16>) -> bool {
+        let view = self.pointed();
+        let y = match row {
+            Some(row) => view.rows.get(usize::from(row)).and_then(|it| it.pressed()),
+            None => self.last_output_row(),
+        };
+        let output = y.and_then(|y| self.printed_rows(y));
+        let Some((output, first)) =
+            output.and_then(|output| Some((output, self.track_row(output.first)?)))
+        else {
+            return false;
+        };
+        self.searching.get_or_insert_default().output = Some(first);
+        self.read_searched();
+        if let Some(searching) = &mut self.searching {
+            searching.found.start_from(output.last);
+            searching.found.go_to_nearest();
+        }
+        self.show_match();
+        true
+    }
+
+    /// Search everything again, staying on the match gone to.
+    pub fn widen_search(&mut self) {
+        if let Some(searching) = &mut self.searching {
+            searching.output = None;
+            self.redraw = true;
+            self.read_searched();
+        }
     }
 
     /// Go to the match before the one gone to last, or after it.
@@ -103,7 +143,10 @@ impl Vt {
         let found = &self.searching.as_ref()?.found;
         Some(Matches {
             count: found.count(),
+            has_more: found.has_more(),
             current: found.current().map(|index| index + 1),
+            in_output: found.within().is_some(),
+            problem: found.problem().map(str::to_string),
         })
     }
 
@@ -116,8 +159,10 @@ impl Vt {
         let is_primary = matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary));
         let settled = if is_primary { self.active_top() } else { 0 };
         let cols = self.terminal.cols().unwrap_or(1).max(1);
+        let mut before = None;
         if is_primary && searching.cols == cols {
             searching.drop_gone();
+            before = searching.found.within();
         } else {
             searching.settled = 0;
         }
@@ -126,10 +171,33 @@ impl Vt {
         let kept = searching.settled.min(settled);
         searching.found.truncate(kept);
         self.read_rows(kept..self.total_rows(), cols, &mut searching.found);
-        searching.found.find_from(kept);
+        let within = searching.output.as_mut().map(|output| {
+            if is_primary {
+                self.searched_rows(output, before)
+            } else {
+                0..0
+            }
+        });
+        searching.found.set_within(within, kept);
         searching.settled = settled;
         searching.last = settled.checked_sub(1).and_then(|last| self.track_row(last));
         self.searching = Some(searching);
+    }
+
+    /// The rows of the output that starts at `first`, which were `before`. When
+    /// its first rows are gone it starts at the first of those left.
+    fn searched_rows(
+        &self,
+        first: &mut TrackedGridRef,
+        before: Option<Range<usize>>,
+    ) -> Range<usize> {
+        let row = tracked_row(first).or_else(|| {
+            let left = before.filter(|before| !before.is_empty())?.start;
+            *first = self.track_row(left)?;
+            Some(left)
+        });
+        let output = row.and_then(|row| self.printed_rows(row));
+        output.map_or(0..0, |output| output.first..output.last + 1)
     }
 
     fn read_rows(&self, rows: Range<usize>, cols: u16, into: &mut Search) {
