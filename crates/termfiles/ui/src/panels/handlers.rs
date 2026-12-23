@@ -10,15 +10,16 @@ use gpui_kit::component::dock::NodeId;
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClearGroupSelection, ClosePanel, CloseSelectedGroups,
     CombineSelectedGroups, DuplicateCombinedTab, EqualizeSelectedGroups, FeedCursor, FeedDirectory,
-    FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, MergeSelectedGroups,
-    MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFileLog, NewFiles,
-    NewFilesIn, NewFilesTab, NewPlaces, NewPreview, NewTerminal, NewTerminalIn, NewTerminalTab,
-    OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal, OpenPlaces, PaneTarget,
-    RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps, SaveLayout, SaveLayoutAs,
-    SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog, SplitPane,
-    SplitPaneInTab, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp, SwapSelectedGroups,
-    ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable, ToggleImmutableGroup,
-    ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation, WidenGroup,
+    FloatPanel, GroupTarget, HeightenGroup, HideGroup, HideSelectedGroups, LinkWith,
+    MergeSelectedGroups, MovePaneDown, MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup,
+    NewFileLog, NewFiles, NewFilesIn, NewFilesTab, NewPlaces, NewPreview, NewTerminal,
+    NewTerminalIn, NewTerminalTab, OpenCommandPalette, OpenLinkedFiles, OpenLinkedTerminal,
+    OpenPlaces, PaneTarget, RedoFileOperation, RemoveFromBar, RenameGroup, RunSteps, SaveLayout,
+    SaveLayoutAs, SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds, ShowFileLog,
+    SplitPane, SplitPaneInTab, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
+    SwapSelectedGroups, ToggleEditMode, ToggleGroup, ToggleGroupSelection, ToggleImmutable,
+    ToggleImmutableGroup, ToggleSelectedImmutable, ToggleZoom, ToggleZoomGroup, UndoFileOperation,
+    Unlink, WidenGroup,
 };
 
 use super::editing::Direction;
@@ -184,6 +185,18 @@ impl WorkspaceActions for Div {
             |workspace, panel, window, cx| {
                 workspace.open_linked(PaneKind::Terminal, panel, window, cx)
             },
+            cx,
+        )
+        .on_pane(
+            |action: &LinkWith| &action.0,
+            |workspace, panel, window, cx| {
+                workspace.ask_panel_pick(PickFor::Link, panel, window, cx)
+            },
+            cx,
+        )
+        .on_pane(
+            |action: &Unlink| &action.0,
+            |workspace, panel, _window, cx| workspace.unlink(panel, cx),
             cx,
         )
         .on_pane(

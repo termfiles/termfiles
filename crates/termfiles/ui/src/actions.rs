@@ -261,6 +261,17 @@ pub mod workspace {
     #[action(namespace = workspace, no_json)]
     pub struct OpenLinkedTerminal(pub PaneTarget);
 
+    /// Choose the panes linked with the pane, among those open: one chosen joins
+    /// its link and goes where it is, or leaves the link if it is in it.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct LinkWith(pub PaneTarget);
+
+    /// Take the pane out of its link: it stays open, and follows no more.
+    #[derive(Clone, PartialEq, Action)]
+    #[action(namespace = workspace, no_json)]
+    pub struct Unlink(pub PaneTarget);
+
     /// Open a places pane at the left of the pane, which goes to the folder
     /// clicked in it, or focus the one there is.
     #[derive(Clone, PartialEq, Action)]
@@ -689,6 +700,8 @@ pub const COMMANDS: &[Command] = &[
         "workspace::OpenLinkedFiles",
         "Workspace: Open Linked File Pane",
     ),
+    command("workspace::LinkWith", "Workspace: Link With…"),
+    command("workspace::Unlink", "Workspace: Unlink Pane"),
     command("workspace::OpenPlaces", "Workspace: Open Places Pane"),
     command("workspace::SplitPane", "Workspace: Split Pane"),
     command(

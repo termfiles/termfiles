@@ -237,7 +237,8 @@ In a terminal:
 - Right click opens a menu with Copy, Copy Output over a command's output,
   Paste and Select All, Fold Output or Unfold Output there, Show Whole
   Output or Limit Output Height over a tall one, Open Linked
-  Terminal and Open Linked File Pane (see [Linked panes](#linked-panes)),
+  Terminal, Open Linked File Pane, Link With… and Unlink (see
+  [Linked panes](#linked-panes)),
   Open Places Pane (see [Places](#places)),
   Split, Split in New Tab, Feed ▸ Directory To… (see [Feeding](#feeding)), Attach To…
   and Show Attachments (see [Attached panes](#attached-panes)).
@@ -354,6 +355,7 @@ with `vim-keys`, whose keys act on the row under the cursor: a config file
 with both is refused.
 Right click puts the cursor on the row and opens a menu with Open With…,
 Open in Preview (on a file), Open Linked Terminal, Open Linked File Pane,
+Link With… and Unlink (see [Linked panes](#linked-panes)),
 Open Places Pane (see [Places](#places)), Split, Split in New Tab, Feed ▸ (Directory To…, Entry Under Cursor To…, Show Feeds),
 Attach To… and Show Attachments.
 
@@ -890,7 +892,7 @@ The actions a keymap row can name:
 
 | Context | Actions |
 |---|---|
-| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
+| `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::LinkWith`, `workspace::Unlink`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
@@ -929,7 +931,7 @@ no layout names, or that has been removed, does nothing, and a notice reports it
 ### A pane or a group to act on
 
 What a pane's title bar and right-click menu do (close it, float it, open a
-tab beside it, a linked pane, Split, Split in New Tab, Attach To…, Feed ▸) and what a
+tab beside it, a linked pane, Link With…, Unlink, Split, Split in New Tab, Attach To…, Feed ▸) and what a
 bar button's menu does to its group (another icon, out of the bar,
 immutable or mutable) are actions a key can run too. With no `args`, one
 acts on the focused pane, or that pane's group; the command
@@ -1549,9 +1551,15 @@ with several file panes.
 To link, right-click a terminal or a file pane and choose **Open Linked
 Terminal** or **Open Linked File Pane**. The new pane opens beside it, in the
 same directory, and joins its link, so opening from a linked pane adds to the
-group rather than starting another. Every member's title shows the link's
-number (`⇄1`). A pane is in one link at a time, and leaves it by closing; a
-pane left alone stops showing the number. Links are saved with the layout,
+group rather than starting another. To link panes already open, choose **Link
+With…** and one of the other panes: it joins the link of the pane the menu is
+of, and goes to its directory. The panes linked with it are marked ✓, and
+choosing one of those takes it out.
+
+Every member's title shows the link's number (`⇄1`). A pane is in one link at a
+time, so one chosen for another link leaves the one it is in. It also leaves it
+by closing, or by **Unlink**, which keeps it open where it is; a pane left alone
+stops showing the number. Links are saved with the layout,
 and a layout can make them itself with `link` (see [Layouts](#layouts)).
 
 Only a move a pane makes itself is passed on. A pane that moved because the
@@ -2289,9 +2297,8 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Linked panes
 
-- **Panes already open cannot be linked**: a link grows only by opening a
-  pane from one of its members. Nor can a pane leave its link except by
-  closing.
+- **Link With… links one pane at a time**, and tells panes apart only by kind,
+  title and directory, as Attach To… does.
 - **Only nushell, bash, zsh and fish follow other panes**, by a link or a
   send. Another shell would need a script like those in `shell/`
   implementing the protocol in [Linked panes](#linked-panes).

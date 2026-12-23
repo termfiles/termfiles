@@ -1,8 +1,8 @@
 //! Linking panes, so each follows the others' directory.
 //!
 //! A link is a group of any number of panes, terminals and file panes alike.
-//! It is made by opening a pane from another (its right-click menu), which
-//! puts the new pane in the other's group, and a pane leaves it by closing.
+//! A pane joins another's by being opened from it, or chosen for it among
+//! those open (Link With…), and leaves it by closing, or Unlink.
 //! Each member holds the same [`Link`]; the workspace, which hears every
 //! pane's moves, hands a move to [`Link::pass_on`].
 //!
@@ -24,13 +24,14 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use gpui::{App, Entity, EntityId, WeakEntity};
+use gpui::{App, Context, Entity, EntityId, WeakEntity};
 use termfiles_protocol::work::Command;
 
 use crate::work::Core;
 
 use super::files::FilesPanel;
 use super::terminal::TerminalPanel;
+use super::workspace::Workspace;
 
 /// A pane that can be linked.
 #[derive(Clone)]
@@ -68,18 +69,18 @@ impl Member {
         link.is_live(self.id()).then_some(link.id)
     }
 
-    /// Give the member `link`, and redraw it, since its title shows it.
-    fn set_link(&self, link: Link, cx: &mut App) {
+    /// Give the member `link`, or none, and redraw it, since its title shows it.
+    fn set_link(&self, link: Option<Link>, cx: &mut App) {
         match self {
             Self::Terminal(terminal) => {
                 let _ = terminal.update(cx, |terminal, cx| {
-                    terminal.link = Some(link);
+                    terminal.link = link;
                     cx.notify();
                 });
             }
             Self::Files(files) => {
                 let _ = files.update(cx, |files, cx| {
-                    files.link = Some(link);
+                    files.link = link;
                     cx.notify();
                 });
             }
@@ -202,19 +203,69 @@ impl Link {
     }
 }
 
-/// Put `joining` in `with`'s group, starting one if `with` has none.
+/// Put `joining` in `with`'s group, starting one if `with` has none. It leaves
+/// the group it was in.
 pub fn join(with: Member, joining: Member, cx: &mut App) {
     let link = with.link(cx).unwrap_or_else(|| {
         let link = Link::new();
         link.members.borrow_mut().push(with.clone());
-        with.set_link(link.clone(), cx);
+        with.set_link(Some(link.clone()), cx);
         link
     });
+    leave(&joining, cx);
     link.members.borrow_mut().push(joining.clone());
-    joining.set_link(link.clone(), cx);
+    joining.set_link(Some(link.clone()), cx);
     // The others' titles gain the marker if they had nobody to follow.
     for member in link.others(joining.id()) {
         member.notify(cx);
+    }
+}
+
+/// Take `leaving` out of its group, if it is in one.
+fn leave(leaving: &Member, cx: &mut App) {
+    let Some(link) = leaving.link(cx) else {
+        return;
+    };
+    let left = link.others(leaving.id());
+    link.members.replace(left.clone());
+    leaving.set_link(None, cx);
+    // One left alone loses the marker.
+    for member in left {
+        member.notify(cx);
+    }
+}
+
+impl Workspace {
+    /// Link the pane `other` with `pane`: it joins `pane`'s link and goes where
+    /// that is. In that link already, it leaves it.
+    pub fn toggle_link(&mut self, pane: EntityId, other: EntityId, cx: &mut Context<Self>) {
+        let member = |id| self.panel(id, cx).and_then(|panel| panel.member());
+        // Either may have closed since it was offered.
+        let (Some(with), Some(joining)) = (member(pane), member(other)) else {
+            return;
+        };
+        let link = joining.link_id(cx);
+        if link.is_some() && link == with.link_id(cx) {
+            leave(&joining, cx);
+            return;
+        }
+        join(with.clone(), joining.clone(), cx);
+        if let Some(dir) = with.heading(cx) {
+            joining.follow(&dir, cx);
+        }
+        // It may have left an archive no pane is in any more.
+        self.release_archives(cx);
+    }
+
+    /// Take the pane `pane` out of its link.
+    pub fn unlink(&mut self, pane: EntityId, cx: &mut Context<Self>) {
+        let member = self.panel(pane, cx).and_then(|panel| panel.member());
+        match member.filter(|member| member.link_id(cx).is_some()) {
+            Some(member) => leave(&member, cx),
+            None => {
+                let _ = self.show_notice(Err("the pane is not linked".into()), cx);
+            }
+        }
     }
 }
 

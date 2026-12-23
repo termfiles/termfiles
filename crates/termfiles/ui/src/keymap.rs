@@ -21,12 +21,12 @@ use gpui::{
 use crate::actions::context;
 use crate::actions::workspace::{
     AttachTo, ChangeBarIcon, ClosePanel, DuplicateCombinedTab, FeedCursor, FeedDirectory,
-    FloatPanel, GroupTarget, HeightenGroup, HideGroup, MergeSelectedGroups, MovePaneDown,
+    FloatPanel, GroupTarget, HeightenGroup, HideGroup, LinkWith, MergeSelectedGroups, MovePaneDown,
     MovePaneLeft, MovePaneRight, MovePaneUp, NarrowGroup, NewFilesIn, NewFilesTab, NewTerminalIn,
     NewTerminalTab, OpenLinkedFiles, OpenLinkedTerminal, OpenPlaces, PaneTarget, RemoveFromBar,
     RenameGroup, RunSteps, SeparateCombinedTab, ShortenGroup, ShowAttachments, ShowFeeds,
     SplitPane, SplitPaneInTab, Step, SwapGroupDown, SwapGroupLeft, SwapGroupRight, SwapGroupUp,
-    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, WidenGroup,
+    ToggleGroup, ToggleGroupSelection, ToggleImmutableGroup, ToggleZoomGroup, Unlink, WidenGroup,
 };
 
 pub use termfiles_protocol::keymap::Binding;
@@ -301,6 +301,8 @@ pub fn build_action(
         "workspace::OpenLinkedFiles" => Ok(Box::new(OpenLinkedFiles(pane()?))),
         "workspace::OpenPlaces" => Ok(Box::new(OpenPlaces(pane()?))),
         "workspace::OpenLinkedTerminal" => Ok(Box::new(OpenLinkedTerminal(pane()?))),
+        "workspace::LinkWith" => Ok(Box::new(LinkWith(pane()?))),
+        "workspace::Unlink" => Ok(Box::new(Unlink(pane()?))),
         "workspace::AttachTo" => Ok(Box::new(AttachTo(pane()?))),
         "workspace::FeedDirectory" => Ok(Box::new(FeedDirectory(pane()?))),
         "workspace::FeedCursor" => Ok(Box::new(FeedCursor(pane()?))),

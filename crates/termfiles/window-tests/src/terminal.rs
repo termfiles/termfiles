@@ -273,9 +273,9 @@ fn terminal_has_focus(panel: &Entity<TerminalPanel>, cx: &mut VisualTestContext)
 ///
 /// The menu's items have no selector to click, so it is driven the way a
 /// keyboard user would: it takes the focus when it opens, Up wraps to its
-/// last item that is on (Attach To…), and five more Ups reach Select All,
+/// last item that is on (Attach To…), and six more Ups reach Select All,
 /// passing over what is off for a terminal no workspace made (Show
-/// Attachments, Split). Enter runs it, which can only select the terminal's
+/// Attachments, Split, Unlink). Enter runs it, which can only select the terminal's
 /// text if the menu dispatched to the terminal it was opened on.
 #[gpui::test]
 fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext) {
@@ -290,7 +290,7 @@ fn a_right_click_opens_a_menu_that_acts_on_the_terminal(cx: &mut TestAppContext)
         "the menu opened and took focus"
     );
 
-    cx.simulate_keystrokes("up up up up up up enter");
+    cx.simulate_keystrokes("up up up up up up up enter");
     cx.run_until_parked();
 
     assert_eq!(selected_text(&panel, cx).as_deref(), Some("hello world"));

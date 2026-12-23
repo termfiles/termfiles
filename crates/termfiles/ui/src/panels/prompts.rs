@@ -34,6 +34,8 @@ type Then = Box<dyn FnOnce(&mut Workspace, Option<Chosen>, &mut Window, &mut Con
 /// What a pane is being chosen for (see [`Workspace::ask_panel_pick`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickFor {
+    /// The panes linked with it ([`super::link`]).
+    Link,
     /// The panes it closes with ([`super::attach`]).
     Attach,
     /// The panes it feeds this ([`super::feeds`]).
@@ -48,9 +50,10 @@ const REACHES: [Option<Reach>; 3] = [Some(Reach::All), Some(Reach::LastFocused),
 const WHENS: [Option<When>; 3] = [Some(When::Any), Some(When::All), None];
 
 impl Workspace {
-    /// Offer the other panes for `pane` to attach to, or to feed (those
-    /// that take what is fed), each marked with how it is already; choosing
-    /// one asks how it is to be.
+    /// Offer the other panes for `pane` to link with, attach to, or feed (those
+    /// that take what is fed), each marked with how it is already. Choosing
+    /// one links it or takes it out of the link, and otherwise asks how it is
+    /// to be.
     pub fn ask_panel_pick(
         &mut self,
         purpose: PickFor,
@@ -58,18 +61,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // A pane asked to feed what its kind has not (a key binding the
-        // action on a preview, for example): nothing to choose.
-        if let PickFor::Feed(what) = purpose {
-            let kind = self.panel(panel, cx).and_then(|each| each.kind());
-            if let Some(kind) = kind.filter(|kind| !kind.feeds(what)) {
-                let _ = self.show_notice(
-                    Err(format!("{} has no `{}` to feed", kind.named(), what.key())),
-                    cx,
-                );
-                return;
+        // A pane asked for what its kind has not (a key binding the action on
+        // a preview, for example): nothing to choose.
+        let kind = self.panel(panel, cx).and_then(|each| each.kind());
+        let refused = kind.and_then(|kind| match purpose {
+            PickFor::Link if !kind.follows() => {
+                Some(format!("{} is in no directory to link", kind.named()))
             }
+            PickFor::Feed(what) if !kind.feeds(what) => {
+                Some(format!("{} has no `{}` to feed", kind.named(), what.key()))
+            }
+            _ => None,
+        });
+        if let Some(why) = refused {
+            let _ = self.show_notice(Err(why), cx);
+            return;
         }
+        let link = |pane: &Panel| pane.member().and_then(|member| member.link_id(cx));
+        let own_link = self.panel(panel, cx).as_ref().and_then(link);
         let mut rows = Vec::new();
         let mut choices = Vec::new();
         for each in self.all_panels(cx) {
@@ -77,7 +86,16 @@ impl Workspace {
             if other == panel || !takes(purpose, &each) {
                 continue;
             }
+            let mut from = String::new();
             let state = match purpose {
+                PickFor::Link => match link(&each) {
+                    None => "  ",
+                    in_link if in_link == own_link => "✓",
+                    Some(other) => {
+                        from = format!(" (in ⇄{other}, which it leaves)");
+                        "  "
+                    }
+                },
                 PickFor::Attach => match self.attachments.when(panel, other) {
                     Some(When::Any) => "✓",
                     Some(When::All) => "◐",
@@ -90,9 +108,10 @@ impl Workspace {
                 },
             };
             rows.push(other);
-            choices.push(format!("{state} {}", each.description(cx)));
+            choices.push(format!("{state} {}{from}", each.description(cx)));
         }
         let prompt = match purpose {
+            PickFor::Link => "Link with which pane? (✓ linked: choosing it unlinks it)",
             PickFor::Attach => "Close with which pane? (✓ as it closes, ◐ once all of them have)",
             PickFor::Feed(Feed::Dir) => {
                 "Feed the directory to which pane? (✓ always, ◐ when focused last)"
@@ -106,6 +125,7 @@ impl Workspace {
                 return;
             };
             match purpose {
+                PickFor::Link => this.toggle_link(panel, to, cx),
                 PickFor::Attach => this.ask_attach_when(panel, to, window, cx),
                 PickFor::Feed(what) => this.ask_feed_reach(panel, what, to, window, cx),
             }
@@ -407,9 +427,10 @@ impl Workspace {
 }
 
 /// Whether `panel` can be picked for `purpose`: any pane to close with; to
-/// be fed, one whose kind takes what is fed (see `PaneKind::takes`).
+/// link, one that follows; to be fed, one whose kind takes what is fed (see `PaneKind::takes`).
 fn takes(purpose: PickFor, panel: &Panel) -> bool {
     match purpose {
+        PickFor::Link => panel.kind().is_some_and(|kind| kind.follows()),
         PickFor::Attach => true,
         PickFor::Feed(what) => panel.kind().is_some_and(|kind| kind.takes(what)),
     }

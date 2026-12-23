@@ -10,9 +10,9 @@ use gpui_kit::component::dock::PanelId;
 use gpui_kit::component::menu::PopupMenu;
 
 use crate::actions::workspace::{
-    AttachTo, DuplicateCombinedTab, FeedCursor, FeedDirectory, OpenLinkedFiles, OpenLinkedTerminal,
-    OpenPlaces, SeparateCombinedTab, ShowAttachments, ShowFeeds, SplitPane, SplitPaneInTab,
-    ToggleImmutableGroup, ToggleZoomGroup,
+    AttachTo, DuplicateCombinedTab, FeedCursor, FeedDirectory, LinkWith, OpenLinkedFiles,
+    OpenLinkedTerminal, OpenPlaces, SeparateCombinedTab, ShowAttachments, ShowFeeds, SplitPane,
+    SplitPaneInTab, ToggleImmutableGroup, ToggleZoomGroup, Unlink,
 };
 
 use super::feeds::Feed;
@@ -24,7 +24,8 @@ use super::workspace::Workspace;
 /// feeds the pane, and the group's lock on the group as it is, both of
 /// which the workspace keeps. Feed holds what a pane of its `kind` can feed
 /// (see [`PaneKind::feeds`]), and Show Feeds, which is off for a pane no feed
-/// joins to another, as Show Attachments is for one no attachment does.
+/// joins to another, as Show Attachments is for one no attachment does and
+/// Unlink for one that is not linked.
 pub fn pane_items(
     menu: PopupMenu,
     pane: EntityId,
@@ -38,6 +39,10 @@ pub fn pane_items(
     let can_split = workspace.is_some_and(|workspace| workspace.can_split(pane));
     let can_split_in_tab = workspace.is_some_and(|workspace| workspace.can_split_in_tab(pane, cx));
     let has_feeds = workspace.is_some_and(|workspace| workspace.feeds.has_any(pane));
+    let linked = workspace.is_some_and(|workspace| {
+        { workspace.panel(pane, cx).and_then(|pane| pane.member()) }
+            .is_some_and(|member| member.link_id(cx).is_some())
+    });
     let attached = workspace.is_some_and(|workspace| workspace.attachments.has_any(pane));
     let group_lock = workspace.and_then(|workspace| {
         let node = workspace.group_of(PanelId::from(pane), cx)?;
@@ -58,6 +63,8 @@ pub fn pane_items(
                 "Open Linked File Pane",
                 Box::new(OpenLinkedFiles(pane.into())),
             )
+            .menu("Link With…", Box::new(LinkWith(pane.into())))
+            .menu_with_disabled("Unlink", Box::new(Unlink(pane.into())), !linked)
             .menu("Open Places Pane", Box::new(OpenPlaces(pane.into())))
         })
         .menu_with_disabled("Split", Box::new(SplitPane(pane.into())), !can_split)

@@ -1,5 +1,6 @@
 //! Panes linked from one's right-click menu or by a layout, terminals and
-//! file panes in any mix: what opens, and how each follows the others.
+//! file panes in any mix: what opens, or is linked while open, and how each
+//! follows the others.
 
 use super::*;
 use gpui::EntityId;
@@ -7,7 +8,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 use termfiles_protocol::layout;
-use termfiles_ui::actions::workspace::{OpenLinkedFiles, OpenLinkedTerminal};
+use termfiles_ui::actions::workspace::{LinkWith, OpenLinkedFiles, OpenLinkedTerminal, Unlink};
 use termfiles_ui::panels::files::FilesMoved;
 use termfiles_ui::settings::{Settings, TerminalSettings};
 
@@ -438,4 +439,127 @@ fn a_shell_takes_the_file_panes_move(cx: &mut TestAppContext) {
         message(&workspace, &say(&["take-cd", "999999"]), cx)
             .is_err_and(|err| err.contains("no terminal"))
     );
+}
+
+/// Four file panes, the last two linked, and a preview.
+const APART: &str = r#"
+    version = 1
+    [root]
+    split = "horizontal"
+    children = [
+      { tabs = [{ files = { dir = "/" } }] },
+      { tabs = [{ files = { dir = "/tmp" } }] },
+      { tabs = [{ files = { dir = "/usr", link = "x" } }] },
+      { tabs = [{ files = { dir = "/usr", link = "x" } }] },
+      { tabs = [{ preview = {} }] },
+    ]
+"#;
+
+/// Choose Link With… on `pane`, and give the panes offered.
+fn offered(
+    workspace: &Entity<Workspace>,
+    pane: &Entity<FilesPanel>,
+    cx: &mut VisualTestContext,
+) -> Vec<String> {
+    cx.dispatch_action(LinkWith(pane.entity_id().into()));
+    cx.run_until_parked();
+    cx.update(|_window, cx| {
+        let palette = workspace.read(cx).palette();
+        palette.map(|palette| palette.titles(cx))
+    })
+    .expect("the palette is open")
+}
+
+fn choose(workspace: &Entity<Workspace>, row: usize, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.run_palette(row, window, cx))
+    });
+    cx.run_until_parked();
+}
+
+/// `files` goes to `dir` itself.
+fn go(files: &Entity<FilesPanel>, dir: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        files.update(cx, |files, cx| files.go_to(dir.into(), window, cx));
+    });
+    cx.run_until_parked();
+}
+
+/// A pane chosen in Link With… goes where the pane is, and each follows the
+/// other from then on; choosing it again takes it out.
+#[gpui::test]
+fn open_panes_are_linked_and_unlinked(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, APART);
+    let panes = files_panels(&workspace, cx);
+    let [a, b, c, _] = &panes[..] else {
+        panic!("four file panes");
+    };
+    let rows = offered(&workspace, a, cx);
+    assert_eq!(rows.len(), 3, "no preview, nor itself: {rows:?}");
+    assert!(rows[0].starts_with("   File pane in /tmp"), "{rows:?}");
+    assert!(rows[1].contains("(in ⇄"), "{rows:?}");
+
+    choose(&workspace, 0, cx);
+    assert_eq!(cwd_of(b, cx), PathBuf::from("/"), "b goes where a is");
+    assert_eq!(cwd_of(a, cx), PathBuf::from("/"));
+    assert!(files_link(a, cx).is_some());
+    assert_eq!(files_link(a, cx), files_link(b, cx));
+    go(b, "/var", cx);
+    assert_eq!(cwd_of(a, cx), PathBuf::from("/var"), "a follows");
+    assert_eq!(cwd_of(c, cx), PathBuf::from("/usr"), "of another link");
+
+    assert!(offered(&workspace, a, cx)[0].starts_with("✓ "));
+    choose(&workspace, 0, cx);
+    assert_eq!((files_link(a, cx), files_link(b, cx)), (None, None));
+    go(b, "/tmp", cx);
+    assert_eq!(cwd_of(a, cx), PathBuf::from("/var"), "no more");
+}
+
+/// A pane is in one link: chosen for another it leaves the one it is in, and
+/// the pane left alone there is linked with none.
+#[gpui::test]
+fn a_pane_changes_links(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, APART);
+    let panes = files_panels(&workspace, cx);
+    let [a, _, c, d] = &panes[..] else {
+        panic!("four file panes");
+    };
+    offered(&workspace, a, cx);
+    choose(&workspace, 1, cx);
+    assert_eq!(files_link(c, cx), files_link(a, cx));
+    assert_eq!(files_link(d, cx), None, "left alone");
+    go(d, "/var", cx);
+    assert_eq!(cwd_of(c, cx), PathBuf::from("/"), "of a's link now");
+}
+
+/// Unlink takes out the pane alone; the others stay linked. On a pane with no
+/// link it says so, as Link With… does on one in no directory.
+#[gpui::test]
+fn a_pane_leaves_its_link(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, APART);
+    let panes = files_panels(&workspace, cx);
+    let [a, _, c, d] = &panes[..] else {
+        panic!("four file panes");
+    };
+    offered(&workspace, c, cx);
+    choose(&workspace, 0, cx);
+    let link = files_link(c, cx);
+    assert!(link.is_some() && files_link(a, cx) == link && files_link(d, cx) == link);
+
+    cx.dispatch_action(Unlink(c.entity_id().into()));
+    cx.run_until_parked();
+    assert_eq!(files_link(c, cx), None);
+    assert_eq!((files_link(a, cx), files_link(d, cx)), (link, link));
+    go(a, "/var", cx);
+    assert_eq!(cwd_of(d, cx), PathBuf::from("/var"));
+    assert_eq!(cwd_of(c, cx), PathBuf::from("/usr"), "it stays");
+
+    let said = |cx: &mut VisualTestContext| super::file_drops::notice(&workspace, cx);
+    cx.dispatch_action(Unlink(c.entity_id().into()));
+    cx.run_until_parked();
+    assert_eq!(said(cx).as_deref(), Some("the pane is not linked"));
+    let preview = group_panels(&workspace, cx)[4];
+    cx.dispatch_action(LinkWith(preview.into()));
+    cx.run_until_parked();
+    assert!(said(cx).expect("refused").contains("no directory to link"));
 }
