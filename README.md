@@ -1732,13 +1732,17 @@ have every pane follow every other. A layout keeps feeds with `name` and
 
 A preview pane shows what one file or folder holds: a folder's entries
 (folders first), an archive's entries (as bsdtar lists them), an image,
-Markdown drawn as a document, a PDF's first page (told by what the file
+Markdown drawn as a document, a PDF's pages (told by what the file
 starts with, whatever its name), or text, highlighted by what its name says
 it is (Rust, Python, TOML, shell and some thirty more). Of a long text, the
 first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
 its size only, as does a named pipe, a socket or a device, which is never
 opened. A header names the path and what kind it is.
+
+A PDF's pages are one below the other, as wide as the pane: scroll through
+them, or drag the scrollbar. A page is drawn as it comes into view, and is
+white until then. It is drawn as large as it is shown, however high it is.
 
 Text and Markdown can be selected: drag over it, or double-click a word
 and triple-click a line. Ctrl+C copies the selection, and Ctrl+A selects
@@ -2434,10 +2438,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 ### Previews
 
 - **Video is not shown yet**: a video shows its size only.
-- **A PDF shows its first page only**, as an image, so its text cannot be
-  selected. One over 64 MiB is not drawn, as it is read whole, and shows its
-  size. hayro, which draws it, is young: a page it cannot draw well may
-  differ from what a PDF reader shows.
+- **A PDF's pages are images**, so their text cannot be selected, nor links
+  followed. One over 64 MiB is not drawn, as it is read whole, and shows its
+  size. In a pane more than 2400 pixels wide, a page is drawn 2400 pixels
+  wide and stretched. hayro, which draws it, is young: a page it cannot draw
+  well may differ from what a PDF reader shows.
 - **Text is highlighted by its name**, not by what it holds: a script with
   no extension is plain text. It is drawn as one Markdown code block, so a
   very long one takes a moment to lay out.
@@ -2804,11 +2809,12 @@ the limit may be gone, and the workaround with it.
 **hayro 0.10.0**
 
 - **A malformed PDF may panic it**, as it reads what any program wrote, so
-  `pdf` (`crates/panes/preview/core/src/read.rs`) catches a panic while it
-  draws, and the preview says the PDF could not be drawn.
+  `OpenPdf` (`crates/panes/preview/core/src/pdf.rs`) catches a panic while
+  it reads or draws, and the preview says that the PDF could not be read, or
+  that the page could not be drawn.
 - **It draws on premultiplied pixels**, so a page is drawn on white, where
   every pixel is opaque and premultiplied is the same as straight, before
-  its red and blue are swapped for gpui (`first_page`, the same file).
+  its red and blue are swapped for gpui (`draw`, the same file).
 
 **libghostty-vt 0.2.2**
 

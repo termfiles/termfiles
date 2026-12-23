@@ -407,48 +407,111 @@ fn open_in_preview_shows_the_file_in_a_pane_of_its_own_beside(cx: &mut TestAppCo
     );
 }
 
-/// A PDF's page, drawn by the core, is made a texture once: shown again
-/// it keeps it, and showing something else lets it go.
+/// A PDF of `count` pages, each a square with nothing on it. It has no
+/// cross-reference table, without which its objects are searched for.
+fn a_pdf(count: usize) -> String {
+    let kids: String = (0..count).map(|n| format!("{} 0 R ", 3 + n)).collect();
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>";
+    let pages: String = (0..count)
+        .map(|n| format!("{} 0 obj\n{page}\nendobj\n", 3 + n))
+        .collect();
+    format!(
+        "%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [{kids}] /Count {count} >>\nendobj\n\
+         {pages}trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+}
+
+/// Every page of a PDF can be scrolled to. Those in view are drawn, each made
+/// a texture once; those far from it are let go of.
 #[gpui::test]
-fn a_pdf_page_is_made_a_texture_once(cx: &mut TestAppContext) {
+fn every_page_of_a_pdf_can_be_scrolled_to(cx: &mut TestAppContext) {
     use std::sync::Arc;
-    use termfiles_preview_protocol::{Bitmap, Shown, State};
 
     let dir = Scratch::new("preview-pdf");
+    fs::write(dir.path("a/doc.pdf"), a_pdf(30)).unwrap();
     let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
     let preview = the_preview(&workspace, cx);
-    let red = Bitmap {
-        width: 2,
-        height: 1,
-        bgra: Arc::from([0, 0, 255, 255, 0, 0, 255, 255].as_slice()),
-    };
-    let showing = |content: Content| State {
-        shown: Some(Shown {
-            path: dir.path("a/doc.pdf"),
-            content: Some(content),
-        }),
-    };
-    let pdf = showing(Content::Pdf {
-        page: red,
-        pages: 3,
-    });
-    let apply = |state: State, cx: &mut VisualTestContext| {
-        cx.update(|_, cx| {
-            let pane = preview.read(cx).pane.clone();
-            pane.update(cx, |pane, cx| pane.apply(state, cx));
-        });
+    let show = |name: &str, cx: &mut VisualTestContext| {
+        let path = dir.path(name);
+        cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(path, cx)));
+        shown(&preview, cx);
         redraw(cx);
-        cx.update(|_, cx| preview.read(cx).pane.read(cx).page().cloned())
+        redraw(cx);
     };
+    let texture = |index: usize, cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let pages = preview.read(cx).pane.read(cx).pages().expect("a PDF");
+            pages.texture(index).cloned()
+        })
+    };
+    show("a/doc.pdf", cx);
 
-    let first = apply(pdf.clone(), cx).expect("a texture of the page");
-    let again = apply(pdf, cx).expect("still one");
-    assert!(
-        Arc::ptr_eq(&first, &again),
-        "the same page keeps its texture"
-    );
-    assert!(
-        apply(showing(Content::Image), cx).is_none(),
-        "let go once something else is shown"
-    );
+    let body = {
+        let id = cx.update(|_, cx| preview.read(cx).pane.entity_id());
+        let name: &'static str = format!("preview-body {id:?}").leak();
+        cx.debug_bounds(name).expect("the preview drawn")
+    };
+    let page = cx.debug_bounds("preview-strip 0").expect("the first page");
+    assert_eq!(page.size.width, body.size.width - px(16.0), "as wide");
+    assert_eq!(page.size.height, page.size.width, "as high as it is wide");
+    let first = texture(0, cx).expect("drawn");
+    redraw(cx);
+    let again = texture(0, cx).expect("still drawn");
+    assert!(Arc::ptr_eq(&first, &again), "made a texture once");
+    assert!(texture(29, cx).is_none(), "far below");
+
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: body.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-100_000.0))),
+        ..Default::default()
+    });
+    redraw(cx);
+    redraw(cx);
+    let last = cx.debug_bounds("preview-strip 29").expect("the last page");
+    assert!(last.bottom() <= body.bottom(), "{last:?} in {body:?}");
+    assert!(texture(29, cx).is_some(), "drawn once in view");
+    assert!(texture(0, cx).is_none(), "let go of");
+    let in_atlas = cx.update(|window, _| window.has_image_atlas_entry(&first));
+    assert!(!in_atlas, "and out of the window's textures");
+
+    fs::write(dir.path("a/other.pdf"), a_pdf(3)).unwrap();
+    show("a/other.pdf", cx);
+    let top = cx.update(|_, cx| {
+        let pages = preview.read(cx).pane.read(cx).pages().expect("a PDF");
+        pages.scroll().logical_scroll_top().item_ix
+    });
+    assert_eq!(top, 0, "another starts from its top");
+}
+
+/// A page many screens high is drawn as sharp as any other: in strips, each of
+/// as many pixels as it is shown on, one right below the other.
+#[gpui::test]
+fn a_high_page_of_a_pdf_is_drawn_as_large_as_it_is_shown(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-high-pdf");
+    let high = a_pdf(1).replace("[0 0 100 100]", "[0 0 100 3333]");
+    fs::write(dir.path("a/high.pdf"), high).unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    let preview = the_preview(&workspace, cx);
+    let path = dir.path("a/high.pdf");
+    cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(path, cx)));
+    let (_, content) = shown(&preview, cx);
+    let Some(Content::Pdf(pdf)) = content else {
+        panic!("{content:?}");
+    };
+    assert_eq!((pdf.pages, pdf.strips.len()), (1, 22));
+    redraw(cx);
+    redraw(cx);
+
+    let first = cx.debug_bounds("preview-strip 0").expect("the first strip");
+    let second = cx.debug_bounds("preview-strip 1").expect("the second");
+    assert_eq!(second.top(), first.bottom(), "no space between them");
+    let (drawn, scale) = cx.update(|window, cx| {
+        let strips = preview.read(cx).pane.read(cx).pages().expect("a PDF");
+        let drawn = strips.texture(0).expect("drawn").size(0);
+        (drawn, window.scale_factor())
+    });
+    let pixels = |at: gpui::Pixels| (f32::from(at) * scale).round() as i32;
+    assert_eq!(drawn.width.0, pixels(first.right()) - pixels(first.left()));
+    assert_eq!(drawn.height.0, pixels(first.size.height));
 }

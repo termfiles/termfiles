@@ -4,20 +4,34 @@
 //! What a command changes is decided by `Preview::ask`, which reads
 //! nothing; the read itself is [`read::load`], a job run off the UI thread
 //! (see `termfiles-jobs-core`), whose result is handed to [`Preview::finish`].
+//! So is the drawing of a PDF, strip by strip as it comes into view (see
+//! [`strips`]).
 
+pub mod pdf;
 pub mod read;
 #[cfg(test)]
 mod scratch;
+pub mod strips;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use termfiles_jobs_core::Jobs;
-use termfiles_preview_protocol::{Command, Content, Shown, State};
+use termfiles_preview_protocol::{Bitmap, Command, Content, DrawnStrip, Pdf, Shown, State};
 
-/// What a read found, for the read numbered `number`.
-pub struct Read {
+use read::Found;
+use strips::Strips;
+
+/// What a job did, for the read numbered `number`.
+pub struct Done {
     number: u64,
-    content: Content,
+    what: What,
+}
+
+enum What {
+    Read(Found),
+    /// The strip being drawn, if it could be.
+    Drew(Option<Bitmap>),
 }
 
 pub struct Preview {
@@ -27,17 +41,20 @@ pub struct Preview {
     /// The number of the read last started: a read that finishes for an
     /// earlier one is of a path no longer shown, and is dropped.
     reading: u64,
-    jobs: Jobs<Read>,
+    /// The strips of the PDF shown, if one is.
+    strips: Option<Strips>,
+    jobs: Jobs<Done>,
 }
 
 impl Preview {
     /// An empty preview, telling archives by `is_archive` and reading on
     /// `jobs`.
-    pub fn new(is_archive: fn(&Path) -> bool, jobs: Jobs<Read>) -> Self {
+    pub fn new(is_archive: fn(&Path) -> bool, jobs: Jobs<Done>) -> Self {
         Self {
             is_archive,
             state: State::default(),
             reading: 0,
+            strips: None,
             jobs,
         }
     }
@@ -53,10 +70,16 @@ impl Preview {
             Command::Show(path) => {
                 if let Some(number) = self.ask(path.clone()) {
                     let is_archive = self.is_archive;
-                    self.jobs.start(move || Read {
+                    self.jobs.start(move || Done {
                         number,
-                        content: read::load(&path, is_archive),
+                        what: What::Read(read::load(&path, is_archive)),
                     });
+                }
+            }
+            Command::ShowStrips { strips, width } => {
+                if let Some((all, shown)) = self.pdf() {
+                    all.show(strips, width, shown);
+                    self.draw_next();
                 }
             }
         }
@@ -70,6 +93,7 @@ impl Preview {
             return None;
         }
         self.reading += 1;
+        self.strips = None;
         self.state.shown = Some(Shown {
             path,
             content: None,
@@ -77,14 +101,61 @@ impl Preview {
         Some(self.reading)
     }
 
-    /// Show what a read found: what is shown after it, or `None` for a read
-    /// of a path no longer shown, which changes nothing.
-    pub fn finish(&mut self, read: Read) -> Option<State> {
-        if read.number != self.reading {
+    /// The PDF shown, if one is: its strips, and what is shown of them.
+    fn pdf(&mut self) -> Option<(&mut Strips, &mut Pdf)> {
+        match self.state.shown.as_mut()?.content.as_mut()? {
+            Content::Pdf(shown) => Some((self.strips.as_mut()?, shown)),
+            _ => None,
+        }
+    }
+
+    /// Draw the next strip to be drawn, if there is one.
+    fn draw_next(&mut self) {
+        let Some(strips) = &mut self.strips else {
+            return;
+        };
+        if let Some((index, width)) = strips.start_next() {
+            let (number, pdf) = (self.reading, strips.pdf.clone());
+            self.jobs.start(move || Done {
+                number,
+                what: What::Drew(pdf.draw(index, width)),
+            });
+        }
+    }
+
+    /// Show what a job did: what is shown after it, or `None` if that is of a
+    /// path or a strip no longer shown, which changes nothing.
+    pub fn finish(&mut self, done: Done) -> Option<State> {
+        if done.number != self.reading {
             return None;
         }
-        let shown = self.state.shown.as_mut()?;
-        shown.content = Some(read.content);
+        match done.what {
+            What::Read(found) => {
+                let content = match found {
+                    Found::Content(content) => content,
+                    Found::Pdf(pdf) => {
+                        let shown = Pdf {
+                            pages: pdf.pages,
+                            strips: pdf.strips.clone(),
+                            drawn: BTreeMap::new(),
+                        };
+                        self.strips = Some(Strips::new(pdf));
+                        Content::Pdf(shown)
+                    }
+                };
+                self.state.shown.as_mut()?.content = Some(content);
+            }
+            What::Drew(bitmap) => {
+                let (strips, shown) = self.pdf()?;
+                let index = strips.finish();
+                if let Some(index) = index {
+                    let strip = bitmap.map_or(DrawnStrip::Failed, DrawnStrip::Drawn);
+                    shown.drawn.insert(index, strip);
+                }
+                self.draw_next();
+                index?;
+            }
+        }
         Some(self.state.clone())
     }
 }
@@ -92,7 +163,10 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termfiles_jobs_core::jobs;
+    use termfiles_jobs_core::{Job, jobs};
+    use termfiles_preview_protocol::PAGE_WIDTH;
+
+    use crate::scratch::{TempDir, a_pdf};
 
     fn never(_: &Path) -> bool {
         false
@@ -113,13 +187,95 @@ mod tests {
         let mut preview = Preview::new(never, jobs().0);
         let first = preview.ask("/a".into()).unwrap();
         let second = preview.ask("/b".into()).unwrap();
-        let found = |number| Read {
+        let found = |number| Done {
             number,
-            content: Content::Image,
+            what: What::Read(Content::Image.into()),
         };
         assert_eq!(preview.finish(found(first)), None);
         assert_eq!(preview.state().content(), None);
         let state = preview.finish(found(second)).expect("the read of /b");
         assert_eq!(state.content(), Some(&Content::Image));
+    }
+
+    /// The strips drawn of the PDF shown, each with how wide.
+    fn drawn(preview: &Preview) -> Vec<(usize, u32)> {
+        let Some(Content::Pdf(pdf)) = preview.state().content() else {
+            panic!("{:?}", preview.state());
+        };
+        { pdf.drawn.iter() }
+            .map(|(index, strip)| match strip {
+                DrawnStrip::Drawn(bitmap) => (*index, bitmap.width),
+                DrawnStrip::Failed => panic!("strip {index} failed"),
+            })
+            .collect()
+    }
+
+    /// Pages in view are drawn, with two on either side, and the others are
+    /// let go of. They are drawn as wide as they are shown, up to a limit.
+    #[test]
+    fn the_pages_in_view_are_drawn() {
+        let dir = TempDir::new("preview-pages");
+        let path = dir.join("doc.pdf");
+        std::fs::write(&path, a_pdf(20)).unwrap();
+        let (queue, out) = jobs();
+        let mut preview = Preview::new(never, queue);
+        let run = |preview: &mut Preview| {
+            let mut ran = 0;
+            while let Ok(job) = out.try_recv() {
+                assert!(out.is_empty(), "one at a time");
+                preview.finish(job.run());
+                ran += 1;
+            }
+            ran
+        };
+        let show = |strips, width| Command::ShowStrips { strips, width };
+
+        preview.handle(Command::Show(path));
+        run(&mut preview);
+        assert_eq!(
+            drawn(&preview),
+            [],
+            "none before it is known what is in view"
+        );
+
+        preview.handle(show(0..1, 500));
+        run(&mut preview);
+        assert_eq!(drawn(&preview), [(0, 500), (1, 500), (2, 500)]);
+
+        preview.handle(show(10..12, 500));
+        run(&mut preview);
+        let near: Vec<_> = (8..14).map(|index| (index, 500)).collect();
+        assert_eq!(drawn(&preview), near);
+
+        preview.handle(show(10..12, 500));
+        assert_eq!(run(&mut preview), 0, "drawn already");
+        preview.handle(show(10..12, 300));
+        assert_eq!(run(&mut preview), 6, "drawn again as narrow as shown");
+        preview.handle(show(19..20, 100_000));
+        run(&mut preview);
+        let widest: Vec<_> = (17..20).map(|index| (index, PAGE_WIDTH)).collect();
+        assert_eq!(drawn(&preview), widest);
+    }
+
+    /// Scrolled on while a page is being drawn, that page is dropped, and the
+    /// next to be drawn is one in view now.
+    #[test]
+    fn a_page_scrolled_past_is_not_shown() {
+        let dir = TempDir::new("preview-pages-past");
+        let path = dir.join("doc.pdf");
+        std::fs::write(&path, a_pdf(20)).unwrap();
+        let (queue, out) = jobs();
+        let mut preview = Preview::new(never, queue);
+        let next = || out.try_recv().map(Job::run).expect("a job");
+        preview.handle(Command::Show(path));
+        preview.finish(next());
+
+        for first in [0, 10] {
+            let strips = first..first + 1;
+            preview.handle(Command::ShowStrips { strips, width: 256 });
+        }
+        assert_eq!(preview.finish(next()), None);
+        assert!(preview.finish(next()).is_some());
+        assert_eq!(drawn(&preview), [(10, 256)]);
     }
 }

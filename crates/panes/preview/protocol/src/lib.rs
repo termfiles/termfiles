@@ -1,7 +1,9 @@
 //! What a preview's UI and core share (see AGENTS.md, "How the crates are
 //! split"): the command to show a path, and what is shown of it.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,16 +11,20 @@ use std::sync::Arc;
 pub const TEXT_LIMIT: usize = 256 * 1024;
 /// The most entries of a folder or an archive listed.
 pub const ENTRY_LIMIT: usize = 2000;
-/// The largest PDF read to draw its first page: one is read whole.
+/// The largest PDF drawn: one is read whole.
 pub const PDF_LIMIT: u64 = 64 * 1024 * 1024;
-/// The most pixels on a drawn page's longer side.
-pub const PAGE_PIXELS: u32 = 1600;
+/// The most pixels a PDF's page is drawn across. In a pane wider than that, it
+/// is stretched.
+pub const PAGE_WIDTH: u32 = 2400;
 
 /// What a preview's UI asks of its core.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     /// Show this path, reading it unless it is the one shown already.
     Show(PathBuf),
+    /// These strips of the PDF shown are in view, `width` pixels wide: draw
+    /// them, and those next to them. The others are let go of.
+    ShowStrips { strips: Range<usize>, width: u32 },
 }
 
 /// What a preview shows.
@@ -60,8 +66,8 @@ pub enum Content {
     Archive { entries: Vec<String>, cut: bool },
     /// An image, drawn from the file.
     Image,
-    /// A PDF: its first page, drawn, and how many pages it has.
-    Pdf { page: Bitmap, pages: usize },
+    /// A PDF, drawn as it comes into view.
+    Pdf(Pdf),
     /// Markdown, drawn as a document.
     Markdown { text: String, cut: bool },
     /// Text, highlighted as `language` (a Markdown code block's name) when
@@ -75,6 +81,47 @@ pub enum Content {
     Other { kind: String, size: u64 },
     /// It could not be read.
     Unreadable(String),
+}
+
+/// A PDF's pages, cut into strips: each is drawn by itself, so that a page many
+/// screens high is drawn as sharp as any other, and only where it is looked at.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pdf {
+    /// How many pages it has.
+    pub pages: usize,
+    /// The strips of them all, from the top of the first page.
+    pub strips: Arc<[Strip]>,
+    /// Those drawn, by their index: the ones in view and next to it.
+    pub drawn: BTreeMap<usize, DrawnStrip>,
+}
+
+/// A part of a page, as wide as the page. Most pages are one strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strip {
+    /// The page's index.
+    pub page: usize,
+    /// Where on the page it starts and ends, in widths of the page.
+    pub top: f32,
+    pub bottom: f32,
+    /// Whether the page ends with it.
+    pub last: bool,
+}
+
+impl Strip {
+    /// The rows of pixels it takes of its page, drawn `width` pixels wide. The
+    /// next strip starts right where it ends.
+    pub fn rows(&self, width: u32) -> Range<u32> {
+        let row = |at: f32| (at * width as f32).round() as u32;
+        let top = row(self.top);
+        top..row(self.bottom).max(top + 1)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DrawnStrip {
+    Drawn(Bitmap),
+    /// It could not be drawn.
+    Failed,
 }
 
 /// An image the core drew, as the UI draws it: `width` × `height` pixels,

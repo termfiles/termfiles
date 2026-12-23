@@ -39,7 +39,6 @@ In this order:
 
 ### Previews
 
-- **All the pages of a PDF** (medium).
 - **Video** (large).
 
 ### Places

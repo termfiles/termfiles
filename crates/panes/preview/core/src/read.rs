@@ -1,20 +1,19 @@
 //! Reading what a preview shows of a path, off the UI thread: a folder's or an
-//! archive's entries, an image, a PDF's first page, Markdown, text to
-//! highlight, or, for anything else, what kind of file it is.
+//! archive's entries, an image, a PDF, Markdown, text to highlight, or, for
+//! anything else, what kind of file it is.
 
 use std::fs;
 use std::io::{self, BufRead as _, BufReader, Read};
 use std::os::unix::fs::FileTypeExt as _;
-use std::panic;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use termfiles_preview_protocol::{
-    Bitmap, Content, ENTRY_LIMIT, PAGE_PIXELS, PDF_LIMIT, TEXT_LIMIT,
-};
+use termfiles_preview_protocol::{Content, ENTRY_LIMIT, PDF_LIMIT, TEXT_LIMIT};
+
+use crate::pdf::OpenPdf;
 
 /// libarchive's bsdtar, at the path the flake built in, or else on `PATH`.
 const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
@@ -25,21 +24,35 @@ const BSDTAR: &str = match option_env!("TERMFILES_BSDTAR") {
 /// How long listing an archive may take before it is given up.
 const LIST_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// What was found to show.
+pub enum Found {
+    Content(Content),
+    /// A PDF, whose pages are drawn once it is known which are in view.
+    Pdf(OpenPdf),
+}
+
+impl From<Content> for Found {
+    fn from(content: Content) -> Self {
+        Self::Content(content)
+    }
+}
+
 /// What `path` shows, `is_archive` telling whether a file holds an archive.
 /// Blocks: reads the folder, the file or the archive.
-pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
+pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Found {
     let meta = match fs::metadata(path) {
         Ok(meta) => meta,
-        Err(err) => return Content::Unreadable(err.to_string()),
+        Err(err) => return Content::Unreadable(err.to_string()).into(),
     };
     if meta.is_dir() {
-        return folder(path);
+        return folder(path).into();
     }
     if !meta.is_file() {
         return Content::Other {
             kind: special(meta.file_type()).to_string(),
             size: meta.len(),
-        };
+        }
+        .into();
     }
     let name = path
         .file_name()
@@ -50,14 +63,14 @@ pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
         .map(|ext| ext.to_string_lossy().into_owned())
         .unwrap_or_default();
     if is_image(&extension) {
-        return Content::Image;
+        return Content::Image.into();
     }
     if is_archive(path) {
-        return archive(path);
+        return archive(path).into();
     }
     let (bytes, cut) = match read_start(path) {
         Ok(read) => read,
-        Err(err) => return Content::Unreadable(err),
+        Err(err) => return Content::Unreadable(err).into(),
     };
     if bytes.starts_with(b"%PDF-") {
         return pdf(path, meta.len());
@@ -66,16 +79,18 @@ pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
         return Content::Other {
             kind: "binary".to_string(),
             size: meta.len(),
-        };
+        }
+        .into();
     };
     if matches!(extension.as_str(), "md" | "markdown") {
-        return Content::Markdown { text, cut };
+        return Content::Markdown { text, cut }.into();
     }
     Content::Text {
         text,
         language: language_of(&name, &extension),
         cut,
     }
+    .into()
 }
 
 /// What a path that is neither a file nor a folder is. It is never opened:
@@ -98,63 +113,20 @@ fn is_image(extension: &str) -> bool {
     )
 }
 
-/// A PDF's first page, drawn on white at most [`PAGE_PIXELS`] on its longer
-/// side, and how many pages it has. One past [`PDF_LIMIT`] is not read, as it
-/// is read whole.
-///
-/// hayro is new and reads what others wrote: a panic in it is caught and
-/// shown as a PDF it could not draw, rather than taking the window down.
-fn pdf(path: &Path, size: u64) -> Content {
+/// A PDF. One past [`PDF_LIMIT`] is not read, as it is read whole.
+fn pdf(path: &Path, size: u64) -> Found {
     if size > PDF_LIMIT {
         return Content::Other {
             kind: "PDF, too large to draw".to_string(),
             size,
-        };
+        }
+        .into();
     }
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) => return Content::Unreadable(err.to_string()),
-    };
-    match panic::catch_unwind(|| first_page(bytes)) {
-        Ok(Ok((page, pages))) => Content::Pdf { page, pages },
-        Ok(Err(said)) => Content::Unreadable(said),
-        Err(_) => Content::Unreadable("the PDF could not be drawn".to_string()),
+    let opened = { fs::read(path).map_err(|err| err.to_string()) }.and_then(OpenPdf::new);
+    match opened {
+        Ok(pdf) => Found::Pdf(pdf),
+        Err(said) => Content::Unreadable(said).into(),
     }
-}
-
-/// The first page of the PDF in `bytes`, drawn, and its number of pages.
-fn first_page(bytes: Vec<u8>) -> Result<(Bitmap, usize), String> {
-    use hayro::hayro_syntax::Pdf;
-    use hayro::vello_cpu::color::palette::css::WHITE;
-    use hayro::{PixmapSettings, RenderCache, RenderSettings};
-
-    let pdf = Pdf::new(bytes).map_err(|err| err.to_string())?;
-    let pages = pdf.pages();
-    let page = pages.first().ok_or("the PDF has no pages")?;
-    let (width, height) = page.render_dimensions();
-    let scale = PAGE_PIXELS as f32 / width.max(height).max(1.0);
-    let pixmap = hayro::render(
-        page,
-        &RenderCache::new(),
-        &Default::default(),
-        &RenderSettings::default(),
-        &PixmapSettings {
-            x_scale: scale,
-            y_scale: scale,
-            bg_color: WHITE,
-        },
-    );
-    // Drawn on white, every pixel is opaque, so premultiplied is straight.
-    let mut bgra = pixmap.data_as_u8_slice().to_vec();
-    for pixel in bgra.as_chunks_mut::<4>().0 {
-        pixel.swap(0, 2);
-    }
-    let page = Bitmap {
-        width: u32::from(pixmap.width()),
-        height: u32::from(pixmap.height()),
-        bgra: bgra.into(),
-    };
-    Ok((page, pages.len()))
 }
 
 /// A folder's entries, folders first, then by name.
@@ -328,7 +300,7 @@ fn language_of(name: &str, extension: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch::TempDir;
+    use crate::scratch::{TempDir, a_pdf};
 
     /// Whether `path` holds an archive, told by its name alone: the app
     /// tells it more fully.
@@ -336,68 +308,25 @@ mod tests {
         path.extension().is_some_and(|ext| ext == "zip")
     }
 
-    /// A PDF of `pages` pages, each 200 × 100 points with its left half
-    /// filled blue, written out with the offsets its cross-reference table
-    /// needs.
-    fn a_pdf(pages: usize) -> Vec<u8> {
-        let kids: Vec<String> = (0..pages).map(|n| format!("{} 0 R", 4 + n)).collect();
-        let mut objects = vec![
-            "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-            format!(
-                "<< /Type /Pages /Kids [{}] /Count {pages} >>",
-                kids.join(" ")
-            ),
-            "<< /Length 25 >>\nstream\n0 0 1 rg 0 0 100 100 re f\nendstream".to_string(),
-        ];
-        for _ in 0..pages {
-            objects.push(
-                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 3 0 R >>"
-                    .to_string(),
-            );
+    /// What it shows, if not a PDF.
+    fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Content {
+        match super::load(path, is_archive) {
+            Found::Content(content) => content,
+            Found::Pdf(_) => panic!("a PDF"),
         }
-        let mut pdf = b"%PDF-1.4\n".to_vec();
-        let mut offsets = Vec::new();
-        for (n, object) in objects.iter().enumerate() {
-            offsets.push(pdf.len());
-            pdf.extend(format!("{} 0 obj\n{object}\nendobj\n", n + 1).bytes());
-        }
-        let table = pdf.len();
-        pdf.extend(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).bytes());
-        for offset in offsets {
-            pdf.extend(format!("{offset:010} 00000 n \n").bytes());
-        }
-        pdf.extend(
-            format!(
-                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n",
-                objects.len() + 1
-            )
-            .bytes(),
-        );
-        pdf
     }
 
-    /// A PDF shows its first page, drawn to fit [`PAGE_PIXELS`], whatever
-    /// its name; one that only starts like a PDF says it could not be read.
+    /// Told by what it starts with, whatever its name; one that only starts like
+    /// a PDF says that it could not be read.
     #[test]
-    fn a_pdf_shows_its_first_page_drawn() {
+    fn a_pdf_is_opened() {
         let dir = TempDir::new("preview-pdf");
         let path = dir.join("two pages");
         fs::write(&path, a_pdf(2)).unwrap();
-        let Content::Pdf { page, pages } = load(&path, by_name) else {
-            panic!("{:?}", load(&path, by_name));
+        let Found::Pdf(pdf) = super::load(&path, by_name) else {
+            panic!("not opened");
         };
-        assert_eq!(pages, 2);
-        assert_eq!((page.width, page.height), (PAGE_PIXELS, PAGE_PIXELS / 2));
-        let pixel = |x: u32, y: u32| {
-            let at = ((y * page.width + x) * 4) as usize;
-            page.bgra[at..at + 4].to_vec()
-        };
-        assert_eq!(
-            pixel(400, 400),
-            [255, 0, 0, 255],
-            "blue, as blue green red alpha"
-        );
-        assert_eq!(pixel(1200, 400), [255, 255, 255, 255], "white beside it");
+        assert_eq!(pdf.pages, 2);
 
         let broken = dir.join("broken.pdf");
         fs::write(&broken, b"%PDF-1.4\nnothing more").unwrap();
