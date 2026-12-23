@@ -53,6 +53,13 @@ gpui-kit = { version = "=0.7.3", features = ["tree-sitter-languages"] }
 anyhow = "1"
 log = "0.4"
 
+# Only what a backtrace needs, files and line numbers. All of it made the binary
+# 1.4 GB, nine tenths of it debug info, and every build wrote several such
+# files, which kept the disk so busy that the whole desktop stuttered. For a
+# debugger to show variables, build with `CARGO_PROFILE_DEV_DEBUG=full`.
+[profile.dev]
+debug = "line-tables-only"
+
 # Text shaping is what a terminal frame's cost is made of, and an unoptimized
 # build shapes roughly 50x slower per line: a full grid costs ~200 ms instead of
 # ~4 ms, enough that each keystroke's echo shows up seconds late. Optimize the
