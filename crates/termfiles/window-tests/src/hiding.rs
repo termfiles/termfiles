@@ -16,10 +16,14 @@ struct Hideable(HideableWindow);
 impl Hideable {
     fn new(cx: &mut VisualTestContext) -> Self {
         let window = cx.windows()[0].downcast().expect("the workspace's window");
-        Self(HideableWindow::new(window, |_| WindowOptions::default()))
+        let mut hideable = cx.cx.update(|cx| {
+            HideableWindow::new(|_| WindowOptions::default(), move |_, _| Ok(window), cx)
+        });
+        cx.cx.update(|cx| hideable.open(cx)).expect("open already");
+        Self(hideable)
     }
 
-    fn say(&mut self, words: &str, cx: &VisualTestContext) -> Result<String, String> {
+    fn say(&mut self, words: &str, cx: &TestAppContext) -> Result<String, String> {
         let words: Vec<String> = words.split(' ').map(str::to_string).collect();
         self.0.answer(&words, &mut cx.to_async())
     }
@@ -31,7 +35,7 @@ impl Hideable {
     }
 
     /// Show it; the new window, to go on in.
-    fn show(&mut self, cx: &VisualTestContext) -> VisualTestContext {
+    fn show(&mut self, cx: &TestAppContext) -> VisualTestContext {
         assert_eq!(self.say("show", cx), Ok(String::new()));
         let window = self.0.window().expect("shown");
         let mut cx = VisualTestContext::from_window(window.into(), cx);
@@ -241,6 +245,42 @@ fn a_notice_waits_to_be_seen(cx: &mut TestAppContext) {
     cx.executor().advance_clock(long);
     cx.run_until_parked();
     assert_eq!(notice(&workspace, cx), None);
+}
+
+/// Hidden from the start, nothing is opened or run until it is shown; from
+/// then on it is a window like any.
+#[gpui::test]
+fn one_hidden_from_the_start_opens_when_first_shown(cx: &mut TestAppContext) {
+    init_kit(cx);
+    let layout = termfiles_protocol::layout::Layout::parse(
+        &with_programs(FED),
+        termfiles_ui::is_icon,
+        home(),
+    )
+    .unwrap_or_else(|err| panic!("{err}"));
+    let mut window = Hideable(cx.update(|cx| {
+        HideableWindow::new(
+            |_| WindowOptions::default(),
+            move |options, cx| {
+                cx.open_window(options, |window, cx| {
+                    cx.new(|cx| Workspace::new(&layout.root, &[], window, cx))
+                })
+            },
+            cx,
+        )
+    }));
+    assert_eq!(window.say("hide", cx), Ok("".into()));
+    assert!(window.say("action workspace::NewTerminal", cx).is_err());
+    assert!(window.say("save-layout", cx).is_err());
+    assert!(cx.windows().is_empty(), "nothing opened yet");
+
+    let mut cx = window.show(cx);
+    let workspace = cx.update(|window, _| window.root::<Workspace>().flatten().unwrap());
+    let shells = terminals(&workspace, &mut cx);
+    assert_eq!(shells.len(), 1);
+    window.hide(&mut cx);
+    let mut cx = window.show(&cx);
+    assert_eq!(terminals(&workspace, &mut cx), shells, "the same shell");
 }
 
 /// Without a window, what needs one says so; what does not still works.

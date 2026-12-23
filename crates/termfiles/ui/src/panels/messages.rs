@@ -85,12 +85,8 @@ impl Workspace {
         words: &[&str],
         cx: &mut Context<Self>,
     ) -> Result<String, String> {
-        self.answer_without_window(words, cx).unwrap_or_else(|| {
-            Err(match words {
-                ["action", ..] => "the window is hidden: `termfiles msg show` shows it".into(),
-                _ => unknown(words),
-            })
-        })
+        self.answer_without_window(words, cx)
+            .unwrap_or_else(|| Err(refused_hidden(words)))
     }
 
     /// The reply to a message whose `reply` [`Self::handle_message`] gave,
@@ -130,6 +126,16 @@ fn parse_args(text: &str) -> Result<toml::Table, String> {
         _ => Err(format!(
             "bad args {text:?}: they are a table, as `{{ pane = \"shell\" }}`"
         )),
+    }
+}
+
+/// Why the message `words` is refused while there is no window.
+pub fn refused_hidden(words: &[&str]) -> String {
+    match words {
+        ["action", ..] | ["save-layout", ..] => {
+            "the window is hidden: `termfiles msg show` shows it".into()
+        }
+        _ => unknown(words),
     }
 }
 

@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use termfiles_protocol::picking::PickRequest;
 
 pub const USAGE: &str = "\
-usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
-       termfiles [--layout <name>|<path>] [--config <path>] <path>...
+usage: termfiles [--layout <name>|<path>] [--config <path>] [--hidden] [--reveal] [<path>]
+       termfiles [--layout <name>|<path>] [--config <path>] [--hidden] <path>...
        termfiles layout list
        termfiles layout check <name>|<path>...
        termfiles config check <path>
@@ -21,6 +21,7 @@ usage: termfiles [--layout <name>|<path>] [--config <path>] [--reveal] [<path>]
   -l, --layout <path>  start with the layout file at <path> (anything with a /)
   -c, --config <path>  read settings from <path> instead of
                        <config>/termfiles/config.toml
+      --hidden         start with no window, until `msg show` or `msg toggle`
   <path>               start in this folder, or with the cursor on this
                        file in its folder (a folder named `layout` or
                        `config` is `./layout`)
@@ -80,6 +81,8 @@ pub enum Invocation {
         paths: Vec<PathBuf>,
         /// Whether the one path is shown in the folder it is in, a folder too.
         reveal: bool,
+        /// Whether the window waits to be shown by a message.
+        hidden: bool,
     },
     /// `layout list`
     ListLayouts,
@@ -246,6 +249,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, Stri
     let mut config = None;
     let mut paths = Vec::new();
     let mut reveal = false;
+    let mut hidden = false;
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(&arg);
         let mut value = |what: &str| {
@@ -259,6 +263,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, Stri
             "-l" | "--layout" => layout = Some(value("a layout name or path")?),
             "-c" | "--config" => config = Some(PathBuf::from(value("a path")?)),
             "-r" | "--reveal" => reveal = true,
+            "--hidden" => hidden = true,
             _ if !arg.starts_with('-') => paths.push(PathBuf::from(arg)),
             _ => return Err(format!("unknown argument {arg:?}")),
         }
@@ -273,6 +278,7 @@ pub fn parse_args(args: impl Iterator<Item = String>) -> Result<Invocation, Stri
         config,
         paths,
         reveal,
+        hidden,
     })
 }
 
@@ -292,6 +298,7 @@ mod tests {
             config: config.map(PathBuf::from),
             paths: Vec::new(),
             reveal: false,
+            hidden: false,
         })
     }
 
@@ -323,6 +330,19 @@ mod tests {
             run(Some("terminal"), Some("a.toml"))
         );
         assert_eq!(parse(&["-h"]), Ok(Invocation::Help));
+    }
+
+    #[test]
+    fn a_start_may_be_hidden_but_not_a_pick() {
+        let Ok(Invocation::Run { hidden, layout, .. }) = parse(&["--hidden", "-l", "x"]) else {
+            panic!("a start");
+        };
+        assert!(hidden);
+        assert_eq!(layout.as_deref(), Some("x"));
+        assert!(
+            parse(&["pick", "--hidden"]).is_err(),
+            "a program waits for it"
+        );
     }
 
     #[test]
@@ -406,6 +426,7 @@ mod tests {
                 config: None,
                 paths: vec![PathBuf::from("layout"), PathBuf::from("list")],
                 reveal: false,
+                hidden: false,
             }),
             "a subcommand after an option is two paths"
         );
@@ -419,6 +440,7 @@ mod tests {
                 config: None,
                 paths: vec![PathBuf::from(path)],
                 reveal: false,
+                hidden: false,
             })
         };
         assert_eq!(parse(&["/tmp"]), at(None, "/tmp"));
@@ -443,6 +465,7 @@ mod tests {
                 config: None,
                 paths: vec![PathBuf::from("/tmp"), PathBuf::from("/var")],
                 reveal: false,
+                hidden: false,
             }),
             "as many as a layout's `args` take; the layout checks how many"
         );

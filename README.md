@@ -1529,11 +1529,14 @@ A key of the compositor's can hide it and show it again, its shells running on
 (see [Messages](#messages)). In niri, with the layout above saved as `dropdown`:
 
 ```kdl
-spawn-at-startup "termfiles" "--layout" "dropdown"
+spawn-at-startup "termfiles" "--hidden" "--layout" "dropdown"
 binds {
     Mod+Grave { spawn "termfiles" "msg" "--to" "dropdown" "toggle"; }
 }
 ```
+
+`--hidden` starts termfiles with no window, until a message shows it. Its panes
+are made then, so the shells start with the first showing.
 
 ## Linked panes
 
@@ -2403,9 +2406,11 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Messages (`termfiles msg`)
 
-- **A window starts shown.** One to be hidden from the start needs a
-  `termfiles msg hide` once it is up, and `toggle` does not start termfiles
-  when it is not running.
+- **`toggle` and `show` do not start termfiles** when it is not running: start
+  it beforehand, with `--hidden` to have no window yet.
+- **One started with `--hidden` has no panes until it is first shown**, so its
+  layout cannot be saved before, and a compositor without layer shell is
+  noticed only then.
 - **An ordinary window shown again is a new one to the desktop**, which places
   it as it places any new window: on Wayland, maybe on another workspace than
   before. A layer-shell window comes back where its layout puts it.

@@ -11,6 +11,9 @@
 //! - What needs a window and comes while there is none waits for the next:
 //!   what a pane tells the workspace by [`Workspace::in_window`], and the
 //!   end of a task by [`update_shown`]. What needs none goes on.
+//!
+//! One hidden from the start (`termfiles --hidden`) is not opened until it is
+//! first shown.
 
 use futures::channel::oneshot;
 use gpui::{
@@ -19,6 +22,7 @@ use gpui::{
 };
 
 use super::dragging::escape_lets_go;
+use super::messages::refused_hidden;
 use super::panel::Panel;
 use super::workspace::Workspace;
 
@@ -157,9 +161,16 @@ pub struct HideableWindow {
     window: State,
     /// What a new window is opened with.
     options: Box<dyn Fn(&App) -> WindowOptions>,
+    /// Open the first one, making what is in it.
+    open: Box<Open>,
 }
 
+type Open = dyn Fn(WindowOptions, &mut App) -> anyhow::Result<WindowHandle<Workspace>>;
+
 enum State {
+    /// Not shown yet: gpui makes what is in a window only with the window, so
+    /// there are no panes, and no shells, until then.
+    Unopened,
     Shown(WindowHandle<Workspace>),
     Hidden {
         /// Held here alone, with no window to hold it.
@@ -172,22 +183,37 @@ enum State {
 }
 
 impl HideableWindow {
-    /// `window`, opened with `options`.
+    /// One not shown yet, for `open` to open with `options`; the app goes on
+    /// with no window until then.
     pub fn new(
-        window: WindowHandle<Workspace>,
         options: impl Fn(&App) -> WindowOptions + 'static,
+        open: impl Fn(WindowOptions, &mut App) -> anyhow::Result<WindowHandle<Workspace>> + 'static,
+        cx: &mut App,
     ) -> Self {
+        cx.set_quit_mode(QuitMode::Explicit);
         Self {
-            window: State::Shown(window),
+            window: State::Unopened,
             options: Box::new(options),
+            open: Box::new(open),
         }
+    }
+
+    /// Open the window for the first time.
+    pub fn open(&mut self, cx: &mut App) -> anyhow::Result<WindowHandle<Workspace>> {
+        let window = (self.open)((self.options)(cx), cx)?;
+        self.window = State::Shown(window);
+        // Closing the last pane takes the window with it, so quitting has to
+        // come from that window going away, not from the platform's own count.
+        cx.set_quit_mode(QuitMode::LastWindowClosed);
+        cx.activate(true);
+        Ok(window)
     }
 
     /// The window, unless it is hidden.
     pub fn window(&self) -> Option<WindowHandle<Workspace>> {
         match self.window {
             State::Shown(window) => Some(window),
-            State::Hidden { .. } => None,
+            State::Unopened | State::Hidden { .. } => None,
         }
     }
 
@@ -206,16 +232,19 @@ impl HideableWindow {
                     _ => handled(window, message, cx),
                 }
             }
-            State::Hidden { workspace, .. } => match words.as_slice() {
+            State::Unopened | State::Hidden { .. } => match words.as_slice() {
                 ["show" | "toggle"] => self.show(cx),
                 ["hide"] => Ok(String::new()),
                 ["close"] => {
                     cx.update(|cx| cx.quit());
                     Ok(String::new())
                 }
-                words => workspace.update(cx, |workspace, cx| {
-                    workspace.handle_message_hidden(words, cx)
-                }),
+                words => match &self.window {
+                    State::Hidden { workspace, .. } => workspace.update(cx, |workspace, cx| {
+                        workspace.handle_message_hidden(words, cx)
+                    }),
+                    _ => Err(refused_hidden(words)),
+                },
             },
         }
     }
@@ -248,6 +277,13 @@ impl HideableWindow {
     }
 
     fn show(&mut self, cx: &mut AsyncApp) -> Result<String, String> {
+        let failed = |err| format!("cannot open the window: {err:#}");
+        if matches!(self.window, State::Unopened) {
+            return cx
+                .update(|cx| self.open(cx))
+                .map(|_| String::new())
+                .map_err(failed);
+        }
         let State::Hidden {
             workspace,
             focus,
@@ -272,7 +308,7 @@ impl HideableWindow {
                     workspace
                 })
             })
-            .map_err(|err| format!("cannot open the window: {err:#}"))?;
+            .map_err(failed)?;
         self.window = State::Shown(window);
         let waiting = cx.update(|cx| {
             cx.set_quit_mode(QuitMode::LastWindowClosed);

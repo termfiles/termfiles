@@ -21,8 +21,8 @@ use gpui::layer_shell::{
     Anchor, KeyboardInteractivity, LayerShellNotSupportedError, LayerShellOptions,
 };
 use gpui::{
-    App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, QuitMode, SharedString,
-    TitlebarOptions, WindowBounds, WindowHandle, WindowKind, WindowOptions, px, size,
+    App, AppContext, Bounds, CursorHideMode, Menu, MenuItem, SharedString, TitlebarOptions,
+    WindowBounds, WindowKind, WindowOptions, px, size,
 };
 
 use termfiles_core::archives::Archives;
@@ -92,21 +92,29 @@ impl Start {
     }
 }
 
+/// What the command line asked of the window.
+pub struct Asked {
+    /// What to choose, for a window that is a file chooser (`termfiles pick`).
+    pub picking: Option<PickRequest>,
+    /// The folder a file pane shows, or the file it shows in its folder
+    /// (`termfiles <path>`).
+    pub start: Option<Start>,
+    /// The paths the layout's `"$args.N"` name, checked already.
+    pub given: Vec<PathBuf>,
+    /// Whether the window opens only once a message shows it (`--hidden`).
+    pub hidden: bool,
+}
+
 /// Open the window, arranged as `layout` says, with `settings` (read from
-/// the config file, already checked). `source` is where the layout came
-/// from, which saving it writes back to. With `picking`, the window is a
-/// file chooser (`termfiles pick`). With `start`, a file pane shows that
-/// folder, or that file in its folder (`termfiles <path>`). `given` is the
-/// command line's paths the layout's `"$args.N"` name, checked already.
-pub fn open(
-    mut layout: Layout,
-    source: Source,
-    settings: Settings,
-    picking: Option<PickRequest>,
-    start: Option<Start>,
-    given: Vec<PathBuf>,
-    cx: &mut App,
-) {
+/// the config file, already checked), or wait to be told to. `source` is where
+/// the layout came from, which saving it writes back to.
+pub fn open(mut layout: Layout, source: Source, settings: Settings, asked: Asked, cx: &mut App) {
+    let Asked {
+        picking,
+        start,
+        given,
+        hidden,
+    } = asked;
     // gpui-kit draws through its own theme. Without this the dock comes up in
     // its light palette, which does not match the panels.
     gpui_kit::init(cx);
@@ -140,10 +148,6 @@ pub fn open(
         disabled: false,
     }]);
 
-    // Closing the last pane takes the window with it, so quitting has to come
-    // from that window going away, not from the platform's own count.
-    cx.set_quit_mode(QuitMode::LastWindowClosed);
-
     let places_problem = install_core(places, cx).err();
     watch_drives(cx);
     pane_makers().register(cx);
@@ -152,40 +156,51 @@ pub fn open(
     if let Some(start) = &start {
         layout.root.start_in(&start.folder());
     }
-    let options = window_options(&layout, cx);
-    let layout = Rc::new(layout);
     let info = ipc::Info {
         pid: std::process::id(),
         layout: layout_name(&source),
         app_id: layout.app_id.clone(),
     };
-    let opened = cx.open_window(options, |window, cx| {
-        cx.new(|cx| {
-            Workspace::new(&layout.root, &given, window, cx)
-                .with_saving(source, layout::layouts_dir())
-        })
-    });
-    let window = match opened {
-        Ok(window) => window,
-        Err(err) => window_failed(err),
+    let layout = Rc::new(layout);
+    let options = {
+        let layout = layout.clone();
+        move |cx: &App| window_options(&layout, cx)
     };
-    if let Some(problem) = places_problem {
-        let _ = window.update(cx, |workspace, _window, cx| {
-            let _ = workspace.show_notice(Err(problem), cx);
-        });
+    let first = move |options: WindowOptions, cx: &mut App| {
+        let window = cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                Workspace::new(&layout.root, &given, window, cx)
+                    .with_saving(source.clone(), layout::layouts_dir())
+            })
+        })?;
+        if let Some(problem) = &places_problem {
+            let _ = window.update(cx, |workspace, _window, cx| {
+                let _ = workspace.show_notice(Err(problem.clone()), cx);
+            });
+        }
+        if let Some(start) = &start {
+            let _ = window.update(cx, |workspace, window, cx| {
+                workspace.start_at(&start.path, &start.folder(), start.reveal, window, cx);
+            });
+        }
+        Ok(window)
+    };
+    let mut window = HideableWindow::new(options, first, cx);
+    if !hidden {
+        let window = window.open(cx).unwrap_or_else(|err| window_failed(err));
+        if let Some(request) = picking {
+            let _ = window.update(cx, |workspace, window, cx| {
+                workspace.start_picking(request, window, cx);
+            });
+        }
     }
-    if let Some(request) = picking {
-        let _ = window.update(cx, |workspace, window, cx| {
-            workspace.start_picking(request, window, cx);
-        });
+    if let Err(why) = listen_for_messages(window, info, cx) {
+        if hidden {
+            eprintln!("termfiles: nothing could show the hidden window: {why}");
+            std::process::exit(1);
+        }
+        log::warn!("`termfiles msg` cannot reach this window: {why}");
     }
-    if let Some(start) = start {
-        let _ = window.update(cx, |workspace, window, cx| {
-            workspace.start_at(&start.path, &start.folder(), start.reveal, window, cx);
-        });
-    }
-    listen_for_messages(window, layout, info, cx);
-    cx.activate(true);
 }
 
 /// Install the keymap, the layout's rows over the config's and the
@@ -285,30 +300,15 @@ fn layout_name(source: &Source) -> String {
 
 /// Answer `termfiles msg` for this window, for as long as the app runs.
 ///
-/// Without a socket the window still opens: being reachable from outside is
-/// an extra, and it is said why in the log.
+/// Without a socket nothing outside can reach the window; this says why.
 fn listen_for_messages(
-    window: WindowHandle<Workspace>,
-    layout: Rc<Layout>,
+    mut window: HideableWindow,
     info: ipc::Info,
     cx: &mut App,
-) {
-    let options = move |cx: &App| window_options(&layout, cx);
-    let mut window = HideableWindow::new(window, options);
-    let Some(dir) = ipc::socket_dir() else {
-        log::warn!("XDG_RUNTIME_DIR is not set, so `termfiles msg` cannot reach this window");
-        return;
-    };
-    let (server, requests) = match ipc::listen(&dir, info) {
-        Ok(listening) => listening,
-        Err(err) => {
-            log::warn!(
-                "cannot listen for `termfiles msg` in {}: {err}",
-                dir.display()
-            );
-            return;
-        }
-    };
+) -> Result<(), String> {
+    let dir = ipc::socket_dir().ok_or("XDG_RUNTIME_DIR is not set")?;
+    let (server, requests) = ipc::listen(&dir, info)
+        .map_err(|err| format!("cannot listen in {}: {err}", dir.display()))?;
     // Quitting ends the process without dropping the task below, so the
     // socket is taken away here; a crash leaves it for `msg` to clean up.
     let socket = server.path().to_owned();
@@ -325,6 +325,7 @@ fn listen_for_messages(
         }
     })
     .detach();
+    Ok(())
 }
 
 /// gpui's layer-shell options, from the layout's.

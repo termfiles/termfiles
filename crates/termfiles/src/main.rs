@@ -69,9 +69,12 @@ fn main() {
                 layout,
                 source,
                 settings,
-                picking_run(opening.picking),
-                start,
-                given,
+                app::Asked {
+                    picking: picking_run(opening.picking),
+                    start,
+                    given,
+                    hidden: opening.hidden,
+                },
                 cx,
             )
         });
@@ -94,6 +97,8 @@ struct Opening {
     paths: Vec<PathBuf>,
     /// Whether the one path is shown in the folder it is in.
     reveal: bool,
+    /// Whether the window waits to be shown by a message.
+    hidden: bool,
 }
 
 /// Do what `invocation` asks, if it is a subcommand that does its work and
@@ -126,6 +131,7 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
             config,
             paths,
             reveal,
+            hidden,
         } => {
             return Some(Opening {
                 layout,
@@ -133,6 +139,7 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
                 picking: None,
                 paths: paths.iter().map(|path| start_path(path)).collect(),
                 reveal,
+                hidden,
             });
         }
         Invocation::ServeFileManager => {
@@ -151,6 +158,7 @@ fn run_subcommand(invocation: Invocation) -> Option<Opening> {
                 picking: Some(request),
                 paths: Vec::new(),
                 reveal: false,
+                hidden: false,
             });
         }
     }
