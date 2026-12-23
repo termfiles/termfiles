@@ -117,9 +117,10 @@ fn layout_specific_and_non_ascii_characters_reach_the_child() {
     }
     type_keystroke(&mut pane, "enter", None);
 
+    // The last of them, so that all have had the time to.
     let text =
-        wait_for(&mut pane, "あ", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
-    for ch in ["{", "}", "|", "_", "é"] {
+        wait_for(&mut pane, "é", Duration::from_secs(10)).unwrap_or_else(|err| panic!("{err}"));
+    for ch in ["{", "}", "|", "_", "あ"] {
         assert!(text.contains(ch), "{ch:?} missing; screen:\n{text}");
     }
 }

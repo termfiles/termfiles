@@ -311,8 +311,10 @@ fn pane_on(workspace: &Entity<Workspace>, dir: &Path, cx: &mut VisualTestContext
 fn a_terminal_application_opens_in_a_terminal_pane(cx: &mut TestAppContext) {
     use termfiles_protocol::apps::{Choices, DesktopApp};
     let dir = Scratch::new("in-terminal");
+    // Read by hand, not by the terminal's loop: it prints nothing, but its end
+    // would wake that. See `READ_BY_HAND`.
+    termfiles_ui::panels::terminal::READ_BY_HAND.set(true);
     let (workspace, _, cx) = workspace_from(cx, &dir.layout());
-    // Prints nothing, so the terminal's reader never wakes the test.
     let app = DesktopApp::new(
         "wait.desktop",
         "Wait",
