@@ -79,15 +79,15 @@ fn its_command_is_kept_at_the_top_of_the_view() {
     assert_eq!(pinned.trim_end(), "> many");
 }
 
-/// With nothing typed it is one block with the prompt after it, as is one
-/// whose every row is marked.
+/// One left with nothing typed is a block of its own.
 #[test]
-fn one_with_nothing_typed_goes_on_with_the_next() {
+fn one_with_nothing_typed_is_apart_from_the_next() {
     let mut vt = vt();
-    vt.feed(PROMPT.as_bytes());
+    vt.feed(format!("{PROMPT}\r\n{PROMPT}\r\n").as_bytes());
     run(&mut vt, "echo hello", "hello\r\n");
     let (screen, _) = drawn(&mut vt);
-    assert_eq!(screen.frames.len(), 1, "{:#?}", screen.frames);
+    let commands: Vec<bool> = screen.frames.iter().map(|frame| frame.command).collect();
+    assert_eq!(commands, [false, false, true], "{:#?}", screen.frames);
     assert_eq!(vt.last_output().as_deref(), Some("hello"));
 }
 

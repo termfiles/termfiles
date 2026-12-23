@@ -53,11 +53,17 @@ fn text(vt: &mut Vt) -> Vec<String> {
     rows
 }
 
-/// A command printing two lines, one printing thirty, and a prompt.
-fn two() -> Vt {
+/// A command printing two lines, and one printing thirty.
+fn two_run() -> Vt {
     let mut vt = vt();
     run(&mut vt, "short", 2);
     run(&mut vt, "long", 30);
+    vt
+}
+
+/// The same, and a prompt.
+fn two() -> Vt {
+    let mut vt = two_run();
     vt.feed(PROMPT.as_bytes());
     vt
 }
@@ -217,7 +223,7 @@ fn a_running_output_keeps_its_height() {
 /// follows the output again after.
 #[test]
 fn a_view_held_stays_as_an_output_changes_height() {
-    let mut vt = two();
+    let mut vt = two_run();
     run(&mut vt, "more", 30);
     vt.feed(PROMPT.as_bytes());
     let following = text(&mut vt);
@@ -230,8 +236,8 @@ fn a_view_held_stays_as_an_output_changes_height() {
         let screen = drawn(&mut vt);
         assert_eq!(line(screen.row(0)), following[0], "{rows} rows");
         assert_eq!(screen.frames[1].top, top);
-        // Under the empty prompt and the command.
-        assert_eq!(screen.frames[1].bottom, top + 2 + rows as i32);
+        // Under the command.
+        assert_eq!(screen.frames[1].bottom, top + 1 + rows as i32);
     }
     vt.set_output_height(output.first, 2);
     vt.hold_view(false);
@@ -259,7 +265,7 @@ fn some_outputs_have_no_height_to_change() {
 /// folded, and shown whole or not.
 #[test]
 fn a_block_says_what_can_be_done_with_it() {
-    let mut vt = two();
+    let mut vt = two_run();
     run(&mut vt, "one", 1);
     run(&mut vt, "", 0);
     vt.feed(format!("{PROMPT}typing").as_bytes());
@@ -269,7 +275,8 @@ fn a_block_says_what_can_be_done_with_it() {
     };
     let limited = (Some(Foldable::Fold), Some(OutputHeight::Limited));
     let count = drawn(&mut vt).frames.len();
-    let long = count - 3;
+    // Before the one with nothing typed, and the last.
+    let long = count - 4;
     assert_eq!(uses(&mut vt, long), Some(limited));
     assert_eq!(uses(&mut vt, long + 1), Some((None, None)), "one row");
     let frames = drawn(&mut vt).frames;
@@ -428,13 +435,14 @@ fn the_empty_rows_at_a_prompts_edges_are_left_out() {
     assert_eq!(
         shown(true),
         [
-            "", "~/dir", "$", "~/dir", "$ ls", "", "file", "", "~/dir", "$"
+            "", "~/dir", "$", "", "~/dir", "$ ls", "", "file", "", "~/dir", "$"
         ]
     );
+    // The first of its rows is above the view.
     assert_eq!(
         shown(false),
         [
-            "", "", "~/dir", "$", "", "~/dir", "$ ls", "", "file", "", "", "~/dir", "$"
+            "", "~/dir", "$", "", "", "~/dir", "$ ls", "", "file", "", "", "~/dir", "$"
         ]
     );
 }
@@ -532,7 +540,7 @@ fn a_word_in_a_window_is_selected_where_it_is_shown() {
 /// A view scrolled back stays put as an output in it scrolls.
 #[test]
 fn the_view_stays_as_an_output_at_its_top_scrolls() {
-    let mut vt = two();
+    let mut vt = two_run();
     run(&mut vt, "more", 30);
     run(&mut vt, "last", 30);
     vt.feed(PROMPT.as_bytes());

@@ -35,9 +35,10 @@ fn output_from(rows: Range<usize>, marks: &[RowMarks]) -> Option<usize> {
 
 impl Vt {
     /// The output of the last command: the one running at the prompt at
-    /// the bottom, or else the one before it. `None` when that printed
-    /// nothing, or the shell does not mark its prompts (OSC 133), without
-    /// which nothing tells a command's output from the rest.
+    /// the bottom, or else the one before it, past prompts at which nothing was
+    /// typed. `None` when that printed nothing, or the shell does not mark its
+    /// prompts (OSC 133), without which nothing tells a command's output from
+    /// the rest.
     ///
     /// Folded or not, all of it.
     pub fn last_output(&self) -> Option<String> {
@@ -92,8 +93,14 @@ impl Vt {
         if let Some(running) = find(last + 1..total) {
             return Some(running);
         }
-        let before = (0..last).rev().find(|&y| self.starts_prompt(y))?;
-        find(before + 1..last)
+        let mut end = last;
+        loop {
+            let before = (0..end).rev().find(|&y| self.starts_prompt(y))?;
+            if (before..end).any(|y| self.typed_on(y)) {
+                return find(before + 1..end);
+            }
+            end = before;
+        }
     }
 
     /// The commands on the first `end` rows of the screen, by the shell's
@@ -315,13 +322,13 @@ impl Vt {
     }
 
     /// Whether row `y`, counted from the top of the scrollback, is where a
-    /// prompt starts: marked as one, and not going on with the prompt
-    /// above. A prompt of several rows can have more than one row marked:
-    /// nushell marks its right prompt (`OSC 133;P;k=r`), drawn on the row
-    /// typed at, as a prompt of its own. A marked row goes on with the
-    /// prompt above when the row above is one of that prompt's rows and
-    /// nothing was typed on it; once something was, a command ran there,
-    /// and this is the next prompt.
+    /// prompt starts: marked as one, and not going on with the prompt above.
+    ///
+    /// A prompt of several rows can have more than one row marked: nushell marks
+    /// its right prompt (`OSC 133;P;k=r`), drawn on the row typed at, as a prompt of
+    /// its own. So a marked row starts one if one was drawn from there anew (see
+    /// [`crate::prompts`]), or, for a shell that does not mark what is typed, if
+    /// the row above is none of a prompt's or was typed on: a command ran there.
     ///
     /// Each row is looked up from the top, which is slow for a whole screen
     /// but fine for a search on a key.
@@ -329,7 +336,7 @@ impl Vt {
         if self.prompt_row(y) != Some(RowSemanticPrompt::Prompt) {
             return false;
         }
-        let Some(above) = y.checked_sub(1) else {
+        let Some(above) = y.checked_sub(1).filter(|_| !self.prompts.starts_at(y)) else {
             return true;
         };
         self.prompt_row(above) == Some(RowSemanticPrompt::None) || self.typed_on(above)

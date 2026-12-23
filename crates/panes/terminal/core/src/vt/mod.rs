@@ -43,7 +43,7 @@ use anyhow::Context as _;
 use libghostty_vt::error::Result as VtResult;
 use libghostty_vt::kitty::graphics::set_png_decoder;
 use libghostty_vt::paste;
-use libghostty_vt::screen::TrackedGridRef;
+use libghostty_vt::screen::{Screen as ActiveScreen, TrackedGridRef};
 use libghostty_vt::style::{Palette, RgbColor};
 use libghostty_vt::terminal::{CursorStyle, Mode, Point, PointCoordinate, PointSpace};
 use libghostty_vt::{RenderState, Terminal, TerminalOptions};
@@ -57,7 +57,9 @@ use crate::escapes::Escapes;
 use crate::marks::KeptMarks;
 use crate::mouse::MouseReporter;
 use crate::png::PngDecoder;
-use crate::runs::{RunMark, RunMarks, Runs};
+use crate::prompts::Prompts;
+use crate::runs::Runs;
+use crate::shell_marks::{ShellMark, ShellMarks};
 use crate::trim;
 
 use folds::{Fold, fold_span};
@@ -138,7 +140,8 @@ pub struct Vt {
     heights: Vec<Height>,
     /// The commands run: how long each took, and the status it ended with.
     runs: Runs,
-    run_marks: RunMarks,
+    prompts: Prompts,
+    shell_marks: ShellMarks,
     /// Where the top of the view is held, if it is; see [`Vt::hold_view`].
     held: Option<HeldTop>,
     /// The first cell of the prompt that was at the top of the emulator's
@@ -222,7 +225,8 @@ impl Vt {
             scrolled: Vec::new(),
             heights: Vec::new(),
             runs: Runs::default(),
-            run_marks: RunMarks::default(),
+            prompts: Prompts::default(),
+            shell_marks: ShellMarks::default(),
             held: None,
             cleared: None,
             marks_prompts: false,
@@ -286,11 +290,20 @@ impl Vt {
         self.redraw |= self.folds.len() != before;
         self.heights.retain(|height| kept(&height.output));
         self.runs.drop_lost();
+        self.prompts.drop_lost();
         self.held.take_if(|held| !kept(&held.row));
         self.dropped.retain(|(row, _)| kept(row));
         self.cleared.take_if(|row| !kept(row));
         self.scrolled
             .retain(|scrolled| kept(&scrolled.output) && kept(&scrolled.top));
+    }
+
+    /// Track the first cell of the row the cursor is on. `None` while a program has a
+    /// screen of its own.
+    fn track_cursor_row(&self) -> Option<TrackedGridRef> {
+        let is_primary = matches!(self.terminal.active_screen(), Ok(ActiveScreen::Primary));
+        let cursor = usize::from(self.terminal.cursor_y().ok()?);
+        { is_primary.then(|| self.active_top() + cursor) }.and_then(|y| self.track_row(y))
     }
 
     /// Track the first cell of row `y` of the screen.
@@ -376,17 +389,27 @@ impl Vt {
     fn write(&mut self, mut bytes: &[u8], at: Instant) {
         while !bytes.is_empty() {
             // Up to a mark, for the emulator to be where it was sent.
-            let (length, mark) = self.run_marks.next(bytes);
+            let (length, mark) = self.shell_marks.next(bytes);
             let (read, rest) = bytes.split_at(length);
             self.terminal.vt_write(read);
             self.escapes.read(read);
             self.redraw |= self.cursor_blink.read(read);
             match mark {
-                Some(RunMark::Started) => {
+                Some(ShellMark::Prompt) => {
+                    if let Some(first) = self.track_cursor_row() {
+                        self.prompts.draw(first);
+                    }
+                }
+                Some(ShellMark::Input) => {
+                    if let Some(cell) = self.track_cursor_row() {
+                        self.prompts.draw_input(cell);
+                    }
+                }
+                Some(ShellMark::Started) => {
                     self.end_followed_before();
                     self.start_run(at);
                 }
-                Some(RunMark::Ended(status)) => {
+                Some(ShellMark::Ended(status)) => {
                     if self.runs.end(status, at) {
                         self.redraw = true;
                         self.end_followed();

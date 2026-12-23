@@ -123,6 +123,7 @@ impl Vt {
             scrolled,
             heights,
             runs,
+            prompts,
             held,
             dropped,
             top,
@@ -158,6 +159,7 @@ impl Vt {
             .chain(following.iter_mut().map(|of| &mut of.next))
             .chain(searching.iter_mut().flat_map(Searching::cells))
             .chain(runs.cells())
+            .chain(prompts.cells())
             .chain(held.as_mut().map(|held| &mut held.row))
             .chain(dropped.iter_mut().map(|(row, _)| row))
             .chain(top)

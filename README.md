@@ -281,7 +281,8 @@ In a terminal:
 - Copy Output, in the right-click menu over what a command printed, or
   over its folded line, copies all of it. Copy Last Output, in the
   palette, copies what the last command printed: the one running, or else
-  the one before the prompt; if that printed nothing, nothing is copied.
+  the one before the prompt, past prompts left with nothing typed; if that
+  printed nothing, nothing is copied.
   Both go by the same marks, which set the output apart from the prompt
   and the command typed at it.
 - Save Output As…, in the same menu, and Save Last Output As… in the palette
@@ -308,7 +309,8 @@ In a terminal:
   lights up under the pointer. It goes by the same marks; without them, and
   in a program with a screen of its own, the terminal is plain. `[terminal]
   blocks = false` makes it plain always: no frames, every output at its full
-  height, and no command kept at the top. Folding still works.
+  height, and no command kept at the top. Folding still works. A prompt left
+  with nothing typed, by Enter or Ctrl+C, is a block too.
 - The bottom edge of a block says how its command ended: `✓`, or the status
   it failed with and the signal that status stands for, if any, and how long
   it took: `exit 130 (SIGINT) 3.2s`. While the command runs, once that has
