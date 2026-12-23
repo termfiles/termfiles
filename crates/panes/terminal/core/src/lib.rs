@@ -26,6 +26,7 @@ pub mod mouse;
 pub mod png;
 pub mod pty;
 mod runs;
+mod search;
 pub mod terminal;
 mod trim;
 pub mod vt;

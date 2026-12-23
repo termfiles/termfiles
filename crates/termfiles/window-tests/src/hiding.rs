@@ -226,6 +226,33 @@ fn what_is_typed_is_not_lost(cx: &mut TestAppContext) {
     assert!(!cx.update(|_, cx| workspace.read(cx).modals.is_open()));
 }
 
+/// So does a terminal's search, which goes on being typed.
+#[gpui::test]
+fn a_terminals_search_stays_open(cx: &mut TestAppContext) {
+    termfiles_ui::panels::terminal::READ_BY_HAND.set(true);
+    let (workspace, _, cx) = workspace_from(cx, FED);
+    let terminal = terminals(&workspace, cx).remove(0);
+    let mut window = Hideable::new(cx);
+    let fed = termfiles_terminal_protocol::Command::Feed(b"one\r\non\r\n".to_vec());
+    cx.update(|window, cx| {
+        window.activate_window();
+        let pane = terminal.read(cx).pane.clone();
+        pane.update(cx, |pane, cx| pane.send(fed, cx));
+        terminal.read(cx).focus.clone().focus(window, cx);
+    });
+    cx.simulate_keystrokes("ctrl-shift-r");
+    cx.simulate_input("on");
+    window.hide(cx);
+    let cx = &mut window.show(cx);
+    let count = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| terminal.read(cx).pane.read(cx).matches().unwrap().count)
+    };
+    assert_eq!(count(cx), 2);
+    cx.simulate_input("e");
+    assert_eq!(count(cx), 1);
+    termfiles_ui::panels::terminal::READ_BY_HAND.set(false);
+}
+
 /// What is said while the window is hidden can be read once it is shown.
 #[gpui::test]
 fn a_notice_waits_to_be_seen(cx: &mut TestAppContext) {

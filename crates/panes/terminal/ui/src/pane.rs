@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::{Bounds, Context, EventEmitter, Pixels, Task};
 use termfiles_terminal_protocol::{
-    Command, Foldable, Followed, Hyperlink, KeyAction, Keystroke, Mods, OutputHeight, Printed,
-    Reply, SharedScreen, Size, State, Update,
+    Command, Foldable, Followed, Hyperlink, KeyAction, Keystroke, Matches, Mods, OutputHeight,
+    Printed, Reply, SharedScreen, Size, State, Update,
 };
 
 use crate::blink::Blink;
@@ -99,6 +99,11 @@ impl TerminalPane {
     /// Whether anything is selected.
     pub fn has_selection(&self) -> bool {
         self.state.has_selection
+    }
+
+    /// What a search has found, while one is open.
+    pub fn matches(&self) -> Option<Matches> {
+        self.state.matches
     }
 
     /// Have the core do `command`, and show what it changed.

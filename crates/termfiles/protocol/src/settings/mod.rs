@@ -523,6 +523,10 @@ pub struct Theme {
     pub terminal_selection_opacity: f32,
     /// Its corners, in pixels.
     pub terminal_selection_radius: f32,
+    /// What is drawn under what a search has found, and under the match gone
+    /// to. Each has an alpha.
+    pub terminal_search_match: u32,
+    pub terminal_search_current: u32,
     /// The frame around a command in a block, and what is written in its
     /// bottom edge, while the command runs and once it has succeeded or
     /// failed. Each has an alpha, which is the frame's alone.
@@ -582,6 +586,8 @@ impl Default for Theme {
             terminal_selection: 0x7cb0ff,
             terminal_selection_opacity: 0.3,
             terminal_selection_radius: 4.0,
+            terminal_search_match: 0xedb21d4d,
+            terminal_search_current: 0xf2701ab3,
             terminal_command_running: 0xedb21d99,
             terminal_command_succeeded: 0x43b26259,
             terminal_command_failed: 0xd94e4e59,

@@ -417,6 +417,14 @@ pub mod terminal {
             CopyLastOutput,
             SaveLastOutput,
             StopSavingOutput,
+            /// Open the search bar, or go back to it, to type in.
+            Search,
+            /// Close the search bar.
+            CloseSearch,
+            /// Go to the match before the one gone to last, further up.
+            PreviousMatch,
+            /// Go to the match after it, further down.
+            NextMatch,
             FoldLastOutput,
             UnfoldAll,
             ScrollToPreviousPrompt,
@@ -627,6 +635,8 @@ pub mod places {
 pub mod context {
     pub const WORKSPACE: &str = "Workspace";
     pub const TERMINAL: &str = "Terminal";
+    /// A terminal's search bar, inside `Terminal`.
+    pub const TERMINAL_SEARCH: &str = "TerminalSearch";
     /// The window while its panes and groups are being edited
     /// (`workspace::ToggleEditMode`), inside `Workspace`.
     pub const EDITING: &str = "Editing";
@@ -801,6 +811,10 @@ pub const COMMANDS: &[Command] = &[
     command("terminal::CopyLastOutput", "Terminal: Copy Last Output"),
     command("terminal::SaveLastOutput", "Terminal: Save Last Output As…"),
     command("terminal::StopSavingOutput", "Terminal: Stop Saving Output"),
+    command("terminal::Search", "Terminal: Search"),
+    command("terminal::CloseSearch", "Terminal: Close Search"),
+    command("terminal::PreviousMatch", "Terminal: Go to Previous Match"),
+    command("terminal::NextMatch", "Terminal: Go to Next Match"),
     command("terminal::FoldLastOutput", "Terminal: Fold Last Output"),
     command("terminal::UnfoldAll", "Terminal: Unfold All Output"),
     command(

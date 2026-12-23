@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 pub use hyperlink::{HYPERLINK_SCHEMES, Hyperlink, HyperlinkSpan};
 pub use input::{KeyAction, Keystroke, Mods, MouseAction, MouseButton, MouseInput, PointerPos};
 pub use screen::{
-    Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, OutputUses, OutputWindow,
-    PixelFormat, Placement, Rgb8, Run, Screen, SelectedSpan,
+    Attrs, Cell, Cursor, CursorShape, Frame, FrameOutput, Image, MatchSpan, OutputUses,
+    OutputWindow, PixelFormat, Placement, Rgb8, Run, Screen, SelectedSpan,
 };
 
 /// The screen as the core last filled it, which the UI reads as it paints.
@@ -141,6 +141,14 @@ pub enum Command {
     /// Answer `Reply::Printed` with what this output, followed, has printed
     /// since this was last asked. Once it has ended it is followed no more.
     TakePrinted { id: u64 },
+    /// Search the scrollback and the screen for this text, and go to the match
+    /// nearest to the end of the view going back from there, or from where the
+    /// view was as the search was opened. `State::matches` says what there is.
+    Search(String),
+    /// Go to the match before the one gone to last, or the one after it.
+    GoToMatch { back: bool },
+    /// Search no more.
+    EndSearch,
     /// Answer `Reply::Foldable` with what `ToggleFold` would do at this row
     /// of the view.
     FoldableAt { row: u16 },
@@ -193,6 +201,14 @@ pub struct Printed {
     pub ended: bool,
 }
 
+/// What a search has found.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Matches {
+    pub count: usize,
+    /// Which of them is gone to, counted from 1 at the top.
+    pub current: Option<usize>,
+}
+
 /// How commands are shown as blocks: each in a frame of its own, where the
 /// shell marks its prompts (OSC 133).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,6 +250,8 @@ pub struct State {
     pub mouse_tracking: bool,
     /// Whether anything is selected.
     pub has_selection: bool,
+    /// What a search has found, while one is open.
+    pub matches: Option<Matches>,
     /// The grid's size, as last set.
     pub size: Size,
 }

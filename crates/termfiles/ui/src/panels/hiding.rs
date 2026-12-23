@@ -144,8 +144,12 @@ impl Workspace {
         self._escape = escape_lets_go(window, cx);
         for panel in self.all_panels(cx) {
             Self::watch_focus(&panel, window, cx);
-            if let Panel::Files(files) = panel {
-                files.update(cx, |files, cx| files.renew_search(window, cx));
+            match panel {
+                Panel::Files(files) => files.update(cx, |files, cx| files.renew_search(window, cx)),
+                Panel::Terminal(terminal) => {
+                    terminal.update(cx, |terminal, cx| terminal.renew_search(window, cx));
+                }
+                _ => {}
             }
         }
         for later in std::mem::take(&mut self.missed).0 {

@@ -130,14 +130,19 @@ impl Vt {
         else {
             return;
         };
-        let Some(Window {
+        if let Some(window) = self.layout().window_at(y) {
+            self.scroll_window(window, window.top.saturating_add_signed(lines));
+        }
+    }
+
+    /// Show the rows of an output from `to` in its window, or as near that as
+    /// there are rows to fill it.
+    pub(super) fn scroll_window(&mut self, window: Window, to: usize) {
+        let Window {
             span, top, rows, ..
-        }) = self.layout().window_at(y)
-        else {
-            return;
-        };
+        } = window;
         let last_top = span.last + 1 - rows;
-        let to = top.saturating_add_signed(lines).clamp(span.first, last_top);
+        let to = to.clamp(span.first, last_top);
         if to == top {
             return;
         }

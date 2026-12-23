@@ -18,6 +18,8 @@ portable-pty = "0.9"
 # Channel between the PTY reader thread and the UI thread. Chosen over std::mpsc
 # for the async receiver, which lets the pump await instead of poll.
 flume = "0.11"
+# Searching the text, upper and lower case alike.
+regex = "1"
 anyhow.workspace = true
 log.workspace = true
 # Pinned by the dependency graph, not by this crate: xattr 0.2.3 still

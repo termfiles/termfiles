@@ -213,7 +213,7 @@ fn line_around(terminal: &Terminal<'_, '_>, cols: u16, row: u32) -> (Vec<char>, 
 }
 
 /// The character in a cell; `None` for what only stands beside a wide one.
-fn char_of(cell: &GridRef<'_>) -> Option<char> {
+pub(crate) fn char_of(cell: &GridRef<'_>) -> Option<char> {
     if let Ok(CellWide::SpacerTail | CellWide::SpacerHead) = cell.cell().and_then(|c| c.wide()) {
         return None;
     }

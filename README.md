@@ -202,6 +202,7 @@ org.freedesktop.DBus ReloadConfig`.
 | Ctrl+Shift+C | Copy the terminal's selection |
 | Ctrl+Shift+V | Paste into the terminal |
 | Ctrl+Shift+A | Select everything in the terminal, scrollback included |
+| Ctrl+Shift+R | Search the terminal, scrollback included |
 | Ctrl+Shift+Up, Ctrl+Shift+Down | Scroll the terminal to the prompt before or after the top of the view |
 | `+` after a group's tabs, or a lone pane's title | Open a terminal or file pane as a tab beside it (`[theme.title]` `new-tab-button = false` leaves the `+` out) |
 | The box with an arrow on a pane's title bar | Float the pane |
@@ -239,7 +240,7 @@ In a terminal:
 - Right click on a link adds Open Link and Copy Link to the menu, with the
   address, if the text is not it.
 - Right click opens a menu with Copy, Copy Output and Save Output As… over a
-  command's output, Paste and Select All, Fold Output or Unfold Output
+  command's output, Paste, Select All and Search, Fold Output or Unfold Output
   there, Show Whole Output or Limit Output Height over a tall one, Open Linked
   Terminal, Open Linked File Pane, Link With… and Unlink (see
   [Linked panes](#linked-panes)),
@@ -258,6 +259,17 @@ In a terminal:
   first. It needs a shell that marks where its prompts start (OSC 133): the
   scripts termfiles runs in bash and zsh add the marks (see [Linked
   panes](#linked-panes)), and fish and nushell make them themselves.
+- Ctrl+Shift+R, or Search in the right-click menu, opens a search bar over the
+  top right of the terminal. What is typed there is found in the whole
+  scrollback, upper and lower case alike and over the rows a line wraps to, and
+  every match in view is marked. The view goes to the nearest one going back
+  from where it was, and the bar says which it is of how many, counted from the
+  top. Enter or Up goes to the one before it, Shift+Enter or Down to the one
+  after, and from the last on to the first. A match in a folded output unfolds
+  it while it is gone to, and one in an output shown only in part scrolls that.
+  What is printed meanwhile is searched too. A click in the terminal types there
+  again with the bar still open, Ctrl+Shift+R goes back to the bar, and Esc in
+  it closes it, leaving the view where it is.
 - Copy Output, in the right-click menu over what a command printed, or
   over its folded line, copies all of it. Copy Last Output, in the
   palette, copies what the last command printed: the one running, or else
@@ -835,6 +847,11 @@ color = "#7cb0ff"
 opacity = 0.3                              # above 0, up to 1
 radius = 4                                 # px, its corners; 0 for square ones
 
+[theme.terminal.search]                    # drawn under what a search found; "#rrggbbaa"
+                                           # or "#rrggbb"
+match = "#edb21d4d"
+current = "#f2701ab3"                      # the match gone to
+
 [theme.terminal.command]                   # a command's frame, and how it ended or how
                                            # long it has run; "#rrggbbaa", whose alpha
                                            # is the frame's alone, or "#rrggbb"
@@ -909,7 +926,8 @@ The actions a keymap row can name:
 | Context | Actions |
 |---|---|
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::LinkWith`, `workspace::Unlink`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
-| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt` |
+| `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt`, `terminal::Search`, `terminal::CloseSearch`, `terminal::PreviousMatch`, `terminal::NextMatch` |
+| `TerminalSearch > Input` | a terminal's search bar; its defaults bind Enter, Shift+Enter, Up and Down to go from match to match, and Escape to `terminal::CloseSearch` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
@@ -2094,8 +2112,14 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   in view there. Rows hidden between its two ends are selected with the rest.
 - **A menu the shell itself draws is limited like any output** (nushell's
   `input list`), as the shell is then running no program.
-- **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
-  some editors bind, and the keymap has no way to give them back.
+- **Ctrl+Shift+R, Ctrl+Shift+Up and Ctrl+Shift+Down never reach the program**
+  in the terminal, which some editors bind, and the keymap has no way to give
+  them back.
+- **A search finds only text as it is typed**: there are no regular expressions,
+  and no way to tell upper from lower case.
+- **Searching a full scrollback takes a moment**: some 0.2 s for 64,000 wide
+  rows as the bar is opened or the pane gets another width, and as much for each
+  letter typed while there are a million matches.
 - **Programs that use the mouse get whole wheel notches**, so in vim or
   less a touchpad scrolls by rows, as those programs do.
 - **Shift+click never reaches the program.** While a program tracks the

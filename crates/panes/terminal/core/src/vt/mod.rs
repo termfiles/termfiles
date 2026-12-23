@@ -12,6 +12,7 @@
 //! - `view` is where the view is, and how the rows are laid out in it;
 //! - `draw` fills the [`Screen`] with it, by the cells and images `cells`
 //!   reads;
+//! - `searching` finds text in the screen and its scrollback;
 //! - `selection` is selecting with the mouse, and the text selected.
 //!
 //! ## Threading
@@ -34,6 +35,7 @@ mod folds;
 mod following;
 mod heights;
 mod limit;
+mod searching;
 mod selection;
 mod view;
 
@@ -62,6 +64,7 @@ use folds::{Fold, fold_span};
 use following::Following;
 use heights::{Height, Scrolled};
 use limit::OUTPUT_CHECK;
+use searching::Searching;
 use selection::SelectionGesture;
 use view::{HeldTop, KeptTop};
 
@@ -106,6 +109,9 @@ pub struct Vt {
     /// `terminal` for the same reason as `selection`.
     following: Vec<Following>,
     follows: u64,
+    /// The search, while one is open. Declared before `terminal` for the same
+    /// reason as `selection`.
+    searching: Option<Searching>,
     /// The marks of the rows in the scrollback. Declared before `terminal`
     /// for the same reason as `selection`.
     marks: RefCell<KeptMarks>,
@@ -230,6 +236,7 @@ impl Vt {
             folds: Vec::new(),
             following: Vec::new(),
             follows: 0,
+            searching: None,
             marks: RefCell::default(),
         })
     }

@@ -216,7 +216,7 @@ impl Vt {
         (!text.trim().is_empty()).then_some(text)
     }
 
-    fn cell(&self, at: PointCoordinate) -> Option<GridRef<'_>> {
+    pub(super) fn cell(&self, at: PointCoordinate) -> Option<GridRef<'_>> {
         self.terminal.grid_ref(Point::Screen(at)).ok()
     }
 

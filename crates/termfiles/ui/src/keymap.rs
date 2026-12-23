@@ -47,6 +47,9 @@ const fn bind(keys: &'static str, action: &'static str, context: &'static str) -
 /// inside the bar's own context.
 const SEARCH_FIELD: &str = "FilesSearch > Input";
 
+/// The text field of a terminal's search bar.
+const TERMINAL_SEARCH_FIELD: &str = "TerminalSearch > Input";
+
 /// A file pane's listing while vim's keys move about it.
 const VIM_LIST: &str = "Files && vim";
 
@@ -88,6 +91,13 @@ pub const DEFAULT: &[Binding] = &[
         "terminal::ScrollToNextPrompt",
         context::TERMINAL,
     ),
+    // As a shell searches its history with Ctrl+R: back from the end.
+    bind("ctrl-shift-r", "terminal::Search", context::TERMINAL),
+    bind("enter", "terminal::PreviousMatch", TERMINAL_SEARCH_FIELD),
+    bind("shift-enter", "terminal::NextMatch", TERMINAL_SEARCH_FIELD),
+    bind("up", "terminal::PreviousMatch", TERMINAL_SEARCH_FIELD),
+    bind("down", "terminal::NextMatch", TERMINAL_SEARCH_FIELD),
+    bind("escape", "terminal::CloseSearch", TERMINAL_SEARCH_FIELD),
     // In a file pane.
     bind("up", "files::SelectPrevious", context::FILES),
     bind("down", "files::SelectNext", context::FILES),

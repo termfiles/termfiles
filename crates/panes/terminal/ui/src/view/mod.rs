@@ -62,6 +62,8 @@ pub struct PrepaintState {
     lane_bar: Option<PaintQuad>,
     pinned: Option<PaintedPinned>,
     backgrounds: Vec<(Bounds<Pixels>, Hsla)>,
+    /// What is under each thing found, and what it is cut off at.
+    matches: Vec<(gpui::PaintQuad, Option<Bounds<Pixels>>)>,
     /// Each shape of the selection, and what it is cut off at.
     selection: Vec<(gpui::Path<Pixels>, Option<Bounds<Pixels>>)>,
     lines: Vec<ShapedRow>,
@@ -338,6 +340,7 @@ impl Element for TerminalElement {
             Some((composing, caret)) => (Some(composing), Some(caret)),
             None => (None, self.caret(grid, &screen, visible)),
         };
+        let matches = self.lay_matches(grid, &screen, visible, slides, window);
         let selection = self.lay_selection(grid, &screen, visible, slides, window);
 
         // Kitty graphics. The upload is the expensive part, so it is cached in
@@ -384,6 +387,7 @@ impl Element for TerminalElement {
             lane_bar: self.lay_lane_bar(bounds, &screen),
             pinned: self.lay_pinned(bounds, grid, &screen, visible.0, window),
             backgrounds,
+            matches,
             selection,
             lines,
             cursor,
@@ -456,6 +460,10 @@ impl Element for TerminalElement {
 
             // Over the backgrounds, so that it is seen on one a program set,
             // and under the text, which keeps its own color.
+            for (quad, clip) in prepaint.matches.drain(..) {
+                let clip = clip.map(|bounds| gpui::ContentMask { bounds });
+                window.with_content_mask(clip, |window| window.paint_quad(quad));
+            }
             for (shape, clip) in prepaint.selection.drain(..) {
                 let clip = clip.map(|bounds| gpui::ContentMask { bounds });
                 window.with_content_mask(clip, |window| {

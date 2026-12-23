@@ -8,7 +8,7 @@
 //! [`hyperlinks`]
 //! the links in its text, [`text`] text in and out
 //! (copying, pasting, dropped paths), [`folding`] folding a command's
-//! output, and [`moves`] its shell's moves.
+//! output, [`search`] its search bar, and [`moves`] its shell's moves.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -40,7 +40,7 @@ use termfiles_terminal_ui::{
 use crate::actions::context;
 use crate::actions::terminal::{
     Copy, CopyLastOutput, CopyLink, CopyOutput, OpenLink, Paste, SaveLastOutput, SaveOutput,
-    ScrollToNextPrompt, ScrollToPreviousPrompt, SelectAll, StopSavingOutput,
+    ScrollToNextPrompt, ScrollToPreviousPrompt, Search, SelectAll, StopSavingOutput,
 };
 use crate::layout;
 use crate::settings::Settings;
@@ -62,6 +62,7 @@ mod mouse;
 mod moves;
 mod outputs;
 mod saving;
+mod search;
 #[cfg(feature = "testing")]
 pub use moves::READ_BY_HAND;
 pub use saving::FollowedOutput;
@@ -91,7 +92,8 @@ fn rgb8(color: u32) -> Rgb8 {
 
 /// The terminal's font and how its cursor blinks, from `[terminal]`, how its
 /// selection looks, from `[theme.terminal.selection]`, and the colors of
-/// commands' blocks, from `[theme.terminal.command]`.
+/// what is found, from `[theme.terminal.search]`, and of commands' blocks, from
+/// `[theme.terminal.command]`.
 fn terminal_style(
     Settings {
         terminal: settings,
@@ -107,6 +109,8 @@ fn terminal_style(
         selection: Hsla::from(rgb(theme.terminal_selection))
             .opacity(theme.terminal_selection_opacity),
         selection_radius: px(theme.terminal_selection_radius),
+        found: gpui::rgba(theme.terminal_search_match).into(),
+        found_current: gpui::rgba(theme.terminal_search_current).into(),
         running: gpui::rgba(theme.terminal_command_running).into(),
         succeeded: gpui::rgba(theme.terminal_command_succeeded).into(),
         failed: gpui::rgba(theme.terminal_command_failed).into(),
@@ -208,6 +212,8 @@ pub struct TerminalPanel {
     gesture: Option<outputs::Gesture>,
     /// What one of a block's buttons copied just now.
     copied: Option<buttons::Copied>,
+    /// The search bar, while it is open; see [`search`].
+    search: Option<search::SearchBar>,
     /// The outputs being saved as they are printed; see [`saving`].
     savings: Vec<saving::Saving>,
     /// Has the last of them written as the pane is closed.
@@ -317,6 +323,7 @@ impl TerminalPanel {
             output_scroll: None,
             gesture: None,
             copied: None,
+            search: None,
             savings: Vec::new(),
             _save_last: cx.on_release(|panel, cx| panel.stop_saving(cx)),
             turning: None,
@@ -360,6 +367,7 @@ impl TerminalPanel {
         self.pane_events = Self::hear(&pane, cx);
         self.pane = pane;
         self.shell_cd = ShellCd::new(cx.entity_id(), cx);
+        self.search_again(cx);
         self.start_pump(window, cx);
         cx.notify();
         Ok(())
@@ -466,8 +474,9 @@ impl TerminalPanel {
     /// Send a key to the child. The terminal owns every key while it is
     /// focused and running — the arrows included — and stops the event so the
     /// input handler does not type it a second time (`ls` → `llss`).
-    fn on_key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if !self.pane.read(cx).is_running() {
+    fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // What is typed in the search bar is the bar's.
+        if !self.pane.read(cx).is_running() || self.search_focused(window, cx) {
             return;
         }
         self.pane.update(cx, |terminal, cx| {
@@ -477,7 +486,10 @@ impl TerminalPanel {
     }
 
     /// A release is a keystroke of its own under the Kitty keyboard protocol.
-    fn on_key_up(&mut self, event: &KeyUpEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_focused(window, cx) {
+            return;
+        }
         self.pane.update(cx, |terminal, cx| {
             terminal.key_released(&event.keystroke, cx)
         });
@@ -570,7 +582,7 @@ impl ComponentPanel for TerminalPanel {
 }
 
 impl Render for TerminalPanel {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_size(cx);
 
         let screen = self.pane.read(cx).screen();
@@ -623,6 +635,10 @@ impl Render for TerminalPanel {
             .on_action(cx.listener(Self::save_last_output))
             .on_action(cx.listener(Self::save_output))
             .on_action(cx.listener(Self::stop_saving_output))
+            .on_action(cx.listener(Self::open_search))
+            .on_action(cx.listener(Self::close_search))
+            .on_action(cx.listener(Self::previous_match))
+            .on_action(cx.listener(Self::next_match))
             .on_action(cx.listener(Self::toggle_fold))
             .on_action(cx.listener(Self::fold_last_output))
             .on_action(cx.listener(Self::unfold_all))
@@ -683,6 +699,7 @@ impl Render for TerminalPanel {
             )
             .children(self.going_rows(cx))
             .children(self.block_buttons(cx))
+            .children(self.search_bar(window, cx))
             .children(self.hyperlink_address(cx))
             .child(drop_area(cx))
             .when(self.grab.is_some(), |panel| {
@@ -736,6 +753,7 @@ impl Render for TerminalPanel {
                     .menu("Paste", Box::new(Paste))
                     .separator()
                     .menu("Select All", Box::new(SelectAll))
+                    .menu("Search", Box::new(Search))
                     .when_some(fold, |menu, (label, action)| {
                         menu.separator().menu(label, Box::new(action))
                     })

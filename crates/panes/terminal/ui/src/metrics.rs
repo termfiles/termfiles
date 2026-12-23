@@ -27,6 +27,10 @@ pub struct TerminalStyle {
     pub selection: Hsla,
     /// The corners of a selection.
     pub selection_radius: Pixels,
+    /// What is drawn under what a search has found, and under the match gone
+    /// to.
+    pub found: Hsla,
+    pub found_current: Hsla,
     /// The frame around a command in a block while it runs, once it has
     /// succeeded and once it has failed, as opaque as each is; what is
     /// written in the frame's bottom edge is in the same color, opaque.
@@ -49,6 +53,8 @@ impl Default for TerminalStyle {
             cursor_blink: Duration::ZERO,
             selection: rgba(0x7cb0ff4d).into(),
             selection_radius: px(4.0),
+            found: rgba(0xedb21d4d).into(),
+            found_current: rgba(0xf2701ab3).into(),
             running: rgba(0xedb21d99).into(),
             succeeded: rgba(0x43b26259).into(),
             failed: rgba(0xd94e4e59).into(),

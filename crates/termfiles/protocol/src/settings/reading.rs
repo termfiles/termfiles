@@ -212,6 +212,16 @@ fn theme(theme: &mut Reader) -> Theme {
                 t.terminal_selection_radius = radius;
             }
         });
+        terminal.read_section("search", |search| {
+            for (key, slot) in [
+                ("match", &mut t.terminal_search_match),
+                ("current", &mut t.terminal_search_current),
+            ] {
+                if let Some(color) = search.color_with_alpha(key) {
+                    *slot = color;
+                }
+            }
+        });
         terminal.read_section("command", |command| {
             for (key, slot) in [
                 ("running", &mut t.terminal_command_running),

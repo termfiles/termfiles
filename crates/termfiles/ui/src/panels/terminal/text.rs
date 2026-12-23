@@ -134,10 +134,13 @@ impl TerminalPanel {
     }
 
     /// Paste the clipboard's text into the child; as [`termfiles_terminal_protocol::Command::Paste`].
-    pub fn paste(&mut self, _: &Paste, _window: &mut Window, cx: &mut Context<Self>) {
+    pub fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
+        if self.paste_to_search(&text, window, cx) {
+            return;
+        }
         if text.is_empty() || !self.pane.read(cx).is_running() {
             return;
         }

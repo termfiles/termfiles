@@ -538,6 +538,21 @@ impl Terminal {
             }
             Command::IsFollowed { row } => Some(Reply::Yes(self.vt.is_followed(row))),
             Command::TakePrinted { id } => Some(Reply::Printed(self.take_printed(id))),
+            Command::Search(text) => {
+                self.vt.search(&text);
+                self.refresh();
+                None
+            }
+            Command::GoToMatch { back } => {
+                self.vt.go_to_match(back);
+                self.refresh();
+                None
+            }
+            Command::EndSearch => {
+                self.vt.end_search();
+                self.refresh();
+                None
+            }
             Command::FoldableAt { row } => Some(Reply::Foldable(self.vt.foldable_at(row))),
             Command::HyperlinkAt { col, row } => {
                 Some(Reply::Hyperlink(self.vt.hyperlink_at(col, row)))
@@ -560,6 +575,7 @@ impl Terminal {
             running: !self.exited,
             mouse_tracking: self.is_mouse_tracking(),
             has_selection: self.has_selection(),
+            matches: self.vt.matches(),
             size: self.size,
         }
     }

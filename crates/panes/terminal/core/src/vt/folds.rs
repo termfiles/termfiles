@@ -11,6 +11,9 @@ use crate::layout::{Shown, Span};
 pub(super) struct Fold {
     pub(super) first: TrackedGridRef,
     pub(super) last: TrackedGridRef,
+    /// Whether it is unfolded for now, for what is searched for in it to be
+    /// seen.
+    pub(super) opened: bool,
 }
 
 /// The rows a fold covers now.
@@ -88,7 +91,14 @@ impl Vt {
         };
         let last_col = self.terminal.cols().unwrap_or(1).max(1) - 1;
         if let (Some(first), Some(last)) = (track(span.first, 0), track(span.last, last_col)) {
-            self.folds.push(Fold { first, last });
+            // One unfolded for now is folded for good.
+            self.folds
+                .retain(|fold| fold_span(fold).is_none_or(|fold| !fold.contains(span.first)));
+            self.folds.push(Fold {
+                first,
+                last,
+                opened: false,
+            });
             self.redraw = true;
         }
     }
@@ -101,6 +111,10 @@ impl Vt {
 
     /// The folds as rows of the screen.
     pub(super) fn folded_spans(&self) -> Vec<Span> {
-        self.folds.iter().filter_map(fold_span).collect()
+        self.folds
+            .iter()
+            .filter(|fold| !fold.opened)
+            .filter_map(fold_span)
+            .collect()
     }
 }

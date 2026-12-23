@@ -398,11 +398,15 @@ fn the_colors_of_commands_may_have_an_alpha() {
         running = "#11223344"
         failed = "#AABBCC"
         other = "#55667788"
+        [theme.terminal.search]
+        current = "#12345678"
         "##,
     );
     assert_eq!(problems, Vec::<String>::new());
     let (theme, usual) = (settings.theme, Theme::default());
     assert_eq!(theme.terminal_command_running, 0x11223344);
+    assert_eq!(theme.terminal_search_current, 0x12345678);
+    assert_eq!(theme.terminal_search_match, usual.terminal_search_match);
     assert_eq!(theme.terminal_command_failed, 0xaabbccff, "opaque");
     assert_eq!(theme.terminal_command_other, Some(0x55667788));
     assert_eq!(

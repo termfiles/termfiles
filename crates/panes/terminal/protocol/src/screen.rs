@@ -280,6 +280,8 @@ pub struct Screen {
     pub cursor_cell: Option<(u16, u16)>,
     /// What is selected, a span to each row with any of it, top to bottom.
     pub selection: Vec<SelectedSpan>,
+    /// What a search has found in view, from top to bottom.
+    pub matches: Vec<MatchSpan>,
     /// Kitty graphics images, keyed by their protocol id.
     pub images: Vec<Image>,
     /// Where those images go on the grid.
@@ -350,6 +352,18 @@ pub struct SelectedSpan {
     pub end: u16,
 }
 
+/// The cells in one row of something found: one that wraps has a span in each
+/// row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MatchSpan {
+    pub row: u16,
+    /// Its first column, and the one past its last.
+    pub start: u16,
+    pub end: u16,
+    /// Whether it is the match gone to.
+    pub is_current: bool,
+}
+
 impl Screen {
     /// An empty screen of the given size.
     pub fn new(cols: u16, rows: u16) -> Self {
@@ -365,6 +379,7 @@ impl Screen {
             cursor: None,
             cursor_cell: None,
             selection: Vec::new(),
+            matches: Vec::new(),
             images: Vec::new(),
             placements: Vec::new(),
             below: Vec::new(),

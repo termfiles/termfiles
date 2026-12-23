@@ -95,11 +95,13 @@ impl Vt {
                 log::warn!("failed to rebuild terminal screen: {err}");
             }
         }
+        self.read_searched();
         let layout = self.layout();
         let view = layout.view(usize::from(screen.rows), self.top());
         if !view.is_viewport(self.viewport_row()) {
             self.draw_view(&view, screen);
         }
+        self.place_matches(&view, screen);
         screen.scroll_above = view.above;
         screen.scroll_below = view.below;
         screen.folded = view

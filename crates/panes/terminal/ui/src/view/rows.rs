@@ -1,16 +1,20 @@
 //! The rows of the grid: their text, shaped in runs of one style, the
-//! backgrounds behind it, and the selection. With them, where a row is drawn
+//! backgrounds behind it, what is found in it, and the selection. With them, where a row is drawn
 //! while it scrolls or moves, and what it is cut off at.
 
 use gpui::{
-    App, Bounds, Font, FontWeight, Hsla, Pixels, Point, StrikethroughStyle, TextAlign, TextRun,
-    UnderlineStyle, Window, point, px,
+    App, Bounds, Font, FontWeight, Hsla, PaintQuad, Pixels, Point, StrikethroughStyle, TextAlign,
+    TextRun, UnderlineStyle, Window, fill, point, px,
 };
 use termfiles_terminal_protocol::{Attrs, Cell, Frame, Rgb8, Screen, SelectedSpan};
 
 use super::{TerminalElement, hsla, span_quad};
 use crate::blocks;
 use crate::metrics::{CellMetrics, TerminalStyle, build_font};
+
+/// The corners of what is drawn under something found, which may be a single
+/// narrow character.
+const FOUND_RADIUS: Pixels = px(2.0);
 
 /// Accumulates one run per styling change while a row is scanned, so a row of
 /// plain text shapes as a single run.
@@ -377,6 +381,47 @@ impl TerminalElement {
             origin,
             clip: row.clip,
         });
+    }
+
+    /// What is drawn under what a search has found, and what each is cut off at.
+    pub(super) fn lay_matches(
+        &self,
+        bounds: Bounds<Pixels>,
+        screen: &Screen,
+        (visible_cols, visible_rows): (u16, u16),
+        slides: &[Slide<'_>],
+        window: &Window,
+    ) -> Vec<(PaintQuad, Option<Bounds<Pixels>>)> {
+        if self.only_moving {
+            return Vec::new();
+        }
+        let in_view = screen
+            .matches
+            .iter()
+            .filter(|found| found.row < visible_rows && found.start < visible_cols);
+        in_view
+            .map(|found| {
+                let (shift, _, clip) = self.row_drawn(found.row, slides);
+                let corner = |col: u16, row: u16| {
+                    point(
+                        window.pixel_snap(bounds.left() + self.metrics.advance * f32::from(col)),
+                        window.pixel_snap(
+                            bounds.top() + shift + self.metrics.line_height * f32::from(row),
+                        ),
+                    )
+                };
+                let cells = Bounds::from_corners(
+                    corner(found.start, found.row),
+                    corner(found.end.min(visible_cols), found.row + 1),
+                );
+                let color = if found.is_current {
+                    self.style.found_current
+                } else {
+                    self.style.found
+                };
+                (fill(cells, color).corner_radii(FOUND_RADIUS), clip)
+            })
+            .collect()
     }
 
     /// The selection's shapes, cut to the visible grid.

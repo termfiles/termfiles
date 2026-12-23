@@ -113,6 +113,7 @@ impl Vt {
     /// Drop the first rows of an output, `rows`, and note that they were.
     /// Returns whether it did; see [`trim::drop_rows`], `fast` too.
     fn drop_rows(&mut self, rows: Range<usize>, fast: bool) -> VtResult<bool> {
+        self.before_drop_searched();
         let Self {
             terminal,
             folds,
@@ -180,6 +181,7 @@ impl Vt {
             return Ok(false);
         }
         self.marks.get_mut().drop_rows(rows.clone());
+        self.drop_searched(rows.clone());
         if selection_goes {
             self.clear_selection();
         }
