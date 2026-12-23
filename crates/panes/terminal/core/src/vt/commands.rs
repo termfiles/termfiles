@@ -1,6 +1,7 @@
 //! Which rows are which command's, and which of them its output, by the
 //! shell's marks (OSC 133).
 
+use std::ops::Range;
 use std::time::Instant;
 
 use libghostty_vt::screen::{CellSemanticContent, RowSemanticPrompt, Screen as ActiveScreen};
@@ -15,6 +16,21 @@ use crate::marks::RowMarks;
 pub(super) fn prompt_rows(block: &Block) -> std::ops::Range<usize> {
     let Span { first, last } = block.rows;
     first..block.output.map_or(last + 1, |output| output.first)
+}
+
+/// The first row of output in the rows of a block. Empty rows with more of the
+/// prompt after them are the prompt's: a shell that moves the cursor down over
+/// them leaves them with no mark.
+fn output_from(rows: Range<usize>, marks: &[RowMarks]) -> Option<usize> {
+    let mut from = rows.start;
+    loop {
+        let first = (from..rows.end).find(|&y| marks[y].output)?;
+        let next = (first..rows.end).find(|&y| !marks[y].output || !marks[y].blank);
+        match next {
+            Some(next) if !marks[next].output => from = next,
+            _ => return Some(first),
+        }
+    }
 }
 
 impl Vt {
@@ -115,7 +131,7 @@ impl Vt {
         });
         let ends = starts.iter().skip(1).copied().chain([end]);
         let commands = starts.iter().zip(ends).map(|(&first, end)| {
-            let output = (first..end).find(|&y| marks[y].output);
+            let output = output_from(first..end, &marks);
             Block {
                 rows: Span {
                     first,
@@ -137,7 +153,7 @@ impl Vt {
     pub(super) fn empty_edges(&self, commands: &[Block], end: usize) -> Vec<Span> {
         let marks = self.marks(end);
         let cursor = self.active_top() + usize::from(self.terminal.cursor_y().unwrap_or(0));
-        let is_empty = |y: usize| marks[y].empty && y != cursor;
+        let is_empty = |y: usize| !marks[y].output && marks[y].blank && y != cursor;
         let mut edges = Vec::new();
         for command in commands {
             let Span { first, last } = command.rows;
@@ -176,14 +192,17 @@ impl Vt {
     }
 
     fn row_marks(&self, y: usize) -> RowMarks {
-        let prompt = self.prompt_row(y).unwrap_or(RowSemanticPrompt::None);
+        let content = self.first_content(y);
+        let prompt = self.prompt_row_of(y, || content);
+        let prompt = prompt.unwrap_or(RowSemanticPrompt::None);
         let output = prompt == RowSemanticPrompt::None
+            && content != Some(CellSemanticContent::Input)
             && self.content(0, y) != Some(CellSemanticContent::Input);
         RowMarks {
             prompt,
             starts: self.starts_prompt(y),
             output,
-            empty: !output && !self.has_text(y),
+            blank: content.is_none(),
         }
     }
 
@@ -287,7 +306,10 @@ impl Vt {
         };
         (0..=last)
             .rev()
-            .take_while(|&y| !self.row_marks(y).output)
+            .take_while(|&y| {
+                let marks = self.row_marks(y);
+                !marks.output || marks.blank
+            })
             .find(|&y| starts(y))
     }
 
@@ -330,14 +352,49 @@ impl Vt {
             .ok()
     }
 
+    /// What the shell marks the first cell of row `y` with text in it as.
+    fn first_content(&self, y: usize) -> Option<CellSemanticContent> {
+        let row = u32::try_from(y).ok()?;
+        let has_text = |&x: &u16| {
+            self.terminal
+                .grid_ref(Point::Screen(PointCoordinate { x, y: row }))
+                .and_then(|grid| grid.cell())
+                .and_then(|cell| cell.has_text())
+                .unwrap_or(false)
+        };
+        let first = (0..self.terminal.cols().ok()?).find(has_text)?;
+        self.content(first, y)
+    }
+
     /// How row `y` is marked: as where a prompt starts, as a further row of
     /// one, or as neither.
+    ///
+    /// The emulator marks a further row only as a line feed or a line that
+    /// wraps brings the cursor to it. nushell moves the cursor there instead
+    /// (since 0.118), so a row that has the prompt's text is one as well.
     fn prompt_row(&self, y: usize) -> Option<RowSemanticPrompt> {
-        let y = u32::try_from(y).ok()?;
-        self.terminal
-            .grid_ref(Point::Screen(PointCoordinate { x: 0, y }))
+        self.prompt_row_of(y, || self.first_content(y))
+    }
+
+    /// The same, `content` giving what [`Self::first_content`] does.
+    fn prompt_row_of(
+        &self,
+        y: usize,
+        content: impl FnOnce() -> Option<CellSemanticContent>,
+    ) -> Option<RowSemanticPrompt> {
+        let row = u32::try_from(y).ok()?;
+        let marked = self
+            .terminal
+            .grid_ref(Point::Screen(PointCoordinate { x: 0, y: row }))
             .and_then(|grid| grid.row())
             .and_then(|row| row.semantic_prompt())
-            .ok()
+            .ok()?;
+        let is_prompt =
+            marked == RowSemanticPrompt::None && content() == Some(CellSemanticContent::Prompt);
+        Some(if is_prompt {
+            RowSemanticPrompt::Continuation
+        } else {
+            marked
+        })
     }
 }

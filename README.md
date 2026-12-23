@@ -2824,6 +2824,14 @@ the limit may be gone, and the workaround with it.
   loses some of them, with no error, where they have more links, styles or
   combined characters than a page of libghostty's has room for, so an output
   that could is left whole.
+- **A further row of a prompt is marked as one only where a line feed or a
+  wrapping line leads to it.** nushell moves the cursor there instead since
+  0.118, so termfiles also goes by the marks of the characters on a row
+  (`prompt_row`, `crates/panes/terminal/core/src/vt/commands.rs`).
+- **A row can keep the mark of a prompt once there** after the scrollback is
+  cleared (`CSI 3 J`), so where the output being saved ends goes by the shell's
+  own marks, if it sends them, and not by the next prompt (`rest_of`,
+  `crates/panes/terminal/core/src/vt/following.rs`).
 - **Whether the output ends in the middle of an escape sequence is not told**,
   and termfiles must not write its own there, so it follows the sequences
   itself (`crates/panes/terminal/core/src/escapes.rs`).

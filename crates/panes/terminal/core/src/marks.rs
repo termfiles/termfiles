@@ -30,8 +30,8 @@ pub struct RowMarks {
     pub starts: bool,
     /// Whether this is a row of output: of no prompt, nor typed at one.
     pub output: bool,
-    /// Whether this is a row of a prompt, or typed at one, with nothing on it.
-    pub empty: bool,
+    /// Whether there is nothing on it.
+    pub blank: bool,
 }
 
 /// The marks of the first rows of the screen, which are in its scrollback.
