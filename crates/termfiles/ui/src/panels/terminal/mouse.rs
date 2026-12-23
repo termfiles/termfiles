@@ -1,6 +1,7 @@
 //! The mouse on a terminal: deciding at a press who the button goes to,
 //! reporting it to a child that asked for the mouse, selecting by dragging
-//! (on past the pane's edge, scrolling back), and the wheel.
+//! (on past the edge of the pane, or of the output it began in, scrolling
+//! that), and the wheel.
 
 use super::*;
 
@@ -141,6 +142,7 @@ impl TerminalPanel {
             }
             TermMouseButton::Left => {
                 self.grab = Some(MouseGrab::Selecting);
+                self.drag_output = self.window_at(pos.row, cx).map(|window| window.output);
                 self.press_hyperlink(event, cx);
                 self.pane.update(cx, |terminal, cx| {
                     terminal.send(Command::SelectPress(pos), cx)
@@ -198,10 +200,7 @@ impl TerminalPanel {
                     return;
                 }
                 self.drag_at = Some(event.position);
-                self.pane.update(cx, |terminal, cx| {
-                    terminal.send(Command::SelectDrag(pos), cx)
-                });
-                cx.notify();
+                self.select_to(event.position, cx);
             }
             // Whether the mode reports a drag is the encoder's call.
             Some(MouseGrab::Reporting(button)) => {
@@ -233,10 +232,28 @@ impl TerminalPanel {
         }
     }
 
+    /// Extend the selection to the pointer at `position`, or no farther than
+    /// the edge of the output it began in, while that has more to scroll there.
+    fn select_to(&mut self, position: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let edge = self.past_output(position, cx).map(|past| past.edge);
+        let Some(mut pos) = self.pointer_at(position, cx) else {
+            return;
+        };
+        if let Some(row) = edge {
+            pos.row = row;
+            pos.y = (f32::from(row) + 0.5) * f32::from(self.pty_size.cell_height);
+        }
+        self.pane.update(cx, |terminal, cx| {
+            terminal.send(Command::SelectDrag(pos), cx)
+        });
+        cx.notify();
+    }
+
     /// Keep a selection going while the pointer is held past the top or
-    /// bottom: the view scrolls toward it, faster the farther out it is, and
-    /// the selection follows to the edge row. Runs for as long as a
-    /// selecting drag lasts, so holding the pointer still keeps scrolling.
+    /// bottom: the view scrolls toward it, or first the output it began in,
+    /// faster the farther out it is, and the selection follows to the edge
+    /// row. Runs for as long as a selecting drag lasts, so holding the pointer
+    /// still keeps scrolling.
     pub fn start_edge_scroll(&mut self, cx: &mut Context<Self>) {
         self.edge_scroll = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -252,25 +269,30 @@ impl TerminalPanel {
         let Some(position) = self.drag_at else {
             return;
         };
-        let rows = self.rows_outside(position);
-        let Some(pos) = self.pointer_at(position, cx) else {
+        if let Some(past) = self.past_output(position, cx) {
+            // Drawn a part of a row off, it would show other rows than those
+            // selected.
+            self.output_scroll = None;
+            self.scroll_output(past.output, past.scroll, cx);
+            self.select_to(position, cx);
             return;
-        };
+        }
+        let rows = self.rows_outside(position);
         if rows == 0 {
             return;
         }
         let limit = self.pty_size.rows.max(1) as isize;
         self.pane.update(cx, |terminal, cx| {
             terminal.send(Command::Scroll(rows.clamp(-limit, limit)), cx);
-            terminal.send(Command::SelectDrag(pos), cx);
         });
-        cx.notify();
+        self.select_to(position, cx);
     }
 
     /// Let go of the selecting gesture at `at`.
     pub fn end_selecting(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.grab = None;
         self.drag_at = None;
+        self.drag_output = None;
         self.edge_scroll = None;
         if let Some(pos) = self.pointer_at(at, cx) {
             self.pane.update(cx, |terminal, cx| {

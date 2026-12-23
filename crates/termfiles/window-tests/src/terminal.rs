@@ -697,6 +697,63 @@ fn the_wheel_scrolls_a_tall_output_then_the_view(cx: &mut TestAppContext) {
     assert_eq!(screen.scroll_above, before.scroll_above - 3);
 }
 
+/// A selection dragged out of a tall output scrolls that and not the view,
+/// taking in the rows that come, and goes on beyond it once it is at its end.
+#[gpui::test]
+fn a_selection_held_past_a_tall_output_scrolls_it(cx: &mut TestAppContext) {
+    let (panel, cx) = tall_outputs(cx);
+    let before = screen_of(&panel, cx);
+    let window = before.windows.last().expect("a tall output").clone();
+    assert_eq!((window.above, window.below), (80, 0), "its last rows");
+    let hold = |time: u64, cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(time));
+        cx.run_until_parked();
+    };
+    let last_window = |cx: &mut VisualTestContext| {
+        let screen = screen_of(&panel, cx);
+        assert_eq!(screen.scroll_above, before.scroll_above, "the view stays");
+        screen.windows.last().expect("the output").clone()
+    };
+
+    let from = row_point(&panel, window.top + 2, cx);
+    let above = row_point(&panel, window.top - 1, cx);
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(above, Some(MouseButton::Left), Modifiers::none());
+    hold(500, cx);
+    let scrolled = last_window(cx);
+    assert!((1..80).contains(&scrolled.above), "{scrolled:?}");
+    let selected = selected_text(&panel, cx).expect("a selection");
+    let top = format!("out {}\n", scrolled.above);
+    assert!(
+        selected.starts_with(&top),
+        "from the row at its top, {top:?}; selected {selected:?}"
+    );
+    assert!(selected.ends_with("\nout 81"), "to the press: {selected:?}");
+
+    // At its start, the selection goes on to the command above.
+    hold(10_000, cx);
+    assert_eq!(last_window(cx).above, 0);
+    let selected = selected_text(&panel, cx).expect("a selection");
+    assert!(selected.contains("cmd 4\nout 0\n"), "selected {selected:?}");
+
+    // Back over the output, it scrolls no more; below it, the other way.
+    let within = row_point(&panel, window.top + 5, cx);
+    cx.simulate_mouse_move(within, Some(MouseButton::Left), Modifiers::none());
+    hold(500, cx);
+    assert_eq!(last_window(cx).above, 0);
+    let below = row_point(&panel, window.top + i32::from(window.rows), cx);
+    cx.simulate_mouse_move(below, Some(MouseButton::Left), Modifiers::none());
+    hold(500, cx);
+    let scrolled = last_window(cx);
+    assert!(scrolled.above > 0 && scrolled.below > 0, "{scrolled:?}");
+
+    // Released, the scrolling stops.
+    cx.simulate_mouse_up(below, MouseButton::Left, Modifiers::none());
+    hold(500, cx);
+    assert_eq!(last_window(cx).above, scrolled.above);
+}
+
 /// The wheel beside the frames scrolls the view, though a tall output is at
 /// that height, and even right after the output itself was scrolled.
 #[gpui::test]

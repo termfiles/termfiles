@@ -183,6 +183,10 @@ pub struct TerminalPanel {
     /// Where a selecting drag last had the pointer, which may be outside
     /// the pane; `None` until it first moves.
     drag_at: Option<gpui::Point<Pixels>>,
+    /// The output a selecting drag began in, if only some of it is shown,
+    /// told by `OutputWindow::output`: the drag scrolls it. See
+    /// [`outputs`].
+    drag_output: Option<usize>,
     /// Scrolls a selecting drag held past the top or bottom; dropped, which
     /// stops it, when the drag ends. See [`Self::start_edge_scroll`].
     edge_scroll: Option<Task<()>>,
@@ -298,6 +302,7 @@ impl TerminalPanel {
             layout_dir: layout::PaneDir::at_home(home_dir().as_deref()),
             grab: None,
             drag_at: None,
+            drag_output: None,
             edge_scroll: None,
             glider: None,
             moving: None,

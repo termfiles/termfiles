@@ -29,6 +29,40 @@ pub struct OutputScroll {
     glider: Option<Task<()>>,
 }
 
+/// A selecting drag that is past the top or bottom of the output it began in,
+/// with more of that to show there.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PastOutput {
+    pub(super) output: usize,
+    /// The row of the view at the edge it is past.
+    pub(super) edge: u16,
+    /// How many rows to scroll the output by, each time it does; negative goes
+    /// back. It grows faster than the distance, so that an output of thousands
+    /// of rows is got through without a long wait.
+    pub(super) scroll: isize,
+}
+
+/// Whether a pointer `row` rows down a view of `rows` is past an edge of
+/// `window`. One out of view is not: the view scrolls until it is in it.
+fn past_window(window: &OutputWindow, row: f32, rows: u16) -> Option<PastOutput> {
+    let end = window.top + i32::from(window.rows);
+    let (distance, edge, back) = if window.above > 0 && window.top >= 0 && row < window.top as f32 {
+        (window.top as f32 - row, window.top, true)
+    } else if window.below > 0 && end <= i32::from(rows) && row >= end as f32 {
+        (row - end as f32, end - 1, false)
+    } else {
+        return None;
+    };
+    // A part of a row counts as one.
+    let distance = (distance.ceil() as isize).max(1);
+    let scroll = distance * (distance + 1) / 2;
+    Some(PastOutput {
+        output: window.output,
+        edge: u16::try_from(edge).ok()?,
+        scroll: if back { -scroll } else { scroll },
+    })
+}
+
 /// What the wheel last scrolled, and when: an output, or with `None` the
 /// whole view.
 pub struct Gesture {
@@ -92,8 +126,21 @@ impl TerminalPanel {
         pinned.is_some_and(|pinned| (pinned.top()..pinned.bottom()).contains(&position.y))
     }
 
+    /// Whether the selecting drag at `position` is past the output it began in.
+    pub(super) fn past_output(
+        &self,
+        position: gpui::Point<Pixels>,
+        cx: &App,
+    ) -> Option<PastOutput> {
+        let window = self.window_of(self.drag_output?, cx)?;
+        let area = self.area.get()?;
+        let grid = self.look(cx, |screen| self.grid_origin(area, screen));
+        let row = (position.y - grid.y) / self.metrics.line_height;
+        past_window(&window, row, self.pty_size.rows)
+    }
+
     /// The output at this row of the view of which only some is shown.
-    fn window_at(&self, row: u16, cx: &App) -> Option<OutputWindow> {
+    pub(super) fn window_at(&self, row: u16, cx: &App) -> Option<OutputWindow> {
         self.look(cx, |screen| {
             let covers = |window: &&OutputWindow| {
                 let end = window.top + i32::from(window.rows);
@@ -317,5 +364,50 @@ impl TerminalPanel {
             OutputHeight::Full => "Limit Output Height",
         };
         Some((label, ToggleOutputHeight(row)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(top: i32, above: usize, below: usize) -> OutputWindow {
+        OutputWindow {
+            output: 7,
+            top,
+            rows: 10,
+            above,
+            below,
+            next: Vec::new(),
+        }
+    }
+
+    fn past(window: &OutputWindow, row: f32) -> Option<(u16, isize)> {
+        past_window(window, row, 30).map(|past| (past.edge, past.scroll))
+    }
+
+    #[test]
+    fn past_an_edge_an_output_scrolls_faster_farther_out() {
+        let window = window(5, 100, 100);
+        assert_eq!(past(&window, 5.0), None);
+        assert_eq!(past(&window, 14.9), None);
+        assert_eq!(past(&window, 4.9), Some((5, -1)));
+        assert_eq!(past(&window, 3.5), Some((5, -3)));
+        assert_eq!(past(&window, -1.0), Some((5, -21)));
+        assert_eq!(past(&window, 15.0), Some((14, 1)));
+        assert_eq!(past(&window, 18.0), Some((14, 6)));
+    }
+
+    #[test]
+    fn at_its_end_an_output_is_left() {
+        assert_eq!(past(&window(5, 0, 100), 2.0), None);
+        assert_eq!(past(&window(5, 100, 0), 20.0), None);
+    }
+
+    #[test]
+    fn an_edge_out_of_view_waits_for_the_view() {
+        assert_eq!(past(&window(-2, 100, 100), -5.0), None);
+        assert_eq!(past(&window(25, 100, 100), 40.0), None);
+        assert_eq!(past(&window(20, 100, 100), 31.0), Some((29, 1)));
     }
 }

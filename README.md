@@ -217,6 +217,10 @@ org.freedesktop.DBus ReloadConfig`.
 In a terminal:
 
 - Drag selects text; a double click selects a word, a triple click a line.
+  Held past the top or bottom of the pane, a drag scrolls the terminal, faster
+  the farther out it is. One begun in an output shown only in part scrolls
+  that first, held above or below it, and goes on beyond it once the output is
+  at its end.
   A finished selection is also put on the primary selection.
 - Middle click pastes the primary selection.
 - Ctrl+click opens a link: holding Ctrl over one underlines it. An address
@@ -2068,9 +2072,9 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.
-- **Dragging a selection past the top or bottom of an output does not
-  scroll the output**, only the terminal, at the pane's edges. Copy Output
-  copies all of it, and Show Whole Output shows all of it to select from.
+- **A selection scrolls only the output it was begun in**: dragged from
+  elsewhere into another output shown only in part, it can end only at a row
+  in view there. Rows hidden between its two ends are selected with the rest.
 - **A menu the shell itself draws is limited like any output** (nushell's
   `input list`), as the shell is then running no program.
 - **Ctrl+Shift+Up and Down never reach the program** in the terminal, which
