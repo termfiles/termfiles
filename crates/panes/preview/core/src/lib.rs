@@ -7,6 +7,10 @@
 //! So is the drawing of a PDF, strip by strip as it comes into view (see
 //! [`strips`]).
 
+#[cfg(feature = "pdf")]
+pub mod pdf;
+#[cfg(not(feature = "pdf"))]
+#[path = "no_pdf.rs"]
 pub mod pdf;
 pub mod read;
 #[cfg(test)]
@@ -163,10 +167,7 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use termfiles_jobs_core::{Job, jobs};
-    use termfiles_preview_protocol::PAGE_WIDTH;
-
-    use crate::scratch::{TempDir, a_pdf};
+    use termfiles_jobs_core::jobs;
 
     fn never(_: &Path) -> bool {
         false
@@ -195,6 +196,20 @@ mod tests {
         assert_eq!(preview.state().content(), None);
         let state = preview.finish(found(second)).expect("the read of /b");
         assert_eq!(state.content(), Some(&Content::Image));
+    }
+}
+
+/// A PDF drawn as it is scrolled.
+#[cfg(all(test, feature = "pdf"))]
+mod pdf_tests {
+    use super::*;
+    use termfiles_jobs_core::{Job, jobs};
+    use termfiles_preview_protocol::PAGE_WIDTH;
+
+    use crate::scratch::{TempDir, a_pdf};
+
+    fn never(_: &Path) -> bool {
+        false
     }
 
     /// The strips drawn of the PDF shown, each with how wide.

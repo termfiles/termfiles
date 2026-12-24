@@ -124,25 +124,28 @@
           TERMFILES_ARCHIVEMOUNT = archivemount;
           TERMFILES_BSDTAR = bsdtar;
         };
-        cargoArtifacts = craneLib.buildDepsOnly (commonArgs
-          // {
-            pname = "deps";
-            version = "0.0.0";
-          });
-        individualCrateArgs =
-          commonArgs
-          // {
-            inherit cargoArtifacts;
-          };
-
-        buildCrate = crate: let
+        # `features` are the Cargo features to build with, or null for the
+        # default ones (`crates/termfiles/Cargo.toml`).
+        buildCrate = crate: {features ? null}: let
           path = root + "/crates/${crate}";
-        in
-          craneLib.buildPackage (individualCrateArgs
+          featureArgs =
+            lib.optionalString (features != null)
+            " --no-default-features --features ${lib.escapeShellArg (lib.concatStringsSep "," features)}";
+          cargoArtifacts = craneLib.buildDepsOnly (commonArgs
             // {
-              inherit src;
+              pname = "deps";
+              version = "0.0.0";
+            }
+            # The features left out are not compiled here either.
+            // lib.optionalAttrs (features != null) {
+              cargoExtraArgs = "-p ${crate}${featureArgs}";
+            });
+        in
+          craneLib.buildPackage (commonArgs
+            // {
+              inherit src cargoArtifacts;
               inherit (craneLib.crateNameFromCargoToml {src = path;}) pname version;
-              cargoExtraArgs = "-p ${crate}";
+              cargoExtraArgs = "-p ${crate}${featureArgs}";
               # The tests are run in the dev shell (`cargo test`); some need
               # a pty and real programs, which the build sandbox may not give.
               doCheck = false;
@@ -189,7 +192,8 @@
 
         packages = rec {
           default = termfiles;
-          termfiles = buildCrate "termfiles";
+          # With other features: `termfiles.override { features = ["pdf"]; }`.
+          termfiles = lib.makeOverridable (buildCrate "termfiles") {};
         };
       }
     );

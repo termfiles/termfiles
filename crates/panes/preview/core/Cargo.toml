@@ -3,12 +3,17 @@ name = "termfiles-preview-core"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+default = ["pdf"]
+# A PDF's pages, drawn. Without it, one is only told to be a PDF.
+pdf = ["dep:hayro"]
+
 [dependencies]
 termfiles-preview-protocol = { path = "../protocol" }
 # Reading off the UI thread.
 termfiles-jobs-core = { path = "../../../jobs/core" }
 # A PDF's pages, drawn (`pdf`): a rasterizer in Rust alone.
-hayro = "0.10"
+hayro = { version = "0.10", optional = true }
 
 [dev-dependencies]
 # Making a named pipe, which opening would wait on.

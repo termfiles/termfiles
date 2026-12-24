@@ -11,7 +11,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use termfiles_preview_protocol::{Content, ENTRY_LIMIT, PDF_LIMIT, TEXT_LIMIT};
+#[cfg(feature = "pdf")]
+use termfiles_preview_protocol::PDF_LIMIT;
+use termfiles_preview_protocol::{Content, ENTRY_LIMIT, TEXT_LIMIT};
 
 use crate::pdf::OpenPdf;
 
@@ -113,7 +115,18 @@ fn is_image(extension: &str) -> bool {
     )
 }
 
+/// A PDF, in a build that does not draw them.
+#[cfg(not(feature = "pdf"))]
+fn pdf(_path: &Path, size: u64) -> Found {
+    Content::Other {
+        kind: "PDF, not drawn by this build".to_string(),
+        size,
+    }
+    .into()
+}
+
 /// A PDF. One past [`PDF_LIMIT`] is not read, as it is read whole.
+#[cfg(feature = "pdf")]
 fn pdf(path: &Path, size: u64) -> Found {
     if size > PDF_LIMIT {
         return Content::Other {
@@ -300,7 +313,9 @@ fn language_of(name: &str, extension: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch::{TempDir, a_pdf};
+    use crate::scratch::TempDir;
+    #[cfg(feature = "pdf")]
+    use crate::scratch::a_pdf;
 
     /// Whether `path` holds an archive, told by its name alone: the app
     /// tells it more fully.
@@ -318,6 +333,7 @@ mod tests {
 
     /// Told by what it starts with, whatever its name; one that only starts like
     /// a PDF says that it could not be read.
+    #[cfg(feature = "pdf")]
     #[test]
     fn a_pdf_is_opened() {
         let dir = TempDir::new("preview-pdf");
@@ -332,6 +348,17 @@ mod tests {
         fs::write(&broken, b"%PDF-1.4\nnothing more").unwrap();
         let content = load(&broken, by_name);
         assert!(matches!(content, Content::Unreadable(_)), "{content:?}");
+    }
+
+    /// Built without them, a PDF is told to be one, and not shown as text.
+    #[cfg(not(feature = "pdf"))]
+    #[test]
+    fn a_pdf_is_only_told() {
+        let dir = TempDir::new("preview-no-pdf");
+        fs::write(dir.join("doc"), "%PDF-1.4\n").unwrap();
+        let kind = "PDF, not drawn by this build".to_string();
+        let content = load(&dir.join("doc"), by_name);
+        assert_eq!(content, Content::Other { kind, size: 9 });
     }
 
     #[test]

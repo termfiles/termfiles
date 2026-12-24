@@ -6,8 +6,8 @@ edition.workspace = true
 [dependencies]
 termfiles-preview-protocol = { path = "../protocol" }
 gpui.workspace = true
-# Text highlighted by its grammars, and Markdown drawn as a document, both
-# through its TextView.
+# Text and Markdown drawn as a document, both through its TextView, which
+# highlights code in the languages the app's `highlight` features build in.
 gpui-kit.workspace = true
 # gpui makes a texture from an `image::Frame`, so a drawn PDF page is handed
 # to it as one, of the same version gpui uses.

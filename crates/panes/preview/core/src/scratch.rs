@@ -33,6 +33,7 @@ impl Drop for TempDir {
 /// A PDF of `pages` pages, each 200 × 100 points with its left half
 /// filled blue, written out with the offsets its cross-reference table
 /// needs.
+#[cfg(feature = "pdf")]
 pub fn a_pdf(pages: usize) -> Vec<u8> {
     let kids: Vec<String> = (0..pages).map(|n| format!("{} 0 R", 4 + n)).collect();
     let mut objects = vec![

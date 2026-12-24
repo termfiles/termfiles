@@ -68,6 +68,36 @@ run the same everywhere, not on whatever the system has in `/bin`. Built
 without the flake, each is looked for on `PATH`, and a shell script's test
 whose shell is not there is skipped.
 
+### Leaving features out
+
+Some of what a preview can do takes much of the binary, and can be left out
+if you do without it. Each is one of Cargo's features, and all are on unless
+others are named:
+
+| Feature | What it adds | Without it | Size |
+|---|---|---|---|
+| `highlight` | Text and Markdown code blocks in color: Bash, C, C++, CMake, CSS, diffs, Elixir, Go, GraphQL, HTML, Java, JavaScript, JSON, Lua, Make, Markdown, PHP, Protocol Buffers, Python, Ruby, Rust, Svelte, TOML, TypeScript, YAML, Zig and a few more | They are shown in one color | 19 MB |
+| `highlight-large` | The same for C#, Kotlin, Scala, SQL and Swift, whose grammars are the largest | They are shown in one color | 32 MB |
+| `pdf` | A PDF's pages | A PDF shows its size only | 9 MB |
+
+A release build with all of them is about 137 MB, and one with none about
+77 MB. Name those to keep:
+
+```sh
+cargo build --release -p termfiles --no-default-features --features highlight,pdf
+```
+
+With Nix, override the package (`programs.termfiles.package` in Home Manager):
+
+```nix
+termfiles.packages.${system}.default.override { features = [ "highlight" "pdf" ]; }
+```
+
+A single language is a feature of gpui-kit's, and is named with it: for Rust
+and TOML alone, `gpui-kit/tree-sitter-rust` and `gpui-kit/tree-sitter-toml` in
+place of `highlight`. The binary cache has only the package with everything:
+any other is compiled.
+
 ### With Nix and Home Manager
 
 The flake makes termfiles' config and layout files from Nix, each checked
@@ -1740,7 +1770,8 @@ A preview pane shows what one file or folder holds: a folder's entries
 (folders first), an archive's entries (as bsdtar lists them), an image,
 Markdown drawn as a document, a PDF's pages (told by what the file
 starts with, whatever its name), or text, highlighted by what its name says
-it is (Rust, Python, TOML, shell and some thirty more). Of a long text, the
+it is (Rust, Python, TOML, shell and some thirty more). Colors and PDFs can be
+[left out of a build](#leaving-features-out). Of a long text, the
 first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
 its size only, as does a named pipe, a socket or a device, which is never

@@ -22,6 +22,11 @@ A change is done when formatting, clippy and the tests are clean, and the
 docs build without warnings. The one warning to expect is cargo's about
 `nix v0.28.0` and future Rust versions.
 
+What someone may do without is a Cargo feature of `termfiles`, on by default
+(README, "Leaving features out"). The commands above build with all of them, so
+after changing what one covers, check without it too: `cargo clippy` and
+`cargo test` with `-p termfiles-preview-core --no-default-features`.
+
 `nix build` sees only files git knows: `git add --intent-to-add` a new one
 first, or the build fails on a missing module. Python and jq are not in the
 dev shell.

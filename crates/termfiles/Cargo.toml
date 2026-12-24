@@ -3,13 +3,62 @@ name = "termfiles"
 version = "0.1.0"
 edition.workspace = true
 
+# What someone may do without, for a smaller binary (README.md, "Leaving features
+# out"). Each is off in a build with `--no-default-features` unless named.
+[features]
+default = ["highlight", "highlight-large", "pdf"]
+# A preview's text and Markdown code blocks in color. This and the next are
+# together all the languages of gpui-kit's `tree-sitter-languages`.
+highlight = [
+  "gpui-kit/tree-sitter-astro",
+  "gpui-kit/tree-sitter-bash",
+  "gpui-kit/tree-sitter-c",
+  "gpui-kit/tree-sitter-cmake",
+  "gpui-kit/tree-sitter-cpp",
+  "gpui-kit/tree-sitter-css",
+  "gpui-kit/tree-sitter-diff",
+  "gpui-kit/tree-sitter-ejs",
+  "gpui-kit/tree-sitter-elixir",
+  "gpui-kit/tree-sitter-erb",
+  "gpui-kit/tree-sitter-go",
+  "gpui-kit/tree-sitter-graphql",
+  "gpui-kit/tree-sitter-html",
+  "gpui-kit/tree-sitter-java",
+  "gpui-kit/tree-sitter-javascript",
+  "gpui-kit/tree-sitter-jsdoc",
+  "gpui-kit/tree-sitter-lua",
+  "gpui-kit/tree-sitter-make",
+  "gpui-kit/tree-sitter-markdown",
+  "gpui-kit/tree-sitter-php",
+  "gpui-kit/tree-sitter-proto",
+  "gpui-kit/tree-sitter-python",
+  "gpui-kit/tree-sitter-ruby",
+  "gpui-kit/tree-sitter-rust",
+  "gpui-kit/tree-sitter-svelte",
+  "gpui-kit/tree-sitter-toml",
+  "gpui-kit/tree-sitter-tsx",
+  "gpui-kit/tree-sitter-typescript",
+  "gpui-kit/tree-sitter-yaml",
+  "gpui-kit/tree-sitter-zig",
+]
+# The languages whose grammars are over 4 MB each: two thirds of all of them.
+highlight-large = [
+  "gpui-kit/tree-sitter-csharp",
+  "gpui-kit/tree-sitter-kotlin",
+  "gpui-kit/tree-sitter-scala",
+  "gpui-kit/tree-sitter-sql",
+  "gpui-kit/tree-sitter-swift",
+]
+# A PDF's pages in a preview.
+pdf = ["termfiles-preview/pdf"]
+
 [dependencies]
 termfiles-protocol = { path = "protocol" }
 termfiles-core = { path = "core" }
 termfiles-ui = { path = "ui" }
 termfiles-files-core = { path = "../panes/files/core" }
 termfiles-files = { path = "../panes/files" }
-termfiles-preview = { path = "../panes/preview" }
+termfiles-preview = { path = "../panes/preview", default-features = false }
 termfiles-terminal = { path = "../panes/terminal" }
 gpui.workspace = true
 gpui_platform.workspace = true
