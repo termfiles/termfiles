@@ -15,9 +15,10 @@ use gpui::{
     canvas, div, img, list, px, rgb,
 };
 use gpui_kit::component::scroll::ScrollableElement as _;
-use termfiles_preview_protocol::{Bitmap, DrawnStrip, Pdf, Strip};
+use termfiles_preview_protocol::{DrawnStrip, Pdf, Strip};
 
 use crate::pane::PreviewPane;
+use crate::textures::{Texture, let_go_of};
 
 /// The space on either side of a page, and below it.
 const MARGIN: Pixels = px(8.0);
@@ -26,9 +27,8 @@ const MARGIN: Pixels = px(8.0);
 pub struct PagesShown {
     strips: Arc<[Strip]>,
     scroll: ListState,
-    /// The strips drawn, each made into a texture once rather than each frame,
-    /// with the bitmap it was made of.
-    textures: BTreeMap<usize, (Bitmap, Arc<RenderImage>)>,
+    /// The strips drawn.
+    textures: BTreeMap<usize, Texture>,
     /// What the core was last told is in view, and how many pixels wide.
     in_view: Option<(Range<usize>, u32)>,
 }
@@ -58,7 +58,7 @@ impl PagesShown {
 
     /// The texture of the strip at `index`, if it is drawn.
     pub fn texture(&self, index: usize) -> Option<&Arc<RenderImage>> {
-        self.textures.get(&index).map(|(_, image)| image)
+        self.textures.get(&index).map(|texture| &texture.image)
     }
 
     /// Make textures of the strips of `pdf` newly drawn, and let go of those it
@@ -69,15 +69,14 @@ impl PagesShown {
             let DrawnStrip::Drawn(bitmap) = strip else {
                 continue;
             };
-            let same = |made: &Bitmap| Arc::ptr_eq(&made.bgra, &bitmap.bgra);
             let texture = match before.remove(index) {
-                Some((made, image)) if same(&made) => image,
+                Some(made) if made.is_of(bitmap) => made,
                 replaced => {
                     let_go_of(replaced, cx);
-                    Arc::new(render_image(bitmap))
+                    Texture::new(bitmap)
                 }
             };
-            self.textures.insert(*index, (bitmap.clone(), texture));
+            self.textures.insert(*index, texture);
         }
         let_go_of(before.into_values(), cx);
     }
@@ -103,26 +102,6 @@ impl PagesShown {
     fn width(&self) -> Option<u32> {
         self.in_view.as_ref().map(|(_, width)| *width)
     }
-}
-
-/// Let go of these textures, which stay in each window's atlas until then:
-/// once the window now being updated, if one is, can be reached again.
-fn let_go_of(textures: impl IntoIterator<Item = (Bitmap, Arc<RenderImage>)>, cx: &mut App) {
-    let images: Vec<_> = textures.into_iter().map(|(_, image)| image).collect();
-    if !images.is_empty() {
-        cx.defer(|cx| {
-            for image in images {
-                cx.drop_image(image, None);
-            }
-        });
-    }
-}
-
-/// A texture of `bitmap`, already in the blue-first order gpui samples.
-fn render_image(bitmap: &Bitmap) -> RenderImage {
-    let buffer = image::RgbaImage::from_raw(bitmap.width, bitmap.height, bitmap.bgra.to_vec())
-        .expect("a bitmap's pixels fill its width and height");
-    RenderImage::new([image::Frame::new(buffer)])
 }
 
 /// The pages drawn, filling the space given.

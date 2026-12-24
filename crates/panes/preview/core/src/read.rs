@@ -1,6 +1,6 @@
 //! Reading what a preview shows of a path, off the UI thread: a folder's or an
-//! archive's entries, an image, a PDF, Markdown, text to highlight, or, for
-//! anything else, what kind of file it is.
+//! archive's entries, an image, a PDF, a sound or a video, Markdown, text
+//! to highlight, or, for anything else, what kind of file it is.
 
 use std::fs;
 use std::io::{self, BufRead as _, BufReader, Read};
@@ -15,6 +15,7 @@ use std::time::Duration;
 use termfiles_preview_protocol::PDF_LIMIT;
 use termfiles_preview_protocol::{Content, ENTRY_LIMIT, TEXT_LIMIT};
 
+use crate::media::{self, Source};
 use crate::pdf::OpenPdf;
 
 /// libarchive's bsdtar, at the path the flake built in, or else on `PATH`.
@@ -31,6 +32,8 @@ pub enum Found {
     Content(Content),
     /// A PDF, whose pages are drawn once it is known which are in view.
     Pdf(OpenPdf),
+    /// A sound or a video, played once that is asked for.
+    Media(Source),
 }
 
 impl From<Content> for Found {
@@ -66,6 +69,12 @@ pub fn load(path: &Path, is_archive: fn(&Path) -> bool) -> Found {
         .unwrap_or_default();
     if is_image(&extension) {
         return Content::Image.into();
+    }
+    if media::is_media(&extension) {
+        return match media::probe(path) {
+            Ok(source) => Found::Media(source),
+            Err(said) => Content::Unreadable(said).into(),
+        };
     }
     if is_archive(path) {
         return archive(path).into();
@@ -328,6 +337,7 @@ mod tests {
         match super::load(path, is_archive) {
             Found::Content(content) => content,
             Found::Pdf(_) => panic!("a PDF"),
+            Found::Media(_) => panic!("a sound or a video"),
         }
     }
 

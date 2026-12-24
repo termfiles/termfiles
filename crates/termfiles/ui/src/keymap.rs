@@ -149,6 +149,11 @@ pub const DEFAULT: &[Binding] = &[
     bind("alt-down", "places::MoveDown", context::PLACES),
     bind("f2", "places::Rename", context::PLACES),
     bind("delete", "places::Remove", context::PLACES),
+    // A sound or a video in a preview.
+    bind("space", "preview::TogglePlay", context::PREVIEW),
+    bind("left", "preview::SeekBack", context::PREVIEW),
+    bind("right", "preview::SeekForward", context::PREVIEW),
+    bind("m", "preview::ToggleMute", context::PREVIEW),
     // vim's keys, as yazi has them, while `[files] vim-keys` is on (see
     // `crate::actions::context::VIM`). Listed after the plain ones, so on
     // the same keys (Ctrl+F) these win.

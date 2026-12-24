@@ -5,8 +5,14 @@
 //! nothing; the read itself is [`read::load`], a job run off the UI thread
 //! (see `termfiles-jobs-core`), whose result is handed to [`Preview::finish`].
 //! So is the drawing of a PDF, strip by strip as it comes into view (see
-//! [`strips`]).
+//! [`strips`]), and the playing of a sound or a video, picture by picture (see
+//! [`media`]).
 
+#[cfg(feature = "media")]
+pub mod media;
+#[cfg(not(feature = "media"))]
+#[path = "no_media.rs"]
+pub mod media;
 #[cfg(feature = "pdf")]
 pub mod pdf;
 #[cfg(not(feature = "pdf"))]
@@ -21,8 +27,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use termfiles_jobs_core::Jobs;
-use termfiles_preview_protocol::{Bitmap, Command, Content, DrawnStrip, Pdf, Shown, State};
+use termfiles_preview_protocol::{Bitmap, Command, Content, DrawnStrip, Media, Pdf, Shown, State};
 
+use media::{Playback, Stepped};
 use read::Found;
 use strips::Strips;
 
@@ -36,6 +43,10 @@ enum What {
     Read(Found),
     /// The strip being drawn, if it could be.
     Drew(Option<Bitmap>),
+    /// The sound or video being played.
+    Played(Stepped),
+    /// Nothing: one no longer shown was closed.
+    Closed,
 }
 
 pub struct Preview {
@@ -47,6 +58,10 @@ pub struct Preview {
     reading: u64,
     /// The strips of the PDF shown, if one is.
     strips: Option<Strips>,
+    /// The sound or video shown, if one is.
+    playback: Option<Playback>,
+    /// Whether what is played is silenced, whichever it is.
+    muted: bool,
     jobs: Jobs<Done>,
 }
 
@@ -59,6 +74,8 @@ impl Preview {
             state: State::default(),
             reading: 0,
             strips: None,
+            playback: None,
+            muted: false,
             jobs,
         }
     }
@@ -86,6 +103,31 @@ impl Preview {
                     self.draw_next();
                 }
             }
+            Command::FitPicture { width, height } => {
+                if let Some((playback, _)) = self.media() {
+                    playback.fit((width, height));
+                }
+                self.play_on();
+            }
+            Command::TogglePlay => {
+                if let Some((playback, shown)) = self.media() {
+                    playback.toggle_play(shown);
+                }
+                self.play_on();
+            }
+            Command::Seek(to) => {
+                if let Some((playback, shown)) = self.media() {
+                    playback.seek(to, shown);
+                }
+                self.play_on();
+            }
+            Command::ToggleMute => {
+                let muted = !self.muted;
+                if let Some((playback, shown)) = self.media() {
+                    playback.mute(muted, shown);
+                    self.muted = muted;
+                }
+            }
         }
         self.state.clone()
     }
@@ -98,6 +140,7 @@ impl Preview {
         }
         self.reading += 1;
         self.strips = None;
+        self.close_media();
         self.state.shown = Some(Shown {
             path,
             content: None,
@@ -110,6 +153,42 @@ impl Preview {
         match self.state.shown.as_mut()?.content.as_mut()? {
             Content::Pdf(shown) => Some((self.strips.as_mut()?, shown)),
             _ => None,
+        }
+    }
+
+    /// The sound or video shown, if one is: what plays it, and what is shown of
+    /// it.
+    fn media(&mut self) -> Option<(&mut Playback, &mut Media)> {
+        match self.state.shown.as_mut()?.content.as_mut()? {
+            Content::Media(shown) => Some((self.playback.as_mut()?, shown)),
+            _ => None,
+        }
+    }
+
+    /// Go on playing what is shown, or do what else is asked of it, unless a job
+    /// is at it: that one hears of it, and is followed by the next.
+    fn play_on(&mut self) {
+        let number = self.reading;
+        if let Some(step) = self.playback.as_mut().and_then(Playback::next_step) {
+            self.jobs.start(move || Done {
+                number,
+                what: What::Played(step()),
+            });
+        }
+    }
+
+    /// Stop playing what is shown, if anything is. On a job, as it takes a
+    /// moment.
+    fn close_media(&mut self) {
+        if let Some(playback) = self.playback.take() {
+            let (number, close) = (self.reading, playback.close());
+            self.jobs.start(move || {
+                close();
+                Done {
+                    number,
+                    what: What::Closed,
+                }
+            });
         }
     }
 
@@ -146,6 +225,11 @@ impl Preview {
                         self.strips = Some(Strips::new(pdf));
                         Content::Pdf(shown)
                     }
+                    Found::Media(source) => {
+                        let (playback, shown) = Playback::new(source, self.muted);
+                        self.playback = Some(playback);
+                        Content::Media(shown)
+                    }
                 };
                 self.state.shown.as_mut()?.content = Some(content);
             }
@@ -159,8 +243,20 @@ impl Preview {
                 self.draw_next();
                 index?;
             }
+            What::Played(stepped) => {
+                let (playback, shown) = self.media()?;
+                playback.finish(stepped, shown);
+                self.play_on();
+            }
+            What::Closed => return None,
         }
         Some(self.state.clone())
+    }
+}
+
+impl Drop for Preview {
+    fn drop(&mut self) {
+        self.close_media();
     }
 }
 

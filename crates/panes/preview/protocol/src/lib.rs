@@ -6,6 +6,7 @@ use std::fmt;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// The most of a text file read: past this, the start is shown.
 pub const TEXT_LIMIT: usize = 256 * 1024;
@@ -25,6 +26,15 @@ pub enum Command {
     /// These strips of the PDF shown are in view, `width` pixels wide: draw
     /// them, and those next to them. The others are let go of.
     ShowStrips { strips: Range<usize>, width: u32 },
+    /// A video's picture, or a song's cover, has this many pixels to be shown
+    /// in: draw it to fit.
+    FitPicture { width: u32, height: u32 },
+    /// Play the sound or video shown, or pause it.
+    TogglePlay,
+    /// Go to this long after its start, playing on if it is.
+    Seek(Duration),
+    /// Silence it, or let it be heard again. Those shown next are as well.
+    ToggleMute,
 }
 
 /// What a preview shows.
@@ -68,6 +78,8 @@ pub enum Content {
     Image,
     /// A PDF, drawn as it comes into view.
     Pdf(Pdf),
+    /// A sound or a video, to be played.
+    Media(Box<Media>),
     /// Markdown, drawn as a document.
     Markdown { text: String, cut: bool },
     /// Text, highlighted as `language` (a Markdown code block's name) when
@@ -122,6 +134,30 @@ pub enum DrawnStrip {
     Drawn(Bitmap),
     /// It could not be drawn.
     Failed,
+}
+
+/// A sound or a video, as far as it has been played.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    /// How large its picture is, in pixels: a video's, or `None` for a sound.
+    pub size: Option<(u32, u32)>,
+    /// What it says it is called, and by whom.
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    /// How long it is, if it says.
+    pub duration: Option<Duration>,
+    /// How far it has been played.
+    pub position: Duration,
+    pub playing: bool,
+    /// Whether it is silenced, or `None` if there is no sound in it.
+    pub muted: Option<bool>,
+    /// The picture at `position`, or a sound's cover. `None` until drawn, and
+    /// for a sound with no cover.
+    pub picture: Option<Bitmap>,
+    /// Whether there is a picture to draw, once it is known how large.
+    pub pictured: bool,
+    /// What went wrong, if something did: no sound to be heard, say.
+    pub note: Option<String>,
 }
 
 /// An image the core drew, as the UI draws it: `width` × `height` pixels,

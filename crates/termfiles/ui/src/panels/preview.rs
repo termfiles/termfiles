@@ -21,12 +21,16 @@ use gpui::{
 use gpui_kit::component::dock::{BasePanel, Panel as ComponentPanel, PanelEvent};
 use termfiles_preview_ui::{PreviewPane, PreviewStyle, PreviewView};
 
+use crate::actions::{context, preview as actions};
 use crate::layout;
 
 use super::dock::chrome::docked_title_suffix;
 use super::drops::drop_area;
 use super::panel::WindowPanel;
 use super::workspace::Workspace;
+
+/// How many seconds its keys go back or on in a sound or a video.
+const SEEK: i32 = 5;
 
 pub struct PreviewPanel {
     pub focus: FocusHandle,
@@ -128,6 +132,23 @@ impl Render for PreviewPanel {
             .id(("preview", id))
             .debug_selector(move || format!("preview {id:?}"))
             .track_focus(&self.focus)
+            // Its keys mean something only on what is played.
+            .when(self.pane.read(cx).media().is_some(), |panel| {
+                panel
+                    .key_context(context::PREVIEW)
+                    .on_action(cx.listener(|panel, _: &actions::TogglePlay, _, cx| {
+                        panel.pane.update(cx, PreviewPane::toggle_play);
+                    }))
+                    .on_action(cx.listener(|panel, _: &actions::SeekBack, _, cx| {
+                        panel.pane.update(cx, |pane, cx| pane.seek_by(-SEEK, cx));
+                    }))
+                    .on_action(cx.listener(|panel, _: &actions::SeekForward, _, cx| {
+                        panel.pane.update(cx, |pane, cx| pane.seek_by(SEEK, cx));
+                    }))
+                    .on_action(cx.listener(|panel, _: &actions::ToggleMute, _, cx| {
+                        panel.pane.update(cx, PreviewPane::toggle_mute);
+                    }))
+            })
             .relative()
             .size_full()
             .bg(rgb(background))

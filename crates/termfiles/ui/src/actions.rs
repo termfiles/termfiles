@@ -605,6 +605,26 @@ pub mod files {
     );
 }
 
+/// Actions on the sound or video in the focused preview, bound in the `Preview`
+/// context.
+pub mod preview {
+    use gpui::actions;
+
+    actions!(
+        preview,
+        [
+            /// Play it, or pause it.
+            TogglePlay,
+            /// Go back five seconds.
+            SeekBack,
+            /// Go on five seconds.
+            SeekForward,
+            /// Silence it, or let it be heard again.
+            ToggleMute,
+        ]
+    );
+}
+
 /// Actions on the focused places pane, bound in the `Places` context.
 pub mod places {
     use gpui::actions;
@@ -656,6 +676,7 @@ pub mod context {
     pub const EDITING: &str = "Editing";
     pub const FILES: &str = "Files";
     pub const PLACES: &str = "Places";
+    pub const PREVIEW: &str = "Preview";
     /// The name being typed in a places pane's row, where `Places` does not
     /// hold.
     pub const PLACES_RENAME: &str = "PlacesRename";
@@ -909,6 +930,10 @@ pub const COMMANDS: &[Command] = &[
     command("files::Create", "Files: New File or Folder"),
     command("files::GoToParent", "Files: Go to Parent Directory"),
     command("files::GoHome", "Files: Go to Home Directory"),
+    command("preview::TogglePlay", "Preview: Play or Pause"),
+    command("preview::SeekBack", "Preview: Back 5 Seconds"),
+    command("preview::SeekForward", "Preview: Forward 5 Seconds"),
+    command("preview::ToggleMute", "Preview: Mute or Unmute"),
     command("places::SelectPrevious", "Places: Select Previous"),
     command("places::SelectNext", "Places: Select Next"),
     command("places::GoToTop", "Places: Go to Top"),

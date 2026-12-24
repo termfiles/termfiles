@@ -89,6 +89,11 @@
         # compress.rs`), in whatever format libarchive writes: built in too.
         bsdtar = "${pkgs.libarchive}/bin/bsdtar";
 
+        # Play a preview's sounds and videos (`crates/panes/preview/core/src/
+        # media`): built in too, unless the `media` feature is left out.
+        ffmpeg = "${pkgs.ffmpeg-headless}/bin/ffmpeg";
+        ffprobe = "${pkgs.ffmpeg-headless}/bin/ffprobe";
+
         # The programs the tests run, built in so that they run the same
         # everywhere, rather than whatever the system has in /bin
         # (`crates/termfiles/core/src/test_programs.rs` and
@@ -123,6 +128,8 @@
           ZIG = "${zig}/bin/zig";
           TERMFILES_ARCHIVEMOUNT = archivemount;
           TERMFILES_BSDTAR = bsdtar;
+          TERMFILES_FFMPEG = ffmpeg;
+          TERMFILES_FFPROBE = ffprobe;
         };
         # `features` are the Cargo features to build with, or null for the
         # default ones (`crates/termfiles/Cargo.toml`).
@@ -184,6 +191,8 @@
           ZIG = "${zig}/bin/zig";
           TERMFILES_ARCHIVEMOUNT = archivemount;
           TERMFILES_BSDTAR = bsdtar;
+          TERMFILES_FFMPEG = ffmpeg;
+          TERMFILES_FFPROBE = ffprobe;
 
           shellHook = ''
             export LD_LIBRARY_PATH="${lib.makeLibraryPath runtimeLibs}:''${LD_LIBRARY_PATH:-}"

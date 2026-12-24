@@ -37,10 +37,6 @@ In this order:
 - **Renaming several files at once** (medium).
 - **vim's keys in a grid and in Places** (small to medium).
 
-### Previews
-
-- **Video** (large).
-
 ### Places
 
 - **Disks inside the computer, and network shares** (medium).

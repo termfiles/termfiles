@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use cli::{Invocation, USAGE};
-use termfiles::{app, checking, cli};
+use termfiles::{app, checking, cli, logging};
 use termfiles_core::{file_manager, ipc, picking};
 use termfiles_protocol::layout::{Layout, Source};
 use termfiles_protocol::picking::PickRequest;
@@ -32,7 +32,7 @@ fn send_message(to: Option<&str>, message: &[String]) {
 }
 
 fn main() {
-    env_logger::init();
+    logging::start();
 
     let invocation = cli::parse_args(std::env::args().skip(1)).unwrap_or_else(|err| {
         eprintln!("termfiles: {err}\n\n{USAGE}");

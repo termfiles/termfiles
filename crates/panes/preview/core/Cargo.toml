@@ -4,7 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
-default = ["pdf"]
+default = ["media", "pdf"]
+# Sound and video, played. Without it, either is a file that is not text.
+media = ["dep:futures", "dep:pulseaudio", "dep:rustix", "dep:serde_json"]
 # A PDF's pages, drawn. Without it, one is only told to be a PDF.
 pdf = ["dep:hayro"]
 
@@ -14,6 +16,14 @@ termfiles-preview-protocol = { path = "../protocol" }
 termfiles-jobs-core = { path = "../../../jobs/core" }
 # A PDF's pages, drawn (`pdf`): a rasterizer in Rust alone.
 hayro = { version = "0.10", optional = true }
+# What ffprobe says of a sound or a video (`media::probe`).
+serde_json = { version = "1", optional = true }
+# Sound, to PulseAudio or PipeWire (`media::pulse`): their protocol in Rust, with
+# no C library. Its calls are futures, waited for in a job.
+pulseaudio = { version = "0.3.2", optional = true }
+futures = { version = "0.3", optional = true }
+# A larger pipe for a video's pictures (`media::frames`).
+rustix = { version = "1", features = ["pipe"], optional = true }
 
 [dev-dependencies]
 # Making a named pipe, which opening would wait on.

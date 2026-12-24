@@ -4,7 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
-default = ["pdf"]
+default = ["media", "pdf"]
+# Sound and video, played.
+media = ["termfiles-preview-core/media"]
 # A PDF's pages, drawn.
 pdf = ["termfiles-preview-core/pdf"]
 

@@ -515,3 +515,139 @@ fn a_high_page_of_a_pdf_is_drawn_as_large_as_it_is_shown(cx: &mut TestAppContext
     assert_eq!(drawn.width.0, pixels(first.right()) - pixels(first.left()));
     assert_eq!(drawn.height.0, pixels(first.size.height));
 }
+
+/// A second of red, ten pictures a second, with nothing to be heard, or a song
+/// that says what it is called.
+fn make_media(path: &Path) {
+    let args = match path.extension().and_then(|extension| extension.to_str()) {
+        Some("mp3") => vec!["-i", "sine=d=1", "-metadata", "title=A Tone"],
+        _ => vec!["-i", "color=red:s=64x32:r=10:d=1", "-c:v", "mpeg4"],
+    };
+    let ffmpeg = option_env!("TERMFILES_FFMPEG").unwrap_or("ffmpeg");
+    let made = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-f", "lavfi"])
+        .args(args)
+        .arg(path)
+        .status()
+        .expect("ffmpeg runs");
+    assert!(made.success());
+}
+
+/// The sound or video the preview shows, as it is now.
+fn media(
+    preview: &Entity<PreviewPanel>,
+    cx: &mut VisualTestContext,
+) -> termfiles_preview_protocol::Media {
+    cx.update(|_, cx| {
+        let pane = preview.read(cx).pane.read(cx);
+        let media = pane.media();
+        { media.cloned() }.unwrap_or_else(|| panic!("no media, but {:?}", pane.content()))
+    })
+}
+
+/// A video shows its first picture, as large as the pane has room for, until it
+/// is played; then every other, and it stops at its end. The bar goes anywhere
+/// in it.
+#[gpui::test]
+fn a_video_is_played_by_its_bar_and_by_keys(cx: &mut TestAppContext) {
+    use std::time::Duration;
+
+    let dir = Scratch::new("preview-video");
+    make_media(&dir.path("a/red.mkv"));
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    cx.update(|window, _| window.activate_window());
+    // The file pane feeds it what its cursor is on, first of all.
+    redraw(cx);
+    let preview = the_preview(&workspace, cx);
+    let path = dir.path("a/red.mkv");
+    cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(path, cx)));
+    shown(&preview, cx);
+    redraw(cx);
+    redraw(cx);
+    let first = media(&preview, cx);
+    assert!(!first.playing, "not until it is asked to");
+    assert_eq!((first.size, first.muted), (Some((64, 32)), None));
+    let picture = first.picture.expect("its first picture");
+    assert_eq!((picture.width, picture.height), (64, 32));
+
+    let click = |what: &'static str, along: f32, cx: &mut VisualTestContext| {
+        let bounds = cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}"));
+        let at = point(bounds.left() + bounds.size.width * along, bounds.center().y);
+        cx.simulate_click(at, Modifiers::none());
+        redraw(cx);
+    };
+    // Every job is done before this returns, and so all of it is played.
+    let started = std::time::Instant::now();
+    click("preview-play", 0.5, cx);
+    assert!(started.elapsed() >= Duration::from_secs(1));
+    let over = media(&preview, cx);
+    assert!(!over.playing);
+    assert_eq!(over.position, Duration::from_secs(1));
+
+    click("preview-seek", 0.5, cx);
+    let half = media(&preview, cx).position;
+    assert!(half.abs_diff(Duration::from_millis(500)) < Duration::from_millis(20));
+    // Where the bar is let go, not where it was pressed.
+    let bar = cx.debug_bounds("preview-seek").unwrap();
+    cx.simulate_mouse_down(bar.center(), MouseButton::Left, Modifiers::none());
+    let past = point(bar.left() - px(50.0), bar.top() - px(50.0));
+    cx.simulate_mouse_move(past, Some(MouseButton::Left), Modifiers::none());
+    assert_eq!(
+        media(&preview, cx).position,
+        half,
+        "not while it is dragged"
+    );
+    cx.simulate_mouse_up(past, MouseButton::Left, Modifiers::none());
+    redraw(cx);
+    assert_eq!(media(&preview, cx).position, Duration::ZERO);
+
+    // The click gave the pane focus, and so its keys.
+    cx.simulate_keystrokes("right");
+    redraw(cx);
+    assert_eq!(media(&preview, cx).position, Duration::from_secs(1));
+    cx.simulate_keystrokes("left");
+    redraw(cx);
+    assert_eq!(media(&preview, cx).position, Duration::ZERO);
+    cx.simulate_keystrokes("space");
+    redraw(cx);
+    assert_eq!(media(&preview, cx).position, Duration::from_secs(1));
+}
+
+/// A pane that shows another file has nothing of the one before to play, but
+/// remembers that it was muted.
+#[gpui::test]
+fn a_sound_stays_muted_from_one_file_to_the_next(cx: &mut TestAppContext) {
+    let dir = Scratch::new("preview-sound");
+    make_media(&dir.path("a/one.mp3"));
+    fs::copy(dir.path("a/one.mp3"), dir.path("a/two.mp3")).unwrap();
+    fs::write(dir.path("a/note.txt"), "a note").unwrap();
+    let (workspace, _, cx) = workspace_from(cx, &layout(&dir));
+    cx.update(|window, _| window.activate_window());
+    redraw(cx);
+    let preview = the_preview(&workspace, cx);
+    let show = |name: &str, cx: &mut VisualTestContext| {
+        let path = dir.path(name);
+        cx.update(|_, cx| preview.update(cx, |preview, cx| preview.show(path, cx)));
+        shown(&preview, cx);
+        redraw(cx);
+    };
+    show("a/one.mp3", cx);
+    let one = media(&preview, cx);
+    assert_eq!(one.title.as_deref(), Some("A Tone"));
+    assert_eq!(
+        (one.size, one.pictured, one.muted),
+        (None, false, Some(false))
+    );
+    let mute = cx
+        .debug_bounds("preview-mute")
+        .expect("a button to mute it");
+    cx.simulate_click(mute.center(), Modifiers::none());
+    assert_eq!(media(&preview, cx).muted, Some(true));
+
+    show("a/note.txt", cx);
+    assert!(cx.debug_bounds("preview-play").is_none(), "nothing to play");
+    cx.simulate_keystrokes("space");
+    show("a/two.mp3", cx);
+    let two = media(&preview, cx);
+    assert_eq!((two.muted, two.playing), (Some(true), false));
+}

@@ -60,7 +60,9 @@ path the flake builds in (`TERMFILES_ARCHIVEMOUNT`), and FUSE's
 `/run/wrappers/bin/fusermount3`. Built without the flake, termfiles looks
 for `archivemount` on `PATH`, and without it opens an archive as a file.
 Compressing uses libarchive's `bsdtar`, built in the same way
-(`TERMFILES_BSDTAR`), or else found on `PATH`.
+(`TERMFILES_BSDTAR`), or else found on `PATH`. So are ffmpeg's `ffmpeg` and
+`ffprobe` (`TERMFILES_FFMPEG`, `TERMFILES_FFPROBE`), which play a preview's
+sounds and videos.
 
 The tests run programs the flake builds in too (`TERMFILES_TEST_*`: sh,
 cat, sleep, and bash, zsh, fish and nushell for the shell scripts), so they
@@ -78,10 +80,12 @@ others are named:
 |---|---|---|---|
 | `highlight` | Text and Markdown code blocks in color: Bash, C, C++, CMake, CSS, diffs, Elixir, Go, GraphQL, HTML, Java, JavaScript, JSON, Lua, Make, Markdown, PHP, Protocol Buffers, Python, Ruby, Rust, Svelte, TOML, TypeScript, YAML, Zig and a few more | They are shown in one color | 19 MB |
 | `highlight-large` | The same for C#, Kotlin, Scala, SQL and Swift, whose grammars are the largest | They are shown in one color | 32 MB |
+| `media` | [Sounds and videos](#sounds-and-videos), played | A sound or a video shows its size only | 1 MB, and ffmpeg |
 | `pdf` | A PDF's pages | A PDF shows its size only | 9 MB |
 
-A release build with all of them is about 137 MB, and one with none about
-77 MB. Name those to keep:
+A release build with all of them is about 138 MB, and one with none about
+77 MB. ffmpeg is a program of its own, which the Nix package brings along, some
+240 MB with what it needs, unless `media` is left out. Name those to keep:
 
 ```sh
 cargo build --release -p termfiles --no-default-features --features highlight,pdf
@@ -976,6 +980,7 @@ The actions a keymap row can name:
 | `TerminalSearch > Input` | a terminal's search bar; its defaults bind Enter, Shift+Enter, Up and Down to go from match to match, Alt+C to `terminal::ToggleSearchCase`, Alt+R to `terminal::ToggleSearchRegex`, and Escape to `terminal::CloseSearch` |
 | `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
+| `Preview` | a preview while it shows a [sound or a video](#sounds-and-videos): `preview::TogglePlay`, `preview::SeekBack`, `preview::SeekForward`, `preview::ToggleMute` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
@@ -984,9 +989,9 @@ The actions a keymap row can name:
 | `Files && vim` | a file pane while `[files] vim-keys` is on and neither its search bar nor a name being typed has focus: the `files::` actions, on vim's keys |
 | `vim > Input` | a file pane's search bar while `[files] vim-keys` is on; Enter is `files::FocusList` there |
 
-`Workspace` covers the whole window. A `Terminal`, `Files` or `Places`
-binding fires only while that kind of pane has focus. In a terminal, a key with no binding
-goes to the program.
+`Workspace` covers the whole window. A `Terminal`, `Files`, `Places` or
+`Preview` binding fires only while that kind of pane has focus. In a terminal,
+a key with no binding goes to the program.
 
 `workspace::NewTerminalIn` and `workspace::NewFilesIn` open a terminal or a
 file pane as a tab in the tab group a layout named, given by the row's
@@ -1770,7 +1775,8 @@ A preview pane shows what one file or folder holds: a folder's entries
 (folders first), an archive's entries (as bsdtar lists them), an image,
 Markdown drawn as a document, a PDF's pages (told by what the file
 starts with, whatever its name), or text, highlighted by what its name says
-it is (Rust, Python, TOML, shell and some thirty more). Colors and PDFs can be
+it is (Rust, Python, TOML, shell and some thirty more), or a sound or a video, to be
+played ([below](#sounds-and-videos)). Colors, PDFs and playing can be
 [left out of a build](#leaving-features-out). Of a long text, the
 first 256 KiB is shown; of a long folder or archive, the first 2000
 entries. A file that is not text (a NUL in its start, or not UTF-8) shows
@@ -1816,6 +1822,30 @@ children = [
   { tabs = [{ preview = { name = "pv" } }] },
 ]
 ```
+
+### Sounds and videos
+
+A file named as a sound or a video (mp3, flac, ogg, opus, wav, m4a and others;
+mp4, mkv, webm, mov, avi and others) is played in the preview, by ffmpeg. It
+starts paused, as a preview that follows a cursor would otherwise play each
+file it passes: a video shows its first picture, and a sound its cover, if it
+has one, with its title and artist.
+
+Below it are a button to play and pause it, how far it is, a bar to click or
+drag to go elsewhere in it, how long it is, and a button to mute it. A click on
+the picture plays and pauses too, and so do these keys while the pane has
+focus:
+
+| Key | |
+|---|---|
+| Space | Play, or pause |
+| ←, → | Five seconds back, or on |
+| M | Mute, or unmute |
+
+At its end it stops, and plays from its start again. It goes on playing while
+its pane is behind another tab or hidden, and stops once the preview shows
+another file or is closed. A preview muted stays so for the files it shows
+next.
 
 ## Places
 
@@ -2477,7 +2507,20 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 
 ### Previews
 
-- **Video is not shown yet**: a video shows its size only.
+- **Sound needs PulseAudio, or PipeWire with its PulseAudio server**
+  (`pipewire-pulse`), and is played in stereo. Without either a video plays in
+  silence, saying why, and a sound does not play, or stops where it is. How
+  loud it is is set in the desktop's own mixer, where termfiles is listed while
+  it plays.
+- **A video is decoded by the processor**, not the graphics card, shows 60
+  pictures a second at most, and is drawn with no more pixels than 1920 × 1080
+  has, stretched in a larger pane. One that is decoded too slowly drops
+  pictures, and stays with its sound.
+- **The first sound and the first video in a file are played**, with no way to
+  choose another, and no subtitles.
+- **A sound or a video is told by its name**: one named otherwise is a file that
+  is not text. A MPEG transport stream named `.ts` or `.mts` is not played, as
+  those are TypeScript's.
 - **A PDF's pages are images**, so their text cannot be selected, nor links
   followed. One over 64 MiB is not drawn, as it is read whole, and shows its
   size. In a pane more than 2400 pixels wide, a page is drawn 2400 pixels
@@ -2564,6 +2607,14 @@ output is parsed; where there is one, it is named.
   `flate2`, `xz2` and `zstd` (those two bind C libraries) the tars; and
   `sevenz-rust2` 7z, with passwords. With them a password would be a
   function argument, and an error a value rather than text.
+- **ffmpeg** and its **ffprobe** play a preview's sounds and videos
+  (`crates/panes/preview/core/src/media`): one ffmpeg draws the pictures and
+  another writes the sound, each into a pipe. They are left out with the
+  [`media` feature](#leaving-features-out). For sound alone the `symphonia`
+  crate could take their place, but for a few formats; for video there is no
+  Rust decoder of H.264, H.265 or VP9 to take it.
+- **PulseAudio** or **PipeWire**, whichever runs, is handed the sound, over its
+  socket by the `pulseaudio` crate, with no library of theirs.
 - **archivemount** and FUSE's **fusermount3** mount an archive as a folder
   (`crates/termfiles/core/src/archives/mounter.rs`). The `fuser` crate could
   serve the archive's contents itself, from the crates above; mounting as
@@ -2917,6 +2968,14 @@ the limit may be gone, and the workaround with it.
   to ~200 ms on the calling thread, sends SIGKILL, and never waits. A closed
   pane's shell is reaped on a thread of its own instead (the `Drop` of
   `Pty`, `crates/panes/terminal/core/src/pty.rs`).
+
+**pulseaudio 0.3.2**
+
+- **It logs an error each time a sound is closed** (`Reactor error: Client
+  disconnected`), the same as when the sound server goes away, and has no way to
+  close a connection without. So termfiles leaves that line out of its log
+  (`crates/termfiles/src/logging.rs`). If the server goes away while a sound
+  plays, the preview says so.
 
 **xdg-mime 0.4.0**
 

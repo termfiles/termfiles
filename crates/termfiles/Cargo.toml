@@ -6,7 +6,7 @@ edition.workspace = true
 # What someone may do without, for a smaller binary (README.md, "Leaving features
 # out"). Each is off in a build with `--no-default-features` unless named.
 [features]
-default = ["highlight", "highlight-large", "pdf"]
+default = ["highlight", "highlight-large", "media", "pdf"]
 # A preview's text and Markdown code blocks in color. This and the next are
 # together all the languages of gpui-kit's `tree-sitter-languages`.
 highlight = [
@@ -49,6 +49,8 @@ highlight-large = [
   "gpui-kit/tree-sitter-sql",
   "gpui-kit/tree-sitter-swift",
 ]
+# Sound and video played in a preview, with ffmpeg.
+media = ["termfiles-preview/media"]
 # A PDF's pages in a preview.
 pdf = ["termfiles-preview/pdf"]
 

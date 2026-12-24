@@ -11,6 +11,7 @@ use gpui_kit::component::text::TextView;
 use termfiles_files_ui::{format_size, home_relative};
 use termfiles_preview_protocol::{Content, ENTRY_LIMIT, TEXT_LIMIT};
 
+use crate::media;
 use crate::pages;
 use crate::pane::PreviewPane;
 
@@ -43,11 +44,7 @@ impl PreviewView {
 impl RenderOnce for PreviewView {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let id = self.pane.entity_id();
-        let PreviewStyle {
-            text,
-            muted,
-            accent,
-        } = self.style;
+        let PreviewStyle { text, muted, .. } = self.style;
         let pane = self.pane.read(cx);
         let shown = pane.shown().map(|path| (path, pane.content()));
         let inner = match shown {
@@ -73,7 +70,7 @@ impl RenderOnce for PreviewView {
                         .debug_selector(move || format!("preview-body {id:?}"))
                         .flex_1()
                         .min_h_0()
-                        .child(body(&self.pane, path, content, accent, muted, cx)),
+                        .child(body(&self.pane, path, content, self.style, cx)),
                 )
                 .into_any_element(),
         };
@@ -105,6 +102,10 @@ fn header(path: &Path, content: Option<&Content>, muted: u32) -> impl IntoElemen
         }
         Content::Image => "image".to_string(),
         Content::Pdf(pdf) => format!("PDF, {}", count(pdf.pages, "page", "pages")),
+        Content::Media(media) => match media.size {
+            Some((width, height)) => format!("video, {width} × {height}"),
+            None => "sound".to_string(),
+        },
         Content::Markdown { .. } => "Markdown".to_string(),
         Content::Text { language, .. } => language.unwrap_or("text").to_string(),
         Content::Other { kind, size } => format!("{kind}, {}", format_size(*size)),
@@ -152,10 +153,10 @@ fn body(
     pane: &Entity<PreviewPane>,
     path: &Path,
     content: &Content,
-    accent: u32,
-    muted: u32,
+    style: PreviewStyle,
     cx: &App,
 ) -> AnyElement {
+    let PreviewStyle { muted, accent, .. } = style;
     let id = pane.entity_id();
     let scroll = |name: &'static str| {
         div()
@@ -213,6 +214,10 @@ fn body(
         Content::Pdf(pdf) => match pane.read(cx).pages() {
             Some(pages) => pages::view(pane.clone(), pages, pdf, muted),
             None => said("Drawing…", muted),
+        },
+        Content::Media(shown) => match pane.read(cx).media_shown() {
+            Some(media) => media::view(pane.clone(), media, shown, style),
+            None => said("Reading…", muted),
         },
         Content::Markdown { text, cut } => scroll("preview-markdown")
             .child(

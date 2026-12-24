@@ -9,5 +9,6 @@ pub mod app;
 mod app_icon;
 pub mod checking;
 pub mod cli;
+pub mod logging;
 #[cfg(test)]
 mod scratch;
