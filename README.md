@@ -402,7 +402,7 @@ picked, Ctrl+A selects them all, and Escape goes back to the cursor's row
 alone. The cursor is outlined when the selection is more than its row, and
 rows selected one after another are drawn as one block. The header over the
 rows is the address bar. The entries can be a [grid](#a-grid) of tiles
-instead of rows.
+instead of rows, or [columns](#columns), the folders they are in beside them.
 
 The address bar shows the way to the directory as a row of names. A click
 on one goes there. A click on the `>` after it lists the folders in it, the
@@ -474,7 +474,7 @@ Show or Hide the Size Column, and the Modified Column, in the palette)
 take one out or bring it back, the name taking the room. A new pane
 starts as `[files]` says (`view`, `show-hidden`, `sort`,
 `columns`); one opened by Split shows its rows as the pane split does
-(a list or a grid, hidden names, order and columns), and one from a layout
+(a list, a grid or columns, hidden names, order and columns), and one from a layout
 as the layout says (see [Layouts](#layouts)).
 
 A file pane follows its directory on disk: a file made, removed, renamed or
@@ -509,7 +509,37 @@ resting the pointer on the tile shows the whole of it.
 | Page Up / Page Down | Up / down the lines in view, in the same column |
 
 In a list the left and right arrows do nothing, and can be bound to something
-else there with the context `Files && !grid`.
+else there with the context `Files && !grid && !columns`.
+
+### Columns
+
+Ctrl+Shift+G (`files::ToggleColumns`), Show as Columns in the right-click menu,
+or Files: Show as Columns or List in the palette shows where the pane is as
+columns, as the macOS Finder does, and turns them back into a list. To the left
+of the listing is a column for each folder it is in, from `/`, with the one that
+leads to it picked out; to its right is what is in the folder under the cursor.
+`view = "columns"`, under `[files]` or for a layout's file pane, starts with
+them.
+
+The pane is in one of these folders, the one with the cursor, which the address
+bar names. Pasting, searching, making a file and the panes
+[linked](#linked-panes) with it all go by that one, so moving the cursor onto a
+folder shows what is in it without taking a linked terminal there.
+
+| Key | Does in columns |
+|---|---|
+| → | Into the folder under the cursor, a file left alone |
+| ← | To the folder this one is in, the cursor on the one come out of |
+
+[vim's](#vims-keys) `l` and `h` do the same. A click on a row in another column
+goes to that folder with the cursor on the row, and a double click opens it. Files
+can be dragged from any column to another, into its folder or into a folder in
+it. The pane scrolls sideways by itself to keep the cursor's column in view,
+gliding there, so that it is seen which way the columns went.
+
+A long name loses its middle, keeping its start and its extension. Sizes and times are
+a list's alone. For a look at the file under the cursor, open a
+[preview](#previews) beside the pane.
 
 ### vim's keys
 
@@ -517,8 +547,8 @@ With `vim-keys = true` under `[files]` (see [Configuration](#configuration)),
 a file pane moves by vim's keys, much as [yazi](https://yazi-rs.github.io)
 does. A character is then a command, so typing one no longer opens the
 search bar: `/` or `f` does, and in the bar characters are text as ever.
-The keys above keep working beside these, but a file pane is always a list,
-never a [grid](#a-grid).
+The keys above keep working beside these, but a file pane is a list or
+[columns](#columns), never a [grid](#a-grid).
 
 | Key | Does |
 |---|---|
@@ -833,7 +863,8 @@ empty-cursor = false                       # the cursor starts on no row, and a 
                                            # below the rows or Escape takes it off;
                                            # not with vim-keys
 view = "list"                              # or "grid": tiles, an icon over each name;
-                                           # a grid not with vim-keys
+                                           # a grid not with vim-keys; or "columns":
+                                           # the folders it is in beside it
 show-hidden = false                        # show names starting with `.`
 columns = ["size", "modified"]             # beside the name; [] for names alone
 
@@ -978,10 +1009,11 @@ The actions a keymap row can name:
 | `Workspace` | `workspace::NewTerminal`, `workspace::NewFiles`, `workspace::OpenCommandPalette`, `workspace::SaveLayout`, `workspace::SaveLayoutAs`, `workspace::ShowFileLog`, `workspace::NewFileLog`, `workspace::NewPreview`, `workspace::NewPlaces`, `workspace::UndoFileOperation`, `workspace::RedoFileOperation`, `workspace::ToggleImmutable`, `workspace::ToggleZoom`, `workspace::ToggleEditMode`, `workspace::ClearGroupSelection`, `workspace::EqualizeSelectedGroups`, `workspace::SwapSelectedGroups`, `workspace::CombineSelectedGroups`, `workspace::HideSelectedGroups`, `workspace::ToggleSelectedImmutable`, `workspace::CloseSelectedGroups`; on a pane ([targets](#a-pane-or-a-group-to-act-on)), `workspace::ClosePanel`, `workspace::FloatPanel`, `workspace::NewTerminalTab`, `workspace::NewFilesTab`, `workspace::OpenLinkedTerminal`, `workspace::OpenLinkedFiles`, `workspace::LinkWith`, `workspace::Unlink`, `workspace::OpenPlaces`, `workspace::SplitPane`, `workspace::SplitPaneInTab`, `workspace::AttachTo`, `workspace::FeedDirectory`, `workspace::FeedCursor`, `workspace::ShowFeeds`, `workspace::ShowAttachments`, `workspace::MovePaneLeft`, `workspace::MovePaneRight`, `workspace::MovePaneUp`, `workspace::MovePaneDown`; on a group, `workspace::ChangeBarIcon`, `workspace::RemoveFromBar`, `workspace::ToggleImmutableGroup`, `workspace::ToggleZoomGroup`, `workspace::RenameGroup`, `workspace::HideGroup`, `workspace::SwapGroupLeft`, `workspace::SwapGroupRight`, `workspace::SwapGroupUp`, `workspace::SwapGroupDown`, `workspace::WidenGroup`, `workspace::NarrowGroup`, `workspace::HeightenGroup`, `workspace::ShortenGroup`, `workspace::ToggleGroupSelection`, `workspace::MergeSelectedGroups`, `workspace::DuplicateCombinedTab`, `workspace::SeparateCombinedTab`; with `args = { group = "..." }`, `workspace::NewTerminalIn`, `workspace::NewFilesIn` and `workspace::ToggleGroup` |
 | `Terminal` | `terminal::Copy`, `terminal::Paste`, `terminal::SelectAll`, `terminal::CopyLastOutput`, `terminal::SaveLastOutput`, `terminal::StopSavingOutput`, `terminal::FoldLastOutput`, `terminal::UnfoldAll`, `terminal::ScrollToPreviousPrompt`, `terminal::ScrollToNextPrompt`, `terminal::Search`, `terminal::SearchLastOutput`, `terminal::WidenSearch`, `terminal::ToggleSearchCase`, `terminal::ToggleSearchRegex`, `terminal::CloseSearch`, `terminal::PreviousMatch`, `terminal::NextMatch` |
 | `TerminalSearch > Input` | a terminal's search bar; its defaults bind Enter, Shift+Enter, Up and Down to go from match to match, Alt+C to `terminal::ToggleSearchCase`, Alt+R to `terminal::ToggleSearchRegex`, and Escape to `terminal::CloseSearch` |
-| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
+| `Files` | `files::SelectPrevious`, `files::SelectNext`, `files::ExtendSelectionUp`, `files::ExtendSelectionDown`, `files::ToggleGrid`, `files::ToggleColumns`, `files::GoToTop`, `files::GoToBottom`, `files::PageUp`, `files::PageDown`, `files::HalfPageUp`, `files::HalfPageDown`, `files::ToggleSelected`, `files::ToggleHidden`, `files::SortByName`, `files::SortBySize`, `files::SortByModified`, `files::ToggleSizeColumn`, `files::ToggleModifiedColumn`, `files::SelectAll`, `files::ClearSelection`, `files::Search`, `files::CloseSearch`, `files::FocusList`, `files::Open`, `files::OpenWith`, `files::OpenInPreview`, `files::OpenAsFolder`, `files::Compress`, `files::Extract`, `files::EnterDirectory`, `files::Copy`, `files::Cut`, `files::Paste`, `files::Trash`, `files::DeletePermanently`, `files::Rename`, `files::ConfirmRename`, `files::CancelRename`, `files::EditPath`, `files::GoToPath`, `files::CancelEditPath`, `files::Create`, `files::GoToParent`, `files::GoHome` |
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Preview` | a preview while it shows a [sound or a video](#sounds-and-videos): `preview::TogglePlay`, `preview::SeekBack`, `preview::SeekForward`, `preview::ToggleMute` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
+| `Files && columns` | a file pane while it shows [columns](#columns) and no field in it has focus: `files::GoToParent`, `files::EnterDirectory`, which work in any file pane |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
 | `PlacesRename > Input` | the name being typed in a places pane's row (F2); its defaults bind Enter to `places::ConfirmRename` and Escape to `places::CancelRename`. `Places` does not hold there |
@@ -2309,6 +2341,10 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   the tiles focus with the search left open, and so does a click on one.
 - A name is typed on one line of its tile (F2), and a longer one scrolls in it.
 - A grid's tiles have one size, and show no picture of what a file holds.
+- In columns, each is as wide as the others, whatever the names in it, and no
+  tooltip tells a name cut short. The selection, renaming and the search are the
+  listing's alone: a drag from another column takes the one row. An archive
+  shows what it holds only once it is gone into.
 - A layout keeps how a file pane shows its rows only where it differs from
   `[files]` at the save: a key left unwritten because it matched follows
   `[files]` afterwards, even if `[files]` then changes it. Times are dates,

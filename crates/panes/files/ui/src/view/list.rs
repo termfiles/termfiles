@@ -113,15 +113,7 @@ fn file_list(
             range
                 .filter_map(|place| {
                     let row = shown.get(place)?;
-                    let selected = |place: Option<usize>| {
-                        place
-                            .and_then(|place| shown.get(place))
-                            .is_some_and(|row| rows.drawing.picked.is_selected(row.entry))
-                    };
-                    let beside = Beside {
-                        above: selected(place.checked_sub(1)),
-                        below: selected(place.checked_add(1)),
-                    };
+                    let beside = Beside::of(place, &shown, &rows.drawing.picked);
                     Some(rows.row(row.entry, entries.get(row.entry)?, &row.marks, beside))
                 })
                 .collect::<Vec<_>>()
@@ -231,7 +223,7 @@ impl Rows {
 }
 
 /// What covers a row but for the inset at its sides.
-fn inset_in_row() -> Div {
+pub(super) fn inset_in_row() -> Div {
     div()
         .absolute()
         .top_0()

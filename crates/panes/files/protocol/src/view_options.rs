@@ -1,5 +1,5 @@
-//! How a file pane shows its listing, apart from what is in it: as a list or a
-//! grid, whether the hidden names are among the rows, the order they go in,
+//! How a file pane shows its listing, apart from what is in it: as a list, a
+//! grid or columns, whether the hidden names are among the rows, the order they go in,
 //! and the columns beside each name ([`ViewOptions`]). Each pane has its own; the listing
 //! (in the core) works its rows out by them.
 
@@ -68,7 +68,7 @@ impl Columns {
     }
 }
 
-/// How the entries are laid out. Their order is the same either way: a
+/// How the entries are laid out. Their order is the same whichever it is: a
 /// grid's goes along each line, then on to the next.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Arrangement {
@@ -77,6 +77,9 @@ pub enum Arrangement {
     List,
     /// A tile each, its icon over its name, as many side by side as fit.
     Grid,
+    /// A row each, the name alone, with the folders it is in beside it, and what
+    /// is in the folder under the cursor (see `Levels`).
+    Columns,
 }
 
 impl Arrangement {
@@ -85,6 +88,7 @@ impl Arrangement {
         match self {
             Self::List => "list",
             Self::Grid => "grid",
+            Self::Columns => "columns",
         }
     }
 }
@@ -93,7 +97,7 @@ impl Arrangement {
 /// names, in what order, and with which columns. Each pane has its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewOptions {
-    /// Whether the entries are a list or a grid.
+    /// Whether the entries are a list, a grid or columns.
     pub arrangement: Arrangement,
     /// Whether names starting with `.` are shown.
     pub show_hidden: bool,

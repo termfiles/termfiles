@@ -3,11 +3,23 @@
 
 use crate::fuzzy::fuzzy_match;
 use crate::view_options::row_order;
-use termfiles_files_protocol::Entry;
-
-use termfiles_files_protocol::{Listing, Row};
+use termfiles_files_protocol::{Entry, Row, ViewOptions};
 
 use super::Files;
+
+/// Which of `entries` are shown without a filter, in order, as `view` says, and
+/// the one at `kept` whatever its name.
+pub(super) fn rows_in_order(
+    entries: &[Entry],
+    view: ViewOptions,
+    kept: Option<usize>,
+) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..entries.len())
+        .filter(|&ix| view.shows(&entries[ix]) || kept == Some(ix))
+        .collect();
+    order.sort_by(|&a, &b| row_order(view.sort, entries, a, b));
+    order
+}
 
 impl Files {
     /// Narrow the rows to the names matching `filter`, best first, with
@@ -43,17 +55,9 @@ impl Files {
 
     /// Work out the rows shown from the entries and the filter.
     pub(super) fn match_rows(&mut self) {
-        let entries = match &self.state.listing {
-            Listing::Entries(entries) => &entries[..],
-            _ => &[],
-        };
-        let shown = |it: &Entry| self.state.view.shows(it);
+        let entries = self.state.listing.entries();
         if self.state.filter.is_empty() {
-            let mut order: Vec<usize> = (0..entries.len())
-                .filter(|&ix| shown(&entries[ix]))
-                .collect();
-            order.sort_by(|&a, &b| row_order(self.state.view.sort, entries, a, b));
-            self.state.rows = order
+            self.state.rows = rows_in_order(entries, self.state.view, None)
                 .into_iter()
                 .map(|entry| Row {
                     entry,
@@ -65,7 +69,7 @@ impl Files {
         let mut matched: Vec<(i32, usize, Row)> = entries
             .iter()
             .enumerate()
-            .filter(|(_, it)| shown(it))
+            .filter(|(_, it)| self.state.view.shows(it))
             .filter_map(|(entry, it)| {
                 let found = fuzzy_match(&self.state.filter, &it.name)?;
                 let row = Row {

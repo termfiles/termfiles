@@ -14,7 +14,7 @@ fn files(cwd: &str) -> Files {
         show_hidden: true,
         ..ViewOptions::default()
     };
-    Files::new(PathBuf::from(cwd), view, false, jobs().0, Arc::new(|| ()))
+    Files::new(PathBuf::from(cwd), view, false, jobs().0, Arc::new(|_| ()))
 }
 
 fn entry(name: &str) -> Entry {

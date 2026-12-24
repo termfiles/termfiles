@@ -11,7 +11,7 @@
 //! The core decides each; the UI draws a copy of them.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::entry::Entry;
@@ -26,6 +26,67 @@ pub enum Listing {
     Entries(Arc<[Entry]>),
     /// The directory could not be read; the message is shown in place of the list.
     Error(String),
+}
+
+impl Listing {
+    /// The entries, or none where there is no listing.
+    pub fn entries(&self) -> &[Entry] {
+        match self {
+            Self::Entries(entries) => entries,
+            Self::Empty | Self::Error(_) => &[],
+        }
+    }
+}
+
+impl From<Result<Vec<Entry>, String>> for Listing {
+    fn from(read: Result<Vec<Entry>, String>) -> Self {
+        match read {
+            Ok(entries) => Self::Entries(entries.into()),
+            Err(err) => Self::Error(err),
+        }
+    }
+}
+
+/// The folders shown beside the one listed, a column each, while the pane shows
+/// columns; none otherwise. Each has its place in the path from the top to the
+/// cursor, and so is called a level: the view options' columns are something
+/// else.
+#[derive(Clone, Debug, Default)]
+pub struct Levels {
+    /// The folders the one listed is in, from the top.
+    pub above: Vec<Arc<Level>>,
+    /// The folder under the cursor, if it is on one.
+    pub below: Option<Arc<Level>>,
+}
+
+impl Levels {
+    pub fn iter(&self) -> impl Iterator<Item = &Arc<Level>> {
+        self.above.iter().chain(&self.below)
+    }
+}
+
+/// One folder shown beside the one listed.
+#[derive(Clone, Debug)]
+pub struct Level {
+    pub dir: PathBuf,
+    /// What is in it: empty until it is read.
+    pub listing: Listing,
+    /// The entries shown, in the order shown.
+    pub rows: Vec<usize>,
+    /// The entry that leads to the folder listed, in one it is in.
+    pub on: Option<usize>,
+}
+
+impl Level {
+    /// The entry in the row at `place`.
+    pub fn row(&self, place: usize) -> Option<&Entry> {
+        self.listing.entries().get(*self.rows.get(place)?)
+    }
+
+    /// The path that leads to the folder listed.
+    pub fn on_path(&self) -> Option<&Path> {
+        Some(&self.listing.entries().get(self.on?)?.path)
+    }
 }
 
 /// One row shown: which entry, and what of its name the filter matched.
@@ -60,14 +121,12 @@ pub struct State {
     /// The path the header shows for the directory shown, where that is
     /// not the directory's own: an archive's, for its mount.
     pub shown_path: Option<PathBuf>,
+    pub levels: Levels,
 }
 
 impl State {
     pub fn entries(&self) -> &[Entry] {
-        match &self.listing {
-            Listing::Entries(entries) => entries,
-            _ => &[],
-        }
+        self.listing.entries()
     }
 
     /// The rows shown, in the order shown.

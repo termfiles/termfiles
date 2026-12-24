@@ -49,6 +49,7 @@ mod keymap;
 
 mod file_table;
 
+mod file_columns;
 mod file_grid;
 
 mod settings;

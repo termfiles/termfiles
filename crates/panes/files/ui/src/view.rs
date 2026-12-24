@@ -1,5 +1,5 @@
 //! Drawing the file listing: the header with its address, and under it the
-//! entries, as a [`list`] or a [`grid`].
+//! entries, as a [`list`], a [`grid`] or [`columns`].
 //!
 //! The pane is drawn by a [`RenderOnce`] element that reads its own
 //! [`FilesPane`] through the entity it belongs to. That is what lets the painter
@@ -7,11 +7,12 @@
 //! `Context`, so a painter needing a `Context` would have to stay in the
 //! application.
 
+mod columns;
 mod entry;
 mod grid;
 mod list;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use gpui::{
     AnyElement, App, Entity, ExternalPaths, IntoElement, RenderOnce, SharedString, Window, div,
@@ -28,6 +29,8 @@ use crate::drag::{
 use crate::pane::FilesPane;
 use crate::style::FilesStyle;
 use crate::viewport::Viewport;
+pub(crate) use columns::COLUMN;
+use columns::GoHandler;
 use entry::Entries;
 
 /// How tall a list's row is. The header and the line of column names are as
@@ -65,7 +68,7 @@ pub(crate) const ICON_GAP: f32 = 6.0;
 /// a drop.
 ///
 /// The entries drawn are those the pane's filter shows, in its order, with
-/// the characters it matched in bold: a list or a grid of them, as the
+/// the characters it matched in bold: a list, a grid or columns of them, as the
 /// pane's view options say. Over a list each column is named, and a click
 /// on a name is handed to [`Self::on_sort`] with its key. The field the filter is typed in is
 /// the caller's, drawn under the header ([`Self::filter_field`]).
@@ -76,6 +79,7 @@ pub struct FilesPaneElement {
     on_drop: Option<Drops>,
     on_open: Option<OpenHandler>,
     on_sort: Option<SortHandler>,
+    on_go: Option<GoHandler>,
     address: Option<AnyElement>,
     address_focused: bool,
     filter_field: Option<AnyElement>,
@@ -108,6 +112,7 @@ impl FilesPaneElement {
             on_drop: None,
             on_open: None,
             on_sort: None,
+            on_go: None,
             address: None,
             address_focused: false,
             filter_field: None,
@@ -163,6 +168,16 @@ impl FilesPaneElement {
         self.on_sort = Some(std::rc::Rc::new(handler));
         self
     }
+
+    /// Call `handler` with the folder of another column clicked, and the entry of
+    /// the row clicked, if one was, to go there.
+    pub fn on_go(
+        mut self,
+        handler: impl Fn(&Path, Option<&Entry>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_go = Some(std::rc::Rc::new(handler));
+        self
+    }
 }
 
 /// The group the whole listing is, so its header can show a drop on it.
@@ -185,13 +200,28 @@ impl RenderOnce for FilesPaneElement {
             style,
         );
 
+        let arrangement = pane.view_options().arrangement;
         let entries = match &pane.listing {
             Listing::Entries(entries) => entries.clone(),
             Listing::Empty => Arc::from([]),
+            // Columns say so in the folder's own, the way out of it beside it.
+            Listing::Error(_) if arrangement == Arrangement::Columns => Arc::from([]),
             Listing::Error(message) => return error_listing(header, message, style),
         };
         let shown = pane.rows().to_vec();
-        let nothing_matched = shown.is_empty() && !pane.filter().is_empty();
+        // What is said in place of the entries, if anything is.
+        let said = match &pane.listing {
+            Listing::Error(message) => Some(error_message(message, style)),
+            _ if shown.is_empty() && !pane.filter().is_empty() => Some(
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_color(rgb(style.text_muted))
+                    .child("No name matches")
+                    .into_any_element(),
+            ),
+            _ => None,
+        };
         let drawing = Entries::new(
             self.pane.clone(),
             pane.clone(),
@@ -201,16 +231,21 @@ impl RenderOnce for FilesPaneElement {
             window.text_style().font_family,
             style,
         );
-        // A grid has no columns to name.
-        let (column_names, listed) = match pane.view_options().arrangement {
+        // Only a list has columns to name.
+        let (column_names, listed) = match arrangement {
             Arrangement::List => {
                 let (names, list) =
                     list::list(drawing, shown, entries, &viewport, self.on_sort, window);
-                (Some(names), list.into_any_element())
+                (Some(names), said.unwrap_or(list.into_any_element()))
             }
             Arrangement::Grid => {
                 let grid = grid::grid(drawing, shown, entries, &viewport);
-                (None, grid.into_any_element())
+                (None, said.unwrap_or(grid.into_any_element()))
+            }
+            Arrangement::Columns => {
+                let columns =
+                    columns::columns(drawing, shown, entries, said, &viewport, self.on_go);
+                (None, columns.into_any_element())
             }
         };
 
@@ -227,19 +262,7 @@ impl RenderOnce for FilesPaneElement {
             .child(header)
             .children(filter_field)
             .children(column_names)
-            .map(|listing| {
-                if nothing_matched {
-                    listing.child(
-                        div()
-                            .px_3()
-                            .py_2()
-                            .text_color(rgb(style.text_muted))
-                            .child("No name matches"),
-                    )
-                } else {
-                    listing.child(listed)
-                }
-            });
+            .child(listed);
         match &self.on_drop {
             Some(drops) => take_drops(
                 listing,
@@ -263,12 +286,16 @@ fn error_listing(header: impl IntoElement, message: &str, style: FilesStyle) -> 
         .flex_1()
         .min_w_0()
         .child(header)
-        .child(
-            div()
-                .p_3()
-                .text_color(rgb(style.error))
-                .child(SharedString::from(message.to_owned())),
-        )
+        .child(error_message(message, style))
+        .into_any_element()
+}
+
+/// Why a directory could not be read.
+fn error_message(message: &str, style: FilesStyle) -> AnyElement {
+    div()
+        .p_3()
+        .text_color(rgb(style.error))
+        .child(SharedString::from(message.to_owned()))
         .into_any_element()
 }
 
@@ -311,9 +338,10 @@ fn path_header(
                 // own gets it one.
                 .group("files-header")
                 .can_drop(move |dragged, window, _| {
+                    let at = window.mouse_position();
                     is_taken(dragged, takes)
-                        && !(goes_into_folder(dragged)
-                            && directory_at(&state, &viewport, window.mouse_position()))
+                        && !viewport.columns.on_level(at)
+                        && !(goes_into_folder(dragged) && directory_at(&state, &viewport, at))
                 })
                 .group_drag_over::<Dragged>(DROP_GROUP, |s| drop_target(s, style))
                 .group_drag_over::<ExternalPaths>(DROP_GROUP, |s| drop_target(s, style))

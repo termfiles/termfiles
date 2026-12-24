@@ -32,8 +32,8 @@ use crate::actions::files::{
     ExtendSelectionDown, ExtendSelectionLeft, ExtendSelectionRight, ExtendSelectionUp, Extract,
     GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenAsFolder,
     OpenInPreview, OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectLeft, SelectNext,
-    SelectPrevious, SelectRight, SortByModified, SortByName, SortBySize, ToggleGrid, ToggleHidden,
-    ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
+    SelectPrevious, SelectRight, SortByModified, SortByName, SortBySize, ToggleColumns, ToggleGrid,
+    ToggleHidden, ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
 };
 use crate::layout;
 use crate::settings::Theme;
@@ -227,8 +227,13 @@ impl FilesPanel {
         }
         // In an archive's mount, the header shows the path through the archive.
         let shown = Self::shown(dir, cx);
-        self.send(Command::GoTo(dir.to_path_buf()), cx);
-        self.send(Command::SetShownPath(shown), cx);
+        self.send(
+            Command::GoTo {
+                dir: dir.to_path_buf(),
+                shown,
+            },
+            cx,
+        );
         self.forget_search();
         self.close_list(cx);
         true
@@ -278,7 +283,15 @@ impl FilesPanel {
         self.open_as_file(path, window, cx);
     }
 
-    /// How this pane shows its rows: as a list or a grid, hidden names,
+    /// Go to `dir`, whose column was clicked, and to `entry` in it if its row was.
+    fn go_to_column(&mut self, dir: &Path, entry: Option<&str>, cx: &mut Context<Self>) {
+        self.navigate_to(dir.to_path_buf(), cx);
+        if let Some(name) = entry {
+            self.send(Command::PickNamed(name.to_owned()), cx);
+        }
+    }
+
+    /// How this pane shows its rows: as a list, a grid or columns, hidden names,
     /// order and columns.
     pub fn view_options(&self, cx: &App) -> ViewOptions {
         self.pane.read(cx).state().view_options()
@@ -289,8 +302,8 @@ impl FilesPanel {
         self.view_options(cx).arrangement == Arrangement::Grid
     }
 
-    /// Show this pane's rows as `view` says, but as a list while vim's keys
-    /// are on, whoever asks (a layout, say).
+    /// Show this pane's rows as `view` says, but a grid as a list while vim's
+    /// keys are on, whoever asks (a layout, say).
     pub fn set_view_options(&mut self, view: ViewOptions, cx: &mut Context<Self>) {
         let view = crate::settings::get(cx).files.allowed_view(view);
         self.send(Command::SetViewOptions(view), cx);

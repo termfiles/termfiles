@@ -41,9 +41,13 @@ impl Render for FilesPanel {
             keys.add(context::VIM);
         }
         // Left and right are the text's own in a field.
-        let grid = self.is_grid(cx);
-        if grid && !self.search_focused(window, cx) && !typing {
-            keys.add(context::GRID);
+        let arrangement = self.view_options(cx).arrangement;
+        if !self.search_focused(window, cx) && !typing {
+            match arrangement {
+                Arrangement::List => {}
+                Arrangement::Grid => keys.add(context::GRID),
+                Arrangement::Columns => keys.add(context::COLUMNS),
+            }
         }
         let menu = Menu {
             panel: cx.entity_id(),
@@ -63,7 +67,7 @@ impl Render for FilesPanel {
             .flex_col()
             .size_full()
             .min_w_0()
-            .files_actions(grid, cx)
+            .files_actions(arrangement, cx)
             .child(self.listing(search_bar, &theme, window, cx))
             .context_menu(move |popup, window, cx| menu.build(popup, window, cx))
     }
@@ -102,6 +106,13 @@ impl FilesPanel {
                     let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
                 }
             })
+            .on_go({
+                let panel = cx.entity().downgrade();
+                move |dir, entry, _window, cx| {
+                    let name = entry.map(|entry| entry.name.as_str());
+                    let _ = panel.update(cx, |panel, cx| panel.go_to_column(dir, name, cx));
+                }
+            })
             .on_drop(FilesPanel::TAKES, {
                 let panel = cx.entity().downgrade();
                 move |dropped, window, cx| {
@@ -112,14 +123,14 @@ impl FilesPanel {
 }
 
 /// The file pane's actions, each run on it: those that mean something to a
-/// `grid` or to a list alone only there, and the change between the two only
-/// where a grid is allowed, so the palette offers them there.
+/// grid or to a list alone only in that `arrangement`, and the change to a grid
+/// only where one is allowed, so the palette offers them there.
 trait FilesActions {
-    fn files_actions(self, grid: bool, cx: &mut Context<FilesPanel>) -> Self;
+    fn files_actions(self, arrangement: Arrangement, cx: &mut Context<FilesPanel>) -> Self;
 }
 
 impl FilesActions for Stateful<Div> {
-    fn files_actions(self, grid: bool, cx: &mut Context<FilesPanel>) -> Self {
+    fn files_actions(self, arrangement: Arrangement, cx: &mut Context<FilesPanel>) -> Self {
         self.on_action(cx.listener(FilesPanel::select_previous))
             .on_action(cx.listener(FilesPanel::select_next))
             .on_action(cx.listener(FilesPanel::extend_selection_up))
@@ -162,16 +173,17 @@ impl FilesActions for Stateful<Div> {
             .on_action(cx.listener(FilesPanel::create))
             .on_action(cx.listener(FilesPanel::go_to_parent))
             .on_action(cx.listener(FilesPanel::go_home))
-            .map(|pane| {
-                if grid {
-                    pane.on_action(cx.listener(FilesPanel::select_left))
-                        .on_action(cx.listener(FilesPanel::select_right))
-                        .on_action(cx.listener(FilesPanel::extend_selection_left))
-                        .on_action(cx.listener(FilesPanel::extend_selection_right))
-                } else {
-                    pane.on_action(cx.listener(FilesPanel::toggle_size_column))
-                        .on_action(cx.listener(FilesPanel::toggle_modified_column))
-                }
+            .on_action(cx.listener(FilesPanel::toggle_columns))
+            .map(|pane| match arrangement {
+                Arrangement::List => pane
+                    .on_action(cx.listener(FilesPanel::toggle_size_column))
+                    .on_action(cx.listener(FilesPanel::toggle_modified_column)),
+                Arrangement::Grid => pane
+                    .on_action(cx.listener(FilesPanel::select_left))
+                    .on_action(cx.listener(FilesPanel::select_right))
+                    .on_action(cx.listener(FilesPanel::extend_selection_left))
+                    .on_action(cx.listener(FilesPanel::extend_selection_right)),
+                Arrangement::Columns => pane,
             })
             .when(crate::settings::get(cx).files.allows_grid(), |pane| {
                 pane.on_action(cx.listener(FilesPanel::toggle_grid))
@@ -205,7 +217,7 @@ impl Menu {
         }
         let view = pane.read(cx).state().view_options();
         let (columns, sort) = (view.columns, view.sort);
-        let grid = view.arrangement == Arrangement::Grid;
+        let arrangement = view.arrangement;
         let sort_focus = focus.clone();
         // Offered for a file that could be an archive, whatever its
         // extension says (a `.jar` is a zip): read as the menu opens.
@@ -279,20 +291,26 @@ impl Menu {
                 )
             });
         let menu = if crate::settings::get(cx).files.allows_grid() {
-            menu.menu_with_check("Show as Grid", grid, Box::new(ToggleGrid))
+            let on = arrangement == Arrangement::Grid;
+            menu.menu_with_check("Show as Grid", on, Box::new(ToggleGrid))
         } else {
             menu
         };
-        // A grid has no columns.
-        let menu = if grid {
-            menu
-        } else {
+        let menu = menu.menu_with_check(
+            "Show as Columns",
+            arrangement == Arrangement::Columns,
+            Box::new(ToggleColumns),
+        );
+        // Only a list has a size and a time beside the names.
+        let menu = if arrangement == Arrangement::List {
             menu.menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
                 .menu_with_check(
                     "Show Modified",
                     columns.modified,
                     Box::new(ToggleModifiedColumn),
                 )
+        } else {
+            menu
         };
         pane_items(
             menu,

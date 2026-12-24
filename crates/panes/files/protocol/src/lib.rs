@@ -13,7 +13,7 @@ use std::path::PathBuf;
 pub use entry::{Entry, Kind};
 pub use home::{expand_user_path, home_or_root, home_relative};
 pub use ops::{Transfer, Trashed, destinations, is_makeable, is_name};
-pub use state::{Listing, Row, State};
+pub use state::{Level, Levels, Listing, Row, State};
 pub use view_options::{Arrangement, Columns, Sort, SortKey, ViewOptions};
 
 /// What a file pane's UI asks of its core. Each is the user's doing (a key,
@@ -52,18 +52,23 @@ pub enum Command {
     SetFilter(String),
     /// Show the rows as these say.
     SetViewOptions(ViewOptions),
-    /// Show this directory, and read it.
-    GoTo(PathBuf),
-    /// Show this path in the header for the directory shown, until the
-    /// pane moves: what a mount is of. Not the user's doing.
-    SetShownPath(PathBuf),
+    /// Show the directory `dir`, and read it, with the path `shown` in the
+    /// header: its own, or for one in a mount the path through what the mount is
+    /// of.
+    GoTo { dir: PathBuf, shown: PathBuf },
     /// Put the cursor on the row of this name, picking it alone: now, or
     /// when a listing next has it. Not the user's doing.
     PutCursorOn(String),
-    /// Read the directory shown again. Not the user's doing.
+    /// Put the cursor on the row of this name, picking it alone: one clicked in
+    /// another column, whose directory the pane has just moved to.
+    PickNamed(String),
+    /// Read what is shown again. Not the user's doing.
     Reload,
-    /// Read the directory again whenever it changes on disk, from now on.
-    /// Not the user's doing.
+    /// These paths changed on disk, or, with none, something did: read again
+    /// what is shown of where they are. Not the user's doing.
+    Changed(Vec<PathBuf>),
+    /// Say when what is shown changes on disk, from now on. Not the user's
+    /// doing.
     Watch,
 }
 

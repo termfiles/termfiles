@@ -9,7 +9,7 @@ use gpui::{
     IntoElement, MouseButton, MouseDownEvent, SharedString, Stateful, StyledText, Window, div,
     prelude::*, px, rgb, svg,
 };
-use termfiles_files_protocol::{Command, Entry, Held, State};
+use termfiles_files_protocol::{Command, Entry, Held, Row, State};
 
 use super::{Drops, NameField, OpenHandler, RADIUS, drop_target};
 use crate::drag::{DragPreview, Dragged, Origin, goes_into_folder, take_drops};
@@ -27,11 +27,11 @@ pub(super) struct Entries {
     /// Whether the cursor is outlined: only where the highlight alone would
     /// not show it, with more than its own entry selected, or its own not.
     outline_cursor: bool,
-    on_drop: Option<Drops>,
-    on_open: Option<OpenHandler>,
+    pub on_drop: Option<Drops>,
+    pub on_open: Option<OpenHandler>,
     /// The field to draw in place of a name, and whose.
     name_field: Option<(PathBuf, NameField)>,
-    font: SharedString,
+    pub font: SharedString,
     pub style: FilesStyle,
 }
 
@@ -169,12 +169,7 @@ impl Entries {
 
     /// The entry's icon, `size` a side, in its name's color.
     pub fn icon(&self, entry: &Entry, size: f32) -> impl IntoElement + use<> {
-        svg()
-            .debug_selector(selector("file-icon", &entry.path))
-            .path(icon_path(entry))
-            .flex_none()
-            .size(px(size))
-            .text_color(rgb(self.style.name_color(entry.kind)))
+        icon_of(entry, size, self.style)
     }
 
     /// Whether a name is being typed for `entry`.
@@ -202,6 +197,16 @@ impl Entries {
     }
 }
 
+/// `entry`'s icon, `size` a side, in its name's color.
+pub(super) fn icon_of(entry: &Entry, size: f32, style: FilesStyle) -> impl IntoElement + use<> {
+    svg()
+        .debug_selector(selector("file-icon", &entry.path))
+        .path(icon_path(entry))
+        .flex_none()
+        .size(px(size))
+        .text_color(rgb(style.name_color(entry.kind)))
+}
+
 /// Whether the entries above and below one are selected, where they touch
 /// it: its own selection runs on into theirs.
 #[derive(Clone, Copy, Default)]
@@ -210,22 +215,37 @@ pub(super) struct Beside {
     pub below: bool,
 }
 
+impl Beside {
+    /// Those beside the one at `place` of the rows `shown`, one below the other.
+    pub fn of(place: usize, shown: &[Row], picked: &State) -> Self {
+        let selected = |place: Option<usize>| {
+            place
+                .and_then(|place| shown.get(place))
+                .is_some_and(|row| picked.is_selected(row.entry))
+        };
+        Self {
+            above: selected(place.checked_sub(1)),
+            below: selected(place.checked_add(1)),
+        }
+    }
+}
+
 /// What is drawn under an entry: its color while it is selected, under the
 /// pointer, or a directory a drop would go into. It stops short of the
 /// entry's sides, which keeps the color off the pane's edges, while the
 /// whole entry takes the pointer.
-struct Surface {
+pub(super) struct Surface {
     /// The group its entry is, which it follows the pointer by.
-    group: SharedString,
+    pub group: SharedString,
     /// Selected, and whether the entries beside it are.
-    selected: Option<Beside>,
+    pub selected: Option<Beside>,
     /// Whether it shows the pointer over it.
-    hover: bool,
-    takes_drops: bool,
+    pub hover: bool,
+    pub takes_drops: bool,
 }
 
 impl Surface {
-    fn draw(self, cover: Div, style: FilesStyle) -> impl IntoElement {
+    pub fn draw(self, cover: Div, style: FilesStyle) -> impl IntoElement {
         let surface = match self.selected {
             // Rows selected one after another are one block, rounded and
             // edged around them all.

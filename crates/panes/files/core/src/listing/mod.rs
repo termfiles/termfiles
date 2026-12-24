@@ -16,16 +16,19 @@
 //! which also say whether the hidden names are among them (see
 //! [`crate::view_options`]).
 //!
-//! The filter is worked in [`filter`], and the cursor and the selection
-//! are moved in [`selection`]. What a command changes is worked out here
+//! The filter is worked in [`filter`], the cursor and the selection
+//! are moved in [`selection`], and the folders beside the one listed, in
+//! columns, are [`levels`]. What a command changes is worked out here
 //! without reading anything; the reads are [`read_listing`], as jobs, and
-//! the watch on the directory, [`crate::watch`].
+//! the watch on what is shown, [`crate::watch`].
 
 mod filter;
+mod levels;
 mod selection;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -42,9 +45,9 @@ pub struct Listed {
     result: Result<Vec<Entry>, String>,
 }
 
-/// What tells the pane its directory changed on disk: called on the
-/// watcher's thread.
-pub type Changed = Arc<dyn Fn() + Send + Sync>;
+/// What tells the pane that what it shows changed on disk, with the paths that
+/// did (`Command::Changed`): called on the watcher's thread.
+pub type Changed = Arc<dyn Fn(Vec<PathBuf>) + Send + Sync>;
 
 /// The listed directory, the cursor and the selection in it, and what they
 /// are worked out from.
@@ -80,18 +83,20 @@ pub struct Files {
     /// A name the cursor is to go to once the next listing has it: one just
     /// made or renamed. See [`Self::put_cursor_on`].
     wanted: Option<String>,
+    /// The folders beside the one listed, in columns.
+    beside: levels::Beside,
     /// Where the reads go.
     jobs: Jobs<Listed>,
-    /// The number of the read last started: one that finishes for an
-    /// earlier read is not shown, a later one being on its way.
+    /// How many reads have been started.
+    reads: u64,
+    /// The number of the read of the directory shown last started: one that
+    /// finishes for an earlier read is not shown, a later one being on its way.
     reading: u64,
-    /// Whether the directory shown is watched, as asked for.
-    watching: bool,
-    /// What a watch calls when its directory changes.
+    /// What a watch calls when what it watches changes.
     changed: Changed,
-    /// The watch on the directory shown: `None` where it is not watched,
-    /// or cannot be (inotify's limit reached, a filesystem without it),
-    /// which leaves the listing as it was read.
+    /// The watch on what is shown: `None` until it is asked for, or where there
+    /// can be none (inotify's limit reached), which leaves the listing as it
+    /// was read.
     watcher: Option<DirWatcher>,
 }
 
@@ -122,9 +127,10 @@ impl Files {
             pressed: None,
             arriving_on: None,
             wanted: None,
+            beside: levels::Beside::new(),
             jobs,
+            reads: 0,
             reading: 0,
-            watching: false,
             changed,
             watcher: None,
         }
@@ -152,16 +158,28 @@ impl Files {
             Command::Release(ix, held) => self.release(ix, held),
             Command::SetFilter(filter) => self.set_filter(&filter),
             Command::SetViewOptions(view) => self.set_view_options(view),
-            Command::GoTo(dir) => {
+            Command::GoTo { dir, shown } => {
                 if dir != self.state.cwd {
+                    let known = self.trade_places(&dir);
                     self.set_cwd(dir);
-                    self.watch_cwd();
+                    self.set_shown_path(shown);
+                    if let Some(listing) = known {
+                        self.show_listing(listing);
+                    }
+                    self.follow();
                     self.reload();
                 }
             }
-            Command::SetShownPath(path) => self.set_shown_path(path),
             Command::PutCursorOn(name) => self.put_cursor_on(&name),
-            Command::Reload => self.reload(),
+            Command::PickNamed(name) => {
+                self.put_cursor_on(&name);
+                self.moved_by_hand = true;
+            }
+            Command::Reload => {
+                self.reload();
+                self.reread_beside(|_| true);
+            }
+            Command::Changed(paths) => self.reread(&paths),
             Command::Watch => self.watch(),
         }
         self.update()
@@ -170,16 +188,24 @@ impl Files {
     /// Show a listing read: what it changed, or `None` for one of a
     /// directory the pane has since left, or overtaken by a later read.
     pub fn finish(&mut self, listed: Listed) -> Option<Update> {
-        if listed.number != self.reading {
-            return None;
-        }
-        self.set_listing(&listed.dir, listed.result)
-            .then(|| self.update())
+        let Listed {
+            number,
+            dir,
+            result,
+        } = listed;
+        let shown = if number == self.reading {
+            self.set_listing(&dir, result)
+        } else {
+            self.set_listing_beside(&dir, number, result)
+        };
+        shown.then(|| self.update())
     }
 
     /// The state as it is now, and what has happened to it since the last
     /// update.
     fn update(&mut self) -> Update {
+        self.arrange_levels();
+        self.follow();
         Update {
             state: self.state.clone(),
             moved_by_hand: self.take_hand_move(),
@@ -189,33 +215,51 @@ impl Files {
 
     /// Read the directory shown, as a job.
     fn reload(&mut self) {
-        self.reading += 1;
-        let (number, dir) = (self.reading, self.state.cwd.clone());
+        self.reading = self.start_reading(&self.state.cwd.clone());
+    }
+
+    /// Start a job reading `dir`, returning its number.
+    fn start_reading(&mut self, dir: &Path) -> u64 {
+        self.reads += 1;
+        let (number, dir) = (self.reads, dir.to_path_buf());
         self.jobs.start(move || Listed {
             number,
             result: read_listing(&dir),
             dir,
         });
+        number
     }
 
-    /// Watch the directory shown, and each one the pane moves to after.
-    fn watch(&mut self) {
-        self.watching = true;
-        self.watch_cwd();
-    }
-
-    /// Point the watch, if there is one, at the directory shown.
-    fn watch_cwd(&mut self) {
-        // The old watch goes first, so a directory watched twice (moving
-        // back to it) never is.
-        self.watcher = None;
-        if !self.watching {
-            return;
+    /// Read again what is shown of where `paths` are, which changed: all of it
+    /// with none.
+    fn reread(&mut self, paths: &[PathBuf]) {
+        let changed = |dir: &Path| {
+            let holds = |path: &PathBuf| path.parent() == Some(dir) || path == dir;
+            paths.is_empty() || paths.iter().any(holds)
+        };
+        if changed(&self.state.cwd) {
+            self.reload();
         }
+        self.reread_beside(changed);
+    }
+
+    /// Watch what is shown from now on.
+    fn watch(&mut self) {
         let changed = self.changed.clone();
-        self.watcher = DirWatcher::new(&self.state.cwd, move || changed())
-            .inspect_err(|err| log::warn!("{err}; its listing will not follow changes"))
+        self.watcher = DirWatcher::new(move |paths| changed(paths))
+            .inspect_err(|err| log::warn!("{err}; listings will not follow changes"))
             .ok();
+    }
+
+    /// Point the watch, if there is one, at what is shown.
+    fn follow(&mut self) {
+        let Some(mut watcher) = self.watcher.take() else {
+            return;
+        };
+        let mut dirs: BTreeSet<PathBuf> = self.read_beside_already().cloned().collect();
+        dirs.insert(self.state.cwd.clone());
+        watcher.watch(dirs);
+        self.watcher = Some(watcher);
     }
 
     /// Apply a freshly read listing of `dir`, keeping the cursor and the
@@ -229,6 +273,12 @@ impl Files {
         if dir != self.state.cwd {
             return false;
         }
+        self.show_listing(result.into());
+        true
+    }
+
+    /// Show `listing`, of the directory shown, as [`Self::set_listing`] says.
+    fn show_listing(&mut self, listing: Listing) {
         let arriving_on = self.arriving_on.take();
         let wanted = self.wanted.take();
         // A directory just moved to is shown where its cursor lands. Read
@@ -237,13 +287,7 @@ impl Files {
         if !matches!(self.state.listing, Listing::Entries(_)) {
             self.scroll_to_cursor();
         }
-        self.regroup(wanted, arriving_on, |pane| {
-            pane.state.listing = match result {
-                Ok(entries) => Listing::Entries(entries.into()),
-                Err(err) => Listing::Error(err),
-            };
-        });
-        true
+        self.regroup(wanted, arriving_on, |pane| pane.state.listing = listing);
     }
 
     /// Show the listing as `view` says, keeping the cursor and the

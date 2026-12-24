@@ -56,6 +56,10 @@ const VIM_LIST: &str = "Files && vim";
 /// A file pane's listing while it is a grid, where keys go sideways too.
 const GRID: &str = "Files && grid";
 
+/// A file pane's listing while it is columns, where the keys that go sideways
+/// go up and into a directory.
+const COLUMNS: &str = "Files && columns";
+
 /// The keymap the app starts with.
 pub const DEFAULT: &[Binding] = &[
     // Anywhere in the window.
@@ -131,6 +135,7 @@ pub const DEFAULT: &[Binding] = &[
     ),
     bind("ctrl-h", "files::ToggleHidden", context::FILES),
     bind("ctrl-g", "files::ToggleGrid", context::FILES),
+    bind("ctrl-shift-g", "files::ToggleColumns", context::FILES),
     bind("pageup", "files::PageUp", context::FILES),
     bind("pagedown", "files::PageDown", context::FILES),
     bind("ctrl-home", "files::GoToTop", context::FILES),
@@ -139,6 +144,8 @@ pub const DEFAULT: &[Binding] = &[
     bind("right", "files::SelectRight", GRID),
     bind("shift-left", "files::ExtendSelectionLeft", GRID),
     bind("shift-right", "files::ExtendSelectionRight", GRID),
+    bind("left", "files::GoToParent", COLUMNS),
+    bind("right", "files::EnterDirectory", COLUMNS),
     // In a places pane.
     bind("up", "places::SelectPrevious", context::PLACES),
     bind("down", "places::SelectNext", context::PLACES),

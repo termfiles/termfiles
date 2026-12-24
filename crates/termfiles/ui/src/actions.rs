@@ -531,6 +531,9 @@ pub mod files {
             ToggleHidden,
             /// Show the entries as a grid of tiles, or as a list again.
             ToggleGrid,
+            /// Show the entries in columns, the folders they are in beside
+            /// them, or as a list again.
+            ToggleColumns,
             /// Sort the entries by name; again, the other way round.
             SortByName,
             /// Sort the entries by size; again, the other way round.
@@ -698,6 +701,9 @@ pub mod context {
     /// While a file pane shows a grid, beside its `Files`: the keys that go
     /// sideways mean something only there.
     pub const GRID: &str = "grid";
+    /// While a file pane shows columns, beside its `Files`: the keys that go
+    /// from one column to the next.
+    pub const COLUMNS: &str = "columns";
 }
 
 /// An action as the command palette shows it.
@@ -894,6 +900,7 @@ pub const COMMANDS: &[Command] = &[
     command("files::SelectAll", "Files: Select All"),
     command("files::ToggleHidden", "Files: Show or Hide Hidden Files"),
     command("files::ToggleGrid", "Files: Show as Grid or List"),
+    command("files::ToggleColumns", "Files: Show as Columns or List"),
     command("files::SortByName", "Files: Sort by Name"),
     command("files::SortBySize", "Files: Sort by Size"),
     command("files::SortByModified", "Files: Sort by Modified"),

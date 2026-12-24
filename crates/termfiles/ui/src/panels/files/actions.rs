@@ -168,11 +168,22 @@ impl FilesPanel {
 
     /// Ctrl+G: show a grid of tiles, or the list again.
     pub fn toggle_grid(&mut self, _: &ToggleGrid, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_arrangement(Arrangement::Grid, cx);
+    }
+
+    /// Ctrl+Shift+G: show columns, or the list again.
+    pub fn toggle_columns(&mut self, _: &ToggleColumns, _: &mut Window, cx: &mut Context<Self>) {
+        self.toggle_arrangement(Arrangement::Columns, cx);
+    }
+
+    /// Show `arrangement`, or the list again where it is shown already.
+    fn toggle_arrangement(&mut self, arrangement: Arrangement, cx: &mut Context<Self>) {
         self.change_view(cx, |view| {
-            view.arrangement = match view.arrangement {
-                Arrangement::List => Arrangement::Grid,
-                Arrangement::Grid => Arrangement::List,
-            }
+            view.arrangement = if view.arrangement == arrangement {
+                Arrangement::List
+            } else {
+                arrangement
+            };
         });
     }
 

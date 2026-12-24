@@ -343,6 +343,15 @@ fn layouts_name_the_layout_for_each_way_of_starting() {
 }
 
 #[test]
+fn columns_are_read_with_vim_keys_too() {
+    for vim in ["", "vim-keys = true\n"] {
+        let (settings, problems) = parse(&format!("[files]\nview = \"columns\"\n{vim}"));
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(settings.files.view.arrangement, Arrangement::Columns);
+    }
+}
+
+#[test]
 fn a_grid_is_read_and_refused_with_vim_keys() {
     let (settings, problems) = parse("[files]\nview = \"grid\"\n");
     assert!(problems.is_empty(), "{problems:?}");

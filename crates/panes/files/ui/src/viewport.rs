@@ -6,10 +6,14 @@
 //! holds, and so which line that is: the asking is kept until the listing is
 //! next drawn ([`Viewport::lay_out`]).
 
+pub(crate) mod columns;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{Pixels, Point, ScrollStrategy, UniformListScrollHandle, point, px};
+
+use columns::Columns;
 
 /// How entries are laid out: lines of `across` side by side (one, in a
 /// list), each `height` tall.
@@ -30,12 +34,15 @@ pub(crate) struct Viewport {
     drawn: Rc<Cell<Option<Lines>>>,
     /// Whether the cursor is to be in view once drawn.
     reveal: Rc<Cell<bool>>,
+    /// The columns, while the pane shows them.
+    pub columns: Columns,
 }
 
 impl Viewport {
     /// Have the cursor in view when the listing is next drawn.
     pub fn reveal_cursor(&self) {
         self.reveal.set(true);
+        self.columns.reveal();
     }
 
     /// Have the first line in view when the listing is next drawn.

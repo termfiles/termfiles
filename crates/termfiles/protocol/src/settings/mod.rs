@@ -227,7 +227,7 @@ pub struct FilesSettings {
     /// on one, and a click on no row or Escape takes it off again. Not with
     /// `vim_keys`, which a config file is refused for.
     pub empty_cursor: bool,
-    /// How a new file pane shows its rows: as a list or a grid (`view`; a
+    /// How a new file pane shows its rows: as a list, a grid or columns (`view`; a
     /// grid not with `vim_keys`, see [`Self::allows_grid`]), whether names
     /// starting with `.` are among them (`show-hidden`), their order (`by` and
     /// `reverse` in `[files.sort]`) and the columns beside the name (`columns`, a list of
@@ -245,7 +245,7 @@ impl FilesSettings {
     /// `view` as a file pane can show it: a grid, as a list where none is
     /// allowed.
     pub fn allowed_view(&self, view: ViewOptions) -> ViewOptions {
-        if self.allows_grid() {
+        if view.arrangement != Arrangement::Grid || self.allows_grid() {
             return view;
         }
         ViewOptions {
@@ -266,13 +266,14 @@ impl Default for FilesSettings {
     }
 }
 
-/// `view`, in `[files]` or a layout's file pane, as written: `"list"` or
-/// `"grid"`.
+/// `view`, in `[files]` or a layout's file pane, as written: `"list"`,
+/// `"grid"` or `"columns"`.
 #[derive(Clone, Copy, Debug, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum ViewName {
     List,
     Grid,
+    Columns,
 }
 
 impl From<ViewName> for Arrangement {
@@ -280,6 +281,7 @@ impl From<ViewName> for Arrangement {
         match name {
             ViewName::List => Self::List,
             ViewName::Grid => Self::Grid,
+            ViewName::Columns => Self::Columns,
         }
     }
 }

@@ -17,7 +17,7 @@ use termfiles_files_protocol::{Command, ViewOptions};
 use termfiles_files_ui::FilesPane;
 use termfiles_jobs::{jobs, run_jobs};
 
-/// How long a file pane waits after a change in its directory before it
+/// How long a file pane waits after a change in what it shows before it
 /// reads it again, gathering the changes that come with it: a copy of many
 /// files is one read, not one per file.
 const SETTLE: Duration = Duration::from_millis(100);
@@ -29,7 +29,7 @@ const SETTLE: Duration = Duration::from_millis(100);
 ///
 /// The UI hands its commands to the core directly. The core's reads are
 /// run here, and the listing, once read, handed to the UI; so is a reread
-/// after its directory changes. The core lives as long as the UI does: the
+/// after what it shows changes. The core lives as long as the UI does: the
 /// reads and the watch hold it only weakly, and stop once it is gone.
 pub fn new_files(
     cwd: PathBuf,
@@ -38,9 +38,9 @@ pub fn new_files(
     cx: &mut App,
 ) -> Entity<FilesPane> {
     let (queue, reads) = jobs();
-    let (changes, heard) = flume::unbounded::<()>();
-    let changed: Changed = Arc::new(move || {
-        let _ = changes.send(());
+    let (changes, heard) = flume::unbounded::<Vec<PathBuf>>();
+    let changed: Changed = Arc::new(move |paths| {
+        let _ = changes.send(paths);
     });
     let core = Rc::new(RefCell::new(Files::new(
         cwd,
@@ -75,10 +75,16 @@ pub fn new_files(
     // is watched, so under test, where a thread waking the UI is refused,
     // this waits quietly.
     cx.spawn(async move |cx| {
-        while heard.recv_async().await.is_ok() {
+        while let Ok(first) = heard.recv_async().await {
             cx.background_executor().timer(SETTLE).await;
-            heard.drain();
-            let reread = ui.update(cx, |pane, cx| pane.send(Command::Reload, cx));
+            let all: Vec<_> = std::iter::once(first).chain(heard.drain()).collect();
+            // What changed is unknown where one names nothing.
+            let paths = if all.iter().any(Vec::is_empty) {
+                Vec::new()
+            } else {
+                all.concat()
+            };
+            let reread = ui.update(cx, |pane, cx| pane.send(Command::Changed(paths), cx));
             if reread.is_err() {
                 break;
             }

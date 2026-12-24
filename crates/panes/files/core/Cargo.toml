@@ -18,3 +18,6 @@ jiff = "0.2.38"
 # The user's id, for a trash at a file system's top (`ops`), and a rename
 # that writes over nothing (`transfer`).
 rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+flume = "0.11"
