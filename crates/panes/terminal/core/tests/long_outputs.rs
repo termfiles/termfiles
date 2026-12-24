@@ -2,7 +2,7 @@
 //! not push the commands before it out of the scrollback.
 
 use libghostty_vt::TerminalOptions;
-use libghostty_vt::screen::CellContentTag;
+use libghostty_vt::screen::{CellContentTag, CellWide};
 use libghostty_vt::terminal::{Mode, Point, PointCoordinate};
 use std::fmt::Write as _;
 use termfiles_terminal_core::Vt;
@@ -82,6 +82,11 @@ fn row_of(terminal: &Terminal, y: usize) -> String {
         text.extend(&chars[..count]);
         if count == 0 {
             text.push('.');
+        }
+        // A cell left at the end of a row, where a wide character did not fit,
+        // has a style as it is printed, but not once the row is rewrapped.
+        if cell.wide().unwrap() == CellWide::SpacerHead {
+            continue;
         }
         if cell.has_styling().unwrap() || cell.content_tag().unwrap() != CellContentTag::Codepoint {
             write!(text, "{:?}", grid.style().unwrap()).unwrap();
@@ -307,11 +312,10 @@ fn output_goes_on_the_same_after_rows_were_dropped() {
     );
 }
 
-/// With as many styles and combined characters as rows may have and be moved,
-/// they are, and whole; with more nothing is dropped.
+/// However many styles and combined characters the rows have, some are dropped
+/// and the rest left whole: with few they are moved, with more printed again.
 #[test]
-fn the_rows_that_fit_are_moved_whole() {
-    let mut moved = [0, 0];
+fn rows_are_kept_whole_however_much_is_in_them() {
     for (cols, styles, combined) in [
         (20, 30, 0),
         (60, 36, 20),
@@ -327,7 +331,7 @@ fn the_rows_that_fit_are_moved_whole() {
         pair.whole.resize(cols, ROWS, 8, 16).unwrap();
         let page = 47_000 / usize::from(cols);
         // Plain at first, so that the pages they are moved into are new ones.
-        for n in 0..13_000 {
+        for n in 0..18_000 {
             let line = if n < 3_000 {
                 format!("{n}")
             } else {
@@ -342,31 +346,13 @@ fn the_rows_that_fit_are_moved_whole() {
             };
             pair.feed(format!("{line}\r\n").as_bytes());
         }
-        moved[usize::from(pair.dropped() > 0)] += 1;
+        assert!(pair.dropped() > 0, "{cols} {styles} {combined}");
         // Only the first columns are compared in the wider ones.
         if cols >= COLS {
             let what = format!("{cols} columns, {styles} styles, {combined} combined");
             compare(&pair.with, &pair.whole, &what);
         }
     }
-    assert!(moved[0] >= 2 && moved[1] >= 3, "{moved:?}");
-}
-
-/// Links cannot be moved. Once those there were are old enough to go, rows
-/// are dropped again.
-#[test]
-fn an_output_with_links_waits_until_they_are_old() {
-    let mut vt = started();
-    for n in 0..20_000 {
-        vt.feed(format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\x1b]8;;\x1b\\\r\n").as_bytes());
-    }
-    assert_eq!(total(&vt), BEFORE + 20_001);
-    for n in 0..MOST {
-        vt.feed(format!("plain {n}\r\n").as_bytes());
-    }
-    let rows = total(&vt);
-    assert!((KEPT..MOST + BEFORE).contains(&rows), "{rows} rows");
-    assert!(row(&vt, BEFORE).contains("plain"));
 }
 
 /// Nothing is put in the middle of the program's own sequences, and it is
@@ -574,17 +560,155 @@ fn a_selection_moves_with_its_rows() {
     assert_eq!(vt.selected_text(), None);
 }
 
-/// Rows with links cannot be dropped, and push the prompt out: what is left
-/// is still shown as an output, some rows of it.
+/// Rows with an image among those to keep cannot be dropped, and push the
+/// prompt out: what is left is still shown as an output, some rows of it.
 #[test]
 fn an_output_whose_prompt_is_gone_is_still_shown_as_one() {
     let mut vt = started();
     drawn(&mut vt);
+    let image = "\x1b_Ga=T,f=24,s=1,v=1,c=2,r=1,q=2;/wAA\x1b\\\r\n";
     let link = "\x1b]8;;https://example.com\x1b\\y\x1b]8;;\x1b\\\r\n";
     for _ in 0..160 {
+        vt.feed(image.as_bytes());
         vt.feed(link.repeat(1_000).as_bytes());
     }
     assert!(!row(&vt, 1).contains("kept"));
     let screen = drawn(&mut vt);
     assert_eq!((screen.windows.len(), screen.frames.len()), (1, 1));
+}
+
+/// Lines of all the kinds there are, with links in most.
+fn linked(n: usize) -> String {
+    let link =
+        |text: &str| format!("\x1b]8;;https://example.com/{n}?a;b\x1b\\{text}\x1b]8;;\x1b\\");
+    match n % 11 {
+        // Links over the ends of rows, and one going on over others.
+        0 => link(&"a link that wraps ".repeat(9)),
+        1 => format!("{} and {}", link("one"), link("two")),
+        2 => link(&"全角のリンク".repeat(7)),
+        // A wide character that does not fit at the end of the row.
+        3 => link(&format!("x{}", "全".repeat(40))),
+        4 => format!(
+            "\x1b[4:3;58;2;9;{};9m{}\x1b[0m\x1b[9;53;5mrest",
+            n % 200,
+            link("curly")
+        ),
+        5 => format!("\x1b[1;3;4;7;38;5;{}m{}", n % 256, link("👩‍👩‍👧 e\u{301}")),
+        // Colours with no text, to the end of the row and not.
+        6 => format!("\x1b[44m\x1b[K\x1b[0m{}", link("over blue")),
+        7 => format!(
+            "\x1b[5C\x1b[48;2;1;2;3m\x1b[7X\x1b[9C\x1b[0m{}",
+            link("after")
+        ),
+        // As wide as the screen, which does not wrap.
+        8 => link(&"=".repeat(usize::from(COLS))),
+        9 => format!("\x1b[0m\ttab  {}   ", link("  spaces  ")),
+        // Wrapped, and then erased at the end or the start of a row.
+        _ => format!("{}\x1b[A\x1b[60G\x1b[X\r\n", "w".repeat(90)),
+    }
+}
+
+/// Where rows are printed again they are the same, and so is what comes
+/// after.
+#[test]
+fn rows_with_links_are_the_same_once_printed_again() {
+    for (what, state) in [
+        ("plain", ""),
+        ("line drawing", "\x1b(0"),
+        ("no wrapping", "\x1b[?7l"),
+        ("inserting", "\x1b[4h"),
+        ("a link", "\x1b]8;;https://example.com/open\x1b\\"),
+        ("a style", "\x1b[1;32;45m"),
+    ] {
+        let mut pair = Pair::new();
+        for n in 0..5_000 {
+            pair.feed(format!("{}\r\n", linked(n)).as_bytes());
+        }
+        assert_eq!(pair.dropped(), 0, "{what}");
+        pair.feed(state.as_bytes());
+        for _ in 0..12_000 {
+            pair.feed(b"\r\n");
+            if pair.dropped() > 0 {
+                break;
+            }
+        }
+        assert!(pair.dropped() > 4_000, "{what}");
+        compare(&pair.with, &pair.whole, what);
+        pair.feed("still 全角 going qqq\r\n\x1b[0m\x1b]8;;\x1b\\".as_bytes());
+        compare(&pair.with, &pair.whole, &format!("after {what}"));
+    }
+}
+
+/// Links that begin late, after rows that are kept too, and a pane made another
+/// width on the way.
+#[test]
+fn rows_are_the_same_where_links_begin_late() {
+    let mut pair = Pair::new();
+    for n in 0..8_000 {
+        pair.feed(format!("{}\r\n", mixed(n)).as_bytes());
+    }
+    for n in 0..3_000 {
+        pair.feed(format!("{}\r\n", linked(n)).as_bytes());
+        if n == 100 {
+            // Nothing can be told of rows dropped at one width at another.
+            assert_eq!(pair.dropped(), 0);
+            for cols in [COLS + 7, COLS] {
+                pair.with.resize(cols, ROWS, 8, 16);
+                pair.whole.resize(cols, ROWS, 8, 16).unwrap();
+            }
+        }
+    }
+    pair.feed_until_dropped(|n| n.to_string());
+    compare(&pair.with, &pair.whole, "links after others");
+}
+
+/// On and on: the terminal goes on keeping the commands before.
+#[test]
+fn an_output_with_links_is_limited_too() {
+    let mut pair = Pair::new();
+    for n in 0..20_000 {
+        pair.feed(format!("{}\r\n", linked(n)).as_bytes());
+    }
+    assert!(total(&pair.with) < FAST_MOST);
+    assert!(pair.dropped() > 2 * 5_000, "{}", pair.dropped());
+    compare(&pair.with, &pair.whole, "at the end");
+    // Each goes where it did.
+    let mut address = [0; 64];
+    let addresses: Vec<_> = (BEFORE..BEFORE + 50)
+        .map(|y| {
+            let y = u32::try_from(y).unwrap();
+            let grid = Point::Screen(PointCoordinate { x: 0, y });
+            let grid = pair.with.terminal().grid_ref(grid).unwrap();
+            let length = grid.hyperlink_uri(&mut address).unwrap();
+            String::from_utf8(address[..length].to_vec()).unwrap()
+        })
+        .filter(|address| !address.is_empty())
+        .collect();
+    assert!(addresses.len() > 10, "{addresses:?}");
+    for address in &addresses {
+        assert!(address.starts_with("https://example.com/"), "{address}");
+        assert!(address.ends_with("?a;b"), "{address}");
+    }
+}
+
+/// What is selected stays so as the rows are printed again.
+#[test]
+fn a_selection_stays_as_rows_are_printed_again() {
+    let mut vt = started();
+    let link = |n: usize| format!("\x1b]8;;https://example.com/{n}\x1b\\{n}\x1b]8;;\x1b\\\r\n");
+    vt.feed((0..14_000).map(link).collect::<String>().as_bytes());
+    vt.feed(b"chosen\r\nafter\r\n");
+    let screen = drawn(&mut vt);
+    let at = (0..ROWS).find(|&row| screen.cell(row, 0).unwrap().text == "c");
+    let at = at.expect("the line to select");
+    vt.select_press(pos(at, 0));
+    vt.select_drag(pos(at, 7), 8, f32::from(ROWS) * 16.0);
+    vt.select_release(pos(at, 7));
+    let before = total(&vt);
+    vt.feed((0..2_000).map(link).collect::<String>().as_bytes());
+    assert!(total(&vt) < before, "some went");
+    assert_eq!(vt.selected_text().as_deref(), Some("chosen"));
+    vt.feed((0..20_000).map(link).collect::<String>().as_bytes());
+    assert!(!vt.has_selection());
+    assert!(row(&vt, 1).contains("kept"));
 }

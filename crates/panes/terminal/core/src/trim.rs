@@ -19,9 +19,14 @@
 //! into the page before fails where that has no room for the row's styles,
 //! links or combined characters; unlike when they are printed, it is not made
 //! larger. libghostty reports nothing, and rows are then lost and
-//! doubled. So [`Checked`] looks at the rows first, and those that could come
-//! near what a new page has room for are left alone.
-//! `the_rows_that_fit_are_moved_whole` checks the two together.
+//! doubled. Deleting makes it larger, but ends the whole program where a page
+//! would have more links than one can. So [`Checked`] looks at the rows first,
+//! and where they could come near what a new page has room for, those to keep
+//! are printed again instead ([`crate::reprint`]), and the pages grow as they
+//! do for any output. Reading the rows for that takes some ten microseconds
+//! each, so it is done once, as they come. Which of the three it is to be is
+//! [`way`].
+//! `rows_are_kept_whole_however_much_is_in_them` checks them together.
 
 use libghostty_vt::Terminal;
 use libghostty_vt::error::Result as VtResult;
@@ -35,6 +40,7 @@ use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::ops::Range;
 
+use crate::reprint::{self, Printed};
 use crate::vt::tracked_row;
 
 type Vt = Terminal<'static, 'static>;
@@ -52,16 +58,60 @@ const STYLES: usize = 40;
 /// as a page has may take. A page has room for 512.
 const COMBINED: usize = 128;
 
+/// How rows are dropped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    /// They are scrolled up, a row at a time, and those below with them.
+    Scroll,
+    /// They are deleted, all at once.
+    Delete,
+    /// The rows below are printed again in their place.
+    Reprint,
+}
+
+impl Way {
+    /// Whether libghostty leaves what it tracks in the rows from the first
+    /// dropped on where it was, not moving it with them: nothing but what
+    /// [`drop_rows`] is given may be tracked there.
+    pub fn leaves_tracked(self) -> bool {
+        self != Self::Scroll
+    }
+}
+
+/// How to drop `count` rows of the output that starts at row `first`, with
+/// those that `allowed` says may be. `None` if they cannot be, for now.
+pub fn way(
+    terminal: &Vt,
+    first: usize,
+    count: usize,
+    checked: &Checked,
+    allowed: impl Fn(Way) -> bool,
+) -> VtResult<Option<Way>> {
+    if first + checked.rows() != terminal.scrollback_rows()? {
+        return Ok(None);
+    }
+    let images = images_in(terminal, first..terminal.total_rows()?)?;
+    let way = if !checked.fit(terminal, count)? {
+        // An image would not be printed again.
+        let keeps_images = images.iter().any(|&row| row >= first + count);
+        (!keeps_images).then_some(Way::Reprint)
+    } else if allowed(Way::Delete) && images.is_empty() && !checked.wraps(terminal, count)? {
+        Some(Way::Delete)
+    } else {
+        Some(Way::Scroll)
+    };
+    Ok(way.filter(|&way| allowed(way)))
+}
+
 /// Take `count` rows out of the primary screen, which is the active one, from
 /// row `first`, counted from the top of the scrollback. `cell` is a cell's
 /// size in pixels, and `checked` what is known of the rows from `first` on.
 /// No fewer than two rows can go.
 ///
 /// `moved` is what the caller tracks in the rows from `first` on, each with
-/// where it goes. If `fast`, the rows may be deleted, and nothing else is to
-/// track any there. The viewport is to be at the bottom. The output so far
-/// has to end between escape sequences, with the cursor not at a prompt, and
-/// the rows dropped have to be in the scrollback.
+/// where it goes. `way` is what [`way`] chose. The viewport is to be at the
+/// bottom. The output so far has to end between escape sequences, with the
+/// cursor not at a prompt, and the rows dropped have to be in the scrollback.
 ///
 /// Returns whether it did; nothing has changed when it did not. `Err` when it
 /// has gone wrong on the way.
@@ -72,7 +122,7 @@ pub fn drop_rows(
     cell: (u16, u16),
     checked: &mut Checked,
     moved: Vec<(&mut TrackedGridRef, PointCoordinate)>,
-    fast: bool,
+    way: Way,
 ) -> VtResult<bool> {
     let total = terminal.total_rows()?;
     let (cols, rows) = (terminal.cols()?, terminal.rows()?);
@@ -85,17 +135,16 @@ pub fn drop_rows(
     let Some(tall) = tall.filter(|_| first > 0 && count > 1 && in_scrollback) else {
         return Ok(false);
     };
-    if !checked.fit(terminal, first, count)? {
-        return Ok(false);
-    }
     let (Some(state), modes) = (State::read(terminal)?, Modes::read(terminal)?) else {
         return Ok(false);
     };
-    let mut images = images_in(terminal, first..total)?;
-    let deletes = fast && images.is_empty() && !checked.wraps(terminal, count)?;
-    images.retain(|&row| row < first + count);
+    let images = images_in(terminal, first..first + count)?;
+    let printed = match way {
+        Way::Reprint => checked.sequences(terminal, first, count)?,
+        Way::Scroll | Way::Delete => Vec::new(),
+    };
 
-    if deletes {
+    if way.leaves_tracked() {
         // libghostty goes on tracking the row the viewport was last scrolled to,
         // which is at the bottom again.
         terminal.scroll_viewport(ScrollViewport::Row(first));
@@ -107,7 +156,7 @@ pub fn drop_rows(
     terminal.vt_write(b"\x1b8");
     let saved = State::read(terminal)?;
     let saved_origin = terminal.mode(Mode::ORIGIN)?;
-    Modes::OFF.set(terminal)?;
+    Modes::NEEDED.set(terminal)?;
 
     let resize =
         |terminal: &mut Vt, rows| terminal.resize(cols, rows, u32::from(cell.0), u32::from(cell.1));
@@ -122,18 +171,23 @@ pub fn drop_rows(
         _ = write!(steps, "\x1b_Ga=d,d=y,y={y},q=2\x1b\\");
     }
     _ = write!(steps, "\x1b[2;{tall}r\x1b[2;1H");
-    if deletes {
-        _ = write!(steps, "\x1b[{count}M");
-    } else {
-        // Emptied first, as a row that goes is moved up page by page until it is
-        // at the top: what is in it need not fit then.
-        for _ in 0..count {
-            steps.push_str("\x1b[K\n");
+    match way {
+        Way::Delete => _ = write!(steps, "\x1b[{count}M"),
+        Way::Scroll => {
+            // Emptied first, as a row that goes is moved up page by page until
+            // it is at the top: what is in it need not fit then.
+            for _ in 0..count {
+                steps.push_str("\x1b[K\n");
+            }
+            _ = write!(steps, "\x1b[{tall};1H");
+            steps.extend(std::iter::repeat_n('\n', count));
         }
-        _ = write!(steps, "\x1b[{tall};1H");
-        steps.extend(std::iter::repeat_n('\n', count));
+        // With the usual characters, not those for drawing lines, and out of
+        // any link the program has begun.
+        Way::Reprint => steps.push_str("\x1b[J\x0f\x1b(B\x1b]8;;\x1b\\"),
     }
     terminal.vt_write(steps.as_bytes());
+    terminal.vt_write(&printed);
     // Before the screen is made lower: a row with something tracked in it would
     // not go then.
     checked.forget_first(count);
@@ -181,6 +235,9 @@ pub fn drop_rows(
 pub struct Checked {
     /// The rows from the output's first on, in runs of as many as a page has.
     runs: VecDeque<Run>,
+    /// What prints the last of them again, from the first on that would not
+    /// fit in a page.
+    printed: VecDeque<Printed>,
     /// The last row of them.
     last: Option<TrackedGridRef>,
     cols: u16,
@@ -213,12 +270,20 @@ impl Checked {
             return Ok(());
         }
         let page = PAGE_CELLS / usize::from(cols) + 1;
+        let mut reprints = !self.all_fit();
+        if !reprints {
+            self.printed.clear();
+        }
         for y in from..end {
             if self.runs.back().is_none_or(|run| run.rows >= page) {
                 self.runs.push_back(Run::default());
             }
             if let Some(run) = self.runs.back_mut() {
                 run.read(terminal, y, cols)?;
+                reprints |= !run.fits();
+            }
+            if reprints {
+                self.printed.push_back(Printed::read(terminal, y, cols)?);
             }
         }
         self.track_last(terminal, first)
@@ -261,13 +326,15 @@ impl Checked {
         self.runs.iter().map(|run| run.rows).sum()
     }
 
-    /// Whether the rows can be moved but the first `count`, of an output that
-    /// starts at row `first`. Not if they have not all been read.
-    fn fit(&self, terminal: &Vt, first: usize, count: usize) -> VtResult<bool> {
+    /// Whether all the rows read can be moved.
+    pub fn all_fit(&self) -> bool {
+        self.runs.iter().all(Run::fits)
+    }
+
+    /// Whether the rows can be moved but the first `count`. All in the
+    /// scrollback have to have been read.
+    fn fit(&self, terminal: &Vt, count: usize) -> VtResult<bool> {
         let scrollback = terminal.scrollback_rows()?;
-        if first + self.rows() != scrollback {
-            return Ok(false);
-        }
         let mut before = 0;
         for run in &self.runs {
             before += run.rows;
@@ -284,8 +351,27 @@ impl Checked {
         Ok(screen.fits())
     }
 
+    /// What prints the rows again but the first `count`, of an output that
+    /// starts at row `first`, with those on the screen.
+    fn sequences(&self, terminal: &Vt, first: usize, count: usize) -> VtResult<Vec<u8>> {
+        let read = |rows: Range<usize>| -> VtResult<Vec<Printed>> {
+            rows.map(|y| Printed::read(terminal, first + y, self.cols))
+                .collect()
+        };
+        let rows = self.rows();
+        let from = rows - self.printed.len();
+        let before = read(count..from.max(count))?;
+        let screen = read(rows..terminal.total_rows()? - first)?;
+        let printed = self.printed.iter().skip(count.saturating_sub(from));
+        Ok(reprint::sequences(
+            before.iter().chain(printed).chain(&screen),
+        ))
+    }
+
     /// The first `count` rows are gone.
     fn forget_first(&mut self, mut count: usize) {
+        let unprinted = self.rows() - self.printed.len();
+        self.printed.drain(..count.saturating_sub(unprinted));
         while let Some(run) = self.runs.front_mut() {
             if run.rows > count {
                 run.rows -= count;
@@ -369,7 +455,8 @@ fn at(x: u16, y: usize) -> Point {
     Point::Screen(PointCoordinate { x, y })
 }
 
-/// Where the cursor is and what it writes with, and the scrolling region.
+/// Where the cursor is, what it writes with, a link too, and the scrolling
+/// region.
 #[derive(Debug, PartialEq, Eq)]
 struct State {
     x: u16,
@@ -389,6 +476,7 @@ impl State {
                 .with_format(Format::Vt)
                 .with_selection(&selection)
                 .with_style(state)
+                .with_hyperlink(state)
                 .with_protection(state)
                 .with_charsets(state)
                 .with_scrolling_region(state);
@@ -414,7 +502,7 @@ impl State {
     /// reset brings the first ones back, so the program can only have chosen
     /// others since it saved its cursor.
     fn write(&self, terminal: &mut Vt) {
-        terminal.vt_write(b"\x1b[0m\x1b[0\"q\x0f\x1b[r");
+        terminal.vt_write(b"\x1b[0m\x1b]8;;\x1b\\\x1b[0\"q\x0f\x1b[r");
         terminal.vt_write(&self.sequences);
         let (x, y) = (self.x + 1, self.y + 1);
         terminal.vt_write(format!("\x1b[{y};{x}H").as_bytes());
@@ -423,15 +511,22 @@ impl State {
 
 /// The modes that get in the way: the origin mode makes rows count from the
 /// scrolling region, a resize ends synchronized output, and the program is
-/// told of one in the third.
-struct Modes([bool; 3]);
+/// told of one in the third. Rows are printed again as they are only with
+/// characters put over what is there, and wrapping.
+struct Modes([bool; 5]);
 
 impl Modes {
-    const ALL: [Mode; 3] = [Mode::ORIGIN, Mode::SYNC_OUTPUT, Mode::IN_BAND_RESIZE];
-    const OFF: Self = Self([false; 3]);
+    const ALL: [Mode; 5] = [
+        Mode::ORIGIN,
+        Mode::SYNC_OUTPUT,
+        Mode::IN_BAND_RESIZE,
+        Mode::INSERT,
+        Mode::WRAPAROUND,
+    ];
+    const NEEDED: Self = Self([false, false, false, false, true]);
 
     fn read(terminal: &Vt) -> VtResult<Self> {
-        let mut on = [false; 3];
+        let mut on = [false; 5];
         for (on, mode) in on.iter_mut().zip(Self::ALL) {
             *on = terminal.mode(mode)?;
         }

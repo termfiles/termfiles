@@ -2120,10 +2120,13 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
   Output As…, Show Whole Output and Select All have only the 10,000 or so
   that are left. How many are kept cannot be set.
 - **Some long outputs are not cut to 10,000 rows**, and can still push the
-  commands before them out of the scrollback: one with links (OSC 8), with
-  very many colours, or with many emoji or letters made of several
-  characters, among its last 10,000 rows; and any in a shell without marks.
-  See [Because of a library](#because-of-a-library).
+  commands before them out of the scrollback: one with links (OSC 8), very
+  many colours, or many emoji or letters made of several characters among its
+  last 10,000 rows, if it has an image there too or for as long as the mouse
+  button is held down in the pane; and any in a shell without marks. See [Because of a library](#because-of-a-library).
+- **A long output with links is slower than others**: past 10,000 rows, one
+  such as nushell's `ls` takes over half as long again, and stops for some
+  0.06 s every 5,000 rows, as those to keep are printed again.
 - **An output is limited to fewer rows than `output-rows` in a low pane**:
   five less than the pane has, for the command and the next prompt to be in
   view with it, though never under three.
@@ -2853,8 +2856,11 @@ the limit may be gone, and the workaround with it.
   emulator's screen taller for a moment, reaching back to it, and scrolls the
   rows off there (`crates/panes/terminal/core/src/trim.rs`). Moving rows so
   loses some of them, with no error, where they have more links, styles or
-  combined characters than a page of libghostty's has room for, so an output
-  that could is left whole.
+  combined characters than a page of libghostty's has room for, so the rows to
+  keep of an output that could are printed again instead
+  (`crates/panes/terminal/core/src/reprint.rs`). Its formatter does not write
+  links out, and the `id` of one is not told, so termfiles writes the rows out
+  itself, without those.
 - **A further row of a prompt is marked as one only where a line feed or a
   wrapping line leads to it.** nushell moves the cursor there instead since
   0.118, so termfiles also goes by the marks of the characters on a row

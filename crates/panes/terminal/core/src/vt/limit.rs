@@ -12,7 +12,7 @@ use super::searching::Searching;
 use super::view::KeptTop;
 use super::{Vt, tracked_row};
 use crate::layout::Block;
-use crate::trim;
+use crate::trim::{self, Way};
 
 /// How many rows of one output are kept, so that it does not push what came
 /// before it out of the scrollback.
@@ -23,9 +23,9 @@ const OUTPUT_ROWS: usize = 10_000;
 /// milliseconds, and plain ones a few.
 const OUTPUT_ROWS_OVER: usize = 500;
 
-/// The same while the rows come so fast that this many are printed at once.
-/// Dropping them then mostly takes as long however many go (see
-/// [`crate::trim`]).
+/// The same while the rows come so fast that this many are printed at once,
+/// and where those kept have to be printed again. Dropping them then mostly
+/// takes as long however many go (see [`crate::trim`]).
 const OUTPUT_ROWS_OVER_FAST: usize = 5_000;
 const FAST: usize = 1_000;
 
@@ -62,6 +62,7 @@ impl Vt {
         // An output with no prompt before it is of no command that is known,
         // or of one with nothing left before it to keep.
         if rows.first == output.first || output.rows() < OUTPUT_READ_FROM {
+            self.checked.forget();
             return;
         }
         if let Err(err) = self
@@ -71,7 +72,7 @@ impl Vt {
             log::warn!("failed to read the rows of an output: {err}");
             self.checked.forget();
         }
-        let over = if fed < FAST {
+        let over = if fed < FAST && self.checked.all_fit() {
             OUTPUT_ROWS_OVER
         } else {
             OUTPUT_ROWS_OVER_FAST
@@ -85,9 +86,7 @@ impl Vt {
         let Some(keep) = keep else {
             return;
         };
-        // Where a selection is has to move with the rows.
-        let selecting = self.selection.is_selecting();
-        match self.drop_rows(first..keep, fed >= FAST && !selecting) {
+        match self.drop_rows(first..keep, fed >= FAST) {
             Ok(true) => self.redraw = true,
             // It is looked at again as more comes: what stops it can have
             // gone by then.
@@ -112,8 +111,23 @@ impl Vt {
     }
 
     /// Drop the first rows of an output, `rows`, and note that they were.
-    /// Returns whether it did; see [`trim::drop_rows`], `fast` too.
+    /// Returns whether it did. `fast` is whether the rows come fast.
     fn drop_rows(&mut self, rows: Range<usize>, fast: bool) -> VtResult<bool> {
+        let way = trim::way(
+            &self.terminal,
+            rows.start,
+            rows.len(),
+            &self.checked,
+            |way| match way {
+                Way::Scroll => true,
+                Way::Delete => fast && !self.selection.is_selecting(),
+                // Where the button went down cannot be moved with the rows.
+                Way::Reprint => !self.selection.is_held(),
+            },
+        )?;
+        let Some(way) = way else {
+            return Ok(false);
+        };
         self.before_drop_searched();
         let Self {
             terminal,
@@ -132,6 +146,7 @@ impl Vt {
             selection,
             ..
         } = self;
+        let selection_goes = selection.before_drop(terminal, &rows, way.leaves_tracked());
         let start = rows.start;
         // What is kept by one of the rows goes to the first left. A fold
         // wholly in them then ends before it starts, and is let go of below.
@@ -164,6 +179,7 @@ impl Vt {
             .chain(dropped.iter_mut().map(|(row, _)| row))
             .chain(top)
             .chain(marks.get_mut().last())
+            .chain(selection.ends())
             .map(|row| (row, false))
             .chain(lasts.into_iter().map(|row| (row, true)));
         let moved: Vec<(&mut TrackedGridRef, PointCoordinate)> = kept
@@ -173,16 +189,19 @@ impl Vt {
                 Some((row, PointCoordinate { x: at.x, y }))
             })
             .collect();
-        let selection_goes = selection.before_drop(terminal, &rows, fast);
-        if !trim::drop_rows(
+        let dropped_them = trim::drop_rows(
             terminal,
             rows.start,
             rows.len(),
             self.cell_size,
             checked,
             moved,
-            fast,
-        )? {
+            way,
+        )?;
+        if way.leaves_tracked() {
+            self.selection.install_again(&self.terminal)?;
+        }
+        if !dropped_them {
             return Ok(false);
         }
         self.marks.get_mut().drop_rows(rows.clone());

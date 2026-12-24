@@ -26,6 +26,7 @@ pub mod mouse;
 pub mod png;
 mod prompts;
 pub mod pty;
+mod reprint;
 mod runs;
 mod search;
 mod shell_marks;

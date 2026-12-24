@@ -72,10 +72,21 @@ impl SelectionGesture {
         self.active || self.held
     }
 
+    /// Whether the button is down.
+    pub(super) fn is_held(&self) -> bool {
+        self.held
+    }
+
+    /// The cells the selection ends at.
+    pub(super) fn ends(&mut self) -> impl Iterator<Item = &mut TrackedGridRef> {
+        self.ends.iter_mut().flatten()
+    }
+
     /// Get ready for `rows` of the screen to be dropped: the gesture forgets
-    /// where the last click was if that is in them, or, with `forget`,
-    /// wherever it was, as it goes on tracking it. Returns whether an end of
-    /// what is selected is in them.
+    /// where the last click was if that is in them. With `forget` it does
+    /// wherever that was, and the terminal forgets the selection, as they go on
+    /// tracking them; [`Self::install_again`] is to follow. Returns whether an
+    /// end of what is selected is in them.
     pub(super) fn before_drop(
         &mut self,
         terminal: &Terminal<'static, 'static>,
@@ -95,7 +106,22 @@ impl SelectionGesture {
         if forget || goes(anchor) {
             self.gesture.reset(terminal);
         }
+        if forget && let Err(err) = terminal.set_selection(None) {
+            log::warn!("failed to clear the selection: {err}");
+        }
         selection_goes
+    }
+
+    /// Have the terminal select what is between [`Self::ends`] again, once
+    /// those have been moved.
+    pub(super) fn install_again(&mut self, terminal: &Terminal<'static, 'static>) -> VtResult<()> {
+        let Some([start, end]) = &self.ends else {
+            return Ok(());
+        };
+        if let (Some(start), Some(end)) = (start.snapshot(terminal)?, end.snapshot(terminal)?) {
+            terminal.set_selection(Some(&Selection::new(start, end, false)))?;
+        }
+        Ok(())
     }
 }
 
