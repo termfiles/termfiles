@@ -47,6 +47,8 @@ struct Glide {
     at: Instant,
     /// How far it had scrolled the columns.
     left: Pixels,
+    /// How far it had to go when it began.
+    far: Pixels,
 }
 
 /// What is in view of a folder beside the listing.
@@ -151,28 +153,44 @@ impl Columns {
         self.reveal.get() || self.glide.get().is_some()
     }
 
-    /// The room in view past the columns, which take `end` side by side, while
-    /// they glide: without it they could not be scrolled so far, and would jump
-    /// back.
+    /// The room in view past `end`, where the columns left of those leaving end,
+    /// while they glide: without it they could not be scrolled so far, and would
+    /// jump back.
     pub fn room_past(&self, end: Pixels) -> Pixels {
-        if !self.is_gliding() {
+        let left = -self.scroll.offset().x;
+        if !self.is_gliding() || left <= px(0.0) {
             return px(0.0);
         }
-        (self.width.get() - self.scroll.offset().x - end).max(px(0.0))
+        (left + self.width.get() - end).max(px(0.0))
     }
 
-    /// The columns to draw in that room, side by side: those the last move closed,
-    /// or `None` in place of one that would still be in view at the glide's end,
-    /// to be gone then all at once. `wanted` is as in [`Self::lay_out`].
-    pub fn leaving(&self, wanted: &Range<Pixels>) -> impl Iterator<Item = Option<&Leaving>> {
-        let in_view = goal(self.width.get(), wanted) + self.width.get() - wanted.end;
+    /// The columns to draw in that room, from `end` on, side by side: those the
+    /// last move closed, and how opaque each is. One that will be out of view at
+    /// the glide's end is drawn as ever; one that would still be in view, to be
+    /// gone then all at once, fades on the way. `wanted` is as in
+    /// [`Self::lay_out`].
+    pub fn leaving(
+        &self,
+        end: Pixels,
+        wanted: &Range<Pixels>,
+    ) -> impl Iterator<Item = (Option<&Leaving>, f32)> {
+        let goal = goal(self.width.get(), wanted);
+        let in_view = goal + self.width.get() - end;
+        let rest = match self.glide.get() {
+            Some(glide) if glide.far > px(0.0) => (goal - glide.left).abs() / glide.far,
+            _ => 1.0,
+        };
         let gliding = self.is_gliding();
         let columns = self.leaving.iter().filter(move |_| gliding).enumerate();
         columns.map(move |(ix, leaving)| {
-            leaving
-                .as_ref()
-                .filter(|_| crate::view::COLUMN * ix >= in_view)
+            let stays = crate::view::COLUMN * ix < in_view;
+            (leaving.as_ref(), if stays { rest.min(1.0) } else { 1.0 })
         })
+    }
+
+    /// How wide the pane was when they were last drawn; zero before.
+    pub fn width(&self) -> Pixels {
+        self.width.get()
     }
 
     /// The columns are being laid out in a pane `width` wide, `wanted` of what
@@ -201,12 +219,17 @@ impl Columns {
             return glide.is_some();
         }
         let goal = goal(width, wanted);
+        // Asked for on the way to somewhere else, it is as far as from there.
+        let far = glide
+            .filter(|_| !asked)
+            .map_or((goal - left).abs(), |glide| glide.far);
         let elapsed = glide.map_or(Duration::ZERO, |glide| now - glide.at);
         let rest = (goal - left) * (-elapsed.as_secs_f32() / GLIDE_PACE.as_secs_f32()).exp();
         let going = !resized && !still && rest.abs() >= px(0.5);
         let left = if going { goal - rest } else { goal };
         self.scroll.set_offset(point(-left, at.y));
-        self.glide.set(going.then_some(Glide { at: now, left }));
+        self.glide
+            .set(going.then_some(Glide { at: now, left, far }));
         going || glide.is_some()
     }
 

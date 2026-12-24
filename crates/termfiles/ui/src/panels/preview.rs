@@ -23,6 +23,7 @@ use termfiles_preview_ui::{PreviewPane, PreviewStyle, PreviewView};
 
 use crate::actions::{context, preview as actions};
 use crate::layout;
+use crate::settings::Theme;
 
 use super::dock::chrome::docked_title_suffix;
 use super::drops::drop_area;
@@ -118,14 +119,19 @@ impl ComponentPanel for PreviewPanel {
     }
 }
 
+/// A preview's colors, from the theme.
+pub fn preview_style(theme: &Theme) -> PreviewStyle {
+    PreviewStyle {
+        text: theme.files_text,
+        muted: theme.files_text_muted,
+        accent: theme.accent,
+    }
+}
+
 impl Render for PreviewPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = &crate::settings::get(cx).theme;
-        let style = PreviewStyle {
-            text: theme.files_text,
-            muted: theme.files_text_muted,
-            accent: theme.accent,
-        };
+        let style = preview_style(theme);
         let background = theme.pane_background;
         let id = cx.entity_id();
         div()

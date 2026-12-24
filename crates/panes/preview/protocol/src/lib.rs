@@ -23,6 +23,8 @@ pub const PAGE_WIDTH: u32 = 2400;
 pub enum Command {
     /// Show this path, reading it unless it is the one shown already.
     Show(PathBuf),
+    /// Show nothing, stopping what is played.
+    Clear,
     /// These strips of the PDF shown are in view, `width` pixels wide: draw
     /// them, and those next to them. The others are let go of.
     ShowStrips { strips: Range<usize>, width: u32 },

@@ -64,6 +64,9 @@ impl FilesPane {
         }
         if self.state.view.arrangement != state.view.arrangement {
             self.viewport.columns.start();
+        } else if self.state.view.preview != state.view.preview {
+            // The last column is wider, or narrower.
+            self.viewport.columns.reveal();
         }
         self.viewport.columns.show(&state.levels);
         self.state = state;

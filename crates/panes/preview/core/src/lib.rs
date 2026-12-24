@@ -97,6 +97,7 @@ impl Preview {
                     });
                 }
             }
+            Command::Clear => self.clear(),
             Command::ShowStrips { strips, width } => {
                 if let Some((all, shown)) = self.pdf() {
                     all.show(strips, width, shown);
@@ -138,14 +139,20 @@ impl Preview {
         if self.state.path() == Some(path.as_path()) {
             return None;
         }
-        self.reading += 1;
-        self.strips = None;
-        self.close_media();
+        self.clear();
         self.state.shown = Some(Shown {
             path,
             content: None,
         });
         Some(self.reading)
+    }
+
+    /// Show nothing. A read under way is of a path no longer shown.
+    fn clear(&mut self) {
+        self.reading += 1;
+        self.strips = None;
+        self.close_media();
+        self.state.shown = None;
     }
 
     /// The PDF shown, if one is: its strips, and what is shown of them.
@@ -292,6 +299,19 @@ mod tests {
         assert_eq!(preview.state().content(), None);
         let state = preview.finish(found(second)).expect("the read of /b");
         assert_eq!(state.content(), Some(&Content::Image));
+    }
+
+    #[test]
+    fn a_preview_cleared_shows_nothing_until_the_next() {
+        let mut preview = Preview::new(never, jobs().0);
+        let number = preview.ask("/a".into()).unwrap();
+        assert_eq!(preview.handle(Command::Clear), State::default());
+        let late = Done {
+            number,
+            what: What::Read(Content::Image.into()),
+        };
+        assert_eq!(preview.finish(late), None);
+        assert!(preview.ask("/a".into()).is_some(), "read again");
     }
 }
 

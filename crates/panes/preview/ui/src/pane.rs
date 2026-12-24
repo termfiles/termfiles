@@ -62,6 +62,11 @@ impl PreviewPane {
         self.ask(Command::Show(path), cx);
     }
 
+    /// Show nothing.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.ask(Command::Clear, cx);
+    }
+
     /// The sound or video shown, if one is.
     pub fn media(&self) -> Option<&Media> {
         match self.content()? {

@@ -28,7 +28,7 @@
 //! previews show, either with `only = "last-focused"` to feed only the one
 //! of them focused last. A file pane may say how it shows its rows, with the keys
 //! `[files]` has for a new pane (`view`, `show-hidden`, `sort`,
-//! `columns`); those it leaves out are as `[files]` says.
+//! `columns`, `preview-column`); those it leaves out are as `[files]` says.
 //!
 //! The format is termfiles' own, not the dock's serialized state: it is meant
 //! to be written by hand, and it must keep reading the same when the dock's
@@ -577,12 +577,14 @@ impl Node {
 /// [`ViewOptions`]): each `None` is as `[files]` says.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FilesView {
-    /// A list or a grid: `view`.
+    /// A list, a grid or columns: `view`.
     pub arrangement: Option<Arrangement>,
     pub show_hidden: Option<bool>,
     pub sort_by: Option<SortKey>,
     pub sort_reverse: Option<bool>,
     pub columns: Option<Columns>,
+    /// `preview-column`.
+    pub preview: Option<bool>,
 }
 
 impl FilesView {
@@ -597,6 +599,7 @@ impl FilesView {
                 reverse: self.sort_reverse.unwrap_or(base.sort.reverse),
             },
             columns: self.columns.unwrap_or(base.columns),
+            preview: self.preview.unwrap_or(base.preview),
         }
     }
 
@@ -613,6 +616,7 @@ impl FilesView {
             sort_by: differs(shown.sort.key, base.sort.key),
             sort_reverse: differs(shown.sort.reverse, base.sort.reverse),
             columns: differs(shown.columns, base.columns),
+            preview: differs(shown.preview, base.preview),
         }
     }
 }

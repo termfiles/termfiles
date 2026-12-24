@@ -136,6 +136,7 @@ fn a_layout_file_pane_starts_and_saves_as_it_shows_its_rows(cx: &mut TestAppCont
             sort_by: Some(termfiles_files_protocol::SortKey::Size),
             sort_reverse: None,
             columns: Some(only_time),
+            preview: None,
         }
     );
 }

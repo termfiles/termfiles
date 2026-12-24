@@ -230,8 +230,9 @@ pub struct FilesSettings {
     /// How a new file pane shows its rows: as a list, a grid or columns (`view`; a
     /// grid not with `vim_keys`, see [`Self::allows_grid`]), whether names
     /// starting with `.` are among them (`show-hidden`), their order (`by` and
-    /// `reverse` in `[files.sort]`) and the columns beside the name (`columns`, a list of
-    /// `"size"` and `"modified"`). A layout's file pane may say otherwise.
+    /// `reverse` in `[files.sort]`), the columns beside the name (`columns`, a list of
+    /// `"size"` and `"modified"`) and, in columns, whether the file under the
+    /// cursor is previewed (`preview-column`). A layout's file pane may say otherwise.
     pub view: ViewOptions,
 }
 

@@ -6,6 +6,7 @@ use super::*;
 use crate::file_drops::{Scratch, listed};
 use gpui::{Bounds, Pixels, Point};
 use termfiles_files_protocol::Arrangement;
+use termfiles_ui::actions::files::TogglePreviewColumn;
 
 /// A file pane on `src` in `docs/{a, b}`, `src/{lib/{deep/x, y}, main}` and
 /// `note`, shown as columns, in a window `width` wide.
@@ -225,6 +226,52 @@ fn the_columns_scroll_to_the_listing(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let row = drawn("file-row", &dir.join("src/lib/deep/x"), cx).expect("a row");
     assert!(row.left() >= px(0.0) && row.right() <= px(250.0));
+}
+
+/// The file under the cursor is previewed in the last column, once that is asked
+/// for, and nothing is where it is on a folder. The other columns stay put as the
+/// cursor goes from one to the other.
+#[gpui::test]
+fn the_file_under_the_cursor_is_previewed(cx: &mut TestAppContext) {
+    let (panel, dir, cx) = columns_in(cx, "preview", 700.0);
+    let previewed = |cx: &mut VisualTestContext| {
+        glide(cx);
+        cx.update(|_, cx| {
+            let pane = panel.read(cx).previewed()?.read(cx);
+            assert_eq!(pane.shown().is_some(), pane.content().is_some(), "read");
+            pane.shown().map(Path::to_path_buf)
+        })
+    };
+    let column = |cx: &mut VisualTestContext| cx.debug_bounds("files-column-preview");
+    let main = dir.join("src/main");
+    cx.simulate_keystrokes("down");
+    assert_eq!(previewed(cx), None, "not asked for");
+
+    cx.dispatch_action(TogglePreviewColumn);
+    assert_eq!(previewed(cx), Some(main.clone()));
+    let (row, shown) = (drawn("file-row", &main, cx), column(cx).expect("drawn"));
+    let row = row.expect("a row");
+    assert!(shown.left() >= row.right() && shown.size.width >= px(350.0));
+    assert!(shown.right() <= px(700.0));
+
+    cx.simulate_keystrokes("up");
+    assert_eq!(previewed(cx), None, "a folder");
+    assert!(column(cx).is_none());
+    assert_eq!(drawn("file-row", &main, cx), Some(row), "in its place");
+
+    // In a pane wider than the columns, it takes the rest.
+    cx.simulate_keystrokes("down");
+    cx.simulate_resize(gpui::size(px(WIDE), px(500.0)));
+    assert_eq!(previewed(cx), Some(main));
+    assert_eq!(column(cx).expect("drawn").right(), px(WIDE));
+
+    cx.dispatch_action(TogglePreviewColumn);
+    assert_eq!(previewed(cx), None);
+    // Nor in a list, whatever is asked for in columns.
+    cx.dispatch_action(TogglePreviewColumn);
+    assert!(previewed(cx).is_some());
+    cx.simulate_keystrokes("ctrl-shift-g");
+    assert_eq!(previewed(cx), None);
 }
 
 /// What is dragged from one column is dropped into another's folder, or into the

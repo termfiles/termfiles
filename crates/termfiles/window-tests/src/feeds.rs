@@ -356,6 +356,7 @@ fn a_split_file_pane_shows_its_rows_as_the_pane_split(cx: &mut TestAppContext) {
             size: false,
             modified: true,
         },
+        preview: true,
     };
     a.update(cx, |a, cx| a.set_view_options(shown, cx));
     cx.dispatch_action(SplitPane(a.entity_id().into()));

@@ -80,6 +80,7 @@ pub struct FilesPaneElement {
     on_open: Option<OpenHandler>,
     on_sort: Option<SortHandler>,
     on_go: Option<GoHandler>,
+    preview: Option<AnyElement>,
     address: Option<AnyElement>,
     address_focused: bool,
     filter_field: Option<AnyElement>,
@@ -113,6 +114,7 @@ impl FilesPaneElement {
             on_open: None,
             on_sort: None,
             on_go: None,
+            preview: None,
             address: None,
             address_focused: false,
             filter_field: None,
@@ -176,6 +178,12 @@ impl FilesPaneElement {
         handler: impl Fn(&Path, Option<&Entry>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_go = Some(std::rc::Rc::new(handler));
+        self
+    }
+
+    /// Draw `preview`, of the file under the cursor, as the last column.
+    pub fn preview(mut self, preview: impl IntoElement) -> Self {
+        self.preview = Some(preview.into_any_element());
         self
     }
 }
@@ -243,8 +251,9 @@ impl RenderOnce for FilesPaneElement {
                 (None, said.unwrap_or(grid.into_any_element()))
             }
             Arrangement::Columns => {
+                let (preview, on_go) = (self.preview, self.on_go);
                 let columns =
-                    columns::columns(drawing, shown, entries, said, &viewport, self.on_go);
+                    columns::columns(drawing, shown, entries, said, preview, &viewport, on_go);
                 (None, columns.into_any_element())
             }
         };

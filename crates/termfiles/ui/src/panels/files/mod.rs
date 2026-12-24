@@ -4,13 +4,15 @@
 //! directory, moving to another, and opening what is in it. [`actions`] is
 //! what its keys and menu do, [`render`] draws it and its right-click menu,
 //! [`filter`] is its search bar, and [`address`] the bar over it that says
-//! where the pane is, with [`folders`] the lists it opens.
+//! where the pane is, with [`folders`] the lists it opens. [`previewing`] is
+//! the preview in its last column.
 
 mod actions;
 pub mod address;
 pub mod archive;
 mod filter;
 mod folders;
+mod previewing;
 mod renaming;
 pub mod render;
 
@@ -33,7 +35,8 @@ use crate::actions::files::{
     GoHome, GoToBottom, GoToParent, GoToTop, HalfPageDown, HalfPageUp, Open, OpenAsFolder,
     OpenInPreview, OpenWith, PageDown, PageUp, Paste, Rename, SelectAll, SelectLeft, SelectNext,
     SelectPrevious, SelectRight, SortByModified, SortByName, SortBySize, ToggleColumns, ToggleGrid,
-    ToggleHidden, ToggleModifiedColumn, ToggleSelected, ToggleSizeColumn, Trash,
+    ToggleHidden, ToggleModifiedColumn, TogglePreviewColumn, ToggleSelected, ToggleSizeColumn,
+    Trash,
 };
 use crate::layout;
 use crate::settings::Theme;
@@ -65,6 +68,9 @@ pub struct FilesPanel {
     search: Option<SearchField>,
     /// The name being typed in a row, while one is (see [`renaming`]).
     renaming: Option<renaming::Renaming>,
+    /// The preview of the file under the cursor, once there has been one (see
+    /// [`previewing`]).
+    preview: Option<previewing::Previewing>,
     /// What the address bar keeps: see [`address`].
     address: address::Address,
     /// Tells the previews it feeds of each move of the cursor the user
@@ -119,7 +125,10 @@ impl FilesPanel {
                 cx.emit(CursorMoved(path.clone()));
             },
         );
-        let redraws = cx.observe(&pane, |_, _, cx| cx.notify());
+        let redraws = cx.observe(&pane, |panel, _, cx| {
+            panel.sync_preview(cx);
+            cx.notify();
+        });
         Self {
             pane,
             focus: cx.focus_handle(),
@@ -129,6 +138,7 @@ impl FilesPanel {
             hidden: false,
             search: None,
             renaming: None,
+            preview: None,
             address: address::Address::default(),
             _cursor_moves: cursor_moves,
             _redraws: redraws,

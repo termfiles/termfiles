@@ -94,7 +94,7 @@ impl Arrangement {
 }
 
 /// How a pane shows its listing: laid out how, whether with the hidden
-/// names, in what order, and with which columns. Each pane has its own.
+/// names, in what order, with which columns, and whether with a preview. Each pane has its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewOptions {
     /// Whether the entries are a list, a grid or columns.
@@ -105,6 +105,9 @@ pub struct ViewOptions {
     pub sort: Sort,
     /// The columns shown beside the name, in a list.
     pub columns: Columns,
+    /// Whether the file under the cursor is previewed after the last column, in
+    /// columns.
+    pub preview: bool,
 }
 
 impl ViewOptions {

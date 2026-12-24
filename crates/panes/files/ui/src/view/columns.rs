@@ -15,7 +15,7 @@ use std::sync::Arc;
 use gpui::{
     AnyElement, App, AppContext as _, Div, ExternalPaths, IntoElement, MouseButton, MouseDownEvent,
     Pixels, SharedString, Stateful, StyleRefinement, StyledText, UniformListScrollHandle, Window,
-    canvas, div, prelude::*, px, rgb, svg, uniform_list,
+    canvas, div, prelude::*, px, relative, rgb, svg, uniform_list,
 };
 use termfiles_files_protocol::{Entry, Level, Listing, Row};
 
@@ -29,6 +29,10 @@ use crate::viewport::{Lines, Viewport};
 /// How wide a column is.
 pub(crate) const COLUMN: Pixels = px(220.0);
 
+/// How wide the last column is when it previews files: at least this, and what the
+/// others leave of a wider pane.
+const PREVIEW: Pixels = px(360.0);
+
 /// The side of the mark at the end of a folder's row.
 const MARK: f32 = 12.0;
 
@@ -37,12 +41,14 @@ const MARK: f32 = 12.0;
 pub(super) type GoHandler = Rc<dyn Fn(&Path, Option<&Entry>, &mut Window, &mut App)>;
 
 /// The listing, the rows `shown` of `entries` drawn with `drawing`, or `said` in
-/// their place, between the folders beside it.
+/// their place, between the folders beside it: where the cursor is on a file, the
+/// last is its `preview`, if there is one.
 pub(super) fn columns(
     drawing: Entries,
     shown: Vec<Row>,
     entries: Arc<[Entry]>,
     said: Option<AnyElement>,
+    preview: Option<AnyElement>,
     viewport: &Viewport,
     on_go: Option<GoHandler>,
 ) -> impl IntoElement + use<> {
@@ -56,6 +62,7 @@ pub(super) fn columns(
         drawing.picked.place_of_cursor(),
     );
     let levels = drawing.picked.levels.clone();
+    let previews = drawing.picked.view_options().preview;
     let opened = {
         let (viewport, on_open) = (viewport.clone(), drawing.on_open.clone());
         let entry = drawing.picked.cursor_entry().cloned();
@@ -90,14 +97,43 @@ pub(super) fn columns(
     let listing = column(drawing.style)
         .debug_selector(|| "files-column-listed".to_string())
         .child(said.unwrap_or_else(|| rows(drawing, shown, entries, viewport).into_any_element()));
-    let below = match &levels.below {
-        Some(below) => level(below),
-        // Its room is kept, so that nothing moves as the cursor goes from a
-        // folder to a file.
-        None => div().flex_none().w(COLUMN).into_any_element(),
+    let below = match (&levels.below, preview) {
+        (Some(below), _) => level(below),
+        (None, Some(preview)) => div()
+            .debug_selector(|| "files-column-preview".to_string())
+            .size_full()
+            .child(preview)
+            .into_any_element(),
+        (None, None) => div().into_any_element(),
     };
+    // The room of the last is the same whatever is in it, so that nothing moves as
+    // the cursor goes from a folder to a file.
+    let last_two = div()
+        .flex()
+        .h_full()
+        .map(|both| {
+            if previews {
+                // In a pane too narrow for both, what there is of it.
+                both.flex_grow(1.0)
+                    .flex_shrink_0()
+                    .w(COLUMN + PREVIEW)
+                    .min_w(COLUMN * 2.0)
+                    .max_w(relative(1.0))
+            } else {
+                both.flex_none().w(COLUMN * 2.0)
+            }
+        })
+        .child(listing)
+        .child(div().flex_1().min_w_0().h_full().child(below));
     let listed_from = COLUMN * levels.above.len();
-    let wanted = listed_from..listed_from + COLUMN * 2.0;
+    let wanted = move |width: Pixels| {
+        let room = if previews {
+            width.max(COLUMN * 2.0).min(COLUMN + PREVIEW)
+        } else {
+            COLUMN * 2.0
+        };
+        listed_from..listed_from + room
+    };
     // Those the last move closed, on their way out of view. Nothing there is to
     // be clicked or dropped on.
     let closed = Beyond {
@@ -105,18 +141,25 @@ pub(super) fn columns(
         on_drop: None,
         ..beyond.clone()
     };
+    let end = listed_from + COLUMN * 2.0;
+    let wanted_last = wanted(viewport.columns.width());
+    let leaving = { viewport.columns.leaving(end, &wanted_last) }.map(|(leaving, opacity)| {
+        div()
+            .flex_none()
+            .w(COLUMN)
+            .h_full()
+            .opacity(opacity)
+            .children(leaving.map(|it| closed.clone().column(it.level.clone(), it.scroll.clone())))
+    });
     let leaving = div()
-        .flex()
-        .flex_none()
+        .absolute()
+        .top_0()
+        .left(end)
+        .w(viewport.columns.room_past(end))
         .h_full()
-        .w(viewport.columns.room_past(wanted.end))
+        .flex()
         .overflow_hidden()
-        .children(viewport.columns.leaving(&wanted).map(|leaving| {
-            leaving.map_or_else(
-                || div().flex_none().w(COLUMN).into_any_element(),
-                |it| closed.clone().column(it.level.clone(), it.scroll.clone()),
-            )
-        }));
+        .children(leaving);
     let scroller = div()
         .id("file-levels")
         .size_full()
@@ -125,8 +168,7 @@ pub(super) fn columns(
         .restrict_scroll_to_axis()
         .track_scroll(&viewport.columns.scroll)
         .children(levels.above.iter().map(level))
-        .child(listing)
-        .child(below)
+        .child(last_two)
         .child(leaving);
     // Laid out before the columns are, whose scroll it sets. The listing and the
     // next are brought into view together, as one.
@@ -135,7 +177,8 @@ pub(super) fn columns(
         canvas(
             move |bounds, window, cx| {
                 let now = cx.background_executor().now();
-                if columns.lay_out(bounds.size.width, &wanted, now, cx.reduce_motion()) {
+                let width = bounds.size.width;
+                if columns.lay_out(width, &wanted(width), now, cx.reduce_motion()) {
                     window.request_animation_frame();
                 }
             },

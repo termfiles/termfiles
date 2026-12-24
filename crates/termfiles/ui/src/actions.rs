@@ -534,6 +534,9 @@ pub mod files {
             /// Show the entries in columns, the folders they are in beside
             /// them, or as a list again.
             ToggleColumns,
+            /// Preview the file under the cursor after the last column, or do
+            /// not.
+            TogglePreviewColumn,
             /// Sort the entries by name; again, the other way round.
             SortByName,
             /// Sort the entries by size; again, the other way round.
@@ -901,6 +904,10 @@ pub const COMMANDS: &[Command] = &[
     command("files::ToggleHidden", "Files: Show or Hide Hidden Files"),
     command("files::ToggleGrid", "Files: Show as Grid or List"),
     command("files::ToggleColumns", "Files: Show as Columns or List"),
+    command(
+        "files::TogglePreviewColumn",
+        "Files: Show or Hide the Preview Column",
+    ),
     command("files::SortByName", "Files: Sort by Name"),
     command("files::SortBySize", "Files: Sort by Size"),
     command("files::SortByModified", "Files: Sort by Modified"),

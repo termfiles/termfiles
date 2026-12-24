@@ -179,6 +179,7 @@ struct RawPane {
     show_hidden: Option<bool>,
     sort: Option<RawSort>,
     columns: Option<Vec<Column>>,
+    preview_column: Option<bool>,
 }
 
 /// A file pane's `sort`, as written.
@@ -867,6 +868,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
         ("show-hidden", raw.show_hidden.is_some()),
         ("sort", raw.sort.is_some()),
         ("columns", raw.columns.is_some()),
+        ("preview-column", raw.preview_column.is_some()),
     ]
     .into_iter()
     .find_map(|(key, given)| given.then_some(key));
@@ -893,6 +895,7 @@ fn tab(raw: RawTab, at: &str, home: Option<&Path>) -> Result<(Tab, bool), String
                     .map(SortKey::from),
                 sort_reverse: raw.sort.as_ref().and_then(|sort| sort.reverse),
                 columns: raw.columns.as_deref().map(columns_of),
+                preview: raw.preview_column,
             },
         },
         "log" => Pane::FileLog,

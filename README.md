@@ -473,7 +473,7 @@ to show: Show Size and Show Modified in its right-click menu (or Files:
 Show or Hide the Size Column, and the Modified Column, in the palette)
 take one out or bring it back, the name taking the room. A new pane
 starts as `[files]` says (`view`, `show-hidden`, `sort`,
-`columns`); one opened by Split shows its rows as the pane split does
+`columns`, `preview-column`); one opened by Split shows its rows as the pane split does
 (a list, a grid or columns, hidden names, order and columns), and one from a layout
 as the layout says (see [Layouts](#layouts)).
 
@@ -538,8 +538,15 @@ it. The pane scrolls sideways by itself to keep the cursor's column in view,
 gliding there, so that it is seen which way the columns went.
 
 A long name loses its middle, keeping its start and its extension. Sizes and times are
-a list's alone. For a look at the file under the cursor, open a
-[preview](#previews) beside the pane.
+a list's alone.
+
+Show Preview in the right-click menu (or Files: Show or Hide the Preview Column in
+the palette, `files::TogglePreviewColumn`) adds a [preview](#previews) of the file
+under the cursor, where a folder's own column would be; `preview-column = true`,
+under `[files]` or for a layout's file pane, starts with it. It takes the room the
+other columns leave, and is wider than one of them even in a pane they fill. A
+sound or a video in it is played with the mouse, and stops as the cursor leaves
+it.
 
 ### vim's keys
 
@@ -867,6 +874,8 @@ view = "list"                              # or "grid": tiles, an icon over each
                                            # the folders it is in beside it
 show-hidden = false                        # show names starting with `.`
 columns = ["size", "modified"]             # beside the name; [] for names alone
+preview-column = false                     # preview the file under the cursor in the
+                                           # last column, with view = "columns"
 
 [files.sort]
 by = "name"                                # or "size" or "modified"
@@ -1013,7 +1022,7 @@ The actions a keymap row can name:
 | `Places` | `places::SelectPrevious`, `places::SelectNext`, `places::GoToTop`, `places::GoToBottom`, `places::Open`, `places::MoveUp`, `places::MoveDown`, `places::Rename`, `places::ConfirmRename`, `places::CancelRename`, `places::ChangeIcon`, `places::Remove`, `places::Eject`, `places::Reset` |
 | `Preview` | a preview while it shows a [sound or a video](#sounds-and-videos): `preview::TogglePlay`, `preview::SeekBack`, `preview::SeekForward`, `preview::ToggleMute` |
 | `Files && grid` | a file pane while it shows a [grid](#a-grid) and no field in it has focus: `files::SelectLeft`, `files::SelectRight`, `files::ExtendSelectionLeft`, `files::ExtendSelectionRight`. `files::ToggleSizeColumn` and `files::ToggleModifiedColumn` work only in a list |
-| `Files && columns` | a file pane while it shows [columns](#columns) and no field in it has focus: `files::GoToParent`, `files::EnterDirectory`, which work in any file pane |
+| `Files && columns` | a file pane while it shows [columns](#columns) and no field in it has focus: `files::GoToParent`, `files::EnterDirectory`, which work in any file pane. `files::TogglePreviewColumn` works only in columns |
 | `FilesSearch > Input` | a file pane's search bar; its defaults bind the arrows, Shift with them and Enter to the `files::` actions above, and Escape to `files::CloseSearch` |
 | `FilesRename > Input` | the name being typed in a row (F2); its defaults bind Enter to `files::ConfirmRename` and Escape to `files::CancelRename`. `Files` does not hold there, so the listing's keys (Backspace to the parent folder among them) leave the name alone |
 | `PlacesRename > Input` | the name being typed in a places pane's row (F2); its defaults bind Enter to `places::ConfirmRename` and Escape to `places::CancelRename`. `Places` does not hold there |
@@ -1296,8 +1305,8 @@ one pane in both `attached-to` and `attached-to-all`,
 a feed with both or neither of `dir` and `cursor`, or naming no pane,
 `cursor` fed by a terminal or to anything but a preview, `dir` fed to
 a file log or a chosen pane, `sends-to` or `send` (the keys `feeds`
-replaced, refused saying how to write them), `view`, `show-hidden`, `sort`
-or `columns` on a terminal or a file log, both `dir` and
+replaced, refused saying how to write them), `view`, `show-hidden`, `sort`,
+`columns` or `preview-column` on a terminal or a file log, both `dir` and
 `default-dir` (but beside a `dir` naming a path), a `dir`,
 `default-dir`, `shell`, `link` or `feeds` on a file log, `tabs = []` in a group not kept, a `name`, `keep`, `hidden`,
 `hide-empty`, `icon`, `immutable` or `focus` on a split, a group `name`
@@ -1590,7 +1599,7 @@ A save writes the splits, each split's sizes as percentages (so the layout
 fits another window size), the tabs in each group, and where each pane is: a
 file pane's directory, and the directory its shell is in now for a terminal.
 A file pane keeps how it shows its rows where that differs from `[files]`
-(`view`, `show-hidden`, `sort`, `columns`); the rest it leaves
+(`view`, `show-hidden`, `sort`, `columns`, `preview-column`); the rest it leaves
 to `[files]`, so a pane shown as `[files]` says follows it when it changes.
 Directories under your home are written with `~`. A terminal keeps a
 `shell` only if its layout named one, so the others follow the config.
@@ -2344,7 +2353,9 @@ systemctl --user restart xdg-desktop-portal-termfilechooser
 - In columns, each is as wide as the others, whatever the names in it, and no
   tooltip tells a name cut short. The selection, renaming and the search are the
   listing's alone: a drag from another column takes the one row. An archive
-  shows what it holds only once it is gone into.
+  shows what it holds only once it is gone into, or in the preview column.
+- The preview column has no focus of its own, so the keys that play a sound or
+  a video in a preview pane do nothing in it.
 - A layout keeps how a file pane shows its rows only where it differs from
   `[files]` at the save: a key left unwritten because it matched follows
   `[files]` afterwards, even if `[files]` then changes it. Times are dates,

@@ -187,6 +187,16 @@ impl FilesPanel {
         });
     }
 
+    /// Preview the file under the cursor in the last column, or do not.
+    pub fn toggle_preview_column(
+        &mut self,
+        _: &TogglePreviewColumn,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.change_view(cx, |view| view.preview = !view.preview);
+    }
+
     /// Sort by `key`, from the smallest up; by the key already sorted by, the
     /// other way round.
     pub fn sort_by(&mut self, key: SortKey, cx: &mut Context<Self>) {

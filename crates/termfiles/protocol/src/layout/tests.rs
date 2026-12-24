@@ -356,6 +356,7 @@ fn a_file_log_tab_is_read_and_saved() {
         "link = \"a\"",
         "show-hidden = true",
         "view = \"grid\"",
+        "preview-column = true",
     ] {
         let err = error(&format!(
             "version = 1\n[root]\ntabs = [{{ log = {{ {key} }} }}]"
@@ -717,6 +718,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
             size: false,
             modified: true,
         }),
+        preview: None,
     };
     let Node::Tabs(Group { tabs, .. }) = &layout.root else {
         panic!("one group: {:?}", layout.root);
@@ -740,6 +742,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
                     size: false,
                     modified: false,
                 }),
+                preview: Some(true),
                 ..want
             },
         },
@@ -748,7 +751,7 @@ fn a_file_pane_keeps_how_it_shows_its_rows() {
     let text = replace_root(BUILTIN, &every, crate::test_icons, home()).unwrap();
     assert_eq!(parse(&text).root, every, "saved as:\n{text}");
     assert!(
-        text.contains(r#"view = "grid", show-hidden = true, sort = { by = "size", reverse = true }, columns = []"#),
+        text.contains(r#"view = "grid", show-hidden = true, sort = { by = "size", reverse = true }, columns = [], preview-column = true"#),
         "saved as:\n{text}"
     );
     let plain = replace_root(

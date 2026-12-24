@@ -348,7 +348,11 @@ fn columns_are_read_with_vim_keys_too() {
         let (settings, problems) = parse(&format!("[files]\nview = \"columns\"\n{vim}"));
         assert!(problems.is_empty(), "{problems:?}");
         assert_eq!(settings.files.view.arrangement, Arrangement::Columns);
+        assert!(!settings.files.view.preview);
     }
+    let (settings, problems) = parse("[files]\npreview-column = true\n");
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(settings.files.view.preview);
 }
 
 #[test]

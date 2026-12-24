@@ -245,6 +245,9 @@ fn view_fields(view: &FilesView) -> Vec<String> {
         let names: Vec<String> = columns.names().into_iter().map(string_value).collect();
         fields.push(format!("columns = [{}]", names.join(", ")));
     }
+    if let Some(preview) = view.preview {
+        fields.push(format!("preview-column = {preview}"));
+    }
     fields
 }
 

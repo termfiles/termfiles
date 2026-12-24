@@ -118,6 +118,7 @@ fn files_settings(files: &mut Reader) -> FilesSettings {
             columns: files
                 .value::<Vec<Column>>("columns")
                 .map_or_else(Columns::default, |named| columns_of(&named)),
+            preview: files.value("preview-column").unwrap_or(false),
         },
     };
     FilesSettings {

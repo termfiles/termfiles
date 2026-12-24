@@ -106,6 +106,9 @@ impl FilesPanel {
                     let _ = panel.update(cx, |panel, cx| panel.sort_by(key, cx));
                 }
             })
+            .when_some(self.preview_column(theme, cx), |element, preview| {
+                element.preview(preview)
+            })
             .on_go({
                 let panel = cx.entity().downgrade();
                 move |dir, entry, _window, cx| {
@@ -183,7 +186,9 @@ impl FilesActions for Stateful<Div> {
                     .on_action(cx.listener(FilesPanel::select_right))
                     .on_action(cx.listener(FilesPanel::extend_selection_left))
                     .on_action(cx.listener(FilesPanel::extend_selection_right)),
-                Arrangement::Columns => pane,
+                Arrangement::Columns => {
+                    pane.on_action(cx.listener(FilesPanel::toggle_preview_column))
+                }
             })
             .when(crate::settings::get(cx).files.allows_grid(), |pane| {
                 pane.on_action(cx.listener(FilesPanel::toggle_grid))
@@ -301,16 +306,20 @@ impl Menu {
             arrangement == Arrangement::Columns,
             Box::new(ToggleColumns),
         );
-        // Only a list has a size and a time beside the names.
-        let menu = if arrangement == Arrangement::List {
-            menu.menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
+        // Only a list has a size and a time beside the names, and only columns a
+        // preview after them.
+        let menu = match arrangement {
+            Arrangement::List => menu
+                .menu_with_check("Show Size", columns.size, Box::new(ToggleSizeColumn))
                 .menu_with_check(
                     "Show Modified",
                     columns.modified,
                     Box::new(ToggleModifiedColumn),
-                )
-        } else {
-            menu
+                ),
+            Arrangement::Grid => menu,
+            Arrangement::Columns => {
+                menu.menu_with_check("Show Preview", view.preview, Box::new(TogglePreviewColumn))
+            }
         };
         pane_items(
             menu,
