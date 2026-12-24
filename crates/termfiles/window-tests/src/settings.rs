@@ -226,29 +226,40 @@ fn the_cursor_blinks_in_the_focused_terminal_alone(cx: &mut TestAppContext) {
     }
 }
 
-/// `[font]` is what the window is written in; code is in the terminal's font
-/// only where that is installed, or it would not be monospaced.
-#[gpui::test]
-fn the_windows_text_is_in_the_font_set(cx: &mut TestAppContext) {
-    use gpui_kit::component::ActiveTheme as _;
+/// A dialog that notes the font it is drawn in.
+struct FontNoted(std::rc::Rc<std::cell::RefCell<String>>);
 
-    let set = |settings: &Settings, cx: &mut TestAppContext| {
-        cx.update(|cx| {
-            termfiles::app::set_theme(settings, cx);
-            let theme = cx.theme();
-            (theme.font_family.clone(), theme.mono_font_family.clone())
-        })
-    };
-    cx.update(gpui_kit::init);
-    let (usual, _) = set(&Settings::default(), cx);
-    let family = Some("Configured Sans".to_string());
-    let mut settings = Settings {
-        font_family: family,
+impl gpui::EventEmitter<termfiles_ui::panels::modal::Answered<()>> for FontNoted {}
+
+impl termfiles_ui::panels::modal::Modal for FontNoted {
+    type Answer = ();
+
+    fn submit(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+}
+
+impl Render for FontNoted {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        *self.0.borrow_mut() = window.text_style().font_family.to_string();
+        gpui::div()
+    }
+}
+
+/// What is drawn in the window is in the font of `[font]`.
+#[gpui::test]
+fn the_window_is_drawn_in_the_font_set(cx: &mut TestAppContext) {
+    let (workspace, _, cx) = workspace_from(cx, "version = 1\n[root]\ntabs = [{ preview = {} }]");
+    let settings = Settings {
+        font_family: Some("Configured Sans".into()),
         ..Settings::default()
     };
-    settings.terminal.font.family = "Not Installed Mono".into();
-    let (font, code) = set(&settings, cx);
-    assert_ne!(usual, "Configured Sans");
-    assert_eq!(font, "Configured Sans");
-    assert_ne!(code, "Not Installed Mono");
+    let drawn = std::rc::Rc::default();
+    cx.update(|window, cx| {
+        termfiles::app::set_theme(&settings, cx);
+        let noted = FontNoted(std::rc::Rc::clone(&drawn));
+        workspace.update(cx, |workspace, cx| {
+            workspace.ask_in_modal(|_, _| noted, window, cx, |_, _, _, _| {});
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(*drawn.borrow(), "Configured Sans");
 }

@@ -18,6 +18,7 @@ use gpui::{
     WeakEntity, Window, div, px, rgb,
 };
 use gpui_kit::base::TextSelectionLayer;
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::dock::{AnyDrag, DockArea, DragPanel, NodeId, PanelId};
 
 use crate::actions::context;
@@ -398,6 +399,10 @@ impl Render for Workspace {
             .key_context(self.key_context(cx))
             .size_full()
             .bg(backdrop)
+            // All that is drawn in the window is in this font, but for what
+            // sets its own: nothing else gives it gpui-kit's, whose root view
+            // the window does without.
+            .font_family(cx.theme().font_family.clone())
             .capture_any_mouse_up(cx.listener(|workspace, event: &MouseUpEvent, window, cx| {
                 workspace.on_release(event.position, window, cx);
             }))
